@@ -101,13 +101,29 @@ See Auth0's [user organization lookup](https://auth0.com/docs/api/management/v2/
 
 ### Create Supabase users on sign-in
 
-The gateway can give everyone who signs in with GitHub a user in the team library's Supabase project ([deploy/supabase/README.md](../deploy/supabase/README.md)), so the library owner no longer creates each account by hand. It creates the user the way that guide's **Add a member** step does: confirmed, with no password. It never makes them a library member: the owner still adds their `threatlint_members` row, so a new user sees no shared report until then.
+The gateway can give everyone who signs in with GitHub a user in the team library's Supabase project ([deploy/supabase/README.md](../deploy/supabase/README.md)), so the library owner no longer creates each account by hand. It creates the user the way that guide's **Add a member** step does: confirmed, with no password. It never makes them a library member: the owner still adds them with `threatlint_private.add_member`, so a new user sees no shared report until then.
 
 1. In the Supabase project, open **Project Settings → API Keys** and create a secret key (`sb_secret_…`) for the gateway. A legacy `service_role` key also works.
 2. Set `THREATLINT_SUPABASE_URL` to the project URL and `THREATLINT_SUPABASE_SECRET_KEY` to that key in the gateway's restricted service configuration. The key bypasses row-level security: never put it in `org.json`, an installer, the browser or a worker. Profile workers do not receive it.
 3. Restart the gateway. A key that is not a secret or `service_role` key, a missing URL, or a URL that is not a Supabase project host (see `THREATLINT_SUPABASE_ALLOWED_HOSTS`) stops startup with a message that names the setting.
 
 Only a GitHub sign-in creates a user, and only when GitHub marked the email verified. Apple and enterprise SSO sign-ins do not. An email that already has a user is left as it is. If Supabase cannot be reached or refuses, sign-in still completes, the gateway logs the reason without the email address, and the person's next GitHub sign-in tries again.
+
+### Record organizations and members in Supabase
+
+With the same two settings, the gateway records in the team library's project:
+
+- each organization created through it, before creation completes (a failure answers 503, and the retry resumes it);
+- seeded and discovered organizations, at start and every hour, with their renames;
+- members added, before they become members;
+- role changes and removals, after they take effect (a failure is only logged);
+- the full member list, each time an administrator opens Members.
+
+The project encrypts names and email addresses. Nothing is deleted there: a removal or role change ends a membership, and a new name or email keeps the old one.
+
+Apply migration 0002 (`deploy/supabase/migrations/0002_threatlint_history_encryption_directory.sql`) to the project before you upgrade the gateway. Without it, organization creation and member adds answer 503 with a message that names the migration, and the gateway logs it at start.
+
+Without the secret key, nothing is recorded.
 
 There are no password-creation commands, local password endpoints or development authentication bypasses. Old `accounts.json` files from the earlier local-account implementation are ignored. Their profile files are retained, but federated sign-in creates its own profile; legacy data is not automatically associated by matching email. Any future migration must explicitly prove the destination identity and preserve the source data.
 

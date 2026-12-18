@@ -22,6 +22,7 @@ const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
 const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
 const { supabaseUsersConfig, createSupabaseUsers } = require('./lib/supabase-users.cjs');
+const { createSupabaseDirectory } = require('./lib/supabase-directory.cjs');
 const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 const { webOrigin, originAllowed } = require('./lib/gateway/origin-policy.cjs');
 const { registerLibraryRoutes } = require('./lib/gateway/library-routes.cjs');
@@ -50,6 +51,18 @@ function createWebApp(options = {}) {
   const supabaseProject =
     options.supabaseUsers === undefined ? supabaseUsersConfig() : options.supabaseUsers || null;
   const authShutdown = new AbortController();
+  // The same project also records the gateway's organizations and member changes
+  // (lib/supabase-directory.cjs). options.supabaseDirectory === false turns only that off (tests).
+  const supabaseDirectory =
+    supabaseProject && options.supabaseDirectory !== false
+      ? createSupabaseDirectory({
+          ...supabaseProject,
+          fetchImpl: options.supabaseFetch || fetch,
+          signal: authShutdown.signal,
+        })
+      : null;
+  // Operator messages: options.log, else standard error.
+  const log = typeof options.log === 'function' ? options.log : line => console.error(line);
   const tenantOrigin = `https://${configuration.domain}`;
   const csp = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ws: wss: ${tenantOrigin}; frame-src ${tenantOrigin}; worker-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
   // These are official SDK transports. Test injection changes transport, never token validation.
@@ -148,6 +161,14 @@ function createWebApp(options = {}) {
       companies,
       management,
       grantCreator: (identity, company) => access.grantCreator(identity, company),
+      recordOrganization: supabaseDirectory
+        ? (identity, company) =>
+            supabaseDirectory.recordOrganization({
+              ...company,
+              source: 'created',
+              creator: identity,
+            })
+        : null,
       documents,
     });
     workers =
@@ -330,6 +351,9 @@ function createWebApp(options = {}) {
     saved,
     tenantOrigin,
     secure,
+    supabaseDirectory,
+    companies,
+    ...(typeof options.log === 'function' ? { log: options.log } : {}),
   });
   // Organization management routes share their own verified tenant scope, before personal-worker proxying.
   registerGatewayManagement(app, {
@@ -364,6 +388,8 @@ function createWebApp(options = {}) {
       error.code === 'anonymous_capacity' ||
       error.code === 'organization_management_unavailable' ||
       error.code === 'organization_operation_unavailable' ||
+      // The team library's Supabase project did not record a new member (member-routes.cjs).
+      error.code === 'directory_unavailable' ||
       // The gateway's records could not be saved (lib/data/documents.cjs, saved() above).
       (error.code === 'database_unavailable' && status === 503);
     res.status(status).json({
@@ -383,11 +409,12 @@ function createWebApp(options = {}) {
   let closePromise;
   function close() {
     if (closePromise) return closePromise;
-    // In this order and synchronously, before anything is awaited: refuse new work, abort Auth0 calls,
-    // stop the sweep, then cut every open WebSocket.
+    // In this order and synchronously, before anything is awaited: refuse new work, abort Auth0 and
+    // Supabase calls, stop the sweep and the directory backfill, then cut every open WebSocket.
     closing = true;
     authShutdown.abort();
     stopSweep();
+    clearInterval(backfillTimer);
     closeTunnels();
     // Then in this order, each step even when an earlier one rejected; the lock is released last and
     // close() rejects with the first error. Unsaved gateway documents are retried until 75 s after
@@ -399,7 +426,6 @@ function createWebApp(options = {}) {
       ? Math.max(0, options.shutdownFlushMs)
       : 75_000;
     const flushBy = Date.now() + flushWindow;
-    const report = typeof options.log === 'function' ? options.log : line => console.error(line);
     const databaseCloseMs = 10_000;
     const steps = [
       () => organizations.close(),
@@ -418,7 +444,7 @@ function createWebApp(options = {}) {
           await documents?.flush?.({ retryForMs: Math.max(0, flushBy - Date.now()) });
         } catch (error) {
           const unsaved = unsavedReport(documents, error);
-          if (unsaved) report(unsaved);
+          if (unsaved) log(unsaved);
           throw Object.assign(error, { reported: !!unsaved });
         }
       },
@@ -433,7 +459,7 @@ function createWebApp(options = {}) {
           }),
         ]).finally(() => clearTimeout(timer));
         if (!closed)
-          report(
+          log(
             `The database connections did not close within ${databaseCloseMs / 1000} s; stopping anyway.`,
           );
       },
@@ -453,6 +479,21 @@ function createWebApp(options = {}) {
     return closePromise;
   }
   librarySync.start();
+  // Seeded, discovered and earlier-created organizations are recorded in the directory now and every
+  // hour; a renamed one is recorded again. Each run logs its own failures, without names.
+  let backfillTimer = null;
+  if (supabaseDirectory) {
+    const backfill = () =>
+      supabaseDirectory
+        .backfill(companies, { log })
+        .catch(error =>
+          log(
+            `Supabase directory: the organizations could not be read for recording (${error?.reason || 'error'}); tried again within the hour.`,
+          ),
+        );
+    backfill();
+    backfillTimer = setInterval(backfill, 60 * 60_000).unref();
+  }
   return {
     app,
     server,

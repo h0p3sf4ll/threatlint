@@ -21,6 +21,11 @@ function digest(value) {
 /**
  * Creates and discovers Auth0 organizations for the gateway. Creation requests are journaled in
  * organization-operations.json, read and written through `documents` (the file adapter unless one is given).
+ *
+ * recordOrganization(identity, company), when given, records a created organization in the team
+ * library's Supabase project (supabase-directory.cjs) before the creation completes. A failure
+ * answers 503 and leaves the request incomplete and hidden, so the client's retry with the same
+ * idempotency key records it again; a completed retry records nothing.
  */
 function createOrganizationService({
   directory,
@@ -28,6 +33,7 @@ function createOrganizationService({
   companies,
   management,
   grantCreator,
+  recordOrganization = null,
   documents: documentsAdapter,
 } = {}) {
   const documents = documentsOption(documentsAdapter);
@@ -285,6 +291,24 @@ function createOrganizationService({
       requireManagement();
       await grantCreator(identity, company);
       requireManagement();
+      // Recorded before it is remembered and complete: a created organization is always saved in
+      // the team library, and the hourly backfill never records it first as registered.
+      if (recordOrganization) {
+        try {
+          await recordOrganization(identity, company);
+        } catch (error) {
+          throw Object.assign(
+            fail(
+              error?.reason === 'not_migrated'
+                ? 'The organization is ready, but the team library’s Supabase project needs migration 0002 before it can record it. Ask the gateway operator to apply it, then retry this creation request.'
+                : 'The organization is ready, but the team library has not recorded it yet. Retry this creation request shortly.',
+              503,
+            ),
+            { retryAfter: error?.reason === 'not_migrated' ? 300 : 30 },
+          );
+        }
+        requireManagement();
+      }
       companies.remember(company);
       if (!operation.complete) update({ complete: true });
       return company;

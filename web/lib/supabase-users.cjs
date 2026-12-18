@@ -3,8 +3,8 @@
 /**
  * Creates a Supabase Auth user in the team library's project (deploy/supabase/README.md) for each
  * person who signs in to the web gateway with GitHub, when GitHub verified their email. The user is confirmed and has no password, as the README's "Add a member" step creates one.
- * It is never made a library member: the library owner still adds its threatlint_members row, so a
- * new user sees no shared report until the owner approves them.
+ * It is never made a library member: the library owner still adds them with
+ * threatlint_private.add_member, so a new user sees no shared report until the owner approves them.
  *
  * Off unless THREATLINT_SUPABASE_SECRET_KEY is set. That key bypasses row-level security, so only the
  * gateway holds it: profile workers get an allow-listed environment (profile-workers.cjs), and the
@@ -93,4 +93,11 @@ function createSupabaseUsers({ url, key, fetchImpl = globalThis.fetch, timeoutMs
   return Object.freeze({ ensure });
 }
 
-module.exports = { supabaseUsersConfig, createSupabaseUsers, signInProvider, SECRET_KEY_ENV };
+module.exports = {
+  supabaseUsersConfig,
+  createSupabaseUsers,
+  signInProvider,
+  SECRET_KEY_ENV,
+  SECRET_KEY,
+  EMAIL,
+};

@@ -304,8 +304,9 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
   }
 
   /**
-   * Deletes the member's own shared report (a tombstone; its files go best effort), then this
-   * installation's copy when it holds one. Another member's report: 403 library_delete_forbidden.
+   * Deletes the member's own shared report (a tombstone; its files move to the library's archive,
+   * best effort), then this installation's copy when it holds one. Another member's report: 403
+   * library_delete_forbidden.
    */
   async function remove(id) {
     if (!member()) return local.remove(id);

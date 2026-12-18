@@ -304,7 +304,7 @@ describe('Feature: a change made during a pass is published by the catch-up', ()
     const project = fakeSupabase();
     let holdSweep = false;
     const { fetchImpl, held } = holding(project, url => {
-      const sweep = holdSweep && url.endsWith('/rest/v1/rpc/threatlint_stale_objects');
+      const sweep = holdSweep && url.endsWith('/rest/v1/rpc/threatlint_archive_plan');
       if (sweep) holdSweep = false;
       return sweep;
     });
@@ -356,15 +356,17 @@ describe('Feature: the publisher keeps to the member and to its own timing', () 
     const events = [];
     let holdSweep = false;
     const { fetchImpl, held } = holding(project, url => {
-      const sweep = holdSweep && url.endsWith('/rest/v1/rpc/threatlint_stale_objects');
+      const sweep = holdSweep && url.endsWith('/rest/v1/rpc/threatlint_archive_plan');
       if (sweep) holdSweep = false;
       return sweep;
     });
     const traced = async (url, init) => {
       const name = /\/rpc\/([a-z_]+)$/.exec(String(url))?.[1];
-      if (name) events.push(`start ${name}`);
+      // The read's own existence check (threatlint_report_exists) is not a pass: it is not traced.
+      const pass = name && name !== 'threatlint_report_exists';
+      if (pass) events.push(`start ${name}`);
       const answer = await fetchImpl(url, init);
-      if (name) events.push(`end ${name}`);
+      if (pass) events.push(`end ${name}`);
       return answer;
     };
     const { harness } = await teamWorkbench(t, {
@@ -383,7 +385,7 @@ describe('Feature: the publisher keeps to the member and to its own timing', () 
     held[0].release();
     assert.equal((await read).status, 200);
     assert.deepEqual(events.slice(0, 3), [
-      'end threatlint_stale_objects',
+      'end threatlint_archive_plan',
       'start threatlint_my_versions',
       'end threatlint_my_versions',
     ]);
@@ -517,6 +519,85 @@ describe('Feature: the shared library’s own wiring', () => {
     await starting;
     await delay(200);
     assert.equal(fs.existsSync(storageDir), false, 'nothing recreated the folder after close');
+  });
+});
+
+describe('Feature: the sweep moves unused files into the library’s archive, and removes them on a 0001 project', () => {
+  const UNUSED = `${ALICE.id}/refused-report/0123456789abcdef01234567/report.md`;
+
+  /** A signed-in, consenting member whose folder holds a refused upload of two hours ago. */
+  async function sweeping(t, migration) {
+    const project = fakeSupabase({ migration });
+    project.objects.set(UNUSED, {
+      bytes: Buffer.from('# Refused\n'),
+      owner: ALICE.id,
+      at: Date.now() - 7_200_000,
+    });
+    const { shared, logs } = sharedAlone(t, {
+      fetchImpl: project.fetchImpl,
+      timings: { debounceMs: 20, intervalMs: 3_600_000, sweepMs: 0 },
+    });
+    await shared.start();
+    await shared.requestCode(ALICE.email);
+    await shared.verifyCode(ALICE.email, CODE);
+    await shared.consent(false);
+    return { project, logs };
+  }
+
+  it('Scenario: Given a project with migration 0002, when the sweep runs, then the unused file is moved to the archive, the log says so, and nothing is removed', async t => {
+    const { project, logs } = await sweeping(t);
+    const said = await until(
+      () => logs.find(line => line.includes('archive')),
+      'the sweep’s log line',
+    );
+    assert.equal(
+      said,
+      "Shared library: 1 file(s) no live report uses were moved to the library's archive.",
+    );
+    assert.ok(project.calls.includes(`move:${UNUSED}`));
+    assert.equal(project.calls.includes('remove'), false);
+    assert.equal(project.objects.has(UNUSED), false);
+    assert.deepEqual(
+      [...project.objects.keys()].filter(name => name.endsWith(UNUSED)),
+      [`archive/1/${UNUSED}`],
+    );
+  });
+
+  it('Scenario: Given a project with only migration 0001, when the sweep runs, then the stale file is removed and the log keeps its wording', async t => {
+    const { project, logs } = await sweeping(t, '0001');
+    await until(
+      () => logs.includes('Shared library: 1 stale file(s) were removed.'),
+      'the sweep’s log line',
+    );
+    assert.ok(
+      logs.includes(
+        'Shared library: this library has not applied migration 0002, so its files are removed as before.',
+      ),
+    );
+    assert.equal(project.objects.has(UNUSED), false);
+    assert.equal(
+      project.calls.some(call => call.startsWith('move:')),
+      false,
+    );
+  });
+
+  it('Scenario: Given a project with migration 0002 whose plan fails, when the sweep runs, then the log says the files could not be archived yet', async t => {
+    const project = fakeSupabase();
+    project.refuse.rpc.threatlint_archive_plan = () =>
+      new Response(JSON.stringify({ message: 'down' }), { status: 503 });
+    const { shared, logs } = sharedAlone(t, {
+      fetchImpl: project.fetchImpl,
+      timings: { debounceMs: 20, intervalMs: 3_600_000, sweepMs: 0 },
+    });
+    await shared.start();
+    await shared.requestCode(ALICE.email);
+    await shared.verifyCode(ALICE.email, CODE);
+    await shared.consent(false);
+    await until(
+      () =>
+        logs.includes('Shared library: files could not be archived yet (unavailable http_503).'),
+      'the sweep’s failure',
+    );
   });
 });
 

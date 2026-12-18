@@ -9,10 +9,19 @@
  * - The only scope is org:org_shared: one library per project. Ownership is the signed-in member's
  *   user id; the project's security definer functions check it (deploy/supabase/migrations).
  * - A report's files are Storage objects <owner uid>/<report id>/<version>/report.<md|pdf|docx>. A
- *   publish uploads them first, then threatlint_publish_report records the version (and checks the
- *   files are there and the quotas). A refused publish removes what it uploaded; a published one
- *   removes the files of the version it replaced; whatever is left behind (a failure between the two)
- *   is found by sweep() through threatlint_stale_objects.
+ *   publish uploads them first (never over an existing file), then threatlint_publish_report records
+ *   the version (and checks the files are there and the quotas). On a project with migration 0002,
+ *   files are never deleted: those no live version uses are moved into the bucket's archive
+ *   (threatlint_archive_plan, then Storage's move), where no member reaches them. A file a
+ *   publication counted that is no longer current (a deleted report's, a replaced version's: 'hidden')
+ *   is archived at once; a file of a live report's version that is not current, written after the
+ *   current publication, is 'waiting' (another computer may be about to publish it) and stays; any
+ *   other file no publication counted (a refused or in-flight upload, an upload under a deleted
+ *   report, an earlier version's file uploaded again: 'unpublished') is archived an hour after its
+ *   upload, while the member's archive of such files is under its cap. A project with only 0001
+ *   removes them as it always did (threatlint_stale_objects for the sweep).
+ * - The reads that 0001 made through the tables (exists, artifact) are threatlint_report_exists and
+ *   threatlint_report_file; a project with only 0001 answers PGRST202, and the table is read instead.
  * - Every row another member wrote is shaped by the library-model normalizers before it is answered:
  *   text is bounded, upload links are https only, quality and evidence are typed. A report keeps its
  *   local reference only for the installation (origin) and member that published it.
@@ -38,7 +47,7 @@
 const { HttpError } = require('../http.cjs');
 const model = require('../data/library-model.cjs');
 const { recordOf, findingOf } = require('../data/report-library-pg.cjs');
-const { SupabaseError } = require('./client.cjs');
+const { SupabaseError, missingFunction } = require('./client.cjs');
 
 const SCOPE = 'org:org_shared';
 const DEFAULT_MAX_ARTIFACT_BYTES = 32 * 1024 * 1024;
@@ -52,6 +61,17 @@ const UPLOAD_TYPES = Object.freeze({
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 });
 const STALE_BATCH = 1000;
+const ARCHIVE_BATCH = 1000;
+/**
+ * How long after its plan an archive batch still moves files: the project refuses a move whose plan
+ * is older than 15 minutes, so the rest is left to the next plan.
+ */
+const ARCHIVE_PLAN_MS = 14 * 60 * 1000;
+/** What since0002's fallback answers when a caller only needs to know the function is missing. */
+const MISSING = Symbol('missing function');
+/** A live object name of a member's folder, as threatlint_stale_objects and the plan list them. */
+const LIVE_NAME =
+  /^[0-9a-f-]{36}\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/[0-9a-f]{24}\/report\.(?:md|pdf|docx)$/;
 /** SQLSTATEs of a call the database cancelled (statement or lock timeout): nothing was recorded. */
 const CANCELLED = new Set(['57014', '55P03']);
 
@@ -154,8 +174,41 @@ function createSupabaseRepository({
   const rest = (path, options) =>
     session.withToken(token => client.rest(path, { ...options, token }));
 
-  /** Removes object names, best effort (logged); tries once more after a failure. */
-  async function removeQuietly(names, why) {
+  /**
+   * Whether the project has applied only migration 0001: null until a 0002 function answers, true
+   * after its first PGRST202, false after its first answer. Logged once when it is true.
+   */
+  let legacy = null,
+    toldLegacy = false;
+
+  function legacyProject() {
+    legacy = true;
+    if (toldLegacy) return;
+    toldLegacy = true;
+    log(
+      'Shared library: this library has not applied migration 0002, so its files are removed as before.',
+    );
+  }
+
+  /** A 0002 function's answer, or fallback()'s on a project with only 0001 (PGRST202). */
+  async function since0002(name, args, fallback) {
+    let answer;
+    try {
+      answer = await rpc(name, args);
+    } catch (error) {
+      if (!missingFunction(error)) throw error;
+      legacyProject();
+      return fallback();
+    }
+    legacy = false;
+    return answer;
+  }
+
+  /**
+   * Removes object names on a project with only migration 0001, best effort (logged); tries once more
+   * after a failure. Nothing else in this file deletes a file.
+   */
+  async function legacyRemove(names, why) {
     if (!names.length) return true;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -169,6 +222,67 @@ function createSupabaseRepository({
       }
     }
     return false;
+  }
+
+  /**
+   * Moves the member's files no live version uses into the archive (threatlint_archive_plan, then one
+   * Storage move each, in sequence). A file already moved (NoSuchKey), an archive name already taken
+   * (Duplicate) or a move the project refuses (AccessDenied: the file became current after the plan,
+   * or the unpublished archive is full) is skipped; any other failure stops it, as it would fail every
+   * move. Moves stop ARCHIVE_PLAN_MS after the plan, before the project refuses them as too old.
+   * Resolves how many were moved, or null on a project with only migration 0001.
+   */
+  async function archive() {
+    const uid = memberId();
+    const planned = Date.now();
+    const plan = await since0002(
+      'threatlint_archive_plan',
+      { p_limit: ARCHIVE_BATCH },
+      () => MISSING,
+    );
+    if (plan === MISSING) return null;
+    const moves = (Array.isArray(plan) ? plan : []).filter(move => {
+      const from = move?.from;
+      const to = move?.to;
+      return (
+        typeof from === 'string' &&
+        typeof to === 'string' &&
+        from.startsWith(`${uid}/`) &&
+        LIVE_NAME.test(from) &&
+        /^archive\/[0-9]{1,18}\//.test(to) &&
+        to.slice(to.indexOf('/', 'archive/'.length) + 1) === from
+      );
+    });
+    let moved = 0;
+    for (const { from, to } of moves) {
+      if (Date.now() - planned >= ARCHIVE_PLAN_MS) break;
+      try {
+        await session.withToken(token => client.moveObject(from, to, { token }));
+        moved++;
+      } catch (error) {
+        const skipped =
+          error instanceof SupabaseError &&
+          (error.code === 'NoSuchKey' || error.code === 'Duplicate' || error.kind === 'forbidden');
+        if (!skipped) throw error;
+      }
+    }
+    return moved;
+  }
+
+  /**
+   * Files of why that no live version uses any more: the archive takes every such file of the member
+   * on a project with migration 0002, and names are removed on a project with only 0001. Best effort:
+   * a failure is logged, and a later sweep finishes the job.
+   */
+  async function tidy(names, why) {
+    try {
+      if (legacy !== true && (await archive()) !== null) return;
+      await legacyRemove(names, why);
+    } catch (error) {
+      log(
+        `Shared library: the files of ${why} are not archived yet (${error?.code || error?.kind || 'error'}); a later sweep archives them.`,
+      );
+    }
   }
 
   /**
@@ -195,7 +309,7 @@ function createSupabaseRepository({
     if ((await rpc('threatlint_id_taken', { p_id: id })) === true) return conflict();
     return Object.assign(
       new model.LibraryRejection(
-        'Not published: the shared library’s storage refused its files. Your files there are probably at its limit (6,100 files or about 2.1 GiB, counting older files a later sync removes). Delete reports you no longer need; the library tries again later.',
+        'Not published: the shared library’s storage refused its files. Your files there are probably at its limit (6,100 files or about 2.1 GiB, counting older files a later sync moves away). Delete reports you no longer need; the library tries again later.',
         QUOTA_CODE,
       ),
       { quota: 'storage' },
@@ -263,22 +377,29 @@ function createSupabaseRepository({
       );
     const uploaded = [];
     let answer,
-      called = false;
+      called = false,
+      duplicate = false;
     // Only this report's own calls are marked perReport, inside withToken: a failed token refresh
     // is the session's, not the report's.
     const own = error => {
       throw perReport(error);
     };
-    try {
+    async function send() {
+      called = false;
       for (const format of model.FORMATS) {
         if (!files[format]) continue;
         const name = objectName(uid, published.id, published.version, format);
+        // A Duplicate is this version's file already there (an earlier attempt, another computer):
+        // a version name always holds the same content.
         await session.withToken(token =>
           client
             .upload(name, files[format], { token, contentType: UPLOAD_TYPES[format] })
-            .catch(own),
+            .catch(error => {
+              if (!(error instanceof SupabaseError && error.code === 'Duplicate')) own(error);
+              duplicate = true;
+            }),
         );
-        uploaded.push(name);
+        if (!uploaded.includes(name)) uploaded.push(name);
       }
       called = true;
       answer = objectOf(
@@ -292,13 +413,32 @@ function createSupabaseRepository({
             .catch(own),
         ),
       );
+    }
+    try {
+      try {
+        await send();
+      } catch (error) {
+        // A file answered Duplicate keeps its old write time, so an archive move (another
+        // computer's sweep, or a deletion's tidy here) may take it before the publish reads it.
+        // Uploaded again it is a new file, so the version is sent once more.
+        if (
+          !duplicate ||
+          !(error instanceof SupabaseError) ||
+          error.kind !== 'refused' ||
+          String(error.code || '').split(':')[0] !== 'library_artifact_missing'
+        )
+          throw error;
+        duplicate = false;
+        await send();
+      }
     } catch (error) {
       const failure = await publishFailure(error, uid, published.id, !called);
-      // Before the call, or after a definite refusal, nothing was recorded: the uploads go. After an
-      // unclear failure (a timeout once the call was sent) they may be the published version's
-      // files, so the sweep decides.
-      if (!called || definite(error) || definite(failure))
-        await removeQuietly(uploaded, `report ${published.id}`);
+      // Before the call, or after a definite refusal, nothing was recorded: a 0001 project removes
+      // the uploads, and a 0002 project keeps them until the plan archives them an hour later (a
+      // project not known yet is asked by tidy). After an unclear failure (a timeout once the call
+      // was sent) they may be the published version's files, so the sweep decides.
+      if (legacy !== false && (!called || definite(error) || definite(failure)))
+        await tidy(uploaded, `report ${published.id}`);
       throw failure;
     }
     const status = ['published', 'unchanged', 'deleted'].includes(answer.status)
@@ -313,10 +453,10 @@ function createSupabaseRepository({
         ),
         { perReport: true },
       );
-    if (status === 'deleted') await removeQuietly(uploaded, `deleted report ${published.id}`);
+    if (status === 'deleted') await tidy(uploaded, `deleted report ${published.id}`);
     const previous = typeof answer.previous_version === 'string' ? answer.previous_version : '';
     if (status === 'published' && VERSION.test(previous) && previous !== published.version)
-      await removeQuietly(
+      await tidy(
         versionNames(uid, published.id, previous),
         `the replaced version of report ${published.id}`,
       );
@@ -338,10 +478,13 @@ function createSupabaseRepository({
   async function exists(scope, id) {
     checkScope(scope);
     if (!model.REPORT_ID.test(String(id))) return false;
-    const { json } = await rest('/threatlint_reports', {
-      query: { select: 'id', id: `eq.${id}`, deleted_at: 'is.null', limit: 1 },
+    const answer = await since0002('threatlint_report_exists', { p_id: id }, async () => {
+      const { json } = await rest('/threatlint_reports', {
+        query: { select: 'id', id: `eq.${id}`, deleted_at: 'is.null', limit: 1 },
+      });
+      return Array.isArray(json) && json.some(row => row?.id === id);
     });
-    return Array.isArray(json) && json.some(row => row?.id === id);
+    return answer === true;
   }
 
   /**
@@ -559,15 +702,19 @@ function createSupabaseRepository({
   async function artifact(viewer, id, format) {
     viewerOf(viewer);
     if (!model.REPORT_ID.test(String(id)) || !model.FORMATS.includes(format)) return null;
-    const { json } = await rest('/threatlint_reports', {
-      query: {
-        select: 'id,owner_id,version,title,has_pdf,has_docx',
-        id: `eq.${id}`,
-        deleted_at: 'is.null',
-        limit: 1,
-      },
-    });
-    const row = Array.isArray(json) ? objectOf(json[0]) : {};
+    const row = objectOf(
+      await since0002('threatlint_report_file', { p_id: id }, async () => {
+        const { json } = await rest('/threatlint_reports', {
+          query: {
+            select: 'id,owner_id,version,title,has_pdf,has_docx',
+            id: `eq.${id}`,
+            deleted_at: 'is.null',
+            limit: 1,
+          },
+        });
+        return Array.isArray(json) ? json[0] : null;
+      }),
+    );
     if (row.id !== id) return null;
     if ((format === 'pdf' && row.has_pdf !== true) || (format === 'docx' && row.has_docx !== true))
       return null;
@@ -585,9 +732,9 @@ function createSupabaseRepository({
   }
 
   /**
-   * Tombstones the viewer's own report and removes its files (best effort; the sweep finishes the
-   * job). null when the library holds no such live report; another member's: 403
-   * library_delete_forbidden.
+   * Tombstones the viewer's own report and moves its files into the archive (removes them on a 0001
+   * project; best effort, the sweep finishes the job). null when the library holds no such live
+   * report; another member's: 403 library_delete_forbidden.
    */
   async function remove(viewer, id) {
     const who = viewerOf(viewer);
@@ -609,25 +756,25 @@ function createSupabaseRepository({
     const removed = objectOf(answer);
     if (removed.id !== id) return null;
     if (VERSION.test(String(removed.version || '')))
-      await removeQuietly(versionNames(who.id, id, removed.version), `deleted report ${id}`);
+      await tidy(versionNames(who.id, id, removed.version), `deleted report ${id}`);
     return { id, ownerId: who.id };
   }
 
-  /** Removes the member's stale objects (threatlint_stale_objects); resolves how many were removed. */
+  /**
+   * Moves the member's files no live version uses into the archive; resolves how many were moved. On
+   * a project with only migration 0001 it removes the stale objects (threatlint_stale_objects)
+   * instead, and resolves how many were removed. legacy() tells which it did.
+   */
   async function sweep() {
     const uid = memberId();
+    const moved = await archive();
+    if (moved !== null) return moved;
     const answer = await rpc('threatlint_stale_objects', { p_limit: STALE_BATCH });
     const names = (Array.isArray(answer) ? answer : []).filter(
-      name =>
-        typeof name === 'string' &&
-        name.startsWith(`${uid}/`) &&
-        /^[0-9a-f-]{36}\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/[0-9a-f]{24}\/report\.(?:md|pdf|docx)$/.test(
-          name,
-        ),
+      name => typeof name === 'string' && name.startsWith(`${uid}/`) && LIVE_NAME.test(name),
     );
     if (!names.length) return 0;
-    await session.withToken(token => client.removeObjects(names, { token }));
-    return names.length;
+    return (await legacyRemove(names, 'the stale files')) ? names.length : 0;
   }
 
   return {
@@ -642,6 +789,8 @@ function createSupabaseRepository({
     artifact,
     remove,
     sweep,
+    /** Whether the project is known to have applied only migration 0001 (its files are removed). */
+    legacy: () => legacy === true,
   };
 }
 

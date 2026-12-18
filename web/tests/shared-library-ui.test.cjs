@@ -29,7 +29,8 @@ const ALICE = {
 };
 const LAST_SYNC = Date.parse('2026-12-14T10:05:00.000Z');
 const CHECKING = 'Checking your membership of the library…';
-const BACKUPS = `Shared reports are stored in the Supabase project ${PROJECT}. Deleted reports may remain in that project’s backups.`;
+const BACKUPS = `Shared reports are stored in the Supabase project ${PROJECT}. Deleted reports may stay in that project and its backups.`;
+const PRIVACY = `Shared reports are stored in the Supabase project ${PROJECT}. Deleting one hides it from every member, but that project and its backups may keep it.`;
 // What a step answers when the project could not be reached (lib/routes/shared-library.cjs).
 const UNREACHABLE =
   'The shared library could not be reached. Check your connection and try again shortly.';
@@ -175,15 +176,11 @@ describe('Feature: Settings › Team library shows what the local server says ab
     assert.equal(p.shown('shared-library-banner'), false);
   });
 
-  it('Scenario: Given signed out, when the page loads, then the email and code fields, Send code, Sign in and Continue without signing in show, with the project host and the backups caveat', async () => {
+  it('Scenario: Given signed out, when the page loads, then the email and code fields, Send code, Sign in and Continue without signing in show, with the project host and that the project and its backups may keep deleted reports', async () => {
     const p = await page();
     assert.deepEqual(visible(p), ['shared-library-sign-in']);
     assert.equal(p.shown('shared-library-lead'), true);
-    assert.match(
-      p.node('shared-library-privacy').textContent,
-      new RegExp(PROJECT.replace(/\./g, '\\.')),
-    );
-    assert.match(p.node('shared-library-privacy').textContent, /backups/);
+    assert.equal(p.node('shared-library-privacy').textContent, PRIVACY);
     assert.equal(p.shown('shared-library-privacy'), true);
     // No field takes the focus on load: the page does not move the reader.
     assert.equal(p.document.activeElement, null);
@@ -1056,7 +1053,7 @@ describe('Feature: the consent question, sync, sign-out and continuing without s
 });
 
 describe('Feature: the first-run banner offers sign-in to a configured, signed-out desktop', () => {
-  it('Scenario: Given configured and signed out, when the page loads, then the banner names the project host and says deleted reports may remain in its backups', async () => {
+  it('Scenario: Given configured and signed out, when the page loads, then the banner names the project host and says deleted reports may stay in that project and its backups', async () => {
     const p = await page();
     assert.equal(p.shown('shared-library-banner'), true);
     assert.equal(

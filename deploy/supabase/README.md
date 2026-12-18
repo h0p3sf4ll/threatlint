@@ -5,19 +5,25 @@ Signed in, Threatlint Desktop (and the Workbench run with `npm start`) publishes
 How it works:
 
 - Members sign in with an email one-time code (Supabase Auth). Only the Workbench's local server talks to Supabase. The page never sees a token.
-- Members read through row level security. Every write goes through a `security definer` function (an RPC), which checks the caller itself: a member, and the owner of the report. Members cannot add members, rename themselves, or write any table directly.
+- Members reach the library's tables only through its functions (RPCs), and every function checks the caller itself: a member, and for a change the owner of the report. Members cannot add members, rename themselves, or read or write any table directly.
+- Names, email addresses and report text are encrypted in the database with a key in Supabase Vault. Report files are not encrypted.
+- Nothing is deleted. A deleted report, an older version and a removed member are kept, hidden. Old files move to the bucket's `archive/` folder, which no member can read.
 - Report files live in a private Storage bucket, `threatlint-reports`. Members read another member's files only for the current version of a live report.
 - Threatlint hosts no server. There is no Threatlint backend between the Workbench and your project.
 
-The migration is [migrations/0001_threatlint_shared_library.sql](migrations/0001_threatlint_shared_library.sql). It creates:
+The migrations are [migrations/0001_threatlint_shared_library.sql](migrations/0001_threatlint_shared_library.sql) and [migrations/0002_threatlint_history_encryption_directory.sql](migrations/0002_threatlint_history_encryption_directory.sql). Together they create:
 
 | Object | Purpose |
 |---|---|
-| `public.threatlint_members` | Who may use the library. Only you add and remove rows. |
-| `public.threatlint_reports`, `public.threatlint_findings` | The shared reports and their findings. A deleted report keeps a tombstone row, so no Workbench publishes it again. |
-| `public.threatlint_*` functions | The RPCs the Workbench calls through the Data API. |
-| schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
-| bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
+| `public.threatlint_members` | Who may use the library, one row per membership. Only you add and remove members, with the functions in step 3. A removed membership is kept with the time it ended. |
+| `public.threatlint_member_name_history` | The names a member had before a rename (history). |
+| `public.threatlint_reports` | The shared reports. A deleted report keeps its row, so no Workbench publishes it again. |
+| `public.threatlint_report_versions`, `public.threatlint_report_publications`, `public.threatlint_findings`, `public.threatlint_quality_issues` | Every version of each report, each time it was published, and its findings and quality notes (history). Members see only the current version of live reports. |
+| `public.threatlint_identities`, `public.threatlint_identity_history`, `public.threatlint_organizations`, `public.threatlint_organization_history`, `public.threatlint_organization_members`, `public.threatlint_invitations`, `public.threatlint_invitation_events` | The directory: a web gateway's organizations, their members and invitations, written only by a web gateway that holds the secret key ([docs/web-app.md](../../docs/web-app.md#record-organizations-and-members-in-supabase)). Empty without one. |
+| `public.threatlint_*` functions | The RPCs the Workbench and the web gateway call through the Data API. |
+| schema `threatlint_private` | Helper functions, your member functions (step 3), and copies of what the first migration kept. Never add it to Exposed schemas. |
+| Vault secrets `threatlint_data_key` and `threatlint_index_key` | The keys that encrypt names, email addresses and report text. Never delete them (step 7, Keys). |
+| bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. Its `archive/` folder keeps the files no live version uses. |
 
 ## 0. Before you start
 
@@ -42,18 +48,27 @@ select count(*) filter (where is_anonymous) as anonymous_users,
 from auth.users;
 ```
 
-Both counts should be 0. The member query in step 3 refuses such accounts anyway.
+Both counts should be 0. `add_member` in step 3 refuses such accounts anyway.
 
-## 1. Apply the migration
+## 1. Apply the migrations
 
-Apply it as the project's `postgres` role, either way:
+Apply every file in `migrations/` in order, as the project's `postgres` role, in one of these ways:
 
-- **SQL editor:** open a new query, paste the whole file and run it.
-- **Supabase MCP:** call `apply_migration` with the name `threatlint_shared_library` and the file's content. The MCP server must not be in read-only mode. It asks you to confirm "destructive operations" first: those are the migration's `drop policy if exists` statements for its own policies, and the deletes and updates inside its functions, none of which touches anything else. A client that runs without a window, such as `claude -p`, cancels that confirmation, so apply it from an interactive session. The client may also pass the `\uXXXX` escapes in the `display_name` check as the characters themselves. Both forms reject the same characters, but the recorded migration text then differs from the file by those bytes.
+- **SQL editor:** open a new query, paste the whole file and run it. Then do the same with the next file.
+- **Supabase MCP:** call `apply_migration` for each file in order, with the names `threatlint_shared_library`, then `threatlint_history_encryption_directory`, and the file's content. The MCP server must not be in read-only mode. It asks you to confirm "destructive operations" first. For the first file, those are its `drop policy if exists` statements for its own policies, and the deletes and updates inside its functions, none of which touches anything else. For the second, they are its `drop policy if exists` statements, its `drop column` of the columns it replaces with encrypted ones, its table rewrites and its updates; it deletes no data. A client that runs without a window, such as `claude -p`, cancels that confirmation, so apply them from an interactive session. The client may also pass the `\uXXXX` escapes in the display name checks as the characters themselves. Both forms reject the same characters, but the recorded migration text then differs from the file by those bytes.
+- **psql:** `psql --single-transaction -v ON_ERROR_STOP=1 -f <file>`, with the project's session pooler connection string. Use it for a large library: encrypting takes minutes per 500,000 findings.
 
-The migration stops with a clear error if the project has no `auth` or `storage` schema, or if it runs as a role that cannot bypass row level security. Its helper functions read `storage.objects`, so they need `postgres`.
+Always apply a file as one transaction. The SQL editor and the MCP do; with psql, use the two options above.
 
-You can apply it again at any time. It creates only what is missing, replaces its functions, drops and recreates its policies, and applies its grants again. It also makes the bucket private again with its limits, even if someone changed them in the Dashboard.
+Before you apply `0002_threatlint_history_encryption_directory.sql`:
+
+- **Update every member's Threatlint** to a release that ships that file. An older Workbench cannot use the library afterwards: a new sign-in never finishes (Settings keeps saying it is checking the membership), an existing sign-in keeps publishing but cannot download reports, and its folder fills up because it never archives old files.
+- **Check Vault and pgcrypto.** The migration needs both. They are on by default (Database → Extensions).
+- **Mind your backups.** The migration drops the plaintext columns only after it has written their encrypted copies, and it rewrites the tables, so the old values leave the live files. Earlier backups and point-in-time recovery still hold the plaintext for their retention period.
+
+The migrations stop with a clear error if the project has no `auth` or `storage` schema, no `service_role`, no Vault or a pgcrypto outside the `extensions` schema, or if they run as a role that cannot bypass row level security. Their helper functions read `storage.objects` and Vault, so they need `postgres`. The second migration creates the two Vault keys if they are missing and nothing is encrypted yet. It never creates a key over encrypted data: if a key is missing or changed, it stops and says so (step 7, Keys).
+
+Afterwards, apply only the latest file again, at any time. It creates only what is missing, replaces its functions, drops and recreates its policies and triggers, and applies its grants again. It also makes the bucket private again with its limits, even if someone changed them in the Dashboard. Applied again on a project with the second migration, the first one changes nothing: its run becomes read-only.
 
 Then check the result:
 
@@ -65,9 +80,19 @@ from storage.buckets where id = 'threatlint-reports';
 select grantee, table_name, privilege_type
 from information_schema.role_table_grants
 where table_schema = 'public' and table_name like 'threatlint\_%'
-  and grantee in ('anon', 'authenticated')
+  and grantee in ('anon', 'authenticated', 'service_role')
 order by table_name;
--- exactly three rows: authenticated, SELECT, one for each threatlint table
+-- no rows: the API roles reach the library only through its functions
+
+select name from vault.decrypted_secrets
+where name in ('threatlint_data_key', 'threatlint_index_key') order by name;
+-- threatlint_data_key
+-- threatlint_index_key
+
+select rolname, has_schema_privilege(rolname, 'vault', 'USAGE') as vault
+from pg_roles where rolname in ('anon', 'authenticated') order by rolname;
+-- anon | false
+-- authenticated | false
 ```
 
 ## 2. Set up the sign-in email
@@ -94,24 +119,21 @@ Threatlint signs members in with the **code** from the email, never with a link.
 
    If the member signs in to a Threatlint web gateway with GitHub, and that gateway holds this project's secret key, the gateway has already created this user for their verified email. Skip to the next step. See [Create Supabase users on sign-in](../../docs/web-app.md#create-supabase-users-on-sign-in).
 
-2. In the SQL editor, give the member the name every member will see:
+2. In the SQL editor, add the member with the name every member will see:
 
    ```sql
-   insert into public.threatlint_members (user_id, display_name, email)
-   select id, 'Alice', email from auth.users
-   where email = 'alice@example.com' and email_confirmed_at is not null
-     and not coalesce(is_anonymous, false) and coalesce(encrypted_password, '') = '';
+   select threatlint_private.add_member('alice@example.com', 'Alice');
    ```
 
-3. Check that exactly **one** row was inserted. Zero rows means the account is missing, not confirmed, anonymous, or has a password. Fix the account and run the query again.
+3. Check that it answers `added`. Otherwise it says what is wrong: no confirmed, active user without a password has that email; the name looks like another member's; or the name breaks the rules below. Fix the account or the name and run it again. `already a member` means the user is a member now.
 
-A display name has 1 to 80 characters, with no leading or trailing spaces and no control, bidirectional or invisible characters. It must also differ from every other member's name, ignoring case and full-width look-alikes. Members see each other's names and email addresses.
+A display name has 1 to 80 characters, with no leading or trailing spaces and no control, bidirectional or invisible characters. It must also differ from every other member's name, ignoring case and full-width look-alikes. Members see each other's names.
 
-Rename a member, or list the members:
+Rename a member, or list the members. A rename keeps the old name, and the list shows every membership, including ended ones with the time they ended (`removed_at`):
 
 ```sql
-update public.threatlint_members set display_name = 'Alice Analyst' where email = 'alice@example.com';
-select display_name, email, added_at from public.threatlint_members order by added_at;
+select threatlint_private.rename_member('alice@example.com', 'Alice Analyst');
+select * from threatlint_private.list_members() order by added_at;
 ```
 
 ## 4. Give members the project
@@ -136,22 +158,26 @@ A threatlint:// setup link cannot set or change these values. A project URL on a
 
 ## 5. Remove a member
 
-Delete the membership. It takes effect on the member's very next request:
+End the membership. It takes effect on the member's very next request:
 
 ```sql
-delete from public.threatlint_members where email = 'alice@example.com';
+select threatlint_private.remove_member('alice@example.com');
 ```
 
-After that, the member reads nothing, publishes nothing, and downloads nothing through Threatlint or the API. Their Workbench may keep a refresh token, and Supabase refresh tokens never expire, but every table, function and file checks the membership on each request.
+It answers `removed`, or `not a member`. The membership is kept with the time it ended, and a later `add_member` starts a new one. If the email no longer matches, for example because the user's email was changed, use the `user_id` from `list_members()` (step 3): `select threatlint_private.remove_member_by_id('<user id>');`.
 
-Threatlint itself never creates signed URLs; every download goes through the authenticated Storage endpoint, which applies the bucket's policies. A member can still create signed URLs by calling the Storage API directly with their own sign-in, for any file they can read. Such a URL works without a sign-in until it expires or the file is deleted, even after you remove them. It reaches only files they could already download. If that matters, delete those files, or have the reports republished so their old files are removed.
+After that, the member reads nothing, publishes nothing, and downloads nothing through Threatlint or the API. Their Workbench may keep a refresh token, and Supabase refresh tokens never expire, but every function and file checks the membership on each request.
 
-Their reports stay in the library under their name until you remove them. To remove the account and its reports as well:
+Threatlint itself never creates signed URLs; every download goes through the authenticated Storage endpoint, which applies the bucket's policies. A member can still create signed URLs by calling the Storage API directly with their own sign-in, for any file they can read. Such a URL works without a sign-in until it expires, even after you remove them. It reaches only files they could already download. Files move to the archive when their report is deleted or replaced, and a signed URL to the old name should then stop working; that is not verified. If that matters, have the reports deleted or republished.
 
-1. Delete the member's files: **Storage → threatlint-reports →** the folder named after their user id → select everything → **Delete**. Or delete them through the Storage API. Never delete rows of `storage.objects` with SQL: that orphans the stored files, and Supabase refuses to delete a user who still owns Storage objects.
-2. Delete the user (**Authentication → Users → … → Delete user**). This also deletes their membership, reports and findings.
+Never delete the user. **Delete user** fails while they own reports or memberships, because the library refuses deletes. Instead:
 
-To keep their reports but end every session instead, ban the user (**Authentication → Users → … → Ban user**).
+1. Remove the membership first (above).
+2. To end their sessions, ban the user (**Authentication → Users → … → Ban user**).
+
+Both only update rows. Do not use the Admin API's soft delete (`should_soft_delete`) either: it keeps the `auth.users` row, but it also removes the user's sessions and identity rows for good.
+
+Their reports stay in the library until they delete them, which they can do only while they are a member.
 
 ## 6. Optional: refuse accounts outside your domain
 
@@ -180,16 +206,43 @@ Then select it in **Authentication → Hooks → Before User Created** (Postgres
 
 - **Publishable key:** to rotate it, create a new one in Project Settings → API Keys, distribute it, then delete the old one. Members stay signed in.
 - **Project URL:** a change of project signs every Workbench out. A member's answer about sharing existing reports is asked again for the new project.
-- **Refresh tokens:** they never expire. Deleting the membership (step 5) is the kill switch. Banning or deleting the user ends the session itself.
-- **Backups:** deleting a report removes its findings, texts and files at once. The tombstone row keeps the id, owner, title, source kind, installation id, version, formats and times, so a republish of the same id is answered "deleted"; its label, source label, workspace and agent are cleared. Supabase's database backups (and point-in-time recovery, if enabled) still hold the deleted text for their retention period. Tell members so; the Workbench's Settings (**Settings → General → Team library**) and banner say it too.
-- **Deleted reports:** tombstones stay until you purge them. They count against no quota but one: a member may have at most 20,000 rows, live and deleted, so a member who keeps publishing and deleting reports is eventually refused new ones, with a message that names their deleted reports. Purge tombstones older than 180 days (or remove one: add `and id = '<id>'`):
+- **Keys:** the library keeps two keys in Vault, `threatlint_data_key` and `threatlint_index_key`. The second migration creates them; nobody types them. Rotate them with the query below, which keeps the old keys under `_retired_` names (backups taken before a rotation still need them):
 
   ```sql
-  delete from public.threatlint_reports
-  where deleted_at < (extract(epoch from now() - interval '180 days') * 1000);
+  select threatlint_private.rotate_keys();
   ```
 
-  A Workbench that still holds a purged report on its computer can publish it again, as a new report.
+  Members keep reading while it runs. Publishes and the gateway's directory records wait for it (a publish at most 3 s, then the Workbench tries again later), so nothing is encrypted with the old key.
+
+  Never delete a `threatlint_*` secret. If one is lost or changed, the library answers "unavailable" and the project's logs say `library_key_missing` or `library_key_wrong`. Restore the key from where you kept it. Applying the migration again does not create a new one over encrypted data.
+
+  Moving to another project: before you restore a backup there, read both keys in the old project's SQL editor and keep them offline. In the new project, add them on the Dashboard's Vault page under the same names (not as SQL, which would keep them in the editor's history), **before** you apply the second migration there.
+
+  ```sql
+  select name, decrypted_secret from vault.decrypted_secrets
+  where name in ('threatlint_data_key', 'threatlint_index_key');
+  ```
+
+- **What encryption covers:** it protects against reading the tables without the key: the Table editor, a mistaken grant, logs and `pg_dump` files. A logical dump holds Vault's secrets only encrypted with Supabase's root key, which Supabase keeps outside the database. It does not protect against the `postgres` role or anyone with the SQL editor, against members (the functions give them the plain text), or against a point-in-time restore inside the same project. Report files (Markdown, PDF and Word) in Storage are not encrypted, live or archived, and they hold the same finding text. Titles, labels, finding titles, rules, CWEs and scanners stay unencrypted, also those of deleted and older versions.
+- **Refresh tokens:** they never expire. Removing the membership (step 5) is the kill switch. Banning the user ends the session itself.
+- **Backups:** deleting a report hides it from every member at once. The library keeps the report, every earlier version, and their findings and texts, encrypted in the database, and moves its files to the bucket's `archive/` folder, where no member can read them. The files are not encrypted. Titles, labels and finding titles stay readable to you in the database. Supabase's backups hold the same data for their retention period, and backups from before migration 0002 hold it unencrypted. Tell members so; the Workbench's Settings (**Settings → General → Team library**) and banner say that the project and its backups may keep deleted reports.
+- **Deleted reports:** a deleted report is never removed. A member may have at most 20,000 report ids, live and deleted, that are not purged, so a member who keeps publishing and deleting reports is eventually refused new ones, with a message that names their deleted reports. A purge marks deleted reports older than 180 days so they no longer count (or mark one: add `and id = '<id>'`):
+
+  ```sql
+  update public.threatlint_reports
+  set purged_at = (extract(epoch from now()) * 1000)::bigint
+  where deleted_at < (extract(epoch from now() - interval '180 days') * 1000) and purged_at is null;
+  ```
+
+  A purged report is still never published again.
+- **History:** every version of a report is kept, so the database and the archive grow with every republish. A member may publish at most 8 GiB of versions in any 30 days (the history quota below). See how much is kept:
+
+  ```sql
+  select (select count(*) from public.threatlint_report_versions) as versions,
+         (select count(*) from public.threatlint_report_publications) as publications,
+         pg_size_pretty(pg_total_relation_size('public.threatlint_findings')) as findings_size;
+  ```
+
 - **Time limits:** each function sets `statement_timeout = '25s'`. PostgREST 12 and later, as Supabase runs it, apply that to the request; called any other way, the caller's own timeout applies (Supabase's default for `authenticated` is 8 s). A member's publishes run one at a time: a publish that waits more than 3 s for the member's other publish (or for a report id another member is writing) stops with SQLSTATE 55P03, and one that runs past the time limit stops with 57014. Either is tried again on a later sync, never refused. To give every Data API request more time, set it on the role; this applies to the whole project:
 
   ```sql
@@ -197,31 +250,38 @@ Then select it in **Authentication → Hooks → Before User Created** (Postgres
   notify pgrst, 'reload config';
   ```
 
-- **Quotas**, the same as the web gateway's (`library-model.cjs` QUOTAS):
+- **Quotas**, the same as the web gateway's (`library-model.cjs` QUOTAS), plus the library's own history quota:
 
   | Scope | Reports | Bytes (files plus report and finding text) | Findings |
   |---|---|---|---|
   | One member | 2,000 | 2 GiB | 100,000 |
   | The whole library | 20,000 | 20 GiB | 500,000 |
+  | History: one member, versions published in any 30 days | – | 8 GiB | – |
 
-  A report has at most 5,000 findings and 32 MiB a file. A new version of a report already in the library is refused only if it grows past a quota. A member's own quotas are exact. The library's are approximate: two members publishing at the same moment are each checked without the other's report, so the library can pass a quota by about one report per member publishing at once. Your Supabase plan's database and storage limits apply as well. Find the largest owners with:
+  A report has at most 5,000 findings and 32 MiB a file. The first two rows count the current versions of live reports. A new version of a report already in the library is refused only if it grows past a quota. A member's own quotas are exact. The library's are approximate: two members publishing at the same moment are each checked without the other's report, so the library can pass a quota by about one report per member publishing at once. Your Supabase plan's database and storage limits apply as well. Find the largest owners with:
 
   ```sql
-  select m.display_name, count(*) as reports, pg_size_pretty(sum(r.bytes)) as size
-  from public.threatlint_reports r left join public.threatlint_members m on m.user_id = r.owner_id
-  where r.deleted_at is null group by m.display_name order by sum(r.bytes) desc;
+  select coalesce(m.display_name, r.owner_id::text) as owner, count(*) as reports,
+         pg_size_pretty(sum(p.bytes)) as size
+  from public.threatlint_reports r
+  join public.threatlint_report_publications p on p.id = r.current_publication_id
+  left join threatlint_private.list_members() m on m.user_id = r.owner_id and m.removed_at is null
+  where r.deleted_at is null group by 1 order by sum(p.bytes) desc;
   ```
 
-- **Storage:** the bucket checks its own caps, separately from the quotas above: each member's folder holds fewer than 6,100 files and less than 2 GiB + 128 MiB, counting replaced and refused files until a member's Workbench cleans them up, an hour or more after their upload. These caps are approximate under concurrent uploads: uploads of one member that run at the same moment are checked together and can pass a cap by their number times 32 MiB, after which further uploads are refused. Uploads still in progress (resumable or S3 multipart uploads) are not counted at all. A file with custom metadata (Storage's `x-metadata`) is refused, because nothing would count it. If you do not use Storage's S3 protocol, turn it off in the project's Storage settings (S3 connection).
+- **Storage:** the bucket checks its own caps, separately from the quotas above: each member's folder holds fewer than 6,100 files and less than 2 GiB + 128 MiB, counting refused uploads until a member's Workbench moves them to the archive, an hour or more after their upload (the published files of a deleted report and of a replaced version at once). Published files in the archive are not counted, and the archive is never emptied. Files no publish counted in the archive (refused uploads, uploads under a deleted report, files of an older version uploaded again and not published again) count against a cap of their own, the same as the folder's. See the archive's size under **Storage → threatlint-reports → archive**. These caps are approximate under concurrent uploads: uploads of one member that run at the same moment are checked together and can pass a cap by their number times 32 MiB, after which further uploads are refused. Uploads still in progress (resumable or S3 multipart uploads) are not counted at all. A file with custom metadata (Storage's `x-metadata`) is refused, because nothing would count it. If you do not use Storage's S3 protocol, turn it off in the project's Storage settings (S3 connection).
 
 ## Troubleshooting
 
-| A member sees | Cause and fix |
+| Symptom | Cause and fix |
 |---|---|
 | "… has no account in this library" | No user with that email: step 3. |
-| "Your account is not confirmed yet" | The user was invited, or created without Auto Confirm: delete and recreate it, step 3. |
+| "Your account is not confirmed yet" | The user was invited, or created without Auto Confirm: confirm the user (the Admin API `PUT /auth/v1/admin/users/<id>` with `{"email_confirm": true}`), step 3. |
 | "The code is wrong or has expired, or a mail link scanner used it" | The template still has a link (step 2), or the code expired: request a new one. |
 | "Too many requests" | Supabase's Auth rate limits: wait, or raise the email limit with custom SMTP (step 0). |
-| "… you are not a member of this library yet" | The user exists but has no `threatlint_members` row: step 3, item 2. |
-| A report stays unpublished with a quota message | The member or library is at a quota (step 7): delete reports that are no longer needed. |
-| "… counting the … you deleted" | The member has 20,000 rows with their deleted reports: purge old deleted reports (step 7, Deleted reports). |
+| "… you are not a member of this library yet" | The user exists but is not a member: `add_member`, step 3, item 2. |
+| A report stays unpublished with a quota message | The member or library is at a quota (step 7): delete reports that are no longer needed. At the history quota, publish later. |
+| "… counting the … you deleted" | The member has 20,000 report ids with their deleted reports: purge old deleted reports (step 7, Deleted reports). |
+| "The team library is unavailable", and the project's logs say `library_key_missing` or `library_key_wrong` | A Vault key is missing or changed: restore it (step 7, Keys). |
+| Applying the first migration answers "cannot execute … in a read-only transaction" | The project already has the second migration: apply only the latest file (step 1). |
+| A member's Workbench never finishes signing in | Their Threatlint is older than the release that ships the second migration: update it (step 1). |

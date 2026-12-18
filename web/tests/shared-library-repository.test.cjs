@@ -8,7 +8,9 @@
  *
  * Supabase is a fake behind fetchImpl (Storage objects, the publish and delete functions, and canned
  * answers for the reads); the session is a fake with the real refresh-once rule. No scenario reaches
- * the network.
+ * the network. The fake is a project with only migration 0001 (the 0002 functions answer PGRST202,
+ * so files are removed as 0001 removes them) unless setup({ migration: '0002' }): then the archive
+ * plan, Storage's move and the 0002 reads answer, and a DELETE removes nothing.
  */
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
@@ -67,18 +69,24 @@ const OWNER_REPORTS_TEXT =
 
 /**
  * A fake project: objects (name -> { bytes, contentType }), reports (id -> row), the order of calls
- * (upload:<name>, rpc:<name>, remove, download:<name>, rest:<table>), and override[name] to answer a
- * function or Storage step ('upload:<format>', 'remove', 'download') with a Response instead.
+ * (upload:<name>, rpc:<name>, remove, move:<from>, download:<name>, rest:<table>), and
+ * override[name] to answer a function or Storage step ('upload:<format>', 'remove', 'download',
+ * 'move') with a Response instead. An upload of a name that exists is Duplicate (x-upsert false).
+ * With migration '0002', threatlint_archive_plan plans the member's files of deleted reports and
+ * replaced versions as archive/<n>/<name>, and a move of a planned name archives it (moved lists
+ * the names moved); 0001's functions are there too.
  */
-function fakeProject() {
+function fakeProject({ migration = '0001' } = {}) {
   const project = {
     objects: new Map(),
     reports: new Map(),
     calls: [],
     removed: [],
+    moved: [],
     published: [],
     override: {},
     answers: {},
+    plans: new Map(),
   };
   const own = name => name.split('/')[0];
   const publish = (uid, { p_report: report, p_findings: findings }) => {
@@ -100,6 +108,7 @@ function fakeProject() {
       has_pdf: report.formats.pdf,
       has_docx: report.formats.docx,
       deleted_at: null,
+      versions: [...(existing?.versions || []), report.version],
     });
     return reply(200, {
       status: 'published',
@@ -122,6 +131,12 @@ function fakeProject() {
       // may_upload: only the member's own folder, and never an id another member's report holds.
       const holder = project.reports.get(name.split('/')[1]);
       if (own(name) !== uid || (holder && holder.owner_id !== uid)) return accessDenied();
+      if (project.objects.has(name) && init.headers['x-upsert'] !== 'true')
+        return reply(400, {
+          statusCode: '409',
+          error: 'Duplicate',
+          message: 'The resource already exists',
+        });
       project.objects.set(name, {
         bytes: Buffer.from(init.body),
         contentType: init.headers['Content-Type'],
@@ -143,9 +158,25 @@ function fakeProject() {
       project.calls.push('remove');
       const injected = project.override.remove?.();
       if (injected) return injected;
+      // From 0002 on no member delete policy exists: Storage removes nothing.
+      if (migration === '0002') return reply(200, []);
       project.removed.push(...prefixes);
       for (const name of prefixes) if (own(name) === uid) project.objects.delete(name);
       return reply(200, []);
+    }
+    if (target.pathname === '/storage/v1/object/move' && init.method === 'POST') {
+      const body = JSON.parse(init.body);
+      project.calls.push(`move:${body.sourceKey}`);
+      const injected = project.override.move?.(body);
+      if (injected) return injected;
+      const stored = project.objects.get(body.sourceKey);
+      if (!stored || own(body.sourceKey) !== uid)
+        return reply(400, { statusCode: '404', error: 'NoSuchKey', message: 'Object not found' });
+      if (project.plans.get(body.destinationKey) !== body.sourceKey) return accessDenied();
+      project.objects.delete(body.sourceKey);
+      project.objects.set(body.destinationKey, stored);
+      project.moved.push(body.sourceKey);
+      return reply(200, { message: 'Successfully moved' });
     }
     const rpc = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(target.pathname);
     if (rpc) {
@@ -155,6 +186,30 @@ function fakeProject() {
       const injected = project.override[name]?.(body);
       if (injected) return injected;
       if (Object.hasOwn(project.answers, name)) return reply(200, project.answers[name]);
+      if (migration === '0002') {
+        const live = project.reports.get(body.p_id);
+        const shown = live && !live.deleted_at ? live : null;
+        if (name === 'threatlint_report_exists') return reply(200, Boolean(shown));
+        if (name === 'threatlint_report_file') {
+          if (!shown) return reply(200, null);
+          const { id, owner_id, version, title, has_pdf, has_docx } = shown;
+          return reply(200, { id, owner_id, version, title, has_pdf, has_docx });
+        }
+        if (name === 'threatlint_archive_plan') {
+          const plan = [];
+          for (const objectName of project.objects.keys()) {
+            const [owner, id, version] = objectName.split('/');
+            const row = project.reports.get(id);
+            if (owner !== uid || !row || row.owner_id !== uid) continue;
+            const replaced = row.version !== version && row.versions?.includes(version);
+            if (!row.deleted_at && !replaced) continue;
+            const to = `archive/${project.plans.size + 1}/${objectName}`;
+            project.plans.set(to, objectName);
+            plan.push({ from: objectName, to });
+          }
+          return reply(200, plan);
+        }
+      }
       if (name === 'threatlint_publish_report') return publish(uid, body);
       if (name === 'threatlint_my_versions')
         return reply(
@@ -224,8 +279,8 @@ function fakeSession({ member = ALICE, token = 'alice-1' } = {}) {
   return session;
 }
 
-function setup({ member = ALICE, token } = {}) {
-  const project = fakeProject();
+function setup({ member = ALICE, token, migration } = {}) {
+  const project = fakeProject({ migration });
   const session = fakeSession({ member, token });
   const logs = [];
   const client = createSupabaseClient({
@@ -650,6 +705,232 @@ describe('Feature: refusals arrive as library-sync expects and clean up their up
     const result = await library.upsert(SCOPE, OWNER, report(), files(['md']));
     assert.equal(result.status, 'published');
     assert.equal(session.refreshes, 1);
+  });
+});
+
+describe('Feature: on a project with migration 0002, no file is deleted: unused files move into the archive', () => {
+  const moves = project => project.calls.filter(call => call.startsWith('move:'));
+
+  it('Scenario: Given the member’s own report when it is deleted then the delete function runs, then the archive plan, then one move per planned file, and never a DELETE', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    const value = report();
+    await library.upsert(SCOPE, OWNER, value, files());
+    project.calls.length = 0;
+    assert.deepEqual(await library.remove(VIEWER, value.id), { id: value.id, ownerId: ALICE.id });
+    const [md, pdf] = names(value.id, V1);
+    assert.deepEqual(project.calls, [
+      'rpc:threatlint_delete_report',
+      'rpc:threatlint_archive_plan',
+      `move:${md}`,
+      `move:${pdf}`,
+    ]);
+    assert.deepEqual(project.moved, [md, pdf]);
+    assert.deepEqual([...project.objects.keys()], [`archive/1/${md}`, `archive/2/${pdf}`]);
+    assert.deepEqual(project.removed, []);
+    assert.equal(library.legacy(), false);
+  });
+
+  it('Scenario: Given a published report when a new version replaces it then the plan is asked and the replaced version’s files are moved, the new ones kept', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    const value = report();
+    await library.upsert(SCOPE, OWNER, value, files());
+    project.calls.length = 0;
+    await library.upsert(SCOPE, OWNER, { ...value, version: V2 }, files(['md']));
+    const [newMd] = names(value.id, V2, ['md']);
+    const [md, pdf] = names(value.id, V1);
+    assert.deepEqual(project.calls, [
+      `upload:${newMd}`,
+      'rpc:threatlint_publish_report',
+      'rpc:threatlint_archive_plan',
+      `move:${md}`,
+      `move:${pdf}`,
+    ]);
+    assert.ok(project.objects.has(newMd));
+    assert.equal(project.calls.includes('remove'), false);
+  });
+
+  it('Scenario: Given a refused publish when it fails then its uploads stay, nothing is moved or deleted, and the plan archives them only later', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    project.override.threatlint_publish_report = () =>
+      raised(`library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`);
+    const value = report();
+    const error = await rejection(library.upsert(SCOPE, OWNER, value, files()));
+    assert.equal(error.code, 'library_quota_exceeded');
+    assert.deepEqual(moves(project), []);
+    assert.equal(project.calls.includes('remove'), false);
+    assert.deepEqual([...project.objects.keys()], names(value.id, V1, ['md', 'pdf']));
+    // Once the project is known to have 0002, a refusal does not even ask the plan.
+    project.calls.length = 0;
+    project.override.threatlint_publish_report = () =>
+      raised(`library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`);
+    await rejection(library.upsert(SCOPE, OWNER, report(), files(['md'])));
+    assert.equal(project.calls.includes('rpc:threatlint_archive_plan'), false);
+    assert.equal(project.calls.includes('remove'), false);
+  });
+
+  it('Scenario: Given a file Storage already holds when it is uploaded again then its Duplicate counts as uploaded and the version is published', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    const value = report();
+    const [md] = names(value.id, V1, ['md']);
+    project.objects.set(md, { bytes: Buffer.from('md file'), contentType: 'text/markdown' });
+    const result = await library.upsert(SCOPE, OWNER, value, files(['md']));
+    assert.deepEqual(result, { status: 'published', id: value.id });
+    assert.deepEqual(project.calls, [`upload:${md}`, 'rpc:threatlint_publish_report']);
+  });
+
+  it('Scenario: Given a plan when the sweep runs then it moves the member’s own planned files, skips NoSuchKey and Duplicate, ignores other names, and resolves how many it moved', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    const [gone, taken, moved] = ['report-1', 'report-2', 'report-3'].map(
+      id => `${ALICE.id}/${id}/${V1}/report.md`,
+    );
+    for (const name of [taken, moved])
+      project.objects.set(name, { bytes: Buffer.from('x'), contentType: 'text/markdown' });
+    project.plans.set(`archive/7/${taken}`, taken);
+    project.plans.set(`archive/8/${moved}`, moved);
+    project.objects.set(`archive/7/${taken}`, { bytes: Buffer.from('x') });
+    project.override.move = body =>
+      body.sourceKey === taken
+        ? reply(400, { statusCode: '409', error: 'Duplicate', message: 'exists' })
+        : null;
+    project.answers.threatlint_archive_plan = [
+      { from: gone, to: `archive/6/${gone}` },
+      { from: taken, to: `archive/7/${taken}` },
+      { from: moved, to: `archive/8/${moved}` },
+      {
+        from: `${BOB.id}/report-4/${V1}/report.md`,
+        to: `archive/9/${BOB.id}/report-4/${V1}/report.md`,
+      },
+      { from: moved, to: `archive/10/${ALICE.id}/report-5/${V1}/report.md` },
+      { from: moved, to: `elsewhere/11/${moved}` },
+      {
+        from: `${ALICE.id}/../x/${V1}/report.md`,
+        to: `archive/12/${ALICE.id}/../x/${V1}/report.md`,
+      },
+      42,
+    ];
+    assert.equal(await library.sweep(), 1);
+    assert.deepEqual(moves(project), [`move:${gone}`, `move:${taken}`, `move:${moved}`]);
+    assert.deepEqual(project.moved, [moved]);
+    assert.equal(project.calls.includes('rpc:threatlint_stale_objects'), false);
+    assert.equal(project.calls.includes('remove'), false);
+  });
+
+  it('Scenario: Given a move the project refuses (AccessDenied) when the sweep runs then that move is skipped and the sweep goes on with the next one', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    const [first, second] = ['report-1', 'report-2'].map(id => `${ALICE.id}/${id}/${V1}/report.md`);
+    for (const name of [first, second])
+      project.objects.set(name, { bytes: Buffer.from('x'), contentType: 'text/markdown' });
+    project.plans.set(`archive/2/${second}`, second);
+    project.answers.threatlint_archive_plan = [
+      { from: first, to: `archive/1/${first}` },
+      { from: second, to: `archive/2/${second}` },
+    ];
+    project.override.move = body =>
+      body.sourceKey === first
+        ? reply(400, { statusCode: '403', error: 'AccessDenied', message: 'refused' })
+        : null;
+    assert.equal(await library.sweep(), 1);
+    assert.deepEqual(moves(project), [`move:${first}`, `move:${second}`]);
+    assert.deepEqual(project.moved, [second]);
+    assert.ok(project.objects.has(first));
+  });
+
+  it('Scenario: Given a move that fails otherwise (HTTP 503) when the sweep runs then it stops there with that error', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    const [first, second] = ['report-1', 'report-2'].map(id => `${ALICE.id}/${id}/${V1}/report.md`);
+    project.answers.threatlint_archive_plan = [
+      { from: first, to: `archive/1/${first}` },
+      { from: second, to: `archive/2/${second}` },
+    ];
+    project.override.move = () => reply(503, { message: 'down' });
+    const error = await rejection(library.sweep());
+    assert.equal(error.code, 'http_503');
+    assert.deepEqual(moves(project), [`move:${first}`]);
+  });
+
+  it('Scenario: Given the plan fails when a report is deleted then the deletion stands and the log says the files are not archived yet', async () => {
+    const { project, library, logs } = setup({ migration: '0002' });
+    const value = report();
+    await library.upsert(SCOPE, OWNER, value, files(['md']));
+    project.override.threatlint_archive_plan = () => reply(503, { message: 'down' });
+    assert.deepEqual(await library.remove(VIEWER, value.id), { id: value.id, ownerId: ALICE.id });
+    assert.equal(
+      logs.at(-1),
+      `Shared library: the files of deleted report ${value.id} are not archived yet (http_503); a later sweep archives them.`,
+    );
+    assert.equal(project.calls.includes('remove'), false);
+  });
+
+  it('Scenario: Given live and deleted reports when existence and a download are asked then threatlint_report_exists and threatlint_report_file answer, and no table is read', async () => {
+    const { project, library } = setup({ migration: '0002' });
+    const kept = report();
+    const gone = report();
+    await library.upsert(SCOPE, OWNER, kept, files());
+    await library.upsert(SCOPE, OWNER, gone, files(['md']));
+    await library.remove(VIEWER, gone.id);
+    project.calls.length = 0;
+    assert.equal(await library.exists(SCOPE, kept.id), true);
+    assert.equal(await library.exists(SCOPE, gone.id), false);
+    const pdf = await library.artifact(VIEWER, kept.id, 'pdf');
+    assert.deepEqual(pdf.content, Buffer.from('pdf file'));
+    assert.equal(await library.artifact(VIEWER, gone.id, 'md'), null);
+    assert.deepEqual(
+      project.calls.filter(call => !call.startsWith('download:')),
+      [
+        'rpc:threatlint_report_exists',
+        'rpc:threatlint_report_exists',
+        'rpc:threatlint_report_file',
+        'rpc:threatlint_report_file',
+      ],
+    );
+  });
+});
+
+describe('Feature: on a project with only migration 0001 (PGRST202), files are removed as before', () => {
+  it('Scenario: Given the 0002 functions are missing when existence and a download are asked then the table is read instead', async () => {
+    const { project, library } = setup();
+    const value = report();
+    await library.upsert(SCOPE, OWNER, value, files());
+    project.calls.length = 0;
+    assert.equal(await library.exists(SCOPE, value.id), true);
+    assert.ok(await library.artifact(VIEWER, value.id, 'md'));
+    assert.deepEqual(
+      project.calls.filter(call => !call.startsWith('download:')),
+      [
+        'rpc:threatlint_report_exists',
+        'rest:threatlint_reports',
+        'rpc:threatlint_report_file',
+        'rest:threatlint_reports',
+      ],
+    );
+  });
+
+  it('Scenario: Given a report deleted, a refused publish and a sweep when they run then files are removed exactly as 0001 removes them, never moved, and the log says once that 0002 is not applied', async () => {
+    const { project, library, logs } = setup();
+    const value = report();
+    await library.upsert(SCOPE, OWNER, value, files());
+    await library.remove(VIEWER, value.id);
+    assert.deepEqual(project.removed, names(value.id, V1));
+    project.override.threatlint_publish_report = () =>
+      raised(`library_quota_exceeded:ownerReports: ${OWNER_REPORTS_TEXT}`);
+    const refused = report();
+    await rejection(library.upsert(SCOPE, OWNER, refused, files(['md'])));
+    assert.deepEqual(project.removed.slice(-1), names(refused.id, V1, ['md']));
+    const stale = `${ALICE.id}/report-9/${V1}/report.md`;
+    project.answers.threatlint_stale_objects = [stale];
+    assert.equal(await library.sweep(), 1);
+    assert.deepEqual(project.removed.slice(-1), [stale]);
+    assert.equal(
+      project.calls.some(call => call.startsWith('move:')),
+      false,
+    );
+    assert.equal(library.legacy(), true);
+    assert.deepEqual(
+      logs.filter(line => line.includes('migration 0002')),
+      [
+        'Shared library: this library has not applied migration 0002, so its files are removed as before.',
+      ],
+    );
   });
 });
 

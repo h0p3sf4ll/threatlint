@@ -11,10 +11,65 @@ const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
 
-async function fixture(t, { configured = true, realWorkers = false, beforeUserInfo } = {}) {
+const PROJECT = 'https://abcdefghijklmnopqrst.supabase.co';
+const SECRET = 'sb_secret_fixture-0123456789';
+const ISSUER = 'https://tenant.auth0.test/';
+// What each directory function answers unless a test says otherwise.
+const ANSWERS = {
+  record_organization: { status: 'created' },
+  record_member: { status: 'created' },
+  remove_member: { status: 'removed' },
+  sync_members: { status: 'synced', created: 1, updated: 0, removed: 0, existing: 0 },
+};
+
+/**
+ * A fake team library project: Supabase Auth users and the threatlint_directory_* functions. Each
+ * directory request keeps its function name, its p, and how many Auth0 Management calls came before
+ * it. answer(name, p) may return a Response (or a promise of one) instead of the usual answer.
+ */
+function supabaseFixture(management) {
+  const requests = [];
+  const project = {
+    requests,
+    answer: () => undefined,
+    named: name => requests.filter(request => request.name === name),
+    async fetch(input, init) {
+      const url = new URL(input);
+      if (url.origin !== PROJECT) throw new Error('Unexpected fixture project');
+      if (url.pathname === '/auth/v1/admin/users') return Response.json({ id: 'user' });
+      const name = url.pathname.replace(/^\/rest\/v1\/rpc\/threatlint_directory_/, '');
+      if (!Object.hasOwn(ANSWERS, name))
+        throw new Error(`Unexpected fixture endpoint ${url.pathname}`);
+      const { p } = JSON.parse(init.body);
+      requests.push({ name, p, headers: init.headers, auth0Calls: management.calls.length });
+      return (await project.answer(name, p)) || Response.json(ANSWERS[name]);
+    },
+  };
+  return project;
+}
+
+/** Waits until check() holds, for at most three seconds. */
+async function until(check, what) {
+  for (let tries = 0; tries < 300; tries++) {
+    if (check()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.fail(`Timed out waiting for ${what}`);
+}
+
+/**
+ * supabase: { directory?, project? } turns the team library's project on with the fake transport:
+ * directory false is the supabaseDirectory switch, project false leaves the secret key out.
+ */
+async function fixture(
+  t,
+  { configured = true, realWorkers = false, beforeUserInfo, supabase } = {},
+) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-web-organizations-'));
   const provider = createAuth0Fixture(),
-    management = createManagementFixture();
+    management = createManagementFixture(),
+    project = supabase ? supabaseFixture(management) : null,
+    logged = [];
   const upstream = http.createServer((_req, res) => res.end('{"ok":true}')),
     wss = new WebSocket.Server({ server: upstream });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
@@ -52,6 +107,14 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
       auth0ManagementFetch: management.fetch,
       ...(realWorkers ? {} : { workers }),
       adminSubjects: ['github|admin'],
+      ...(project
+        ? {
+            supabaseUsers: supabase.project === false ? false : { url: PROJECT, key: SECRET },
+            supabaseFetch: project.fetch,
+            ...(supabase.directory === false ? { supabaseDirectory: false } : {}),
+            log: line => logged.push(line),
+          }
+        : {}),
     });
     await new Promise(resolve => web.server.listen(gatewayPort, '127.0.0.1', resolve));
   }
@@ -86,6 +149,7 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
       status: response.status,
       body,
       cookie: response.headers.get('set-cookie')?.split(';')[0],
+      retryAfter: response.headers.get('retry-after'),
     };
   }
   const login = (subject, organizationId, extra = {}) =>
@@ -100,6 +164,8 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
     directory,
     provider,
     management,
+    project,
+    logged,
     stopped,
     call,
     login,
@@ -623,4 +689,276 @@ it('keeps four concurrent sign-in attempts and releases their capacity after com
     assert.equal(result.value.status, 200);
   }
   assert.equal((await app.login('github|after-completion')).status, 200);
+});
+
+it('Given the team library project, when an organization is created, then the directory records it with its creator before the 201; a directory 503 answers 503 and the retry answers 201', async t => {
+  const app = await fixture(t, { supabase: {} });
+  app.management.user('github|creator');
+  const personal = await app.login('github|creator'),
+    input = { name: 'Recorded Team', idempotencyKey: crypto.randomUUID() };
+  app.project.answer = name =>
+    name === 'record_organization' ? Response.json({ message: 'down' }, { status: 503 }) : null;
+  const refused = await app.call('/auth/organizations', {
+    cookie: personal.cookie,
+    method: 'POST',
+    json: input,
+  });
+  assert.equal(refused.status, 503);
+  assert.equal(refused.body.code, 'organization_operation_unavailable');
+  assert.match(refused.body.error, /has not recorded it yet/);
+  assert.equal(refused.retryAfter, '30');
+  app.project.answer = () => null;
+  const created = await app.call('/auth/organizations', {
+    cookie: personal.cookie,
+    method: 'POST',
+    json: input,
+  });
+  assert.equal(created.status, 201);
+  const company = created.body.organization,
+    records = app.project.named('record_organization');
+  assert.equal(records.length, 2);
+  assert.deepEqual(records[1].p, {
+    id: company.organizationId,
+    slug: company.slug,
+    name: 'Recorded Team',
+    source: 'created',
+    creator: { issuer: ISSUER, subject: 'github|creator' },
+  });
+  assert.equal(records[1].headers.apikey, SECRET);
+  assert.equal(records[1].headers.Authorization, undefined);
+  assert.equal(
+    app.management.calls.filter(
+      value => value.method === 'POST' && value.path === '/api/v2/organizations',
+    ).length,
+    1,
+  );
+  // At the next start the backfill records every known organization as registered.
+  await app.restart();
+  await until(() => app.project.named('record_organization').length === 3, 'the backfill');
+  assert.deepEqual(app.project.named('record_organization')[2].p, {
+    id: company.organizationId,
+    slug: company.slug,
+    name: 'Recorded Team',
+    source: 'registered',
+  });
+});
+
+it('Given the team library project, when an administrator adds a member, then the directory records them before Auth0 adds them, a directory failure answers 503 without adding them, and an empty email or a control in a name is recorded, not refused', async t => {
+  const app = await fixture(t, { supabase: {} });
+  app.management.user('github|admin', 'admin@example.test', 'Admin');
+  app.management.user('github|candidate', 'candidate@example.test', 'Candidate');
+  app.management.user('github|odd', '', 'Odd\u0085Name');
+  app.management.organization('org_Acme', 'acme', ['github|admin']);
+  const admin = await app.login('github|admin', 'org_Acme');
+  const addMember = subject =>
+    app.management.calls.findIndex(
+      value =>
+        value.method === 'POST' &&
+        value.path === '/api/v2/organizations/org_Acme/members' &&
+        value.body?.members?.includes(subject),
+    );
+  app.project.answer = name =>
+    name === 'record_member' ? Response.json({ message: 'down' }, { status: 503 }) : null;
+  const refused = await app.call('/api/access/members', {
+    cookie: admin.cookie,
+    method: 'POST',
+    json: { subject: 'github|candidate', role: 'viewer' },
+  });
+  assert.equal(refused.status, 503);
+  assert.equal(refused.body.code, 'directory_unavailable');
+  assert.match(refused.body.error, /did not record them/);
+  assert.equal(refused.retryAfter, '5');
+  assert.equal(addMember('github|candidate'), -1, 'Auth0 never adds an unrecorded member');
+  assert.equal(app.management.memberships.get('org_Acme').has('github|candidate'), false);
+  app.project.answer = () => null;
+  const added = await app.call('/api/access/members', {
+    cookie: admin.cookie,
+    method: 'POST',
+    json: { subject: 'github|candidate', role: 'viewer' },
+  });
+  assert.equal(added.status, 200);
+  const records = app.project.named('record_member');
+  assert.equal(records.length, 2);
+  assert.deepEqual(records[1].p, {
+    organization: { id: 'org_Acme', slug: 'acme', name: 'acme' },
+    member: {
+      issuer: ISSUER,
+      subject: 'github|candidate',
+      email: 'candidate@example.test',
+      display_name: 'Candidate',
+    },
+    role: 'viewer',
+    by: { issuer: ISSUER, subject: 'github|admin' },
+  });
+  assert.ok(records[1].auth0Calls <= addMember('github|candidate'), 'recorded before Auth0 adds');
+  const odd = await app.call('/api/access/members', {
+    cookie: admin.cookie,
+    method: 'POST',
+    json: { subject: 'github|odd', role: 'analyst' },
+  });
+  assert.equal(odd.status, 200);
+  assert.deepEqual(app.project.named('record_member')[2].p.member, {
+    issuer: ISSUER,
+    subject: 'github|odd',
+    display_name: 'Odd Name',
+  });
+});
+
+it('Given a directory failure, when an administrator makes an analyst a viewer, then the Workbench is stopped, the role is saved, the answer is 200, and the failure is logged without the email', async t => {
+  const app = await fixture(t, { supabase: {} });
+  app.management.user('github|admin', 'admin@example.test');
+  app.management.user('github|analyst', 'analyst@example.test', 'Analyst');
+  app.management.organization('org_Acme', 'acme', ['github|admin', 'github|analyst']);
+  const admin = await app.login('github|admin', 'org_Acme'),
+    analyst = await app.login('github|analyst', 'org_Acme');
+  assert.equal(analyst.body.role, 'analyst');
+  app.project.answer = name =>
+    name === 'record_member' ? Response.json({ message: 'down' }, { status: 503 }) : null;
+  const changed = await app.call('/api/access/members', {
+    cookie: admin.cookie,
+    method: 'POST',
+    json: { subject: 'github|analyst', role: 'viewer' },
+  });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(app.stopped, [analyst.body.user.id]);
+  assert.equal((await app.login('github|analyst', 'org_Acme')).body.role, 'viewer');
+  await until(() => app.logged.length > 0, 'the failure log');
+  assert.deepEqual(app.logged, [
+    'The team library did not record a role change (HTTP 503); the next Members page view records it.',
+  ]);
+  assert.deepEqual(app.project.named('record_member')[0].p.member, {
+    issuer: ISSUER,
+    subject: 'github|analyst',
+    email: 'analyst@example.test',
+    display_name: 'Analyst',
+  });
+  assert.equal(app.project.named('record_member')[0].p.role, 'viewer');
+});
+
+it('Given the team library project, when an administrator removes a member, then the removal answers without waiting for the directory, and a directory failure is logged without the email', async t => {
+  const app = await fixture(t, { supabase: {} });
+  app.management.user('github|admin', 'admin@example.test');
+  app.management.user('github|member', 'member@example.test');
+  app.management.organization('org_Acme', 'acme', ['github|admin', 'github|member']);
+  const admin = await app.login('github|admin', 'org_Acme');
+  let release;
+  const held = new Promise(resolve => {
+    release = resolve;
+  });
+  app.project.answer = name =>
+    name === 'remove_member'
+      ? held.then(() => Response.json({ message: 'down' }, { status: 503 }))
+      : null;
+  const removed = await app.call('/api/access/members/github%7Cmember', {
+    cookie: admin.cookie,
+    method: 'DELETE',
+  });
+  assert.equal(removed.status, 200, 'answered while the directory still holds the record');
+  assert.equal(app.management.memberships.get('org_Acme').has('github|member'), false);
+  assert.deepEqual(app.project.named('remove_member')[0].p, {
+    organization_id: 'org_Acme',
+    member: { issuer: ISSUER, subject: 'github|member' },
+    by: { issuer: ISSUER, subject: 'github|admin' },
+  });
+  assert.deepEqual(app.logged, []);
+  release();
+  await until(() => app.logged.length > 0, 'the failure log');
+  assert.deepEqual(app.logged, [
+    'The team library did not record a member removal (HTTP 503); the next Members page view records it.',
+  ]);
+});
+
+it('Given the team library project, when an administrator views the members, then one sync is sent per changed list, with listed_at and without blocked members, and a member add makes the next view sync again', async t => {
+  const app = await fixture(t, { supabase: {} });
+  app.management.user('github|admin', 'admin@example.test', 'Admin');
+  app.management.user('github|member', 'member@example.test', 'Member');
+  app.management.user('github|candidate', 'candidate@example.test', 'Candidate');
+  app.management.organization('org_Acme', 'acme', ['github|admin', 'github|member']);
+  const admin = await app.login('github|admin', 'org_Acme'),
+    member = await app.login('github|member', 'org_Acme');
+  // A removal Auth0 did not confirm leaves the member blocked here.
+  app.management.failOnce(
+    (method, url) => method === 'DELETE' && url.pathname.endsWith('/members'),
+  );
+  assert.equal(
+    (
+      await app.call('/api/access/members/github%7Cmember', {
+        cookie: admin.cookie,
+        method: 'DELETE',
+      })
+    ).status,
+    503,
+  );
+  assert.equal((await app.call('/auth/session', { cookie: member.cookie })).status, 401);
+  const before = Date.now();
+  for (let view = 0; view < 2; view++)
+    assert.equal((await app.call('/api/access', { cookie: admin.cookie })).status, 200);
+  await until(() => app.project.named('sync_members').length > 0, 'the sync');
+  const [sync] = app.project.named('sync_members');
+  assert.equal(app.project.named('sync_members').length, 1, 'an unchanged list is not sent again');
+  assert.ok(sync.p.listed_at >= before && sync.p.listed_at <= Date.now());
+  assert.deepEqual(sync.p.organization, { id: 'org_Acme', slug: 'acme', name: 'acme' });
+  assert.deepEqual(sync.p.by, { issuer: ISSUER, subject: 'github|admin' });
+  assert.deepEqual(sync.p.members, [
+    {
+      issuer: ISSUER,
+      subject: 'github|admin',
+      email: 'admin@example.test',
+      display_name: 'Admin',
+      role: 'administrator',
+    },
+  ]);
+  assert.equal(app.project.named('remove_member').length, 0);
+  assert.equal(
+    (
+      await app.call('/api/access/members', {
+        cookie: admin.cookie,
+        method: 'POST',
+        json: { subject: 'github|candidate', role: 'viewer' },
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await app.call('/api/access', { cookie: admin.cookie })).status, 200);
+  await until(() => app.project.named('sync_members').length === 2, 'the second sync');
+  assert.deepEqual(
+    app.project
+      .named('sync_members')[1]
+      .p.members.map(value => value.subject)
+      .sort(),
+    ['github|admin', 'github|candidate'],
+  );
+});
+
+it('Given supabaseDirectory false, or no secret key, when organizations and members change, then nothing is sent to the directory', async t => {
+  for (const supabase of [{ directory: false }, { project: false }]) {
+    const app = await fixture(t, { supabase });
+    app.management.user('github|creator');
+    app.management.user('github|admin');
+    app.management.user('github|member');
+    app.management.user('github|candidate');
+    app.management.organization('org_Acme', 'acme', ['github|admin', 'github|member']);
+    const personal = await app.login('github|creator');
+    assert.equal(
+      (
+        await app.call('/auth/organizations', {
+          cookie: personal.cookie,
+          method: 'POST',
+          json: { name: 'Quiet Team', idempotencyKey: crypto.randomUUID() },
+        })
+      ).status,
+      201,
+    );
+    const admin = await app.login('github|admin', 'org_Acme');
+    assert.equal((await app.call('/api/access', { cookie: admin.cookie })).status, 200);
+    for (const [route, method, json] of [
+      ['/api/access/members', 'POST', { subject: 'github|candidate', role: 'viewer' }],
+      ['/api/access/members', 'POST', { subject: 'github|member', role: 'viewer' }],
+      ['/api/access/members/github%7Cmember', 'DELETE'],
+    ])
+      assert.equal((await app.call(route, { cookie: admin.cookie, method, json })).status, 200);
+    await app.restart();
+    assert.deepEqual(app.project.requests, [], JSON.stringify(supabase));
+    assert.deepEqual(app.logged, []);
+  }
 });

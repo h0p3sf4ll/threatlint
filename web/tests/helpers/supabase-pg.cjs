@@ -1,21 +1,30 @@
 'use strict';
 
 /**
- * A Supabase project for tests, backed by a throwaway PostgreSQL database with the REAL migration
- * (deploy/supabase/migrations/0001_threatlint_shared_library.sql) applied, behind fetchImpl: the
- * shared library's Node side (lib/shared-library) talks to it exactly as it talks to a project, and
- * row level security, the grants and the security definer functions decide every answer.
+ * A Supabase project for tests, backed by a throwaway PostgreSQL database with the REAL migrations
+ * (every deploy/supabase/migrations/*.sql, in name order) applied, behind fetchImpl: the shared
+ * library's Node side (lib/shared-library) talks to it exactly as it talks to a project, and row
+ * level security, the grants and the security definer functions decide every answer.
  *
  *   const project = await supabaseProject(t, { users: [ALICE, BOB, CAROL], members: [ALICE, BOB] });
  *   createWorkbench({ integrations: { sharedLibrary: { fetchImpl: project.fetchImpl, now: project.now } } })
  *
- * The database (supabaseDatabase, shared with shared-library-rls.test.cjs) stubs what the migration
- * relies on, as a project has it: the API roles anon and authenticated, auth.users with auth.uid() and
- * auth.jwt() reading request.jwt.claims as PostgREST sets them, storage.buckets and storage.objects
- * (row level security on, with current Storage's user_metadata column) with storage.foldername(),
- * and Supabase's default privileges (every new
- * public table and function granted to the API roles), so the migration's revokes are what keeps
- * them out. The migration is applied twice.
+ * The database (supabaseDatabase, shared with the shared-library and directory suites) stubs what the
+ * migrations rely on, as a project has it: the API roles anon, authenticated and service_role,
+ * auth.users (with GoTrue's deleted_at and banned_until) with auth.uid() and auth.jwt() reading
+ * request.jwt.claims as PostgREST sets them, storage.buckets and storage.objects (row level security
+ * on, with current Storage's user_metadata column) with storage.foldername(), the extensions schema
+ * (the migration installs pgcrypto there), and Supabase's default privileges (every new public table,
+ * function and sequence granted to the API roles), so the migrations' revokes are what keeps them out.
+ * Every migration is applied in order, and the latest once more. Each file runs on a connection of
+ * its own that is closed afterwards, so what a file sets for its session (0001's guard makes the rest
+ * of a session read-only once 0002 is applied) never reaches a later query.
+ *
+ * Vault is a shim: vault.secrets keeps each secret in plain text, and vault.decrypted_secrets,
+ * vault.create_secret(new_secret, new_name, new_description, new_key_id) and
+ * vault.update_secret(secret_id, new_secret, new_name, new_description, new_key_id) have the names and
+ * arguments the migration calls. Vault's encryption with the project's root key is not modelled, so
+ * no test asserts on vault.secrets.secret. No API role has USAGE on the vault schema.
  *
  * The services, as far as the Workbench uses them, follow the real ones (supabase/auth, PostgREST,
  * supabase/storage; supa-review/review-1.md has the verified details):
@@ -59,8 +68,17 @@
  *     {} as Storage writes it when the upload sends none; an upsert keeps created_at and sets
  *     updated_at); the bucket's
  *     file_size_limit (413 EntityTooLarge) and allowed_mime_types (415 InvalidMimeType, parameters such
- *     as charset ignored) are enforced first. The bytes are kept in memory (project.objects).
+ *     as charset ignored) are enforced first. The bytes are kept in memory (project.objects). Without
+ *     x-upsert: true (x-upsert: false, or no header) a name that exists answers Duplicate (409) and
+ *     the row and its bytes stay as they were; with it, the update policies decide.
  *   - GET /object/authenticated/<bucket>/<name>: the row is selected through the policies.
+ *   - POST /object/move { bucketId, sourceKey, destinationKey }, as storage-api's move is understood
+ *     (unverified), in one transaction AS the member: the source row is selected through the policies
+ *     (none: NoSuchKey), then UPDATE … SET name = destinationKey, updated_at = now() … RETURNING id,
+ *     so the update policy's USING sees the source row, its WITH CHECK the moved row (which keeps the
+ *     source's id), and the select policies the moved row (RETURNING); the insert policy is not
+ *     asked. A refusal or no row updated is AccessDenied, a destination that exists Duplicate (409).
+ *     The bytes move with the row; answers { message: 'Successfully moved' }.
  *   - DELETE /object/<bucket> { prefixes: [names] }: exactly those names (1 to 1000), through the
  *     policies; answers the deleted rows.
  *   - Errors are HTTP 400 (500 for a 500) with the real status in the body: { statusCode: '<real>',
@@ -69,13 +87,15 @@
  *
  * project.offline = true makes every request fail as a network error. project.calls lists what was
  * asked ('POST /auth/v1/otp', 'rpc:threatlint_publish_report', 'GET /rest/v1/threatlint_members',
- * 'upload:<name>', 'download:<name>', 'remove:<n>'). project.db.query runs SQL as the superuser (the
- * project owner in the SQL editor).
+ * 'upload:<name>', 'download:<name>', 'move:<name>', 'remove:<n>'). project.db.query runs SQL as the
+ * superuser (the project owner in the SQL editor). Members are added and removed as the owner does
+ * it, with threatlint_private.add_member and remove_member_by_id: a removed member's row stays.
  *
  * Opt-in: SKIP says why when THREATLINT_TEST_DATABASE_URL does not name a loopback postgres:// server.
  * The role in the URL must be a superuser, as a throwaway container's default user is: each database
  * threatlint_supabase_<hex> is created for one scenario and dropped afterwards, and the cluster roles
- * anon and authenticated (NOLOGIN) are created once when missing and left in place.
+ * anon and authenticated (NOLOGIN) and service_role (NOLOGIN BYPASSRLS) are created once when missing
+ * and left in place. The server needs the pgcrypto contrib extension.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -99,19 +119,33 @@ const SKIP = loopbackUrl(DATABASE_URL)
   ? false
   : 'set THREATLINT_TEST_DATABASE_URL to a loopback postgres:// URL to run against PostgreSQL';
 
-const MIGRATION = fs.readFileSync(
-  path.join(
-    __dirname,
-    '..',
-    '..',
-    '..',
-    'deploy',
-    'supabase',
-    'migrations',
-    '0001_threatlint_shared_library.sql',
-  ),
-  'utf8',
+const MIGRATIONS_DIR = path.join(__dirname, '..', '..', '..', 'deploy', 'supabase', 'migrations');
+
+/** Every migration, in the order a project applies them: [{ name, sql }] by file name. */
+const MIGRATIONS = Object.freeze(
+  fs
+    .readdirSync(MIGRATIONS_DIR)
+    .filter(name => name.endsWith('.sql'))
+    .sort()
+    .map(name =>
+      Object.freeze({ name, sql: fs.readFileSync(path.join(MIGRATIONS_DIR, name), 'utf8') }),
+    ),
 );
+
+/** The latest migration's SQL. */
+const MIGRATION = MIGRATIONS.at(-1).sql;
+
+/**
+ * The index in MIGRATIONS of through: a file name, or its number ('0001'). Unknown names throw, so a
+ * renamed file fails its suites instead of applying the wrong set.
+ */
+function migrationIndex(through) {
+  const index = MIGRATIONS.findIndex(
+    migration => migration.name === through || migration.name.startsWith(`${through}_`),
+  );
+  if (index < 0) throw new Error(`No migration ${through} in deploy/supabase/migrations`);
+  return index;
+}
 
 /** Supabase's API roles: cluster-wide, so created only when missing (a parallel run may race). */
 const ROLES = `DO $$
@@ -122,10 +156,13 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     CREATE ROLE authenticated NOLOGIN NOINHERIT;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
+  END IF;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $$`;
 
-/** The Supabase platform pieces the migration depends on, as a project has them. */
+/** The Supabase platform pieces the migrations depend on, as a project has them. */
 const SUPABASE_STUB = `
 CREATE SCHEMA auth;
 CREATE TABLE auth.users (
@@ -133,7 +170,10 @@ CREATE TABLE auth.users (
   email text,
   email_confirmed_at timestamptz,
   encrypted_password text,
-  is_anonymous boolean NOT NULL DEFAULT false
+  is_anonymous boolean NOT NULL DEFAULT false,
+  -- GoTrue's soft delete and ban.
+  deleted_at timestamptz,
+  banned_until timestamptz
 );
 CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
   SELECT coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
@@ -176,17 +216,63 @@ END $$;
 GRANT USAGE ON SCHEMA storage TO anon, authenticated;
 GRANT ALL ON storage.objects, storage.buckets TO anon, authenticated;
 
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+
+CREATE SCHEMA extensions;
+
+-- Vault, as a shim: the secret is kept plain (Vault encrypts it with the project's root key).
+CREATE SCHEMA vault;
+CREATE TABLE vault.secrets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text UNIQUE,
+  description text NOT NULL DEFAULT '',
+  secret text NOT NULL,
+  key_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE VIEW vault.decrypted_secrets AS
+  SELECT id, name, description, secret, secret AS decrypted_secret, key_id, created_at, updated_at
+  FROM vault.secrets;
+CREATE FUNCTION vault.create_secret(new_secret text, new_name text DEFAULT NULL,
+    new_description text DEFAULT '', new_key_id uuid DEFAULT NULL)
+  RETURNS uuid LANGUAGE sql AS $$
+  INSERT INTO vault.secrets (secret, name, description, key_id)
+  VALUES (new_secret, new_name, new_description, new_key_id) RETURNING id $$;
+CREATE FUNCTION vault.update_secret(secret_id uuid, new_secret text DEFAULT NULL,
+    new_name text DEFAULT NULL, new_description text DEFAULT NULL, new_key_id uuid DEFAULT NULL)
+  RETURNS void LANGUAGE sql AS $$
+  UPDATE vault.secrets SET secret = coalesce(new_secret, secret), name = coalesce(new_name, name),
+    description = coalesce(new_description, description), key_id = coalesce(new_key_id, key_id),
+    updated_at = now()
+  WHERE id = secret_id $$;
+REVOKE ALL ON SCHEMA vault FROM PUBLIC;
 `;
 
 /**
- * A new database with the Supabase stub and the migration applied twice; dropped after the scenario
- * (t.after). db.query runs as the connecting superuser; db.pool is for transactions of one's own.
+ * Runs sql on a connection of its own, closed afterwards (release(true) ends it): a migration's
+ * session settings (0001's guard sets default_transaction_read_only once 0002 is applied) stay with it.
  */
-async function supabaseDatabase(t) {
+async function applyOnce(pool, sql) {
+  const client = await pool.connect();
+  try {
+    return await client.query(sql);
+  } finally {
+    client.release(true);
+  }
+}
+
+/**
+ * A new database with the Supabase stub and every migration up to through (a file name or its number,
+ * '0001'; the latest by default) applied in order, the last of them twice; dropped after the scenario
+ * (t.after). db.query runs as the connecting superuser; db.pool is for transactions of one's own.
+ * db.migrate() applies the latest migration (again); db.migrateAll() applies every one in order.
+ */
+async function supabaseDatabase(t, { through = MIGRATIONS.at(-1).name } = {}) {
+  const applied = MIGRATIONS.slice(0, migrationIndex(through) + 1);
   const { Pool } = require('pg');
   const name = `threatlint_supabase_${crypto.randomBytes(6).toString('hex')}`;
   const admin = new Pool({ connectionString: DATABASE_URL, max: 1 });
@@ -208,7 +294,10 @@ async function supabaseDatabase(t) {
     /** Run (in order) before the drop: what still uses the database, such as a Workbench, closes. */
     beforeDrop: [],
     query: (sql, params = []) => pool.query(sql, params),
-    migrate: () => pool.query(MIGRATION),
+    migrate: () => applyOnce(pool, MIGRATION),
+    async migrateAll() {
+      for (const migration of MIGRATIONS) await applyOnce(pool, migration.sql);
+    },
     drop() {
       dropped ||= (async () => {
         try {
@@ -226,9 +315,24 @@ async function supabaseDatabase(t) {
   };
   t.after(() => db.drop());
   await pool.query(SUPABASE_STUB);
-  await db.migrate();
-  await db.migrate();
+  for (const migration of applied) await applyOnce(pool, migration.sql);
+  await applyOnce(pool, applied.at(-1).sql);
   return db;
+}
+
+/**
+ * Makes { id, name } a member with a raw insert of the sealed name and its blind index, as the
+ * project owner could: for fixtures that threatlint_private.add_member refuses (an anonymous user).
+ */
+function insertMember(db, { id, name }) {
+  return db.query(
+    `INSERT INTO public.threatlint_members (user_id, display_name, display_name_key)
+     SELECT $1::uuid, threatlint_private.seal($2::text, k.data_key),
+       threatlint_private.blind('member-name', lower(normalize($2::text, NFKC)), k.index_key)
+     FROM (SELECT threatlint_private.data_key() AS data_key,
+                  threatlint_private.index_key() AS index_key) k`,
+    [id, name],
+  );
 }
 
 // ── The project ──────────────────────────────────────────────────────────────
@@ -280,8 +384,9 @@ function postgrestStatus(code, role) {
 
 /**
  * users: [{ id, email, confirmed = true, anonymous = false }] in auth.users; members: [{ id, name,
- * email }] (each also a user) in threatlint_members. Settings: otpLength (6), otpExpirySeconds
- * (3600), emailFrequencySeconds (60), accessTokenSeconds (3600), reuseIntervalSeconds (10).
+ * email }] (each also a user) added with threatlint_private.add_member. Settings: otpLength (6),
+ * otpExpirySeconds (3600), emailFrequencySeconds (60), accessTokenSeconds (3600),
+ * reuseIntervalSeconds (10).
  */
 async function supabaseProject(
   t,
@@ -328,11 +433,13 @@ async function supabaseProject(
     );
   }
 
-  async function addMember({ id, name, email }) {
-    await db.query(
-      'INSERT INTO public.threatlint_members (user_id, display_name, email) VALUES ($1, $2, $3)',
-      [id, name, email],
-    );
+  /** Adds the user whose email is email as name, as the owner does; answers add_member's text. */
+  async function addMember({ name, email }) {
+    const { rows } = await db.query('SELECT threatlint_private.add_member($1, $2) AS answer', [
+      email,
+      name,
+    ]);
+    return rows[0].answer;
   }
 
   // ── GoTrue ──
@@ -959,6 +1066,54 @@ async function supabaseProject(
     });
   }
 
+  /**
+   * Storage's move, as it is understood (unverified): the source is selected, then renamed by one
+   * UPDATE … RETURNING as the member, so the row keeps its id and the policies decide.
+   */
+  async function move(body, who) {
+    const { bucketId, sourceKey, destinationKey } = body || {};
+    if (![bucketId, sourceKey, destinationKey].every(value => typeof value === 'string' && value))
+      return storageError(
+        'InvalidRequest',
+        "body must have required properties 'bucketId', 'sourceKey', 'destinationKey'",
+      );
+    project.calls.push(`move:${sourceKey}`);
+    if (!(await bucketRow(bucketId))) return storageError('NoSuchBucket', 'Bucket not found');
+    if (!VALID_KEY.test(destinationKey))
+      return storageError('InvalidKey', `Invalid key: ${destinationKey}`);
+    let outcome;
+    try {
+      outcome = await asRole(
+        who,
+        async client => {
+          const source = await client.query(
+            'SELECT id FROM storage.objects WHERE bucket_id = $1 AND name = $2',
+            [bucketId, sourceKey],
+          );
+          if (!source.rows.length) return 'missing';
+          const moved = await client.query(
+            `UPDATE storage.objects SET name = $3, updated_at = now()
+             WHERE bucket_id = $1 AND name = $2 RETURNING id`,
+            [bucketId, sourceKey, destinationKey],
+          );
+          return moved.rows.length ? 'moved' : 'refused';
+        },
+        { target: '/object/move' },
+      );
+    } catch (error) {
+      return storageDbFailure(error);
+    }
+    if (outcome === 'missing') return storageError('NoSuchKey', 'Object not found');
+    if (outcome === 'refused')
+      return storageError('AccessDenied', 'new row violates row-level security policy');
+    const stored = project.objects.get(sourceKey);
+    if (stored) {
+      project.objects.set(destinationKey, stored);
+      project.objects.delete(sourceKey);
+    }
+    return json(200, { message: 'Successfully moved' });
+  }
+
   async function remove(bucketId, body, who) {
     const prefixes = body?.prefixes;
     if (!Array.isArray(prefixes) || !prefixes.every(name => typeof name === 'string'))
@@ -997,6 +1152,15 @@ async function supabaseProject(
         who.error === 'expired' ? 'jwt expired' : 'invalid signature',
       );
     const route = url.pathname.slice('/storage/v1'.length);
+    if (route === '/object/move' && method === 'POST') {
+      let body;
+      try {
+        body = JSON.parse(bytes.toString('utf8'));
+      } catch {
+        return storageError('InvalidRequest', 'Body is not valid JSON');
+      }
+      return move(body, who);
+    }
     const authenticated = /^\/object\/authenticated\/([^/]+)\/(.+)$/.exec(route);
     if (authenticated && method === 'GET') {
       const name = objectNameOf(authenticated[2]);
@@ -1110,13 +1274,68 @@ async function supabaseProject(
         [BUCKET, prefix],
       )
     ).rows.map(row => row.name);
-  /** The threatlint_reports row of id (as the project owner sees it), or null. */
+  /**
+   * Archived names of user uid (archive/<plan id>/<uid>/…), in byte order, as the project owner sees
+   * them.
+   */
+  project.archivedNames = async uid =>
+    (
+      await db.query(
+        `SELECT name FROM storage.objects
+         WHERE bucket_id = $1 AND name ~ '^archive/[0-9]+/' AND split_part(name, '/', 3) = $2
+         ORDER BY name COLLATE "C"`,
+        [BUCKET, uid],
+      )
+    ).rows.map(row => row.name);
+  /**
+   * The threatlint_reports row of id with its current version's version, title, has_pdf and has_docx
+   * and its current publication's time as updated_at (as the project owner sees it), or null.
+   */
   project.reportRow = async id =>
-    (await db.query('SELECT * FROM public.threatlint_reports WHERE id = $1', [id])).rows[0] || null;
+    (
+      await db.query(
+        `SELECT r.*, v.version, v.title, v.has_pdf, v.has_docx, p.published_at AS updated_at
+         FROM public.threatlint_reports r
+           JOIN public.threatlint_report_publications p ON p.id = r.current_publication_id
+           JOIN public.threatlint_report_versions v ON v.id = p.version_id
+         WHERE r.id = $1`,
+        [id],
+      )
+    ).rows[0] || null;
+  /**
+   * count reports of ownerId (seed-1 … seed-<count>), each with one version and one publication of
+   * 10 bytes, in one statement: its transaction checks the deferred current publication at commit.
+   */
+  project.seedReports = (ownerId, count) =>
+    db.query(
+      `WITH seeds AS MATERIALIZED (
+         SELECT 'seed-' || g AS id,
+           nextval(pg_get_serial_sequence('public.threatlint_report_publications', 'id')) AS publication
+         FROM generate_series(1, $2::integer) g
+       ), k AS MATERIALIZED (
+         SELECT threatlint_private.seal('', threatlint_private.data_key()) AS empty
+       ), reports AS (
+         INSERT INTO public.threatlint_reports (id, owner_id, published_at, current_publication_id)
+         SELECT id, $1::uuid, 1, publication FROM seeds
+         RETURNING id
+       ), versions AS (
+         INSERT INTO public.threatlint_report_versions
+           (report_id, version, agent_id, title, source_label, workspace, created_at, summary,
+            quality_note, conversion_note)
+         SELECT r.id, 'aaaaaaaaaaaaaaaaaaaaaaaa', 'appsec-threat-modeler', 'Seed', k.empty, k.empty, 1,
+           k.empty, k.empty, k.empty
+         FROM reports r CROSS JOIN k
+         RETURNING id, report_id
+       )
+       INSERT INTO public.threatlint_report_publications (id, version_id, origin, bytes, published_at)
+       SELECT s.publication, v.id, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 10, 1
+       FROM versions v JOIN seeds s ON s.id = v.report_id`,
+      [ownerId, count],
+    );
   project.addUser = addUser;
   project.addMember = addMember;
-  project.removeMember = id =>
-    db.query('DELETE FROM public.threatlint_members WHERE user_id = $1', [id]);
+  /** Ends user id's membership as the owner does: the row stays, with deleted_at. */
+  project.removeMember = id => db.query('SELECT threatlint_private.remove_member_by_id($1)', [id]);
   /** Refresh tokens the project still knows for user id (for assertions; never their values). */
   project.liveSessions = userId => [...sessions.values()].filter(s => s.userId === userId).length;
   return project;
@@ -1125,11 +1344,13 @@ async function supabaseProject(
 module.exports = {
   supabaseDatabase,
   supabaseProject,
+  insertMember,
   loopbackUrl,
   postgrestStatus,
   SKIP,
   DATABASE_URL,
   MIGRATION,
+  MIGRATIONS,
   ROLES,
   SUPABASE_STUB,
   PROJECT_URL,

@@ -15,6 +15,8 @@ const {
   supabaseUsersConfig,
   createSupabaseUsers,
   signInProvider,
+  SECRET_KEY,
+  EMAIL,
 } = require('../lib/supabase-users.cjs');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
@@ -103,6 +105,16 @@ describe('Feature: the gateway settings for Supabase user creation', () => {
 });
 
 describe('Feature: a Supabase Auth user for a GitHub identity', () => {
+  it('Scenario: Given the Supabase directory reuses the key and email patterns, then they are exported unchanged', () => {
+    assert.equal(SECRET_KEY.source, '^sb_secret_[A-Za-z0-9_-]{1,200}$');
+    assert.equal(SECRET_KEY.flags, '');
+    assert.equal(
+      EMAIL.source,
+      '^[^\\s@\\x00-\\x1f\\x7f]+@[^\\s@\\x00-\\x1f\\x7f]+\\.[^\\s@\\x00-\\x1f\\x7f]+$',
+    );
+    assert.equal(EMAIL.flags, '');
+  });
+
   it('Scenario: Given GitHub and other subjects, then only GitHub is recognized', () => {
     assert.equal(signInProvider('github|42'), 'github');
     for (const subject of [

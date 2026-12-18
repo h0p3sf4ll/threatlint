@@ -50,7 +50,8 @@ function fixture(t) {
       memberships.get(id).add(subject);
     },
   };
-  const restart = () => {
+  // recordOrganization, when given, is passed on as the service's option.
+  const restart = ({ recordOrganization } = {}) => {
     const companies = createCompanies({ directory, companies: [] });
     return {
       companies,
@@ -66,6 +67,7 @@ function fixture(t) {
           }
           grants.push(args);
         },
+        ...(recordOrganization ? { recordOrganization } : {}),
       }),
     };
   };
@@ -364,4 +366,90 @@ it('resumes a rejected legacy social-connection request with the same journal en
     1,
     'only explicit creator membership is granted once',
   );
+});
+
+/** A recordOrganization that keeps its calls and fails the next `failures` of them with reason. */
+function recorder({ failures = 0, reason = 'HTTP 503' } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async recordOrganization(...args) {
+      calls.push(args);
+      if (failures > 0) {
+        failures -= 1;
+        throw Object.assign(new Error(`The Supabase directory did not record it (${reason})`), {
+          code: 'supabase_directory_failed',
+          reason,
+        });
+      }
+      return 'created';
+    },
+  };
+}
+
+it('Given recordOrganization fails, when an organization is created, then the answer is 503 with retryAfter, the journal stays incomplete, the company is not remembered and discovery hides it; the retry with the same key records it once more, completes, and Auth0 saw exactly one create', async t => {
+  const state = fixture(t),
+    input = { name: 'Recorded Team', idempotencyKey: crypto.randomUUID() },
+    directory = recorder({ failures: 1 }),
+    first = state.restart(directory);
+  await assert.rejects(first.service.create(identity, input), error => {
+    assert.equal(error.status, 503);
+    assert.equal(error.code, 'organization_operation_unavailable');
+    assert.equal(error.retryAfter, 30);
+    assert.match(error.message, /has not recorded it yet/);
+    return true;
+  });
+  const file = path.join(state.directory, 'organization-operations.json');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).operations[0].complete, false);
+  assert.deepEqual(first.companies.list(), []);
+  assert.deepEqual(await first.service.memberships(identity), []);
+  assert.equal(directory.calls.length, 1);
+  assert.deepEqual(directory.calls[0][0], identity);
+  const restarted = state.restart(directory),
+    company = await restarted.service.create(identity, input);
+  assert.equal(directory.calls.length, 2);
+  assert.deepEqual(directory.calls[1], [identity, company]);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).operations[0].complete, true);
+  assert.equal(restarted.companies.forOrganization(company.organizationId).slug, company.slug);
+  assert.equal(state.calls.filter(value => value === 'create').length, 1);
+  assert.equal(state.grants.length, 2, 'the creator grant is idempotent and given again');
+});
+
+it('Given recordOrganization fails with not_migrated, when an organization is created, then the 503 names migration 0002', async t => {
+  const state = fixture(t),
+    { service } = state.restart(recorder({ failures: 1, reason: 'not_migrated' }));
+  await assert.rejects(
+    service.create(identity, { name: 'Early Team', idempotencyKey: crypto.randomUUID() }),
+    error => {
+      assert.equal(error.status, 503);
+      assert.equal(error.retryAfter, 300);
+      assert.match(error.message, /needs migration 0002/);
+      return true;
+    },
+  );
+});
+
+it('Given a completed creation, when it is retried, then recordOrganization is not called', async t => {
+  const state = fixture(t),
+    input = { name: 'Done Team', idempotencyKey: crypto.randomUUID() },
+    directory = recorder();
+  const company = await state.restart(directory).service.create(identity, input);
+  assert.equal(directory.calls.length, 1);
+  assert.equal(
+    (await state.restart(directory).service.create(identity, input)).organizationId,
+    company.organizationId,
+  );
+  assert.equal(directory.calls.length, 1);
+});
+
+it('Given no recordOrganization, when an organization is created, then the creation completes as before', async t => {
+  const state = fixture(t),
+    { service, companies } = state.restart();
+  const company = await service.create(identity, {
+    name: 'Plain Team',
+    idempotencyKey: crypto.randomUUID(),
+  });
+  assert.equal(companies.forOrganization(company.organizationId).slug, company.slug);
+  const file = path.join(state.directory, 'organization-operations.json');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).operations[0].complete, true);
 });

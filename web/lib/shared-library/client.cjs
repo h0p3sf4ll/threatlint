@@ -8,7 +8,8 @@
  *                  string code (else the x-sb-error-code header);
  * - rpc(name)      POST /rest/v1/rpc/<name> (PostgREST);
  * - rest(path)     /rest/v1<path> (PostgREST);
- * - upload, download, removeObjects   objects of the threatlint-reports bucket (Storage).
+ * - upload, download, moveObject, removeObjects (0001 projects)
+ *                  objects of the threatlint-reports bucket (Storage).
  *
  * Every request carries the apikey header, adds Authorization: Bearer only with a token, refuses
  * redirects, has a timeout (30 s; an upload or a remote procedure 30 s plus 1 s per 128 KiB it sends,
@@ -28,7 +29,8 @@
  *                  also 57014 (the statement timeout cancelled the call, which load can cause) and
  *                  55P03 (a lock wait outlasted lock_timeout: another publish of the same member,
  *                  or of the same report id, held it), so the same request is tried again later,
- *                  never refused for good (the repository decides whether it is one report's)
+ *                  never refused for good (the repository decides whether it is one report's);
+ *                  and Storage's Duplicate (409: the name exists, and an upload never replaces it)
  *
  * Storage answers most errors with HTTP 400 and the real status in its body, so a Storage answer is
  * classified by its body (statusCode, code or error), never by the HTTP status alone. A refusal raised
@@ -52,6 +54,8 @@ const PATH = /^(?:\/[A-Za-z0-9_.-]+)*\/?$/;
 const RPC_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 const OBJECT_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/;
 const SQL_STATE = /^[0-9A-Z]{5}$/;
+/** An archive name: archive/<plan id>/ and the object name it was moved from (migration 0002). */
+const ARCHIVE_PREFIX = /^archive\/[0-9]{1,18}\//;
 /** '<code>: <text>' as the library's SQL raises a refusal; the code may carry ':<detail>'. */
 const RAISED = /^([a-z][a-z0-9_]{0,63}(?::[A-Za-z0-9_]{1,64})?): ?([\s\S]*)$/;
 const GOTRUE_UNAUTHORIZED = new Set(['bad_jwt', 'no_authorization']);
@@ -103,6 +107,23 @@ function objectName(name) {
   if (segments.some(segment => segment === '..' || segment === '.'))
     throw new TypeError('A shared library object name is required');
   return segments.map(encodeURIComponent).join('/');
+}
+
+/** An object name a move takes into the archive: archive/<plan id>/<a live object name>. */
+function archiveName(name) {
+  const prefix = typeof name === 'string' ? ARCHIVE_PREFIX.exec(name) : null;
+  if (!prefix || ARCHIVE_PREFIX.test(name.slice(prefix[0].length)))
+    throw new TypeError('A shared library archive name is required');
+  objectName(name.slice(prefix[0].length));
+  return name;
+}
+
+/**
+ * Whether error says the project lacks a function (PostgREST PGRST202): the library has applied
+ * migration 0001 only, so the caller falls back to what 0001 offers.
+ */
+function missingFunction(error) {
+  return error instanceof SupabaseError && error.kind === 'not_found' && error.code === 'PGRST202';
 }
 
 function queryString(query) {
@@ -412,8 +433,11 @@ function createSupabaseClient({
     return jsonOf('rest', answer);
   }
 
-  /** Stores buffer as object name of the bucket (replacing it when upsert). */
-  async function upload(name, buffer, { token, contentType, upsert = true } = {}) {
+  /**
+   * Stores buffer as object name of the bucket. An existing name is never replaced unless upsert:
+   * Storage answers Duplicate (unavailable, code Duplicate), and the caller decides what it means.
+   */
+  async function upload(name, buffer, { token, contentType, upsert = false } = {}) {
     if (!Buffer.isBuffer(buffer)) throw new TypeError('An upload needs binary content');
     if (typeof contentType !== 'string' || !contentType)
       throw new TypeError('An upload needs a content type');
@@ -442,8 +466,26 @@ function createSupabaseClient({
   }
 
   /**
+   * Moves the object named from to the name to in the bucket (Storage's move: the stored bytes are
+   * kept). from is a live object name and to an archive name; the project decides whether it may.
+   */
+  async function moveObject(from, to, { token } = {}) {
+    if (typeof from !== 'string' || ARCHIVE_PREFIX.test(from))
+      throw new TypeError('A shared library object name is required');
+    objectName(from);
+    archiveName(to);
+    await request('storage', '/storage/v1/object/move', {
+      method: 'POST',
+      body: JSON.stringify({ bucketId: BUCKET, sourceKey: from, destinationKey: to }),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      token,
+    });
+  }
+
+  /**
    * Deletes the objects with exactly these names (Storage matches each prefix as a whole name), at
-   * most 1000 a request. Names that do not exist are ignored by Storage.
+   * most 1000 a request. Names that do not exist are ignored by Storage. Only for a project with
+   * migration 0001 alone: from 0002 on, the project keeps every file and this removes nothing.
    */
   async function removeObjects(names, { token } = {}) {
     const list = [...new Set(Array.isArray(names) ? names : [])];
@@ -463,12 +505,13 @@ function createSupabaseClient({
     shutdown.abort();
   }
 
-  return { origin, auth, rpc, rest, upload, download, removeObjects, close };
+  return { origin, auth, rpc, rest, upload, download, moveObject, removeObjects, close };
 }
 
 module.exports = {
   createSupabaseClient,
   SupabaseError,
+  missingFunction,
   BUCKET,
   MAX_ANSWER_BYTES,
   UPLOAD_MAX_TIMEOUT_MS,

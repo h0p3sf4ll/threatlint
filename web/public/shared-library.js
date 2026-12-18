@@ -185,7 +185,7 @@
     $('shared-library-privacy').hidden = state === 'off' || !project;
     if (project)
       $('shared-library-privacy').textContent =
-        `Shared reports are stored in the Supabase project ${project}. Deleting one removes it from the library for every member, but copies may remain in that project’s backups.`;
+        `Shared reports are stored in the Supabase project ${project}. Deleting one hides it from every member, but that project and its backups may keep it.`;
     $('shared-library-account').hidden = !(state === 'signed_in' || remedy);
     $('shared-library-sync').hidden = status?.active !== true;
     const notice = text(status?.notice);
@@ -197,8 +197,9 @@
 
   /**
    * The banner: the sign-in offer to a configured, signed-out desktop that has not dismissed it
-   * (naming the project and the backups caveat, and saying so when the library signed this computer
-   * out), or, to a member who has not answered the consent question, the way to finish signing in.
+   * (naming the project and that it may keep deleted reports, and saying so when the library signed
+   * this computer out), or, to a member who has not answered the consent question, the way to finish
+   * signing in.
    */
   function renderBanner() {
     const project = text(status?.project);
@@ -212,7 +213,7 @@
         ? SIGNED_OUT
         : 'Sign in to share findings and reports with your team.';
     $('shared-library-banner-text').textContent = project
-      ? `${lead} Shared reports are stored in the Supabase project ${project}. Deleted reports may remain in that project’s backups.`
+      ? `${lead} Shared reports are stored in the Supabase project ${project}. Deleted reports may stay in that project and its backups.`
       : lead;
     $('shared-library-banner-sign-in').textContent = finish ? 'Choose reports' : 'Sign in';
     $('shared-library-banner-dismiss').textContent = finish

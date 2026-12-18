@@ -24,6 +24,17 @@ const { unavailable } = require('../auth0-management.cjs');
  * workers.stopProfile: review sets, imports and jobs they started would otherwise run on for hours with the
  * company's saved connections, and a busy worker is never evicted. The stop comes before the save, so a
  * database that does not confirm the change (its 503) never leaves that Workbench running.
+ *
+ * With supabaseDirectory (supabase-directory.cjs), member changes are also recorded in the team
+ * library's Supabase project. A new member is recorded before Auth0 makes them a member, and a
+ * failure answers 503 without adding them; if Auth0 then does not add them, that membership is
+ * ended again (not awaited). A role change, sent by subject or by profile id, is recorded after it
+ * is saved, and a removal after Auth0 removed them; neither is awaited, so a failure never changes
+ * the answer and is only logged (through log, without names or emails). An administrator's GET
+ * /api/access syncs the whole member list, blocked members left out, whenever it differs from the
+ * last list synced, so the next Members page view repairs a record that failed. The organization
+ * each record names is the registry's (companies), not the copy a session took at sign-in, so a
+ * session older than a rename never records the old name.
  */
 function registerMemberRoutes(
   app,
@@ -38,9 +49,71 @@ function registerMemberRoutes(
     saved = async () => null,
     tenantOrigin,
     secure,
+    supabaseDirectory = null,
+    companies = null,
+    log = message => console.error(message),
   },
 ) {
   const ROLE_CHANGED = 'The role change is in effect on this gateway.';
+  // organizationId -> signature of the member list last synced to the Supabase directory.
+  const synced = new Map();
+  /** Makes the next member list of company sync again. */
+  function forget(company) {
+    synced.delete(company.organizationId);
+  }
+  /** Lets a directory record finish in the background; a failure is logged, never answered. */
+  function later(promise, what) {
+    promise.catch(error =>
+      log(
+        `The team library did not record ${what} (${error?.reason || 'error'}); the next Members page view records it.`,
+      ),
+    );
+  }
+  /** The registry's entry of company (its current slug and name), or company when it has none. */
+  function organizationOf(company) {
+    return companies?.forOrganization(company.organizationId) || company;
+  }
+  /** The member of company as the directory takes it, from the member list rbac keeps. */
+  function directoryMember(member) {
+    return {
+      issuer: member.issuer,
+      subject: member.subject,
+      email: member.email,
+      displayName: member.displayName,
+    };
+  }
+  /**
+   * Syncs an administrator's member list (read at listedAt) to the directory when it changed since
+   * the last sync. Blocked members were removed here, so the sync ends their membership.
+   */
+  function recordMembers(actor, members, listedAt) {
+    const company = actor.company,
+      listed = members
+        .filter(member => member.subject && !member.blocked)
+        .map(member => ({ ...directoryMember(member), role: member.role }));
+    const signature = JSON.stringify(
+      listed
+        .map(member => [member.subject, member.role, member.email, member.displayName])
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
+    );
+    if (synced.get(company.organizationId) === signature) return;
+    synced.set(company.organizationId, signature);
+    later(
+      supabaseDirectory
+        .syncMembers({
+          organization: organizationOf(company),
+          members: listed,
+          listedAt,
+          by: auth.identity(actor.id),
+        })
+        .catch(error => {
+          // Only this list's entry goes, so the next view tries again; a newer one stays.
+          if (synced.get(company.organizationId) === signature) forget(company);
+          throw error;
+        }),
+      'the member list',
+    );
+  }
   /** Whether a company profile may review; a removed member, or a role store that cannot be read, may not. */
   function reviews(profileId, company) {
     try {
@@ -82,7 +155,13 @@ function registerMemberRoutes(
   }
   app.get('/api/access', async (req, res, next) => {
     try {
-      res.json(await memberAccess(req.threatlintSession.user));
+      const actor = req.threatlintSession.user,
+        // Before the list is read: a membership the directory started after this is left as it is.
+        listedAt = Date.now(),
+        result = await memberAccess(actor);
+      if (supabaseDirectory && actor.company && result.permissions?.manageMembers)
+        recordMembers(actor, result.members, listedAt);
+      res.json(result);
     } catch (error) {
       next(error);
     }
@@ -153,8 +232,14 @@ function registerMemberRoutes(
             ? profileOf(req.body.subject, actor.company)
             : undefined;
         const before = !!profileId && reviews(profileId, actor.company);
-        if (req.body?.userId) access.update(actor, req.body);
-        else {
+        // The member whose role changed, recorded in the directory once the change is saved.
+        let changed = null;
+        if (req.body?.userId) {
+          // Read before the change, as below; a member with a federated subject is recorded too.
+          const member = current.members.find(item => item.userId === req.body.userId);
+          access.update(actor, req.body);
+          if (member?.subject) changed = member;
+        } else {
           if (
             !req.body ||
             Object.keys(req.body).some(key => !['subject', 'role'].includes(key)) ||
@@ -170,7 +255,9 @@ function registerMemberRoutes(
           // Validate the local assignment before the external membership change.
           if (!['administrator', 'analyst', 'viewer'].includes(req.body.role))
             throw Object.assign(new Error('Choose a valid role'), { status: 400 });
-          if (current.members.some(member => member.subject === req.body.subject))
+          // Read before the change: an administrator who makes themselves a viewer lists no one after it.
+          changed = current.members.find(member => member.subject === req.body.subject) || null;
+          if (changed)
             access.updateIdentity(actor, {
               issuer: `${tenantOrigin}/`,
               subject: req.body.subject,
@@ -194,16 +281,72 @@ function registerMemberRoutes(
                 { status: 503, code: 'database_unavailable', retryAfter: 5 },
               );
             });
-            await organizations.management.addMember(
-              actor.company.organizationId,
-              req.body.subject,
-            );
+            // Recorded in the team library before Auth0 makes them a member, as their role is.
+            if (supabaseDirectory) {
+              const added = access
+                .access(actor)
+                .members.find(member => member.subject === req.body.subject);
+              forget(actor.company);
+              await supabaseDirectory
+                .recordMember({
+                  organization: organizationOf(actor.company),
+                  member: {
+                    issuer: `${tenantOrigin}/`,
+                    subject: req.body.subject,
+                    email: added?.email,
+                    displayName: added?.displayName,
+                  },
+                  role: req.body.role,
+                  by: auth.identity(actor.id),
+                })
+                .catch(error => {
+                  throw Object.assign(
+                    new Error(
+                      error?.reason === 'not_migrated'
+                        ? 'The member was not added: the team library’s Supabase project needs migration 0002. Ask the gateway operator to apply it.'
+                        : 'The member was not added: the team library did not record them. Try again in a few seconds.',
+                      { cause: error },
+                    ),
+                    { status: 503, code: 'directory_unavailable', retryAfter: 5 },
+                  );
+                });
+            }
+            try {
+              await organizations.management.addMember(
+                actor.company.organizationId,
+                req.body.subject,
+              );
+            } catch (error) {
+              // Not a member after all: the membership just recorded ends again (not awaited).
+              if (supabaseDirectory)
+                later(
+                  supabaseDirectory.removeMember({
+                    organizationId: actor.company.organizationId,
+                    member: { issuer: `${tenantOrigin}/`, subject: req.body.subject },
+                    by: auth.identity(actor.id),
+                  }),
+                  'a member Auth0 did not add',
+                );
+              throw error;
+            }
           }
         }
         forgetMemberships();
         await expireTunnels();
         await stopIfReviewTaken(profileId, actor.company, before);
         await saved(ROLE_CHANGED);
+        if (supabaseDirectory && changed) {
+          forget(actor.company);
+          later(
+            supabaseDirectory.recordMember({
+              organization: organizationOf(actor.company),
+              member: directoryMember(changed),
+              role: req.body.role,
+              by: auth.identity(actor.id),
+            }),
+            'a role change',
+          );
+        }
         res.json(await memberAccess(actor));
       });
     } catch (error) {
@@ -233,6 +376,18 @@ function registerMemberRoutes(
         const removedProfile = profileOf(target.subject, actor.company);
         if (removedProfile) await workers.stopProfile(removedProfile);
         await organizations.management.removeMember(actor.company.organizationId, target.subject);
+        // Not awaited: the record never holds the queue or a removal back.
+        if (supabaseDirectory) {
+          forget(actor.company);
+          later(
+            supabaseDirectory.removeMember({
+              organizationId: actor.company.organizationId,
+              member: target,
+              by: auth.identity(actor.id),
+            }),
+            'a member removal',
+          );
+        }
         forgetMemberships();
         const signedOut = auth.identity(actor.id)?.subject === target.subject;
         const removed =

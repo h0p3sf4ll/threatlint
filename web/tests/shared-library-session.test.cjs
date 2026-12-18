@@ -5,7 +5,8 @@
  * tokens safe, fresh and single-use (web/lib/shared-library/session.cjs).
  *
  * Supabase is a fake behind fetchImpl: it issues numbered token pairs, rotates refresh tokens once,
- * and answers the membership table. No scenario reaches the network.
+ * and answers the membership through threatlint_me (migration 0002), or through the membership table
+ * on a project with only migration 0001. No scenario reaches the network.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -42,10 +43,14 @@ const reply = (status, body, headers = {}) =>
  * A fake Supabase project. Token pairs are numbered (access-N, refresh-N); a refresh token works
  * once. members maps user id to its membership row. fail(name) may return a Response to answer
  * instead (name: otp, verify, token, logout, members). clock() is the fake's own now in seconds.
+ * The membership read (members) is threatlint_me, which answers the sign-in's own email; with
+ * migration '0001', threatlint_me answers PGRST202 (me) and the row is read from threatlint_members
+ * (members), with the email the row keeps.
  */
 function fakeSupabase({
   members = { [ALICE]: { display_name: 'Alice', email: EMAIL } },
   clock,
+  migration = '0002',
 } = {}) {
   const fake = {
     calls: [],
@@ -84,6 +89,7 @@ function fakeSupabase({
         '/auth/v1/token': 'token',
         '/auth/v1/logout': 'logout',
         '/rest/v1/threatlint_members': 'members',
+        '/rest/v1/rpc/threatlint_me': migration === '0001' ? 'me' : 'members',
       }[target.pathname] || target.pathname;
     fake.calls.push({ name, url, method: init.method, body, token, headers: init.headers });
     if (fake.delays[name]) await fake.delays[name];
@@ -104,6 +110,16 @@ function fakeSupabase({
       return reply(200, pair());
     }
     if (name === 'logout') return new Response(null, { status: 204 });
+    if (name === 'me')
+      return reply(404, { code: 'PGRST202', message: 'Could not find the function' });
+    if (name === 'members' && target.pathname.startsWith('/rest/v1/rpc/')) {
+      if (fake.rejected.has(token)) return reply(401, { code: 'PGRST301', message: 'JWT expired' });
+      const row = fake.members[ALICE];
+      return reply(
+        200,
+        row ? { user_id: ALICE, display_name: row.display_name, email: EMAIL } : null,
+      );
+    }
     if (name === 'members') {
       if (fake.rejected.has(token)) return reply(401, { code: 'PGRST301', message: 'JWT expired' });
       const id = target.searchParams.get('user_id').replace(/^eq\./, '');
@@ -143,10 +159,13 @@ function fakeBox() {
   return box;
 }
 
-function setup(t, { members, secretBox = null, storageDir = temporary(t), config = CONFIG } = {}) {
+function setup(
+  t,
+  { members, secretBox = null, storageDir = temporary(t), config = CONFIG, migration } = {},
+) {
   let time = 1_765_700_000_000;
   const clock = () => time;
-  const fake = fakeSupabase({ members, clock });
+  const fake = fakeSupabase({ members, clock, migration });
   const logs = [];
   const make = (options = {}) =>
     createSharedSession({
@@ -359,6 +378,46 @@ describe('Feature: signing in with the code', () => {
     assert.equal(await session.checkMembership(), null);
     assert.equal(session.status().state, 'not_member');
     assert.deepEqual(changes, ['signed_in', 'not_member']);
+  });
+
+  it('Scenario: Given a project with migration 0002, when the code is verified, then membership is read through threatlint_me and never from the table, and its email is the sign-in’s own', async t => {
+    const { fake, session } = await signedIn(t, {
+      members: { [ALICE]: { display_name: 'Alice', email: 'alice.old@example.com' } },
+    });
+    const read = fake.calls.filter(call => call.name === 'members');
+    assert.deepEqual(
+      read.map(call => [new URL(call.url).pathname, call.method, call.body]),
+      [['/rest/v1/rpc/threatlint_me', 'POST', {}]],
+    );
+    assert.deepEqual(session.member(), { id: ALICE, name: 'Alice', email: EMAIL });
+  });
+
+  it('Scenario: Given threatlint_me answers null, when membership is checked, then the user is not a member', async t => {
+    const { fake, session } = await signedIn(t);
+    delete fake.members[ALICE];
+    assert.equal(await session.checkMembership(), null);
+    assert.equal(session.status().state, 'not_member');
+  });
+
+  it('Scenario: Given a project with only migration 0001 (PGRST202), when the code is verified, then the membership row is read from the table, with the email it keeps', async t => {
+    const { fake, session } = await signedIn(t, {
+      migration: '0001',
+      members: { [ALICE]: { display_name: 'Alice', email: 'alice.old@example.com' } },
+    });
+    assert.deepEqual(
+      fake.calls.slice(-2).map(call => [call.name, new URL(call.url).pathname]),
+      [
+        ['me', '/rest/v1/rpc/threatlint_me'],
+        ['members', '/rest/v1/threatlint_members'],
+      ],
+    );
+    assert.deepEqual(session.member(), {
+      id: ALICE,
+      name: 'Alice',
+      email: 'alice.old@example.com',
+    });
+    delete fake.members[ALICE];
+    assert.equal(await session.checkMembership(), null);
   });
 
   it('Scenario: Given a hostile display name when membership is read then it is one bounded line', async t => {

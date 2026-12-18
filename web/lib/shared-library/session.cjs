@@ -39,7 +39,7 @@ const path = require('node:path');
 const { writeFileAtomic } = require('../atomic-file.cjs');
 const { HttpError } = require('../http.cjs');
 const { line } = require('../data/library-model.cjs');
-const { SupabaseError } = require('./client.cjs');
+const { SupabaseError, missingFunction } = require('./client.cjs');
 
 const FILE = 'shared-library.json';
 const VERSION = 1;
@@ -410,13 +410,24 @@ function createSharedSession({
     };
   }
 
-  /** The membership row of the signed-in user: { name, email }, or false when there is none. */
+  /**
+   * The membership of the signed-in user: { name, email }, or false when there is none. It is
+   * threatlint_me's answer (migration 0002: the live membership, with the sign-in's own email), or on
+   * a project with migration 0001 alone (PGRST202) the user's threatlint_members row.
+   */
   async function readMembership(token, userId) {
-    const answer = await client.rest('/threatlint_members', {
-      token,
-      query: { select: 'user_id,display_name,email', user_id: `eq.${userId}` },
-    });
-    const row = Array.isArray(answer.json) ? objectOf(answer.json[0]) : null;
+    let answer;
+    try {
+      answer = await client.rpc('threatlint_me', {}, { token });
+    } catch (error) {
+      if (!missingFunction(error)) throw error;
+      const { json } = await client.rest('/threatlint_members', {
+        token,
+        query: { select: 'user_id,display_name,email', user_id: `eq.${userId}` },
+      });
+      answer = Array.isArray(json) ? json[0] : null;
+    }
+    const row = objectOf(answer);
     if (!row || String(row.user_id || '').toLowerCase() !== userId) return false;
     return { name: line(row.display_name, 80) || 'Member', email: line(row.email, 320) };
   }

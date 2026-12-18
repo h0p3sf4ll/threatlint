@@ -11,6 +11,7 @@ const { describe, it } = require('node:test');
 const {
   createSupabaseClient,
   SupabaseError,
+  missingFunction,
   BUCKET,
   MAX_ANSWER_BYTES,
 } = require('../lib/shared-library/client.cjs');
@@ -20,6 +21,7 @@ const KEY = 'sb_publishable_example';
 const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlLXRva2Vu';
 const UID = '11111111-1111-4111-8111-111111111111';
 const NAME = `${UID}/report-1/0123456789abcdef01234567/report.md`;
+const ARCHIVED = `archive/42/${NAME}`;
 /** The migration's own text of the ownerReports refusal (it starts with 'Not published:'). */
 const OWNER_REPORTS_TEXT =
   'Not published: you already keep 2000 reports in the library, the most one member may keep. Delete reports you no longer need from the Report library.';
@@ -138,7 +140,7 @@ describe('Feature: every request goes to the project only, with the key and only
 });
 
 describe('Feature: Storage objects of the threatlint-reports bucket', () => {
-  it('Scenario: Given an upload when sent then it is an upserting POST of the bytes with their content type', async () => {
+  it('Scenario: Given an upload when sent then it is a POST of the bytes with their content type that never replaces an existing file (x-upsert false), unless upsert is asked', async () => {
     const { calls, supabase } = client(() => json(200, { Key: `${BUCKET}/${NAME}` }));
     await supabase.upload(NAME, Buffer.from('# Report'), {
       token: TOKEN,
@@ -147,10 +149,84 @@ describe('Feature: Storage objects of the threatlint-reports bucket', () => {
     const [call] = calls;
     assert.equal(call.url, `${URL_VALUE}/storage/v1/object/threatlint-reports/${NAME}`);
     assert.equal(call.init.method, 'POST');
-    assert.equal(call.headers['x-upsert'], 'true');
+    assert.equal(call.headers['x-upsert'], 'false');
     assert.equal(call.headers['Content-Type'], 'text/markdown');
     assert.equal(call.headers.Authorization, `Bearer ${TOKEN}`);
     assert.equal(Buffer.from(call.init.body).toString(), '# Report');
+    await supabase.upload(NAME, Buffer.from('# Report'), {
+      token: TOKEN,
+      contentType: 'text/markdown',
+      upsert: true,
+    });
+    assert.equal(calls[1].headers['x-upsert'], 'true');
+  });
+
+  it('Scenario: Given an upload of a name Storage already holds, when it is answered Duplicate (409), then the error is unavailable with the code Duplicate', async () => {
+    const { supabase } = client(() =>
+      json(400, {
+        statusCode: '409',
+        error: 'Duplicate',
+        message: 'The resource already exists',
+      }),
+    );
+    const error = await failure(
+      supabase.upload(NAME, Buffer.from('# Report'), {
+        token: TOKEN,
+        contentType: 'text/markdown',
+      }),
+    );
+    assert.ok(error instanceof SupabaseError);
+    assert.deepEqual([error.kind, error.code, error.status], ['unavailable', 'Duplicate', 400]);
+  });
+
+  it('Scenario: Given a live name and an archive name, when the object is moved, then Storage’s move is posted with the bucket, both names and the token, refusing redirects', async () => {
+    const { calls, supabase } = client(() => json(200, { message: 'Successfully moved' }));
+    await supabase.moveObject(NAME, ARCHIVED, { token: TOKEN });
+    const [call] = calls;
+    assert.equal(call.url, `${URL_VALUE}/storage/v1/object/move`);
+    assert.equal(call.init.method, 'POST');
+    assert.equal(call.init.redirect, 'error');
+    assert.equal(call.headers.Authorization, `Bearer ${TOKEN}`);
+    assert.equal(call.headers.apikey, KEY);
+    assert.equal(call.headers['Content-Type'], 'application/json');
+    assert.deepEqual(JSON.parse(call.init.body), {
+      bucketId: 'threatlint-reports',
+      sourceKey: NAME,
+      destinationKey: ARCHIVED,
+    });
+  });
+
+  it('Scenario: Given a source that is not a live name or a destination that is not an archive name, when a move is asked, then it is refused before any request', async () => {
+    const { calls, supabase } = client();
+    for (const [from, to] of [
+      [ARCHIVED, `archive/43/${NAME}`],
+      ['../x', ARCHIVED],
+      [NAME, NAME],
+      [NAME, `archive/x/${NAME}`],
+      [NAME, `archive/1234567890123456789/${NAME}`],
+      [NAME, 'archive/42/'],
+      [NAME, `archive/42/../${NAME}`],
+      [NAME, `archive/42/archive/43/${NAME}`],
+      [null, ARCHIVED],
+    ])
+      await assert.rejects(
+        supabase.moveObject(from, to, { token: TOKEN }),
+        TypeError,
+        `${from} ${to}`,
+      );
+    assert.equal(calls.length, 0);
+  });
+
+  it('Scenario: Given a move Storage refuses, when it is answered, then AccessDenied is forbidden, NoSuchKey not_found and Duplicate unavailable (Duplicate)', async () => {
+    for (const [statusCode, code, kind] of [
+      ['403', 'AccessDenied', 'forbidden'],
+      ['404', 'NoSuchKey', 'not_found'],
+      ['409', 'Duplicate', 'unavailable'],
+    ]) {
+      const { supabase } = client(() => json(400, { statusCode, error: code, message: 'x' }));
+      const error = await failure(supabase.moveObject(NAME, ARCHIVED, { token: TOKEN }));
+      assert.deepEqual([error.kind, error.code], [kind, code]);
+    }
   });
 
   it('Scenario: Given a download when sent then it reads the authenticated object path and resolves the bytes', async () => {
@@ -600,6 +676,22 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
     });
   }
 
+  it('Scenario: Given a function the project lacks (PGRST202), when it is called, then it is not_found PGRST202, which missingFunction recognizes, and no other error is', async () => {
+    const { supabase } = client(() =>
+      json(404, { code: 'PGRST202', message: 'Could not find the function public.threatlint_me' }),
+    );
+    const error = await failure(supabase.rpc('threatlint_me', {}, { token: TOKEN }));
+    assert.deepEqual([error.kind, error.code], ['not_found', 'PGRST202']);
+    assert.equal(missingFunction(error), true);
+    for (const other of [
+      new SupabaseError('not_found', 'PGRST205', 'no table'),
+      new SupabaseError('forbidden', 'PGRST202', 'x'),
+      Object.assign(new Error('x'), { kind: 'not_found', code: 'PGRST202' }),
+      null,
+    ])
+      assert.equal(missingFunction(other), false);
+  });
+
   it('Scenario: Given a refusal the library raised as code: text when read then the message is its text', async () => {
     const { supabase } = client(() =>
       json(400, {
@@ -731,8 +823,8 @@ describe('Feature: the shared fake project answers as the real services do', () 
   const VERSION = '0123456789abcdef01234567';
 
   /** The fake, a client over it, raw(path, init) for its bare answers, and a member's token. */
-  async function project() {
-    const fake = fakeSupabase({ users: [OUTSIDER] });
+  async function project({ migration } = {}) {
+    const fake = fakeSupabase({ users: [OUTSIDER], migration });
     const supabase = createSupabaseClient({
       url: PROJECT_URL,
       key: KEY,
@@ -830,14 +922,158 @@ describe('Feature: the shared fake project answers as the real services do', () 
     assert.deepEqual(await call('threatlint_facets'), { reports: [], findings: [] });
     assert.deepEqual(await call('threatlint_my_versions'), {});
     assert.equal(await call('threatlint_get_report', { p_id: 'report-1' }), null);
+    assert.equal(await call('threatlint_me'), null);
+    assert.equal(await call('threatlint_report_exists', { p_id: 'report-1' }), false);
+    assert.equal(await call('threatlint_report_file', { p_id: 'report-1' }), null);
     for (const name of [
       'threatlint_publish_report',
       'threatlint_delete_report',
       'threatlint_stale_objects',
+      'threatlint_archive_plan',
     ]) {
       const error = await failure(call(name));
       assert.deepEqual([error.kind, error.code], ['forbidden', 'not_member'], name);
     }
+  });
+
+  /** Alice's file of version under report-1, uploaded through the client (x-upsert false). */
+  const put = (supabase, token, version, format = 'md') =>
+    supabase.upload(`${ALICE.id}/report-1/${version}/report.${format}`, Buffer.from('# report'), {
+      token,
+      contentType: format === 'md' ? 'text/markdown' : 'application/pdf',
+    });
+  const publish = (supabase, token, version) =>
+    supabase.rpc(
+      'threatlint_publish_report',
+      {
+        p_report: {
+          id: 'report-1',
+          version,
+          title: 'Threat model',
+          formats: { md: true, pdf: false, docx: false },
+        },
+        p_findings: [],
+      },
+      { token },
+    );
+  const V2 = 'fedcba9876543210fedcba98';
+
+  it('Scenario: Given a project with migration 0002, when a member reads, then threatlint_me, report_exists and report_file answer, and the tables answer 403 42501', async () => {
+    const { supabase, alice, raw } = await project();
+    assert.deepEqual(await supabase.rpc('threatlint_me', {}, { token: alice }), {
+      user_id: ALICE.id,
+      display_name: ALICE.name,
+      email: ALICE.email,
+    });
+    await put(supabase, alice, VERSION);
+    await publish(supabase, alice, VERSION);
+    const exists = id => supabase.rpc('threatlint_report_exists', { p_id: id }, { token: alice });
+    assert.equal(await exists('report-1'), true);
+    assert.equal(await exists('report-2'), false);
+    assert.deepEqual(
+      await supabase.rpc('threatlint_report_file', { p_id: 'report-1' }, { token: alice }),
+      {
+        id: 'report-1',
+        owner_id: ALICE.id,
+        version: VERSION,
+        title: 'Threat model',
+        has_pdf: false,
+        has_docx: false,
+      },
+    );
+    assert.equal(
+      await supabase.rpc('threatlint_report_file', { p_id: 'report-2' }, { token: alice }),
+      null,
+    );
+    for (const table of ['threatlint_members', 'threatlint_reports']) {
+      const answer = await raw(`/rest/v1/${table}?select=*`, {
+        headers: { Authorization: `Bearer ${alice}` },
+      });
+      assert.equal(answer.status, 403, table);
+      assert.equal(answer.body.code, '42501');
+      const error = await failure(supabase.rest(`/${table}`, { token: alice }));
+      assert.deepEqual([error.kind, error.code], ['forbidden', '42501']);
+    }
+  });
+
+  it('Scenario: Given a project with migration 0002, when a version is replaced and a report deleted, then the plan lists their files, a planned move archives each, and nothing else moves, is overwritten or removed', async () => {
+    const { fake, supabase, alice, tokenOf } = await project();
+    await put(supabase, alice, VERSION);
+    await publish(supabase, alice, VERSION);
+    await put(supabase, alice, V2);
+    // A version never published is not planned within its first hour.
+    await supabase.upload(`${ALICE.id}/report-2/${V2}/report.md`, Buffer.from('# x'), {
+      token: alice,
+      contentType: 'text/markdown',
+    });
+    const plan = () => supabase.rpc('threatlint_archive_plan', { p_limit: 1000 }, { token: alice });
+    assert.deepEqual(await plan(), []);
+    await publish(supabase, alice, V2);
+    const first = `${ALICE.id}/report-1/${VERSION}/report.md`;
+    assert.deepEqual(await plan(), [{ from: first, to: `archive/1/${first}` }]);
+    // A move to another plan's name, or of the current version, is refused; a planned one moves.
+    const current = `${ALICE.id}/report-1/${V2}/report.md`;
+    const denied = await failure(
+      supabase.moveObject(current, `archive/1/${first}`, { token: alice }),
+    );
+    assert.deepEqual([denied.kind, denied.code], ['forbidden', 'AccessDenied']);
+    const bob = await tokenOf(BOB.email);
+    const missing = await failure(supabase.moveObject(first, `archive/1/${first}`, { token: bob }));
+    assert.deepEqual([missing.kind, missing.code], ['not_found', 'NoSuchKey']);
+    await supabase.moveObject(first, `archive/1/${first}`, { token: alice });
+    assert.equal(fake.objects.has(first), false);
+    assert.equal(fake.objects.has(`archive/1/${first}`), true);
+    assert.ok(fake.calls.includes(`move:${first}`));
+    // The archived file is read by no member, its owner included.
+    const hidden = await failure(supabase.download(`archive/1/${first}`, { token: alice }));
+    assert.equal(hidden.kind, 'not_found');
+    // An overwrite is refused (x-upsert true: the update policy), and so is a plain re-upload.
+    const replaced = await failure(
+      supabase.upload(current, Buffer.from('# other'), {
+        token: alice,
+        contentType: 'text/markdown',
+        upsert: true,
+      }),
+    );
+    assert.deepEqual([replaced.kind, replaced.code], ['forbidden', 'AccessDenied']);
+    const again = await failure(put(supabase, alice, V2));
+    assert.equal(again.code, 'Duplicate');
+    // A deleted report's files are planned at once; DELETE removes nothing.
+    await supabase.rpc('threatlint_delete_report', { p_id: 'report-1' }, { token: alice });
+    assert.deepEqual(await plan(), [{ from: current, to: `archive/2/${current}` }]);
+    await supabase.removeObjects([current], { token: alice });
+    assert.equal(fake.objects.has(current), true);
+  });
+
+  it('Scenario: Given a project with only migration 0001, when the Workbench reads and cleans up, then the 0002 functions answer PGRST202, the tables are read, stale objects are listed after an hour, and DELETE removes', async () => {
+    const { fake, supabase, alice, raw } = await project({ migration: '0001' });
+    for (const name of [
+      'threatlint_me',
+      'threatlint_report_exists',
+      'threatlint_report_file',
+      'threatlint_archive_plan',
+    ]) {
+      const error = await failure(supabase.rpc(name, {}, { token: alice }));
+      assert.equal(missingFunction(error), true, name);
+    }
+    const members = await raw(`/rest/v1/threatlint_members?user_id=eq.${ALICE.id}`, {
+      headers: { Authorization: `Bearer ${alice}` },
+    });
+    assert.deepEqual(members.body, [
+      { user_id: ALICE.id, display_name: ALICE.name, email: ALICE.email },
+    ]);
+    await put(supabase, alice, VERSION);
+    await publish(supabase, alice, VERSION);
+    await put(supabase, alice, V2);
+    await publish(supabase, alice, V2);
+    const stale = () =>
+      supabase.rpc('threatlint_stale_objects', { p_limit: 1000 }, { token: alice });
+    assert.deepEqual(await stale(), []);
+    const first = `${ALICE.id}/report-1/${VERSION}/report.md`;
+    fake.objects.get(first).at -= 3_600_001;
+    assert.deepEqual(await stale(), [first]);
+    await supabase.removeObjects([first], { token: alice });
+    assert.equal(fake.objects.has(first), false);
   });
 
   it('Scenario: Given a refusal injected once with the migration’s own quota text, when the publish is called twice, then the first is refused as the migration refuses it and the second runs', async () => {

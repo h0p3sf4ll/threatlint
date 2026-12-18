@@ -157,6 +157,9 @@ function createSharedPublisher({
     };
   }
 
+  /** Whether the project has applied only migration 0001, so the sweep removes files. */
+  const legacy = () => repository.legacy?.() === true;
+
   /** Signed in as a member, with the consent question answered. */
   function active() {
     return !closed && session.status().active === true && Boolean(session.member());
@@ -303,7 +306,8 @@ function createSharedPublisher({
   }
 
   /**
-   * Removes the member's stale objects at most every sweepMs; failures are logged. The sweep runs on
+   * Moves the member's files no live report uses into the archive (removes them on a 0001 project)
+   * at most every sweepMs; failures are logged. The sweep runs on
    * the member's sync chain, never beside a pass of theirs: a pass that re-uploads and publishes a
    * version whose earlier files the sweep has listed as unused would otherwise lose them to it.
    */
@@ -313,13 +317,21 @@ function createSharedPublisher({
     if (!current) return;
     lastSweep = now();
     try {
-      const removed = await sync.exclusive(current.id, () =>
+      const swept = await sync.exclusive(current.id, () =>
         active() ? repository.sweep() : { skipped: 'inactive' },
       );
-      if (typeof removed === 'number' && removed)
-        log(`Shared library: ${removed} stale file(s) were removed.`);
+      if (typeof swept === 'number' && swept)
+        log(
+          legacy()
+            ? `Shared library: ${swept} stale file(s) were removed.`
+            : `Shared library: ${swept} file(s) no live report uses were moved to the library's archive.`,
+        );
     } catch (error) {
-      log(`Shared library: stale files could not be removed yet (${reasonOf(error)}).`);
+      log(
+        legacy()
+          ? `Shared library: stale files could not be removed yet (${reasonOf(error)}).`
+          : `Shared library: files could not be archived yet (${reasonOf(error)}).`,
+      );
     }
   }
 

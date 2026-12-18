@@ -2,11 +2,16 @@
 
 /**
  * Feature: the team's shared report library end to end: Workbenches signed in to a Supabase project
- * whose database runs the REAL migration (deploy/supabase/migrations/0001_threatlint_shared_library.sql)
- * on PostgreSQL, behind the emulated Auth, PostgREST and Storage of helpers/supabase-pg.cjs. The
+ * whose database runs the REAL migrations (every deploy/supabase/migrations/*.sql, in order) on
+ * PostgreSQL, behind the emulated Auth, PostgREST and Storage of helpers/supabase-pg.cjs. The
  * Workbenches are real (helpers/workbench.cjs) and run the real modules (lib/shared-library/*), with
  * integrations.sharedLibrary.fetchImpl pointed at the emulator and THREATLINT_SUPABASE_* set; row
  * level security, the grants and the security definer functions decide every answer.
+ *
+ * Nothing is deleted: a deleted report keeps its versions and findings, and files no live report uses
+ * (a deleted report's and a replaced version's at once, an upload no publication counted an hour
+ * after it) are moved into the bucket's archive (archive/<plan id>/<uid>/…) with Storage's move, where no member reaches them. A
+ * member the owner removes keeps their membership row, ended.
  *
  * The people: Alice and Bob are members; Carol has an account but no membership; Dave has no account.
  *
@@ -167,6 +172,23 @@ async function refusedPass(harness) {
 /** The version of report id the shared library holds (null when it holds none). */
 async function heldVersion(project, id) {
   return (await project.reportRow(id))?.version ?? null;
+}
+
+/** The live names user uid's archived files came from (archive/<plan id>/<name>), in byte order. */
+async function archivedFrom(project, uid) {
+  return (await project.archivedNames(uid))
+    .map(name => name.replace(/^archive\/[0-9]+\//, ''))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** How many sessions of the project's database wait for an advisory lock (a publish's). */
+async function lockWaiters(project) {
+  const { rows } = await project.db.query(
+    `SELECT count(*)::int AS n FROM pg_locks
+     WHERE locktype = 'advisory' AND NOT granted
+       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+  );
+  return rows[0].n;
 }
 
 /** The plain sign-in file of a Workbench without a secret box (npm start). */
@@ -414,7 +436,7 @@ describe(
   'Feature: only the owner deletes a shared report, and a deleted report stays deleted',
   { skip: SKIP },
   () => {
-    it('Scenario: Given Alice published a report, when Bob deletes it and then Alice does, then Bob is refused, Alice’s delete leaves a tombstone without its files and it is never published again', async t => {
+    it('Scenario: Given Alice published a report, when Bob deletes it and then Alice does, then Bob is refused, Alice’s delete leaves a tombstone that keeps its version and findings, its files move to the archive and it is never published again', async t => {
       const project = await teamProject(t);
       const alice = await teamWorkbench(t, project);
       const bob = await teamWorkbench(t, project);
@@ -441,18 +463,27 @@ describe(
       assert.deepEqual(deleted.body, { ok: true });
       const tombstone = await project.reportRow(report.id);
       assert.equal(typeof tombstone.deleted_at, 'string', 'deleted_at is set (bigint)');
-      assert.equal(tombstone.deleted_by, ALICE.id);
-      assert.deepEqual([tombstone.summary, tombstone.finding_count], ['', 0]);
+      // Nothing is deleted: the version and its findings stay, hidden from every member.
+      assert.equal(tombstone.version, version);
       const findings = await project.db.query(
-        'SELECT count(*)::int AS n FROM public.threatlint_findings WHERE report_id = $1',
-        [report.id],
+        `SELECT count(*)::int AS n FROM public.threatlint_findings
+         WHERE version_id = (SELECT id FROM public.threatlint_report_versions
+                             WHERE report_id = $1 AND version = $2)`,
+        [report.id, version],
       );
-      assert.equal(findings.rows[0].n, 0);
+      assert.equal(findings.rows[0].n, 2);
+      // Its files moved into the archive, bytes and all.
       assert.deepEqual(await project.objectNames(folder), []);
       assert.equal(
         [...project.objects.keys()].some(name => name.startsWith(folder)),
         false,
       );
+      assert.deepEqual(await archivedFrom(project, ALICE.id), [
+        `${folder}${version}/report.md`,
+        `${folder}${version}/report.pdf`,
+      ]);
+      for (const name of await project.archivedNames(ALICE.id))
+        assert.equal(project.objects.has(name), true, name);
       assert.equal(fs.existsSync(report.mdPath), false, 'Alice’s own copy goes too');
 
       // Bob no longer sees it anywhere.
@@ -472,7 +503,22 @@ describe(
         { md: Buffer.from('# Doomed model\n') },
       );
       assert.deepEqual(republished, { status: 'deleted', id: report.id });
-      assert.deepEqual(await project.objectNames(folder), [], 'its upload was removed again');
+      // No publication counted its upload: it stays, unpublished, until an hour after it, and then
+      // Alice's sweep moves it into the archive too.
+      const late = `${folder}abcdef0123456789abcdef01/report.md`;
+      assert.deepEqual(await project.objectNames(folder), [late]);
+      assert.equal(await laptop.repository.sweep(), 0);
+      await project.ageObjects(2 * 3600 * 1000, [late]);
+      assert.equal(await laptop.repository.sweep(), 1);
+      assert.deepEqual(
+        await project.objectNames(folder),
+        [],
+        'its upload moved to the archive too',
+      );
+      assert.deepEqual(
+        await archivedFrom(project, ALICE.id),
+        [`${folder}${version}/report.md`, `${folder}${version}/report.pdf`, late].sort(),
+      );
       assert.equal((await project.reportRow(report.id)).version, version);
       const held = await laptop.repository.versions(SCOPE, ALICE.id);
       assert.equal(held.get(report.id), 'deleted');
@@ -481,7 +527,7 @@ describe(
 );
 
 describe('Feature: a changed report is published as a new version', { skip: SKIP }, () => {
-  it('Scenario: Given Alice published a report, when she changes it, then the library holds the new version and the old version’s files are gone', async t => {
+  it('Scenario: Given Alice published a report, when she changes it, then the library holds the new version and the old version’s files move to the archive', async t => {
     const project = await teamProject(t);
     const alice = await teamWorkbench(t, project);
     const bob = await teamWorkbench(t, project);
@@ -502,13 +548,18 @@ describe('Feature: a changed report is published as a new version', { skip: SKIP
       return version !== first ? version : null;
     }, 'the new version');
     const folder = `${ALICE.id}/${report.id}/`;
+    // Right after the publish, with no wait for the files to age: no live version uses them.
     await until(
       async () => (await project.objectNames(`${folder}${first}/`)).length === 0,
-      'the old version’s files to go',
+      'the old version’s files to move',
     );
     assert.deepEqual(await project.objectNames(folder), [
       `${folder}${second}/report.md`,
       `${folder}${second}/report.pdf`,
+    ]);
+    assert.deepEqual(await archivedFrom(project, ALICE.id), [
+      `${folder}${first}/report.md`,
+      `${folder}${first}/report.pdf`,
     ]);
     const row = await project.reportRow(report.id);
     assert.equal(row.title, 'Evolved model');
@@ -584,6 +635,14 @@ describe('Feature: what is never published, and what is refused', { skip: SKIP }
     const first = await saveReport(bob, 'Before removal');
     await published(bob, project, first);
     await project.removeMember(BOB.id);
+    // The owner ends the membership; its row stays, with deleted_at, and so does Bob's report.
+    const memberships = await project.db.query(
+      'SELECT deleted_at FROM public.threatlint_members WHERE user_id = $1',
+      [BOB.id],
+    );
+    assert.equal(memberships.rows.length, 1);
+    assert.notEqual(memberships.rows[0].deleted_at, null);
+    assert.equal((await project.reportRow(first.id)).deleted_at, null);
     // Until his Workbench asks again, the library simply shows him nothing.
     assert.equal((await bob.api('/api/library/reports')).body.total, 0);
 
@@ -605,18 +664,11 @@ describe('Feature: what is never published, and what is refused', { skip: SKIP }
     assert.equal(listed.body.reports[0].owner, null, 'local mode');
   });
 
-  it('Scenario: Given Alice already keeps 2000 reports in the library, when she saves one more and syncs, then it is refused with the library’s own quota text, which says “Not published:” once', async t => {
+  it('Scenario: Given Alice already keeps 2000 reports in the library, when she saves one more and syncs, then it is refused with the library’s own quota text, which says “Not published:” once, and its uploads stay until a sweep an hour later moves them to the archive', async t => {
     const project = await teamProject(t);
     const alice = await teamWorkbench(t, project);
     await signInAsMember(alice, project, ALICE);
-    await project.db.query(
-      `INSERT INTO public.threatlint_reports
-         (id, owner_id, origin, agent_id, title, created_at, version, bytes, published_at, updated_at)
-       SELECT 'seed-' || g, $1, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'appsec-threat-modeler',
-         'Seed', 1, 'aaaaaaaaaaaaaaaaaaaaaaaa', 10, 1, 1
-       FROM generate_series(1, 2000) g`,
-      [ALICE.id],
-    );
+    await project.seedReports(ALICE.id, 2000);
     const report = await saveReport(alice, 'One report too many');
     await refusedPass(alice);
     const listed = await alice.api('/api/library/reports');
@@ -628,10 +680,23 @@ describe('Feature: what is never published, and what is refused', { skip: SKIP }
     assert.match(reason, /^Not published: you already keep 2000 reports in the library/);
     assert.equal(reason.match(/Not published:/g).length, 1, reason);
     assert.equal(await project.reportRow(report.id), null);
-    assert.deepEqual(await project.objectNames(`${ALICE.id}/${report.id}/`), []);
+    // Nothing is deleted: the refused publish's uploads stay in her folder for now.
+    const folder = `${ALICE.id}/${report.id}/`;
+    const uploads = await project.objectNames(folder);
+    assert.deepEqual(
+      uploads.map(name => name.slice(folder.length).replace(/^[0-9a-f]{24}\//, '')),
+      ['report.md', 'report.pdf'],
+    );
+
+    // An hour after their upload, a sweep of hers (here her laptop's) moves them into the archive.
+    await project.ageObjects(3_600_001);
+    const laptop = await installation(t, project, ALICE);
+    assert.equal(await laptop.repository.sweep(), 2);
+    assert.deepEqual(await project.objectNames(folder), []);
+    assert.deepEqual(await archivedFrom(project, ALICE.id), uploads);
   });
 
-  it('Scenario: Given Alice’s folder in the bucket already holds 6100 files, when she saves a report and syncs, then it is refused for the storage limit and not as another member’s, and once files are removed and the quota wait has passed it is published', async t => {
+  it('Scenario: Given Alice’s folder in the bucket already holds 6100 files, when she saves a report and syncs, then it is refused for the storage limit and not as another member’s, and once files move to the archive and the quota wait has passed it is published', async t => {
     const project = await teamProject(t);
     const alice = await teamWorkbench(t, project);
     await signInAsMember(alice, project, ALICE);
@@ -655,9 +720,11 @@ describe('Feature: what is never published, and what is refused', { skip: SKIP }
     assert.doesNotMatch(reason, /another member/);
     assert.equal(await project.reportRow(report.id), null);
 
-    // Space is freed (the owner, or Alice deleting reports); the report waits for the quota wait.
+    // Space is freed: the files move into the archive, which her folder's limit does not count (as
+    // her deletes and sweeps move them; nothing is deleted). The report waits for the quota wait.
     await project.db.query(
-      `DELETE FROM storage.objects WHERE bucket_id = 'threatlint-reports' AND name LIKE $1`,
+      `UPDATE storage.objects SET name = 'archive/0/' || name
+       WHERE bucket_id = 'threatlint-reports' AND name LIKE $1`,
       [`${ALICE.id}/seed-%`],
     );
     project.advance(SYNC_DEFAULTS.quotaRetryMs + 1000);
@@ -670,13 +737,16 @@ describe(
   'Feature: a publish that waits for the member’s lock is tried again, never refused',
   { skip: SKIP },
   () => {
-    it('Scenario: Given another publish of Alice’s holds her publish lock, when her Workbench syncs a report, then the publish gives up after about 3 s without a refusal and removes its uploads, and once the lock is free the next pass publishes the report', async t => {
+    it('Scenario: Given another publish of Alice’s holds her publish lock, when her Workbench syncs a report, then the publish gives up after about 3 s without a refusal and keeps its uploads, and once the lock is free the next pass publishes the report with them', async t => {
       const project = await teamProject(t);
       const alice = await teamWorkbench(t, project);
       await signInAsMember(alice, project, ALICE);
       const report = await saveReport(alice, 'Locked model');
       const holder = await project.db.pool.connect();
-      let holding = false;
+      const folder = `${ALICE.id}/${report.id}/`;
+      let holding = false,
+        before = 0,
+        uploads = [];
       try {
         await holder.query('BEGIN');
         await holder.query(
@@ -684,27 +754,32 @@ describe(
           [ALICE.id],
         );
         holding = true;
-        const before = project.calls.length;
+        before = project.calls.length;
         const started = Date.now();
         await alice.api('/api/shared-library/sync', {});
         await until(
-          () => {
-            const calls = project.calls.slice(before);
-            const publish = calls.indexOf('rpc:threatlint_publish_report');
-            return (
-              publish >= 0 && calls.slice(publish + 1).some(call => call.startsWith('remove:'))
-            );
-          },
+          () => project.calls.slice(before).includes('rpc:threatlint_publish_report'),
+          'the publish',
+        );
+        // The publish waits for the lock in the database, then gives up after its 3 s lock_timeout.
+        await until(
+          async () => (await lockWaiters(project)) > 0,
+          'the publish to wait for the lock',
+        );
+        await until(
+          async () => (await lockWaiters(project)) === 0,
           'the publish to give up waiting for the lock',
           20_000,
         );
         const waited = Date.now() - started;
         assert.ok(waited >= 2500, `the publish waited for the lock (${waited} ms)`);
         assert.equal(await project.reportRow(report.id), null);
+        // Nothing is deleted: the uploads stay, and the next publish finds them there.
+        uploads = await project.objectNames(folder);
         assert.deepEqual(
-          await project.objectNames(`${ALICE.id}/${report.id}/`),
-          [],
-          'a cancelled publish recorded nothing, so its uploads were removed',
+          uploads.map(name => name.slice(folder.length).replace(/^[0-9a-f]{24}\//, '')),
+          ['report.md', 'report.pdf'],
+          'a cancelled publish recorded nothing, and its uploads stay',
         );
         assert.equal(
           (await alice.api('/api/shared-library')).body.lastSync?.refused ?? 0,
@@ -721,6 +796,14 @@ describe(
       const listed = await alice.api('/api/library/reports');
       assert.deepEqual(listed.body.unpublished, []);
       assert.deepEqual(ids(listed.body.reports), [report.id]);
+      assert.deepEqual(await project.objectNames(folder), uploads);
+      // From the cancelled publish to the published one, no file was moved or removed.
+      assert.deepEqual(
+        project.calls
+          .slice(before)
+          .filter(call => call.startsWith('move:') || call.startsWith('remove:')),
+        [],
+      );
     });
   },
 );
@@ -893,8 +976,8 @@ describe('Feature: offline, the library answers from this computer', { skip: SKI
   });
 });
 
-describe('Feature: files no live report uses are swept from the bucket', { skip: SKIP }, () => {
-  it('Scenario: Given files of Alice’s that no report version uses, when her Workbench sweeps, then the old ones go and her live files, fresh uploads and Bob’s files stay', async t => {
+describe('Feature: files no live report uses are swept into the archive', { skip: SKIP }, () => {
+  it('Scenario: Given files of Alice’s that no report version uses, when her Workbench sweeps, then the old ones move to the archive and her live files, fresh uploads and Bob’s files stay', async t => {
     const project = await teamProject(t);
     const alice = await teamWorkbench(t, project, { timings: { sweepMs: 0 } });
     const bob = await teamWorkbench(t, project);
@@ -912,7 +995,7 @@ describe('Feature: files no live report uses are swept from the bucket', { skip:
     ];
     const fresh = stray(ALICE.id, 'pending-report', 'cccccccccccccccccccccccc');
     const bobs = stray(BOB.id, 'bob-refused', 'dddddddddddddddddddddddd');
-    // Left behind as a refused publish or a failed removal leaves them (the owner's view of the bucket).
+    // Left behind as a refused publish or a failed move leaves them (the owner's view of the bucket).
     for (const name of [...old, fresh, bobs]) {
       const owner = name.split('/')[0];
       await project.db.query(
@@ -944,20 +1027,25 @@ describe('Feature: files no live report uses are swept from the bucket', { skip:
     );
     assert.ok((await project.objectNames(`${BOB.id}/`)).includes(bobs));
     for (const name of old) assert.equal(project.objects.has(name), false);
+    assert.deepEqual(await archivedFrom(project, ALICE.id), [...old].sort());
+    for (const name of await project.archivedNames(ALICE.id))
+      assert.equal(project.objects.has(name), true, name);
     // Bob still reads Alice's live report.
     const md = await fetch(`${bob.base}/api/library/reports/${report.id}/md`);
     assert.equal(md.status, 200);
   });
 
-  it('Scenario: Given a version’s file uploaded over an hour ago and uploaded again just now, when Alice’s sweep runs before that version is published, then the file stays, and once it is published Bob downloads it', async t => {
+  it('Scenario: Given a version’s file uploaded over an hour ago and never published, when it is uploaded again, then the project keeps the file as it was, Alice’s sweep moves it to the archive, and once a later publish uploads it again Bob downloads it', async t => {
     const project = await teamProject(t);
     const bob = await teamWorkbench(t, project);
     await signInAsMember(bob, project, BOB);
     const laptop = await installation(t, project, ALICE);
     const report = publishedReport({ id: 'reuploaded-model', version: 'abcdef0123456789abcdef01' });
     const markdown = Buffer.from('# Re-uploaded model\n');
-    const name = `${ALICE.id}/${report.id}/${report.version}/report.md`;
-    // As the client uploads (x-upsert): an unclear publish left it; a later pass uploads it again.
+    const folder = `${ALICE.id}/${report.id}/`;
+    const name = `${folder}${report.version}/report.md`;
+    // As the client uploads (never over an existing file): an unclear publish left it; a later pass
+    // uploads it again.
     const upload = () =>
       laptop.session.withToken(token =>
         project.fetchImpl(`${project.url}/storage/v1/object/threatlint-reports/${name}`, {
@@ -966,21 +1054,28 @@ describe('Feature: files no live report uses are swept from the bucket', { skip:
             apikey: project.key,
             Authorization: `Bearer ${token}`,
             'Content-Type': 'text/markdown',
-            'x-upsert': 'true',
+            'x-upsert': 'false',
           },
           body: markdown,
         }),
       );
     assert.equal((await upload()).status, 200);
     await project.ageObjects(2 * 3600 * 1000, [name]);
-    assert.equal((await upload()).status, 200);
-    assert.equal(await laptop.repository.sweep(), 0, 'a file uploaded again just now is not stale');
-    assert.deepEqual(await project.objectNames(`${ALICE.id}/${report.id}/`), [name]);
+    const again = await upload();
+    assert.equal(again.ok, false);
+    const duplicate = await again.json();
+    assert.deepEqual([duplicate.statusCode, duplicate.error], ['409', 'Duplicate']);
+    // The refused upload did not make the file new: it is an hour old and unpublished.
+    assert.equal(await laptop.repository.sweep(), 1);
+    assert.deepEqual(await project.objectNames(folder), []);
+    assert.deepEqual(await archivedFrom(project, ALICE.id), [name]);
 
+    // The name is free again: the publish uploads the file anew and records the version.
     const answer = await laptop.repository.upsert(SCOPE, { id: ALICE.id }, report, {
       md: markdown,
     });
     assert.equal(answer.status, 'published');
+    assert.deepEqual(await project.objectNames(folder), [name]);
     const md = await fetch(`${bob.base}/api/library/reports/${report.id}/md`);
     assert.equal(md.status, 200);
     assert.equal(await md.text(), markdown.toString());

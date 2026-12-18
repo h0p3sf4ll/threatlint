@@ -44,6 +44,19 @@ begin
 end
 $$;
 
+-- A project with later migrations (0002 and on) must not get this file's functions, grants and
+-- policies back. The rest of this run becomes read-only, so every following statement fails and
+-- changes nothing, whether the run is one transaction or not. Apply only the latest file.
+do $$
+begin
+  if to_regclass('public.threatlint_report_versions') is not null then
+    perform set_config('transaction_read_only', 'on', true);
+    perform set_config('default_transaction_read_only', 'on', false);
+    raise warning 'This project has later threatlint migrations: apply only the latest file in deploy/supabase/migrations';
+  end if;
+end
+$$;
+
 create schema if not exists threatlint_private;
 -- No API role needs the schema: the policies reach is_member and may_upload by OID (they need only
 -- EXECUTE, granted below), and every RPC body that names threatlint_private is security definer, so

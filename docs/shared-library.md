@@ -65,12 +65,13 @@ Threatlint asks again if you sign in to a different project, or as a different p
 - Asking about a report, triage, tuning, tickets, ServiceNow attachments and one-page summaries work only on your own reports saved on this computer. A report you saved on another computer is marked **Saved from another computer**: you can read and download it here, and act on it in the Workbench that saved it.
 - Reports of the ServiceNow AVIT review are never shared.
 - When the library did not take one of your reports (too large, over a limit), the Report library lists it with the reason.
+- In the team library, searching findings matches a finding's id, title, rule and report, not its location.
 
 **Settings → General → Team library** shows who you are signed in as, the project, the last sync, and how many of your reports are not in the library or not up to date there. **Sync now** starts a sync at once; otherwise Threatlint syncs every minute and shortly after each new report.
 
 ## Delete a report
 
-You can delete only your own reports. **Delete…** in the Report library removes the report from the library for every member, and it is never published again from any of your computers.
+You can delete only your own reports. **Delete…** in the Report library hides the report from every member at once, and it is never published again from any of your computers. The project may keep the deleted report, hidden from every member; your library owner can tell you how theirs is set up.
 
 Deleting a report or a workspace from your Workbench does not remove its shared copy. Delete it in the Report library as well, while you are signed in.
 
@@ -90,5 +91,5 @@ Choose **Sign out** at the top right or in **Settings → General → Team libra
 
 - **Any program on your computer can use the sign-in.** The Workbench's local server accepts requests from this computer only, but it has no per-launch secret yet, so another local program could ask it to read or publish to the library as you while you are signed in. Sign out on a shared computer.
 - **A sign-in lasts until you sign out.** Supabase refresh tokens do not expire on their own. Threatlint Desktop stores yours with the operating system's protected storage where it is available, and otherwise in a file readable only by you (`shared-library.json` in the app's data folder). The library owner can cut access at once by removing your membership.
-- **Deleted reports can remain in backups.** Deleting removes a report from the library, but copies may stay in the Supabase project's backups for as long as the project keeps them.
-- **Everything shared goes to the named project.** Settings and the sign-in banner name the Supabase project your reports are stored in, and say that deleted reports may remain in its backups. Check it before you sign in.
+- **Deleted reports may stay in the project.** A deleted report is hidden from every member at once. The project can keep it, with its text encrypted and its files unencrypted, and its backups keep copies for as long as the project keeps them.
+- **Everything shared goes to the named project.** Settings and the sign-in banner name the Supabase project your reports are stored in, and say that the project and its backups may keep deleted reports. Check it before you sign in.
