@@ -108,13 +108,18 @@ function page({ permissions = ADMIN, web = false, routes = {} } = {}) {
     child(document, nav, 'button', { 'data-settings-category': category }, category);
     child(document, document.body, 'section', { 'data-settings-panel': category });
   }
+  // The sub-card holds the forms, so what is typed into them reaches its listeners.
   const body = document.register('integration-connect-body');
+  document.register('integration-connect-dialog', 'dialog').append(body);
   for (const id of FORMS) {
     const form = child(document, body, 'form', { id });
     form.hidden = true;
     child(document, form, 'p', { id: `${id}-alert`, role: 'alert' }, 'An earlier error');
     if (id === 'servicenow-form') secretField(document, form, 'snow-client-secret');
-    if (id === 'dojo-form') secretField(document, form, 'dojo-token');
+    if (id === 'dojo-form') {
+      child(document, form, 'input', { id: 'dojo-url', type: 'url' });
+      secretField(document, form, 'dojo-token');
+    }
     child(document, form, 'button', { type: 'submit' }, 'Connect');
   }
   secretField(document, document.register('management-connection-dialog'), SECRETS[2]);
@@ -366,7 +371,7 @@ describe('Feature: old Settings links land on Integrations', () => {
       await trackers.ready();
       trackers.dispatch('threatlint:settings-section', { section: 'tracker-jira' });
       assert.deepEqual(trackers.panels(), ['integrations']);
-      assert.equal(trackers.$('management-connection-dialog').open, true);
+      await until(() => trackers.$('management-connection-dialog').open === true);
       assert.equal(trackers.$('management-connection-provider').value, 'jira');
       assert.equal(trackers.$('management-connection-provider').disabled, true);
     },
@@ -483,6 +488,249 @@ describe('Feature: a secret can come from AWS Parameter Store, and only its name
         assert.equal(hosted.$(`${id}-source`).hidden, true, id);
         assert.notEqual(local.$(`${id}-source`).hidden, true, id);
       }
+    },
+  );
+});
+
+/** A saved connection as GET /api/management/connections lists it. */
+function saved(provider, overrides = {}) {
+  const kind = ['github', 'azure-devops'].includes(provider) ? 'scm' : 'tracker';
+  return {
+    id: `${provider}-1`,
+    name: `${provider} prod`,
+    provider,
+    kind,
+    enabled: true,
+    ...overrides,
+  };
+}
+
+/**
+ * A connections route that lists nothing until hold() is called; after that each load waits for
+ * release(), which lists connections, so a deep link arrives before its saved connections do.
+ */
+function heldConnections(connections) {
+  let held = false;
+  let release;
+  const gate = new Promise(resolve => {
+    release = resolve;
+  });
+  return {
+    hold: () => {
+      held = true;
+    },
+    release: () => release(),
+    route: async () => {
+      if (held) await gate;
+      return response({ connections: held ? connections : [], providers: [] });
+    },
+  };
+}
+
+describe('Feature: a link to a connected provider shows its saved connections', () => {
+  it(
+    'Scenario: Given a provider with a saved connection that is still loading, when a section ' +
+      'names it, then no blank connect dialog opens and its row shows its connections, scrolled ' +
+      'into view with the focus on Manage',
+    async () => {
+      const cases = [
+        ['tracker-jira', 'jira'],
+        ['jira', 'jira'],
+        ['github-issues', 'github-issues'],
+        ['tracker-github', 'github-issues'],
+        ['azure-boards', 'azure-boards'],
+        ['tracker-azure-devops', 'azure-boards'],
+        ['azure-devops', 'azure-devops'],
+      ];
+      for (const [section, provider] of cases) {
+        const connections = heldConnections([saved(provider)]);
+        const f = page({ routes: { '/api/management/connections': connections.route } });
+        await f.ready();
+        connections.hold();
+        f.dispatch('threatlint:settings-section', { section });
+        await settle(5);
+        assert.equal(f.$('management-connection-dialog').open, undefined, section);
+        connections.release();
+        await until(() => f.row(provider).querySelector('.integration-connections') !== null);
+        await settle(5);
+        const manage = f.row(provider).querySelector('.integration-row-actions button');
+        assert.equal(f.$('management-connection-dialog').open, undefined, section);
+        assert.deepEqual(f.status(provider), ['Connected', 'Manage'], section);
+        assert.equal(f.$(`integration-connections-${provider}`).hidden, false, section);
+        assert.equal(manage.getAttribute('aria-expanded'), 'true', section);
+        assert.equal(f.row(provider).scrolled, true, section);
+        assert.equal(f.document.activeElement, manage, section);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a provider with no saved connection, when a section names it, then the ' +
+      'connect dialog opens for it once the connections have loaded',
+    async () => {
+      const connections = heldConnections([saved('github-issues')]);
+      const f = page({ routes: { '/api/management/connections': connections.route } });
+      await f.ready();
+      connections.hold();
+      f.dispatch('threatlint:settings-section', { section: 'tracker-jira' });
+      await settle(5);
+      assert.equal(f.$('management-connection-dialog').open, undefined);
+      connections.release();
+      await until(() => f.$('management-connection-dialog').open === true);
+      assert.equal(f.$('management-connection-provider').value, 'jira');
+      assert.equal(f.$('management-connection-id').value, '');
+    },
+  );
+});
+
+describe('Feature: only enabled connections count as connected', () => {
+  it(
+    'Scenario: Given a provider whose only connection is disabled and one with an enabled and a ' +
+      'disabled connection, when the rows render, then the first offers Connect with its ' +
+      'disabled connection in view and the second counts one connection',
+    async () => {
+      const connections = [
+        saved('jira', { enabled: false }),
+        saved('github-issues'),
+        saved('github-issues', { id: 'github-issues-2', name: 'old', enabled: false }),
+      ];
+      const f = page({
+        routes: {
+          '/api/management/connections': () => response({ connections, providers: [] }),
+        },
+      });
+      await f.ready();
+      await until(() => f.row('jira').querySelector('.integration-connections') !== null);
+      assert.deepEqual(f.status('jira'), ['Not connected', 'Connect']);
+      const jira = f.$('integration-connections-jira');
+      assert.equal(jira.hidden, false);
+      assert.deepEqual(
+        jira.querySelectorAll('.management-badge').map(badge => badge.textContent),
+        ['Disabled'],
+      );
+      assert.equal(jira.querySelector('.integration-connect-another'), null);
+      assert.deepEqual(f.status('github-issues'), ['Connected', 'Manage']);
+      assert.deepEqual(
+        f
+          .$('integration-connections-github-issues')
+          .querySelectorAll('.management-connection .management-badge')
+          .map(badge => badge.textContent),
+        ['Enabled', 'Disabled'],
+      );
+      f.row('jira').querySelector('.integration-row-actions button').click();
+      assert.equal(f.$('management-connection-dialog').open, true);
+      assert.equal(f.$('management-connection-provider').value, 'jira');
+    },
+  );
+});
+
+describe('Feature: the open sub-card keeps up with its integration status', () => {
+  it(
+    'Scenario: Given a deep link that opens DefectDojo before its status loads, when the status ' +
+      'says it is connected, then the sub-card is renamed Manage and offers to save and reconnect',
+    async () => {
+      const f = page();
+      await f.ready();
+      f.dispatch('threatlint:settings-section', { section: 'defectdojo' });
+      assert.equal(f.$('integration-connect-title').textContent, 'Connect DefectDojo');
+      f.dispatch('threatlint:integration-status', { integration: 'defectdojo', connected: true });
+      assert.equal(f.$('integration-connect-title').textContent, 'Manage DefectDojo');
+      assert.equal(
+        f.$('dojo-form').querySelector('button[type="submit"]').textContent,
+        'Save and reconnect',
+      );
+      f.dispatch('threatlint:integration-status', { integration: 'semgrep', connected: true });
+      assert.equal(f.$('integration-connect-title').textContent, 'Manage DefectDojo');
+    },
+  );
+
+  it(
+    'Scenario: Given a URL typed into the open DefectDojo sub-card, when its settings load fills ' +
+      'the form and announces the status, then the typed URL stays; once the sub-card closes, ' +
+      'the next load fills it again',
+    async () => {
+      const f = page();
+      await f.ready();
+      f.row('defectdojo').querySelector('.integration-row-actions button').click();
+      const url = f.$('dojo-url');
+      url.value = 'https://typed.example';
+      url.dispatchEvent(new Event('input', { bubbles: true }));
+      const token = f.$('dojo-token');
+      token.value = 'typed-token';
+      token.dispatchEvent(new Event('input', { bubbles: true }));
+      url.value = 'https://saved.example';
+      token.value = '';
+      f.dispatch('threatlint:integration-status', { integration: 'defectdojo', connected: true });
+      assert.equal(url.value, 'https://typed.example');
+      // A secret input is never kept, so it is not put back either.
+      assert.equal(token.value, '');
+      f.$('integration-connect-dialog').close();
+      f.$('integration-connect-dialog').dispatchEvent(new Event('close'));
+      f.row('defectdojo').querySelector('.integration-row-actions button').click();
+      url.value = 'https://saved.example';
+      f.dispatch('threatlint:integration-status', { integration: 'defectdojo', connected: true });
+      assert.equal(url.value, 'https://saved.example');
+    },
+  );
+});
+
+describe('Feature: the keyboard focus survives the rows being rebuilt', () => {
+  it(
+    'Scenario: Given the focus on a row button, when another integration status arrives, then ' +
+      'the focus is on the same row new button',
+    async () => {
+      const f = page();
+      await f.ready();
+      f.row('semgrep').querySelector('.integration-row-actions button').focus();
+      f.dispatch('threatlint:integration-status', { integration: 'sonarqube', connected: true });
+      const button = f.row('semgrep').querySelector('.integration-row-actions button');
+      assert.equal(f.document.activeElement, button);
+      assert.equal(f.$('management-connections').contains(button), true);
+    },
+  );
+
+  it(
+    'Scenario: Given a DefectDojo connect from its row, when it succeeds, then the focus is on ' +
+      'the row new Manage button',
+    async () => {
+      const f = page();
+      await f.ready();
+      const opener = f.row('defectdojo').querySelector('.integration-row-actions button');
+      opener.click();
+      // The browser hands the focus back to the opener when the sub-card closes.
+      opener.focus();
+      f.dispatch('threatlint:integration-connected', { integration: 'defectdojo' });
+      const manage = f.row('defectdojo').querySelector('.integration-row-actions button');
+      assert.notEqual(manage, opener);
+      assert.equal(manage.textContent, 'Manage');
+      assert.equal(f.document.activeElement, manage);
+    },
+  );
+
+  it(
+    'Scenario: Given a Jira connect from its row, when the server saves it, then the focus is on ' +
+      'the row Manage button with its connections shown',
+    async () => {
+      const connection = saved('jira');
+      const f = page({
+        routes: {
+          '/api/management/connections/connect': () =>
+            response({ connection, connections: [connection] }),
+        },
+      });
+      await f.ready();
+      const opener = f.row('jira').querySelector('.integration-row-actions button');
+      opener.click();
+      opener.focus();
+      for (const input of f.$('management-connection-fields').querySelectorAll('input')) {
+        input.value = 'value';
+      }
+      f.$('management-connection-token').value = 'typed-token';
+      f.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      await until(() => f.status('jira')[1] === 'Manage');
+      const manage = f.row('jira').querySelector('.integration-row-actions button');
+      assert.equal(f.document.activeElement, manage);
+      assert.equal(f.$('integration-connections-jira').hidden, false);
     },
   );
 });
