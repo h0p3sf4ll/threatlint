@@ -1,14 +1,20 @@
 'use strict';
 
-/** Ticket ingestion shared by Finding triage and Metrics. Secrets never leave settings responses. */
+/**
+ * Ticket ingestion shared by Finding triage and Metrics. Its connection is the Integrations connection
+ * of the matching provider in the encrypted management store (routes/management.cjs), passed in as
+ * `connections`; a tracker-<id>.json that an older build saved is still read, never written. Secrets
+ * never leave settings responses.
+ */
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { writeFileAtomic } = require('./atomic-file.cjs');
 const { HttpError, handle } = require('./http.cjs');
 const { redactText } = require('./scan-import/redaction.cjs');
 
 const LABELS = { github: 'GitHub Issues', jira: 'Jira', 'azure-devops': 'Azure DevOps Boards' };
+/** The Integrations provider whose connections each tracker uses. */
+const MANAGED_PROVIDERS = { github: 'github-issues', jira: 'jira', 'azure-devops': 'azure-boards' };
 const MAX_ITEMS = 10000;
 const E = encodeURIComponent;
 function spec(id) {
@@ -76,6 +82,47 @@ function validate(id, body, saved = {}) {
   if (typeof body.query !== 'string' || !body.query.trim() || body.query.length > 2000)
     throw new HttpError('Enter a bounded JQL query for the security issues to sync');
   return { token, url: url.origin, email: body.email, query: body.query.trim() };
+}
+/** A management connection in this module's shape. Jira syncs its connection's project. */
+function fromManaged(id, row) {
+  if (id === 'github') return { token: row.token, repository: row.repository };
+  if (id === 'azure-devops')
+    return { token: row.token, organization: row.organization, project: row.project };
+  return {
+    token: row.token,
+    url: row.baseUrl,
+    email: row.username,
+    query: `project = "${row.project}" ORDER BY created ASC`,
+  };
+}
+/**
+ * The connection triage and Metrics use for a tracker, validated again before any token is sent: the
+ * default, else the first, enabled connection of its provider among `connections()` (the management
+ * store's rows, tokens decrypted), else a legacy tracker-<id>.json. null when there is neither.
+ */
+async function savedConnection(id, connections) {
+  spec(id);
+  const rows = (connections && (await connections())) || [];
+  const matching = rows.filter(
+    row =>
+      row.provider === MANAGED_PROVIDERS[id] &&
+      row.kind === 'tracker' &&
+      row.enabled !== false &&
+      row.token,
+  );
+  const row = matching.find(item => item.isDefault === true) || matching[0];
+  if (row) return { source: 'integrations', connection: validate(id, fromManaged(id, row)) };
+  const legacy = readConfig(id);
+  if (legacy.token) return { source: 'legacy', connection: validate(id, legacy) };
+  return null;
+}
+/** Whether a usable connection is saved; an invalid one counts as none. */
+async function isConnected(id, connections) {
+  try {
+    return (await savedConnection(id, connections)) !== null;
+  } catch {
+    return false;
+  }
 }
 function richText(value) {
   if (typeof value === 'string') return value;
@@ -224,14 +271,17 @@ function references(id, value) {
     );
   return refs;
 }
-async function fetchItems(id, { refs = '', connection, ...options } = {}) {
+async function fetchItems(id, { refs = '', connection, connections, ...options } = {}) {
   // An unknown id never reaches request(), whose last arm is Azure. `connection` is a test-only seam:
   // no production caller injects one, so it is used as given without validate().
   spec(id);
-  let conn = connection || readConfig(id);
-  if (!conn.token) throw new HttpError(`Configure ${spec(id)} in Settings first`, 412);
-  // A saved file may have been edited since it was checked: validate it again before the token is sent.
-  if (!connection) conn = validate(id, conn);
+  let conn = connection;
+  if (!conn) {
+    // A saved connection may have been edited since it was checked: savedConnection validates it again.
+    const saved = await savedConnection(id, connections);
+    if (!saved) throw new HttpError(`Connect ${spec(id)} in Settings → Integrations first`, 412);
+    conn = saved.connection;
+  }
   const selected = references(id, refs);
   const rows = [];
   if (id === 'github') {
@@ -329,28 +379,21 @@ async function fetchItems(id, { refs = '', connection, ...options } = {}) {
   }
   return rows.map(row => normalize(id, row, conn));
 }
-function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
+function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, connections }) {
+  // Connections are saved in Settings → Integrations. A tracker-<id>.json from an older build is read
+  // as a fallback and can be removed here; nothing writes one any more.
   app.get(
-    '/api/issue-trackers/:id/settings',
-    handle(req => publicConfig(req.params.id)),
-  );
-  app.post(
     '/api/issue-trackers/:id/settings',
     handle(async req => {
       const id = req.params.id;
-      const conn = validate(id, req.body || {}, readConfig(id));
-      // A bounded read validates credentials before saving; no defect is changed.
-      const route =
-        id === 'github'
-          ? `/repos/${conn.repository.split('/').map(E).join('/')}`
-          : id === 'jira'
-            ? '/rest/api/3/myself'
-            : '/_apis/wit/workitemtypes?api-version=7.1';
-      await request(id, conn, route, { fetchImpl: integrations.fetchImpl || fetch });
-      const file = configFile(id);
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      writeFileAtomic(file, JSON.stringify(conn), { ifModeRefused: 'continue' });
-      return publicConfig(id);
+      const legacy = publicConfig(id);
+      let source = null;
+      try {
+        source = (await savedConnection(id, connections))?.source || null;
+      } catch {
+        /* An invalid saved connection is reported as none. */
+      }
+      return { ...legacy, hasToken: source !== null, source };
     }),
   );
   app.delete(
@@ -370,6 +413,7 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
           throw new HttpError('Enter the ticket IDs to triage');
         const items = await fetchItems(id, {
           refs: req.body.references,
+          connections,
           fetchImpl: integrations.fetchImpl || fetch,
         });
         const { accepted } = await scanImports.create({
@@ -387,8 +431,11 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
 }
 module.exports = {
   LABELS,
+  MANAGED_PROVIDERS,
   readConfig,
   publicConfig,
+  savedConnection,
+  isConnected,
   validate,
   normalize,
   fetchItems,

@@ -47,7 +47,16 @@ function csvCell(value) {
 
 function registerInsightRoutes(
   app,
-  { store, history, dashboards, conversations, trackerMetrics, avitAggregate, integrations = {} },
+  {
+    store,
+    history,
+    dashboards,
+    conversations,
+    trackerMetrics,
+    avitAggregate,
+    integrations = {},
+    trackerConnections,
+  },
 ) {
   const facts = () =>
     collectFacts({
@@ -106,7 +115,8 @@ function registerInsightRoutes(
         return false;
       }
     }
-    if (Object.hasOwn(issueTrackers.LABELS, id)) return issueTrackers.publicConfig(id).hasToken;
+    if (Object.hasOwn(issueTrackers.LABELS, id))
+      return issueTrackers.isConnected(id, trackerConnections);
     return !!(await defectdojo.connectionStatus()).connected;
   };
   const tracker = async id => {
@@ -183,6 +193,7 @@ function registerInsightRoutes(
           createdThrough = result.createdThrough;
         } else if (Object.hasOwn(issueTrackers.LABELS, id)) {
           items = await issueTrackers.fetchItems(id, {
+            connections: trackerConnections,
             fetchImpl: integrations.fetchImpl || fetch,
             signal,
           });

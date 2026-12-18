@@ -18,6 +18,7 @@ function registerWorkflowTools({
   scannerBatch,
   avitRuns,
   integrations = {},
+  trackerConnections,
 }) {
   const mutate = { readOnly: false };
   const external = { readOnly: false, openWorld: true };
@@ -461,6 +462,7 @@ function registerWorkflowTools({
         const tickets = require('./ticket-ingestion.cjs');
         const items = await tickets.fetchItems(tracker, {
           refs: references,
+          connections: trackerConnections,
           fetchImpl: integrations.fetchImpl || fetch,
         });
         return (

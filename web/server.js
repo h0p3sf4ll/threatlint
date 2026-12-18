@@ -205,6 +205,14 @@ function createWorkbench(options = {}) {
   registerUiPreferenceRoutes(app, { store });
   const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
   registerRuntimeRoutes(app, { runtime, history });
+  // Ticket triage and Metrics use the encrypted Integrations connections (routes/management.cjs,
+  // registered below). A hosted profile worker cannot reach them: its organization's registry is kept
+  // by the gateway, so there only a legacy tracker-<id>.json is read.
+  let management = null;
+  const trackerConnections = async () =>
+    process.env.THREATLINT_PROFILE_WORKER === '1' || !management
+      ? []
+      : (await management.storeFor({})).state.connections;
   registerInsightRoutes(app, {
     store,
     history,
@@ -213,6 +221,7 @@ function createWorkbench(options = {}) {
     trackerMetrics,
     avitAggregate,
     integrations: options.integrations,
+    trackerConnections,
   });
   registerTriageRoutes(app, { reports, scannerPolicies, integrations: options.integrations });
   const sidekick = registerSidekickRoutes(app, { integrations: options.integrations });
@@ -220,6 +229,7 @@ function createWorkbench(options = {}) {
   issueTrackers.registerIssueTrackerRoutes(app, {
     scanImports,
     integrations: options.integrations,
+    connections: trackerConnections,
   });
   registerDesignInputRoutes(app, { designInputs });
   registerScannerRoutes(app, { scannerBatch, integrations: options.integrations });
@@ -252,6 +262,7 @@ function createWorkbench(options = {}) {
     avitRuns,
     twoShellFleet,
     integrations: options.integrations,
+    trackerConnections,
   };
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
@@ -272,7 +283,7 @@ function createWorkbench(options = {}) {
       local: true,
     }),
   );
-  registerManagementRoutes(app, {
+  management = registerManagementRoutes(app, {
     directory: store.directory,
     reports,
     integrations: options.integrations,

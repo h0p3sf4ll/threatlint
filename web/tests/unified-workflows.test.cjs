@@ -258,13 +258,17 @@ test('ticket triage and multi-source metrics share the real routes and saved rep
     return { status: response.status, body: await response.json() };
   };
   try {
-    const saved = await post('/api/issue-trackers/github/settings', {
+    // The GitHub Issues connection from Settings → Integrations is the one triage and Metrics use.
+    const saved = await post('/api/management/connections/connect', {
+      name: 'Application issues',
+      kind: 'tracker',
+      provider: 'github-issues',
       repository: 'org/repo',
       token: 'synthetic-token',
     });
     assert.equal(saved.status, 200);
-    assert.equal(saved.body.hasToken, true);
-    assert.equal(saved.body.token, undefined);
+    assert.equal(saved.body.connection.hasToken, true);
+    assert.equal(JSON.stringify(saved.body).includes('synthetic-token'), false);
     const accepted = await post('/api/issue-trackers/github/triage', { references: '#42' });
     assert.equal(accepted.status, 201);
     for (let i = 0; i < 100 && app.scanImports.get(accepted.body.id).status !== 'done'; i++)
