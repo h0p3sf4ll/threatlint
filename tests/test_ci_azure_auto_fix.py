@@ -378,7 +378,9 @@ spec.loader.exec_module(module)
 if sys.argv[1:] != ["-"]:
     sys.exit(f"the launcher runs `python3 -I -` only, not {sys.argv[1:]}")
 sys.argv = ["-"]
-exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})
+# The bytes, as `python3 -` reads its program: UTF-8 source, not the console code page (-I ignores
+# PYTHONUTF8 and PYTHONIOENCODING, so sys.stdin decodes as cp1252 on Windows and mangles the dash).
+exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), {"__name__": "__main__"})
 """
 BRANCH = "appsec/auto-fix-4242"
 # Loaded by every python3 the steps start (PYTHONPATH): no request leaves the machine. Like
