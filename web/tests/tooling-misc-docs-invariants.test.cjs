@@ -27,17 +27,7 @@ const ROOT_FILES = [
   'contribute/index.html',
   'assets/why/decision-problem.png',
   'assets/why/trust-boundaries.png',
-  'blog/index.html',
-  'blog/blog.css',
-  'blog/2shell-code-scanning/index.html',
-  'blog/attack-chain-prioritization/index.html',
-  'blog/sample-report/index.html',
-  'blog/sample-report/threatlint-sample-report.pdf',
-  'blog/sample-report/page-1.png',
-  'blog/sample-report/page-2.png',
-  'blog/product-tour/index.html',
   'assets/blog/product-tour-map.svg',
-  'blog/ai-red-teaming-demystified/index.html',
   'assets/blog/ai-red-teaming-one-channel.svg',
   'assets/blog/chain-medium-low-critical.svg',
   'assets/blog/chain-priority-matrix.svg',
@@ -341,6 +331,17 @@ describe('Feature: publication verifier refuses unsafe bases and unexpected buil
       const moved = byResource.get('/docs/security-platform');
       assert.equal(moved.status, 301);
       assert.equal(moved.destination.href, 'http://127.0.0.1:8088/docs/security-scanner/');
+      // The blog moved to another site: old posts, their files and the index redirect there, not to this base.
+      for (const [from, to] of [
+        ['/blog/', 'https://ameli0xaiconsulting.com/blog/'],
+        ['/blog/react2shell-fleet-scanning', 'https://ameli0xaiconsulting.com/blog/2shell-code-scanning/'],
+        ['/blog/sample-report/index.html', 'https://ameli0xaiconsulting.com/blog/sample-report/'],
+        ['/blog/sample-report/page-1.png', 'https://ameli0xaiconsulting.com/blog/sample-report/page-1.png'],
+      ]) {
+        assert.equal(byResource.get(from).status, 301);
+        assert.equal(byResource.get(from).destination.href, to);
+      }
+      assert.equal(byResource.get('/blog/sample-report/page-1.png/'), undefined);
     },
   );
 
@@ -515,6 +516,30 @@ describe('Feature: publication verifier compares exact bytes and headers', () =>
       withFetch(t, respond);
 
       await assert.rejects(verifyTarget(page, base, deployment), { message });
+    });
+  }
+
+  for (const [location, outcome] of [
+    ['https://ameli0xaiconsulting.com/blog/product-tour/', 'passes'],
+    ['/blog/product-tour/', 'fails'],
+    ['https://evil.example/blog/product-tour/', 'fails'],
+  ]) {
+    it(`Scenario: Given a moved blog post redirected to ${location} when verified then it ${outcome}`, async t => {
+      const verifyTarget = verifier(t);
+      const target = {
+        resource: '/blog/product-tour/',
+        kind: 'moved',
+        status: 301,
+        destination: new URL('https://ameli0xaiconsulting.com/blog/product-tour/'),
+      };
+      withFetch(t, () => new Response(null, { status: 301, headers: { location } }));
+
+      const verified = verifyTarget(target, base, deployment);
+      if (outcome === 'passes') await verified;
+      else {
+        const message = 'Retired-page redirect has an unexpected destination';
+        await assert.rejects(verified, { message });
+      }
     });
   }
 
