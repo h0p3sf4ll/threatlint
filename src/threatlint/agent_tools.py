@@ -1738,9 +1738,22 @@ def _ls_tells_of_targets(args: list[str]) -> bool:
     return long_format and indicator
 
 
-# find -printf's %Y is the kind of what a link leads to (N for nothing, L for a loop); "%%" is a
-# percent sign, and flags and a width may stand between the two.
-_FIND_TARGET_KIND = re.compile(r"%[-+ #0-9.]*Y")
+def _find_prints_target_kind(fmt: str) -> bool:
+    """Whether a find -printf format holds %Y, the kind of what a link leads to (N for nothing,
+    L for a loop): a percent sign, any flags, width and precision, then Y. "%%" is a percent
+    sign, and %A, %B, %C and %T take the next character as a time format, whatever it is: %TY is
+    a year, and in "%T%%Y" the %Y is read (measured with GNU find 4.10; the Workbench's
+    printsLinkTargetKind walks the format the same way)."""
+    at = fmt.find("%")
+    while at >= 0:
+        at += 1
+        while fmt[at : at + 1] and fmt[at] in "-+ #0123456789.":
+            at += 1
+        if fmt[at : at + 1] == "Y":
+            return True
+        at += 2 if fmt[at : at + 1] in ("A", "B", "C", "T") else 1
+        at = fmt.find("%", at)
+    return False
 
 
 def _check_bash_command(args: list[str]) -> None:
@@ -1761,9 +1774,7 @@ def _check_bash_command(args: list[str]) -> None:
         # either tells the kind of a name outside the repository and whether it is there (finding
         # H8-2 of the eighth review). -type, %y, %l, -lname and -ls read the link itself.
         for word, value in itertools.zip_longest(args[1:], args[2:], fillvalue=""):
-            if word == "-xtype" or (
-                word == "-printf" and _FIND_TARGET_KIND.search(value.replace("%%", ""))
-            ):
+            if word == "-xtype" or (word == "-printf" and _find_prints_target_kind(value)):
                 raise ValueError(_UNSAFE_OPTION)
         # GNU find -readable, -writable and -executable ask the system whether the name can be
         # opened so, which follows a link: true for a link to a name that is there, false for one

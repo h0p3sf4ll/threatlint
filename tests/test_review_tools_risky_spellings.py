@@ -271,6 +271,12 @@ LINKS_OWN = [
     "ls -wF -l src",
     "find . -printf %%Y",
     "find . -printf %y%%Y%l",
+    # %A, %B, %C and %T take the next character as a time format: %TY is a year, and the
+    # percent sign after a width is the directive itself (%5%), so the Y after it is a letter.
+    "find . -printf '%TY %AY %CY'",
+    "find . -printf %5%Y",
+    # -printf as the last word has no format to read.
+    "find . -printf",
 ]
 
 
@@ -322,6 +328,13 @@ TARGETS_TOLD = [
     "find . -printf '%p %Y'",
     "find . -type l -printf %-3Y",
     "find . -printf %%%Y",
+    # The percent sign after %T (or %A, %B, %C) is that directive's time format, so the %Y
+    # after it is read: "%T%%Y" printed [%N], [%f], [%d] for three links (GNU find 4.10).
+    "find . -printf %T%%Y",
+    "find . -printf '[%A%%Y]'",
+    "find . -printf %TY%Y",
+    "find . -printf %p -printf %Y",
+    "find -xtype",
 ]
 
 
