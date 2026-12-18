@@ -11,10 +11,11 @@ const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
 const { createMailFixture } = require('./helpers/mailer.cjs');
+const { unavailableRecords, NOT_CONFIGURED } = require('../lib/organization-records/index.cjs');
 
 async function fixture(
   t,
-  { configured = true, realWorkers = false, beforeUserInfo, mailer = true } = {},
+  { configured = true, realWorkers = false, beforeUserInfo, mailer = true, records } = {},
 ) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-web-organizations-'));
   const provider = createAuth0Fixture(),
@@ -57,6 +58,7 @@ async function fixture(
       auth0Management: configured ? management.options : { clientId: '', clientSecret: '' },
       auth0ManagementFetch: management.fetch,
       ...(mailer ? { mail: mail.options, mailFetch: mail.fetch } : {}),
+      ...(records ? { organizationRecords: records } : {}),
       ...(realWorkers ? {} : { workers }),
       adminSubjects: ['github|admin'],
     });
@@ -674,7 +676,7 @@ describe('Feature: administrators invite members by email and the invitee joins 
     return { app, admin, member };
   }
 
-  it('Scenario: Given an administrator invites an address, when the invitee signs in with that verified email and accepts, then Auth0 makes them a member, the organization sign-in opens with the invited role, and the used link works for nobody else', async t => {
+  it('Scenario: Given an administrator invites an address, when the invitee signs in with a verified sub-address of it (name+tag@) and accepts, then Auth0 makes them a member, the organization sign-in opens with the invited role, and the used link works for nobody else', async t => {
     const { app, admin } = await acme(t);
     const invited = await app.invite(admin.cookie, {
       email: 'Invitee@Example.test',
@@ -699,7 +701,7 @@ describe('Feature: administrators invite members by email and the invitee joins 
     assert.equal(page.status, 200);
     assert.match(page.body, /<html/i);
     const invitee = await app.personal('github|invitee', {
-      email: 'invitee@example.test',
+      email: 'invitee+gh@example.test',
       email_verified: true,
     });
     assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), false);
@@ -772,6 +774,36 @@ describe('Feature: administrators invite members by email and the invitee joins 
     const company = await app.login('github|invitee', 'org_Acme');
     assert.equal(company.status, 200);
     assert.equal(company.body.role, 'viewer');
+  });
+
+  it('Scenario: Given an administrator still signed in, when they open an invitation addressed to someone else, then the answer is member with the organization, their role and the invitation are unchanged, and the invitee can still accept it', async t => {
+    const { app, admin } = await acme(t);
+    assert.equal(
+      (await app.invite(admin.cookie, { email: 'work@example.test', role: 'viewer' })).status,
+      201,
+    );
+    const token = app.mail.token('work@example.test');
+    const own = await app.personal('github|admin', {
+      email: 'admin@example.test',
+      email_verified: true,
+    });
+    const opened = await app.accept(own, token);
+    assert.equal(opened.status, 200);
+    assert.equal(opened.body.status, 'member');
+    assert.equal(opened.body.company.organizationId, 'org_Acme');
+    assert.deepEqual(
+      (await app.call('/api/access/invitations', { cookie: admin.cookie })).body.invitations.map(
+        value => [value.email, value.status, value.claimedBy],
+      ),
+      [['work@example.test', 'pending', undefined]],
+    );
+    assert.equal((await app.login('github|admin', 'org_Acme')).body.role, 'administrator');
+    const invitee = await app.personal('github|invitee', {
+      email: 'work@example.test',
+      email_verified: true,
+    });
+    assert.equal((await app.accept(invitee, token)).body.status, 'accepted');
+    assert.equal((await app.login('github|invitee', 'org_Acme')).body.role, 'viewer');
   });
 
   it('Scenario: Given an administrator invitation, when the invitee accepts with the invited verified email, then it still waits for approval, and a declined claim grants nothing', async t => {
@@ -1000,7 +1032,28 @@ describe('Feature: administrators invite members by email and the invitee joins 
     assert.equal(app.mail.sent.length, 20);
   });
 
-  it('Scenario: Given no mail provider, or one that fails, when an administrator invites, then the answer is 503 "The invitation email could not be sent. Try again later." and no invitation is kept', async t => {
+  it('Scenario: Given no database for invitations, when an administrator invites or anyone creates an organization, then the answer is 503 invitation_store_unavailable naming what to configure, and creation is not offered', async t => {
+    const { app, admin } = await acme(t, { records: unavailableRecords() });
+    const refused = await app.invite(admin.cookie, { email: 'invitee@example.test' });
+    assert.equal(refused.status, 503);
+    assert.equal(refused.retryAfter, '5');
+    assert.deepEqual(refused.body, { error: NOT_CONFIGURED, code: 'invitation_store_unavailable' });
+    const personal = await app.login('github|invitee');
+    const choices = await app.call('/auth/organizations', { cookie: personal.cookie });
+    assert.equal(choices.body.canCreate, false);
+    const created = await app.call('/auth/organizations', {
+      cookie: personal.cookie,
+      method: 'POST',
+      json: { name: 'New Team', idempotencyKey: crypto.randomUUID() },
+    });
+    assert.equal(created.status, 503);
+    assert.deepEqual(created.body, {
+      error: NOT_CONFIGURED,
+      code: 'organization_operation_unavailable',
+    });
+  });
+
+  it('Scenario: Given no mail provider, or one that fails, when an administrator invites, then the answer is 503 "The invitation email could not be sent. Try again later.", and the invitation is kept as withdrawn, is not listed and does not block a new attempt', async t => {
     const unconfigured = await acme(t, { mailer: false });
     const refused = await unconfigured.app.invite(unconfigured.admin.cookie, {
       email: 'invitee@example.test',

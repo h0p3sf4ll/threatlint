@@ -661,6 +661,11 @@ const URL_SINKS = [
     "location.replace(slug ? `/c/${window.ThreatlintAuth.normalizeCompanySlug(slug)}/` : '/')",
     'a company path from a normalized slug, or /',
   ],
+  [
+    'login.js',
+    "location.replace(`${pendingInvitation() ? '/invite' : '/login'}?choose=1&notice=organization-denied`)",
+    'one of two fixed same-origin paths with a fixed query',
+  ],
   ['login.js', "location.replace('/')", 'a fixed same-origin path'],
   ['login.js', "location.assign('/login?workspace=personal')", 'a fixed same-origin path'],
   ['management-access.js', "location.replace('/login')", 'a fixed same-origin path'],

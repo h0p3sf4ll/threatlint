@@ -246,7 +246,7 @@ def test_given_the_pr_chat_when_it_checks_out_code_then_it_never_takes_the_pull_
     ]
     assert not re.search(r"python|git |\.threatlint/", value(run[0], "run", 8))
     assert value(run[1], "run", 8) == (
-        "python3 .threatlint/.github/scripts/threatlint_chat.py --platform github"
+        "python3 -E .threatlint/.github/scripts/threatlint_chat.py --platform github"
     )
     assert mapping(value(job, "permissions", 4)) == {
         "contents": "read",
@@ -395,8 +395,6 @@ SITE_FILES = [
     "robots.txt",
     "sitemap.xml",
     ".htaccess",
-    "blog/index.html",
-    "blog/blog.css",
 ]
 
 
@@ -539,18 +537,6 @@ def test_given_the_ftps_upload_when_run_then_tls_is_forced_verified_and_nothing_
     ]
 
 
-TLS_LFTP_SETTINGS = [
-    "set cmd:fail-exit yes",
-    "set ftp:ssl-allow yes",
-    "set ftp:ssl-force yes",
-    "set ftp:ssl-protect-data yes",
-    "set ssl:verify-certificate yes",
-    "set ftp:passive-mode yes",
-    "set net:timeout 30",
-    "set net:max-retries 2",
-]
-
-
 def _run_step(tmp_path, prefix, fakes, **settings):
     """Run a deploy step with a GITHUB_OUTPUT file and RUNNER_TEMP; return the result, outputs and temp folder."""
     output = tmp_path / "github_output"
@@ -569,95 +555,6 @@ def _run_step(tmp_path, prefix, fakes, **settings):
     return result, output.read_text(encoding="utf-8"), runner_temp
 
 
-def _read_views(tmp_path, lftp_exit):
-    fakes = fake_bin(
-        tmp_path,
-        "lftp",
-        f'printf "%s\\n" "$@" > "$FAKE_LFTP_ARGS"\ncat > "$FAKE_LFTP_SCRIPT"\nexit {lftp_exit}\n',
-    )
-    return _run_step(
-        tmp_path,
-        "Read blog page views",
-        fakes,
-        FTP_HOST="ftp.example.test",
-        FTP_USER="deploy",
-        LFTP_PASSWORD="synthetic-password",
-        FTP_PATH="/public_html",
-        FAKE_LFTP_ARGS=(tmp_path / "args").as_posix(),
-        FAKE_LFTP_SCRIPT=(tmp_path / "script").as_posix(),
-    )
-
-
-@POSIX_SHELL
-def test_given_the_page_views_read_when_run_then_it_only_downloads_over_verified_tls(tmp_path):
-    result, outputs, runner_temp = _read_views(tmp_path, 0)
-
-    assert result.returncode == 0, result.stderr
-    views = (runner_temp / "blog-views.txt").as_posix()
-    arguments = (tmp_path / "args").read_text(encoding="utf-8").splitlines()
-    assert arguments == ["--user", "deploy", "--env-password", "ftp://ftp.example.test"]
-    assert (tmp_path / "script").read_text(encoding="utf-8").splitlines() == [
-        *TLS_LFTP_SETTINGS,
-        f'get "/public_html/.blog-views/views.txt" -o "{views}"',
-        "bye",
-    ]
-    assert outputs == f"file={views}\n"
-
-
-@POSIX_SHELL
-def test_given_no_page_views_on_the_host_when_read_then_the_deploy_goes_on_with_a_warning(
-    tmp_path,
-):
-    result, outputs, _ = _read_views(tmp_path, 1)
-
-    assert result.returncode == 0, result.stderr
-    assert outputs == ""
-    assert "::warning::Could not read the blog page views from the host" in result.stdout
-
-
-def _feature(tmp_path, node_exit=0, **settings):
-    fakes = fake_bin(
-        tmp_path, "node", f'printf "%s\\n" "$@" > "$FAKE_NODE_ARGS"\nexit {node_exit}\n'
-    )
-    result, _, _ = _run_step(
-        tmp_path,
-        "Feature the most-viewed blog post",
-        fakes,
-        VIEWS="/runner/blog-views.txt",
-        FAKE_NODE_ARGS=(tmp_path / "args").as_posix(),
-        **settings,
-    )
-    return result, (tmp_path / "args").read_text(encoding="utf-8").splitlines()
-
-
-@POSIX_SHELL
-@pytest.mark.parametrize(
-    "months,extra",
-    [("", ["--months", "1"]), ("3", ["--months", "3"]), ("all", [])],
-    ids=["latest-month-by-default", "latest-months", "all-time"],
-)
-def test_given_page_views_when_featuring_then_the_spotlight_script_gets_them(
-    tmp_path, months, extra
-):
-    result, arguments = _feature(tmp_path, SPOTLIGHT_MONTHS=months)
-
-    assert result.returncode == 0, result.stderr
-    assert arguments == [
-        "docs-site/scripts/blog-spotlight.cjs",
-        "--views",
-        "/runner/blog-views.txt",
-        *extra,
-    ]
-
-
-@POSIX_SHELL
-def test_given_unusable_page_views_when_featuring_then_the_committed_spotlight_ships(tmp_path):
-    result, _ = _feature(tmp_path, node_exit=1)
-
-    assert result.returncode == 0, result.stderr
-    assert "::warning::The blog page views could not be used" in result.stdout
-
-
 @POSIX_SHELL
 @pytest.mark.parametrize("status,code", [("403", 0), ("404", 0), ("200", 1)])
 def test_given_the_live_site_when_checked_then_served_page_views_fail_the_deploy(
@@ -672,27 +569,16 @@ def test_given_the_live_site_when_checked_then_served_page_views_fail_the_deploy
         assert "::error::https://threatlint.dev/.blog-views/views.txt is served" in result.stdout
 
 
-def test_given_the_marketing_deploy_when_scheduled_then_it_runs_daily_where_deploys_are_on():
+def test_given_the_marketing_deploy_when_read_then_what_is_staged_is_uploaded_then_verified():
     text = read(MARKETING)
-    validate_job = jobs(text)["validate"]
     names = [value(step, "name", 8) for step in steps(jobs(text)["deploy"])]
 
-    assert "schedule" in triggers(text)
-    assert re.search(r'^    - cron: "\d{1,2} \d{1,2} \* \* \*"$', text, re.MULTILINE)
-    assert value(validate_job, "if", 4) == (
-        "${{ github.event_name != 'schedule' || vars.SPACESHIP_DEPLOY_ENABLED == 'true' }}"
-    )
-    # The refreshed spotlight is what gets staged, uploaded and then verified against the live site.
+    # The blog moved off this site, and with it the daily spotlight run: a deploy follows a commit, nothing else.
+    assert "schedule" not in triggers(text)
     assert (
-        names.index("Read blog page views")
-        < names.index("Feature the most-viewed blog post")
-        < names.index("Validate and stage website")
+        names.index("Validate and stage website")
         < names.index("Upload static site over verified FTPS")
         < names.index("Verify public website matches deployed source")
-    )
-    assert any(
-        value(step, "run", 8) == "node docs-site/scripts/blog-spotlight.cjs --check"
-        for step in steps(validate_job)
     )
 
 

@@ -20,6 +20,7 @@ const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
 const { createMailFixture } = require('./helpers/mailer.cjs');
 const { createDocumentsTable } = require('./helpers/documents-table.cjs');
+const { recordsFake } = require('./helpers/organization-records.cjs');
 
 const ISSUER = 'https://tenant.auth0.test/';
 const COMPANY = Object.freeze({ slug: 'acme-team', name: 'Acme', organizationId: 'org_Acme123' });
@@ -154,6 +155,7 @@ describe('Feature: each gateway store persists through the documents adapter it 
         companies,
         management,
         grantCreator: async () => {},
+        records: recordsFake(),
         documents,
       });
     };
@@ -288,6 +290,7 @@ describe('Feature: each gateway store persists through the documents adapter it 
           directory: db.root,
           issuer: ISSUER,
           companies: createCompanies({ companies: [] }),
+          records: recordsFake(),
           documents,
         }),
       /The organization operation store could not be read; original data was preserved/,
@@ -425,6 +428,7 @@ describe('Feature: without an adapter the stores keep their files byte for byte'
         },
       },
       grantCreator: async () => {},
+      records: recordsFake(),
     });
     await assert.rejects(
       organizations.create(

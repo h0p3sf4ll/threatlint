@@ -49,7 +49,10 @@ jobs:
       # its implicit succeeded() keeps it from starting.
       - script: |
           if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
-          pip install anthropic
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install anthropic
         displayName: Install Anthropic SDK
         env:
           TL_MODEL: ${{ parameters.model }}
@@ -68,11 +71,12 @@ jobs:
         displayName: Create fix branch
 
       - script: |
-          python3 - << 'PYEOF'
+          python3 -E - << 'PYEOF'
           import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
           # The line above takes the working directory, the caller's checkout, off sys.path: a module
           # it holds (anthropic.py, subprocess.py) must not run with the API key. Not python3 -I, which
-          # would also drop the user site, where pip may have installed anthropic.
+          # would also drop the user site, where pip may have installed anthropic. -E keeps PYTHONPATH
+          # off sys.path, so a sitecustomize.py there is not imported before the line above runs.
           import os, glob, subprocess
           import anthropic
 
@@ -185,10 +189,9 @@ jobs:
           if [ "${HAS_CHANGES:-}" != "true" ]; then
             echo "No changes — skipping push and PR."; exit 0
           fi
-          python3 - << 'PYEOF'
-          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
-          # The line above takes the working directory, the caller's checkout, off sys.path: a module
-          # it holds must not run with the job token in the environment.
+          python3 -I - << 'PYEOF'
+          # -I: neither the working directory, the caller's checkout, nor PYTHONPATH is on sys.path,
+          # so no module there (subprocess.py, a sitecustomize.py) runs with the job token.
           import os, re, subprocess, sys, tempfile
 
           # FIX_BRANCH is the name the fix-branch step made, or the push stops.
@@ -229,10 +232,9 @@ jobs:
       - script: |
           if [ "${HAS_CHANGES:-}" != "true" ]; then exit 0; fi
           # Create the pull request via the Azure DevOps REST API.
-          python3 - << 'PYEOF'
-          import os, sys; sys.path[:] = [p for p in sys.path if p and not (os.path.realpath(p) + os.sep).startswith(os.path.realpath('.') + os.sep)]
-          # The line above takes the working directory, the caller's checkout, off sys.path: a json.py
-          # or urllib/ it holds must not run with the job token in the environment.
+          python3 -I - << 'PYEOF'
+          # -I: neither the working directory, the caller's checkout, nor PYTHONPATH is on sys.path,
+          # so no module there (json.py, urllib/, a sitecustomize.py) runs with the job token.
           import json, os, re, sys, urllib.error, urllib.request
 
           if not re.fullmatch(r'appsec/auto-fix-[0-9]+', os.environ.get('FIX_BRANCH', '')):

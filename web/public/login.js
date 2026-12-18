@@ -9,6 +9,15 @@
   const INVITATION_TOKEN = /^[A-Za-z0-9_-]{43}$/;
   const invited = location.pathname === '/invite';
   const enabledProviders = new Set();
+  // Messages a page that sends the visitor back here may ask for with ?notice=.
+  const NOTICES = {
+    'provider-logout':
+      'You are signed out of Threatlint. Your identity provider session may still be active.',
+    // Signing in again reuses the refused account, so only its own workspace or an invitation helps.
+    'organization-denied': invited
+      ? 'That account isn’t a member of this organization.'
+      : 'That account isn’t a member of this organization. Use your own workspace, or ask an administrator to invite you.',
+  };
   let pending = true,
     currentUser = null,
     anonymousUser = null;
@@ -108,6 +117,42 @@
     const slug = user?.company?.slug;
     location.replace(slug ? `/c/${window.ThreatlintAuth.normalizeCompanySlug(slug)}/` : '/');
   }
+  /**
+   * Whether Auth0 refused an organization sign-in. The pending company that chose the sign-in's
+   * configuration says it was one; Auth0's description is a fallback when that hint was lost.
+   */
+  function organizationRefused(error, config) {
+    return (
+      error?.error === 'access_denied' &&
+      (Boolean(config.company) ||
+        /\bis not part of the \S+ organization\b/i.test(error.error_description || ''))
+    );
+  }
+  /**
+   * The account that just signed in is not a member of the organization it was sent to. The
+   * session still open on this gateway may belong to another account, whose workspace list would
+   * open that organization again: it ends, and the sign-in options show. ?choose=1 keeps a session
+   * that could not end from opening the organization again. A pending invitation stays in this tab.
+   */
+  async function leaveRefusedOrganization() {
+    setPending(true, 'Signing out…');
+    try {
+      await request('/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+    } catch {
+      /* ?choose=1 stops the organization opening again */
+    }
+    location.replace(
+      `${pendingInvitation() ? '/invite' : '/login'}?choose=1&notice=organization-denied`,
+    );
+  }
+  function showNotice(params) {
+    const notice = NOTICES[params.get('notice')];
+    if (notice && !$('login-error').textContent) $('login-error').textContent = notice;
+  }
   async function openOrganization(company) {
     setPending(true, `Opening ${company.name}…`);
     $('login-error').textContent = '';
@@ -152,6 +197,7 @@
     $('organization-create').hidden = true;
     $('organizations-retry').hidden = true;
     $('invitation-retry').hidden = true;
+    $('invitation-workspaces').hidden = true;
     $('invitation-hint').hidden = true;
     $('organization-list').replaceChildren();
     $('login-error').textContent = '';
@@ -214,6 +260,7 @@
     $('organization-create').hidden = true;
     $('organizations-retry').hidden = true;
     $('invitation-hint').hidden = true;
+    $('invitation-workspaces').hidden = true;
     $('workspace-description').textContent = description;
   }
   /** Accepts the pending invitation with the access token of the account that just signed in. */
@@ -248,20 +295,29 @@
       setPending(false);
       return;
     }
-    if (response.ok && result.status === 'accepted' && result.company) {
+    // An account that already belongs to the organization opens it; the invitation stays for its invitee.
+    if (response.ok && ['accepted', 'member'].includes(result.status) && result.company) {
       clearInvitation();
-      $('login-title').textContent = 'Invitation accepted';
-      invitationOptions(`You’ve joined ${result.company.name}. Opening it now.`);
+      const joined = result.status === 'accepted';
+      $('login-title').textContent = joined ? 'Invitation accepted' : 'Already a member';
+      invitationOptions(
+        joined
+          ? `You’ve joined ${result.company.name}. Opening it now.`
+          : `You’re already a member of ${result.company.name}. Opening it now.`,
+      );
       renderOrganizations([result.company]);
       await openOrganization(result.company);
       return;
     }
     if (response.ok && result.status === 'awaiting_approval') {
-      // The token stays in this tab, so signing in again here opens the organization once approved.
+      // The token is no longer needed: once approved, the organization is among this account's
+      // workspaces. Keeping it would bring every later sign-in in this tab back to this screen.
+      clearInvitation();
       $('login-title').textContent = 'Waiting for approval';
       invitationOptions(
-        'An administrator of this organization needs to confirm this account. You’ll be able to open it once they do.',
+        'An administrator of this organization needs to confirm this account. Once they do, it’s among your workspaces. To accept with another account, use another account and open the link from your email again.',
       );
+      $('invitation-workspaces').hidden = false;
       setPending(false);
       return;
     }
@@ -283,6 +339,9 @@
   }
   $('invitation-retry')?.addEventListener('click', () => {
     if (!pending) void acceptInvitation();
+  });
+  $('invitation-workspaces')?.addEventListener('click', () => {
+    if (!pending) void loadWorkspaces();
   });
   $('personal-workspace')?.addEventListener('click', () => {
     if (!pending) personal();
@@ -390,7 +449,14 @@
       showCompany(config.company);
       if (window.ThreatlintAuth.callbackPresent()) {
         setPending(true, 'Completing sign-in…');
-        const result = await window.ThreatlintAuth.completeRedirect();
+        let result;
+        try {
+          result = await window.ThreatlintAuth.completeRedirect();
+        } catch (error) {
+          if (!organizationRefused(error, config)) throw error;
+          await leaveRefusedOrganization();
+          return;
+        }
         currentUser = result.user;
         try {
           const channel = new BroadcastChannel('threatlint-auth');
@@ -434,14 +500,13 @@
           }
           if (currentUser) {
             await loadWorkspaces({ automatic: params.get('choose') !== '1' });
+            showNotice(params);
             return;
           }
         } else if (response.status !== 401)
           throw new Error('Your sign-in could not be checked. Reload to try again.');
       }
-      if (params.get('notice') === 'provider-logout')
-        $('login-error').textContent =
-          'You are signed out of Threatlint. Your identity provider session may still be active.';
+      showNotice(params);
       setPending(false);
     } catch (error) {
       showError(error);

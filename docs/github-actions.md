@@ -152,6 +152,8 @@ the API provider uses `appsec_api.py` and its sibling modules.
 `create_issues.py` files one issue per qualifying report finding:
 
 **What gets filed:**
+- A `#### [ID] — Title` finding with any capital-letter ID prefix (`TM-001`, `FC-001`,
+  threat-delta's `DELTA-001`), the headings the gate reads; `to_sarif.py` reads the same ones
 - Severity at or above the configured threshold (default: HIGH)
 - THEORETICAL skipped unless `--include-theoretical` is passed. The script does
   not reject UNKNOWN confidence, so check report fields before trusting issue counts.
@@ -187,7 +189,9 @@ allowed agent tools and runner isolation rather than treating this guard as a sa
 ## Warn vs fail
 
 The per-agent workflows read two repository variables
-(**Settings → Secrets and variables → Actions → Variables**):
+(**Settings → Secrets and variables → Actions → Variables**). **AppSec Red Team** and
+**AppSec Attack Tree** are report-only and run no gate: their reports describe scenarios and
+attack-tree leaves, not `[XX-NNN]` findings with a severity, so a gate would pass every run.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -198,7 +202,7 @@ For example, `HIGH` + `warn` annotates a HIGH/PLAUSIBLE finding without failing 
 gate. Change mode to `fail` and make the job required in branch protection to block.
 Other setup or provider failures can fail a warn-mode run.
 
-When there is no readable report (missing, empty, or not UTF-8 text), the per-agent workflows still run `gate_report.py`,
+When there is no readable report (missing, empty, or not UTF-8 text), the gated per-agent workflows still run `gate_report.py`,
 like the generic templates: it warns in `warn` mode and fails the check in `fail`
 mode. An empty
 `APPSEC_GATE_SEVERITY` does **not** disable gating because the workflow expression

@@ -318,11 +318,10 @@ def test_given_a_prompted_heading_when_the_gate_and_sarif_parse_it_then_the_find
     assert [item["id"] for item in sarif] == [f"{prefix}-001"]
 
 
-# Defect, pinned as it is today: create_issues.py recognises only TM, CR, DA, IC, CI, AR, AU and
-# SS headings, so the chain (FC) and *-Shell (TS) workflows run it on reports whose findings never
-# become issues.
+# create_issues.py reads any capital-letter ID prefix, as gate_report.py does, so the chain (FC)
+# and *-Shell (TS) workflows file their findings too (they were dropped before).
 @pytest.mark.parametrize("name,prefix", sorted(_prompt_prefixes().items()))
-def test_given_a_prompted_heading_when_issues_are_extracted_then_fc_and_ts_are_dropped(
+def test_given_a_prompted_heading_when_issues_are_extracted_then_the_finding_is_filed(
     tmp_path, name, prefix
 ):
     report = tmp_path / "report.md"
@@ -332,8 +331,7 @@ def test_given_a_prompted_heading_when_issues_are_extracted_then_fc_and_ts_are_d
     found = load_script("create_issues").extract_findings(str(report))
 
     assert "create_issues.py" in text
-    expected = [] if prefix in ("FC", "TS") else [f"{prefix}-001"]
-    assert [item["id"] for item in found] == expected
+    assert [item["id"] for item in found] == [f"{prefix}-001"]
 
 
 # The issue creator files a model's finding text as a GitHub issue, so a name with an at-sign in
@@ -1046,6 +1044,17 @@ def test_given_the_fleet_step_when_run_then_targets_are_written_as_data(
 
 
 GATED = [name for name in APPSEC if "- name: Gate on severity threshold" in read(name)]
+# Report-only reviews: their reports hold scenarios and attack-tree leaves, not "[XX-NNN] —" finding
+# headings, so a gate would parse no finding and pass every run. Each names its agent and its CI
+# prompt template (module, constant).
+REPORT_ONLY = {
+    "appsec-attack-tree.yml": (
+        "appsec-attack-tree",
+        "_appsec_prompts_modeling",
+        "ATTACK_TREE_TEMPLATE",
+    ),
+    "appsec-red-team.yml": ("appsec-red-team", "_appsec_prompts_modeling", "RED_TEAM_TEMPLATE"),
+}
 
 
 def _gate_step(name):
@@ -1055,7 +1064,34 @@ def _gate_step(name):
 
 
 def test_given_the_appsec_workflows_when_gates_are_listed_then_every_review_has_one():
-    assert set(GATED) == set(APPSEC) - {"appsec-auto-fix.yml"}
+    assert set(GATED) == set(APPSEC) - {"appsec-auto-fix.yml"} - set(REPORT_ONLY)
+
+
+@pytest.mark.parametrize("name", sorted(REPORT_ONLY))
+def test_given_a_report_only_review_when_read_then_it_runs_no_gate_its_report_cannot_feed(name):
+    """A gate here would pass every run. If the templates gain finding headings, restore the gate."""
+    agent, module, constant = REPORT_ONLY[name]
+    gate = load_script("gate_report")
+    agent_text = (ROOT / "src" / "threatlint" / "data" / "agents" / f"{agent}.md").read_text(
+        encoding="utf-8"
+    )
+    ci_template = getattr(load_script(module), constant)
+    text = read(name)
+    (job,) = model_jobs(text).values()
+
+    for template in (agent_text, ci_template):
+        assert gate.parse_findings(template.replace("NNN", "001")) == []
+    assert name not in GATED
+    assert "python3 .github/scripts/gate_report.py" not in text
+    assert not {"GATE_SEVERITY", "GATE_MODE"} & set(mapping(value(job, "env", 4)))
+
+
+# Chain findings writes no report when it collected nothing to chain, so its gate skips that run.
+GATE_CONDITIONS = {
+    "appsec-chain-findings.yml": (
+        "always() && env.GATE_SEVERITY != '' && steps.collect.outputs.count != '0'"
+    ),
+}
 
 
 @pytest.mark.parametrize("name", GATED)
@@ -1065,7 +1101,23 @@ def test_given_an_empty_gate_variable_when_resolved_then_the_gate_still_uses_cri
     assert mapping(value(job, "env", 4))["GATE_SEVERITY"] == (
         "${{ vars.APPSEC_GATE_SEVERITY || 'CRITICAL' }}"
     )
-    assert value(step, "if", 8) == "always() && env.GATE_SEVERITY != ''"
+    assert value(step, "if", 8) == GATE_CONDITIONS.get(name, "always() && env.GATE_SEVERITY != ''")
+
+
+# A run that collected no reports writes none and says so in a notice; neither the gate (exit 2 in
+# fail mode, a warning in warn mode) nor the report upload (a no-files warning) may run after it.
+@pytest.mark.parametrize("step_name", ["Gate on severity threshold", "Upload chain report"])
+def test_given_nothing_to_chain_when_the_chain_workflow_ends_then_its_report_steps_are_skipped(
+    step_name,
+):
+    text = read("appsec-chain-findings.yml")
+    collect = step_named(text, "chain-findings", "Collect the latest AppSec report artifacts")
+    step = step_named(text, "chain-findings", step_name)
+
+    assert value(collect, "id", 8) == "collect"
+    assert 'echo "count=$count" >> "$GITHUB_OUTPUT"' in collect
+    assert value(step, "if", 8).startswith("always() &&")
+    assert value(step, "if", 8).endswith("&& steps.collect.outputs.count != '0'")
 
 
 DISABLING_CLAIM = re.compile(r"(?i)\b(disabl\w*|turns? off|switch\w* off)\b[^.]*\bgat")

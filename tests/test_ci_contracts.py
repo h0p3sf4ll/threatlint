@@ -656,7 +656,8 @@ SCRIPT_ROOTS = ('"$TL_ROOT/', '"$TL_SCRIPTS/', ".threatlint/")
 def script_root_problems(text):
     """Threatlint's helper scripts run from the pinned Threatlint checkout, not from the caller's
     repository, which has no .github/scripts of its own."""
-    scripts = set(re.findall(r"python3 (\"?[^\s\"]+\.py)", text))
+    # Options such as -E may come before the script: `python3 -E "$TL_ROOT/x.py"` is read too.
+    scripts = set(re.findall(r"python3(?:[ \t]+-[A-Za-z]+)*[ \t]+(\"?[^\s\"]+\.py)", text))
     return sorted(f"runs {script}" for script in scripts if not script.startswith(SCRIPT_ROOTS))
 
 
@@ -901,7 +902,7 @@ def diff_base_problems(text):
 # variable for every later step (TL_ROOT, the report, the gate).
 SPEAKS_FOR_OTHERS = re.compile(
     r"anthropic\.Anthropic\(|@anthropic-ai/claude-code|threatlint detect-xshell"
-    r"|python3 \"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
+    r"|python3(?:[ \t]+-[A-Za-z]+)*[ \t]+\"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
 )
 SETTABLE = re.compile(r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +settableVariables:")
 # settableVariables limits only ##vso[task.setvariable]; restricted mode refuses most other
@@ -1053,10 +1054,6 @@ DRIFT = {
     ("gitlab-template", "env-only"): ["$[[ inputs.comment ]]"],
     # PR chat goes through appsec_api.py, which also knows lmstudio; the runner does not.
     ("azure-pr-chat", "vocabulary"): ["provider: claude|openai|github-models|lmstudio"],
-    # The allowedAuthors check reads the comment's author with `python3 -c` in the default working
-    # directory, with SYSTEM_ACCESSTOKEN and the provider keys in its env, so a json.py there runs
-    # first. Owner: the package isolation's P1-7b, which gives this line -I.
-    ("azure-pr-chat", "script-root"): [INLINE_PROBLEM],
     # The reply step runs threatlint_chat.py, which prints the model's answer, with no restriction
     # on the variables it may set or the logging commands it may run. Owner: the decision-9 Part 1
     # package (P1-7b), which owns this template; the per-agent pipelines and the steps template
@@ -1327,7 +1324,7 @@ def test_given_the_internal_per_agent_template_when_a_wrapper_is_read_then_each_
         assert composed != (ROOT / variant.path).read_text(encoding="utf-8")
         assert composed.count("\n") > job.count("\n"), variant.name
         assert "${{ parameters.jobName }}" not in composed, variant.name
-        assert 'python3 "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
+        assert 'python3 -E "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
 
 
 def test_given_the_chain_findings_wrapper_when_it_hands_on_its_defaults_then_the_job_allows_them():
@@ -1636,15 +1633,15 @@ MUTATIONS = [
     (
         "azure-steps",
         "secrets",
-        "npx --yes",
-        'echo "$ANTHROPIC_API_KEY"; npx --yes',
+        '"$claude_dir/node_modules/.bin/claude"',
+        'echo "$ANTHROPIC_API_KEY"; "$claude_dir/node_modules/.bin/claude"',
         ["$ANTHROPIC_API_KEY"],
     ),
     (
         "azure-steps",
         "secrets",
-        'python3 "$TL_ROOT/.github/scripts/gate_report.py"',
-        'python3 "$TL_ROOT/.github/scripts/gate_report.py" --token "$(System.AccessToken)"',
+        'python3 -E "$TL_ROOT/.github/scripts/gate_report.py"',
+        'python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --token "$(System.AccessToken)"',
         ["$(System.AccessToken)"],
     ),
     (
@@ -1695,22 +1692,23 @@ MUTATIONS = [
     (
         "azure-pr-chat",
         "script-root",
-        'python3 "$TL_ROOT/.github/scripts/threatlint_chat.py"',
-        "python3 .github/scripts/threatlint_chat.py",
-        ["runs .github/scripts/threatlint_chat.py", INLINE_PROBLEM],
+        'python3 -E "$TL_ROOT/.github/scripts/threatlint_chat.py"',
+        "python3 -E .github/scripts/threatlint_chat.py",
+        ["runs .github/scripts/threatlint_chat.py"],
     ),
+    # Only the model program needs the guard: the push and pull-request programs run under -I.
     (
         "azure-auto-fix",
         "script-root",
         CHECKOUT_GUARD + "\n",
         "",
-        [STDIN_PROBLEM, STDIN_PROBLEM, STDIN_PROBLEM],
+        [STDIN_PROBLEM],
     ),
     (
         "azure-pr-review",
         "script-root",
-        "python3 - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
-        "python3 << 'PYEOF'\n",
+        "python3 -E - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
+        "python3 -E << 'PYEOF'\n",
         [STDIN_PROBLEM],
     ),
     (
@@ -1776,16 +1774,24 @@ MUTATIONS = [
     ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
-    # The pull-request program alone without its guard line.
+    # The pull-request program alone without its -I.
     (
         "azure-auto-fix",
         "script-root",
-        f"python3 - << 'PYEOF'\n          {CHECKOUT_GUARD}\n          # The line above takes the"
-        " working directory, the caller's checkout, off sys.path: a json.py",
-        "python3 - << 'PYEOF'\n          # a json.py",
+        "python3 -I - << 'PYEOF'\n          # -I: neither the working directory, the caller's"
+        " checkout, nor PYTHONPATH is on sys.path,\n          # so no module there (json.py",
+        "python3 - << 'PYEOF'\n          # so no module there (json.py",
         [STDIN_PROBLEM],
     ),
-    ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
+    # The allowedAuthors check without its -I: SYSTEM_ACCESSTOKEN and the provider keys are in its
+    # env, and a json.py in the default working directory would run first.
+    (
+        "azure-pr-chat",
+        "script-root",
+        "$(python3 -I -c 'import",
+        "$(python3 -c 'import",
+        [INLINE_PROBLEM],
+    ),
     # azure-steps: the mode heredoc without -I, and the comment heredoc without -I and its guard
     # line, each show one problem.
     (
@@ -2095,6 +2101,8 @@ steps:
       container: host
   - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
     displayName: Gate
+  - script: python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate with -E
   - script: threatlint detect-xshell scan --path .
     displayName: 'Detect'
   - bash: npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt"
@@ -2374,6 +2382,12 @@ BROKEN = {
         lambda: script_root_problems(BROKEN_AZURE + BROKEN_RUNNER_STEP),
         ["runs .github/scripts/gate_report.py", "runs ci/bitbucket_pr_comment.py"],
     ),
+    "helper scripts after an option run from the caller's checkout": (
+        lambda: script_root_problems(
+            "python3 -E .github/scripts/gate_report.py --report r\npython3 -s -E ci/x.py\n"
+        ),
+        ["runs .github/scripts/gate_report.py", "runs ci/x.py"],
+    ),
     "a wider tool list": (
         lambda: tool_problems(BROKEN_GITHUB, "Read,Grep,Glob,Bash"),
         ["allows Read,Write,Bash"],
@@ -2395,6 +2409,8 @@ BROKEN = {
             "Run review (OpenAI) may run any logging command",
             "Gate can set any variable",
             "Gate may run any logging command",
+            "Gate with -E can set any variable",
+            "Gate with -E may run any logging command",
             "Detect can set any variable",
             "Detect may run any logging command",
             "Run Claude Code can set any variable",

@@ -79,6 +79,20 @@ def test_runner_rejects_an_unknown_agent(tmp_path):
     assert "Unknown Threatlint agent" in (result.stderr + result.stdout)
 
 
+@pytest.mark.parametrize("source", ["not-git", "missing"])
+@POSIX_SHELL
+def test_runner_exits_2_when_the_source_is_not_a_git_checkout(tmp_path, source):
+    """Setup errors exit 2, never git's 128 or another code a CI system could map to a warning."""
+    repo, env = _source(tmp_path)
+    folder = tmp_path / source
+    if source == "not-git":
+        folder.mkdir()
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp_path)
+    result = _run(tmp_path, (repo, env), TL_SOURCE=str(folder))
+    assert result.returncode == 2, result.stderr
+    assert "threatlint: " in result.stderr
+
+
 def _gate(tmp_path, report_text, *args):
     report = tmp_path / "report.md"
     report.write_text(report_text, encoding="utf-8")

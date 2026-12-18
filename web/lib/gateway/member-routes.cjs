@@ -26,7 +26,9 @@ const { unavailable } = require('../auth0-management.cjs');
  *
  * A role change or a member removal is answered only once saved(inEffect) resolves, that is once the
  * database has the gateway records it changed (web-server.cjs); otherwise the answer is its 503, while
- * the change stays in effect on this gateway. A revoked or declined invitation waits for it too. An
+ * the change stays in effect on this gateway. A revoked or declined invitation waits for
+ * invitationSaved (saved itself when the gateway documents keep the invitations; nothing to wait for
+ * when Supabase keeps them, since its RPC has already committed the change). An
  * administrator who removes themselves is signed out by it, so that answer is a success either way,
  * with saved: false and the warning when the database has not confirmed it, as a sign-out is.
  *
@@ -47,6 +49,7 @@ function registerMemberRoutes(
     expireTunnels,
     forgetMemberships,
     saved = async () => null,
+    invitationSaved = saved,
     tenantOrigin,
     secure,
   },
@@ -120,7 +123,7 @@ function registerMemberRoutes(
     try {
       const actor = administrator(req, res);
       if (!actor) return;
-      res.json(invitations.list(actor));
+      res.json(await invitations.list(actor));
     } catch (error) {
       next(error);
     }
@@ -154,8 +157,8 @@ function registerMemberRoutes(
       const actor = administrator(req, res);
       if (!actor || !admitted(req, res, 'invitation-manage', actor)) return;
       await organizations.serialize(async () => {
-        const invitation = invitations.revoke(actor, req.params.id);
-        await saved('The invitation is revoked on this gateway.');
+        const invitation = await invitations.revoke(actor, req.params.id);
+        await invitationSaved('The invitation is revoked on this gateway.');
         res.json({ invitation });
       });
     } catch (error) {
@@ -191,8 +194,8 @@ function registerMemberRoutes(
         const actor = administrator(req, res);
         if (!actor || !admitted(req, res, 'invitation-manage', actor)) return;
         await organizations.serialize(async () => {
-          const invitation = invitations.decline(actor, req.params.id, req.body);
-          await saved('The invitation is declined on this gateway.');
+          const invitation = await invitations.decline(actor, req.params.id, req.body);
+          await invitationSaved('The invitation is declined on this gateway.');
           res.json({ invitation });
         });
       } catch (error) {

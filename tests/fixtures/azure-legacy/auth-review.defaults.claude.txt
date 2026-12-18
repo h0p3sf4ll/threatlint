@@ -1,5 +1,5 @@
 # azure-pipelines/auth-review.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
+parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
 
 === step 4: Run auth review (Claude)
 exit: "0"

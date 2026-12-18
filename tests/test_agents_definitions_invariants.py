@@ -1464,11 +1464,28 @@ def test_given_a_threat_delta_finding_in_its_template_when_summarised_then_its_r
     assert page["disposition"] == "REPORTED FINDING"
 
 
-# The gate reads only finding IDs such as TM-003, which a threat-delta finding keeps from its prior
-# report; a new DELTA-NNN finding stays unseen (POS-21 leaves that gap, pinned below).
-def test_given_a_new_delta_finding_when_gated_then_the_gate_does_not_see_it():
-    """Defect, pinned as it is today: the gate's ID pattern has no room for DELTA-NNN."""
-    assert gate_findings(threat_delta_report("DELTA-001", "NEW", "HIGH", "CONFIRMED")) == []
+# A threat-delta finding keeps its prior ID (TM-003) or, when new, takes a DELTA-NNN ID; the gate
+# reads both (POS-21 closed: the gate once read only two- or three-letter prefixes).
+def test_given_a_new_delta_finding_when_gated_then_the_gate_reads_its_rating():
+    assert gate_findings(threat_delta_report("DELTA-001", "NEW", "HIGH", "CONFIRMED")) == [
+        ("DELTA-001", "HIGH", "CONFIRMED")
+    ]
+
+
+def test_given_a_new_critical_delta_finding_after_a_resolved_one_when_gated_in_fail_mode_then_it_blocks(
+    tmp_path,
+):
+    resolved = threat_delta_report("TM-003", "RESOLVED", "INFO", "CONFIRMED")
+    new = threat_delta_report("DELTA-001", "NEW", "CRITICAL", "CONFIRMED")
+    report = tmp_path / "delta.md"
+    report.write_text(resolved + "\n\n" + new.split("## TIER 2\n\n", 1)[1], encoding="utf-8")
+    assert gate_findings(report.read_text(encoding="utf-8")) == [
+        ("TM-003", "INFO", "CONFIRMED"),
+        ("DELTA-001", "CRITICAL", "CONFIRMED"),
+    ]
+    with pytest.raises(SystemExit) as exit_info:
+        gate_module().main(["--report", str(report), "--severity", "HIGH", "--mode", "fail"])
+    assert exit_info.value.code == 1
 
 
 def test_given_a_resolved_threat_delta_finding_when_gated_then_its_info_rating_passes():

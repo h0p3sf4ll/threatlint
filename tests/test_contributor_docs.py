@@ -533,3 +533,28 @@ def test_given_the_ci_templates_page_when_its_links_are_checked_then_the_ci_guid
     targets = [target for _, target in link_targets(CI_TEMPLATES.read_text(encoding="utf-8"))]
     assert CI_GUIDE_LINK in targets
     assert link_problems(ROOT, CI_TEMPLATES) == []
+
+
+def _tokens_step() -> str:
+    guide = section(CONTRIBUTING.read_text(encoding="utf-8"), "Add a CI system")
+    (step,) = [line for line in guide.splitlines() if line.startswith("3. **Tokens.**")]
+    return step
+
+
+# GitLab puts CI_JOB_TOKEN into every job's environment (and into CI_REGISTRY_PASSWORD,
+# CI_DEPENDENCY_PROXY_PASSWORD, CI_REPOSITORY_URL and the clone's origin URL, which the runner's
+# `git fetch origin` uses), and the template does not unset it, so the agent step holds it. The
+# guide must not tell a contributor or an owner that the agent holds no job token.
+def test_given_the_ci_guide_tokens_step_when_read_then_it_names_the_gitlab_job_token_the_agent_holds():
+    step = _tokens_step()
+
+    assert "no comment, clone or job token" not in step
+    assert "`CI_JOB_TOKEN`" in step
+    assert "job token allowlist" in step
+
+
+def test_given_the_gitlab_section_of_the_ci_templates_page_when_read_then_it_says_the_agent_holds_the_job_token():
+    gitlab = section(CI_TEMPLATES.read_text(encoding="utf-8"), "GitLab CI/CD")
+
+    assert "The runner and the agent still hold GitLab's own `CI_JOB_TOKEN`" in gitlab
+    assert "job token allowlist" in gitlab

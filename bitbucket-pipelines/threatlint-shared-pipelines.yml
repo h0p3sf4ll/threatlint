@@ -33,7 +33,8 @@ definitions:
             # commands, the runner and the agent do not inherit the header. python3 runs isolated (-I): the step runs in
             # the reviewed clone, and a base64.py committed there must not be imported while the token is set.
             # Pin THREATLINT_REF to the full commit SHA that the imported ref points to.
-            - rm -rf .threatlint && git init -q .threatlint
+            # A threatlint-reports/ the pull request commits would otherwise be posted if the runner stops early.
+            - rm -rf .threatlint threatlint-reports && git init -q .threatlint
             - |
               (
                 if [ -n "${THREATLINT_CLONE_TOKEN:-}" ]; then
@@ -44,13 +45,14 @@ definitions:
               )
             - git -C .threatlint checkout -q FETCH_HEAD
             - |
-              echo "threatlint: THREATLINT_REF $THREATLINT_REF resolved to Threatlint commit $(git -C .threatlint rev-parse FETCH_HEAD)"
+              echo "threatlint: THREATLINT_REF $THREATLINT_REF resolved to Threatlint commit $(git -C .threatlint rev-parse HEAD)"
             - apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null
             - export TL_AGENT="${TL_AGENT:-appsec-code-reviewer}" TL_FAIL_ON="${TL_FAIL_ON:-high}" TL_GATE_MODE="${TL_GATE_MODE:-warn}"
             - export TL_ROOT=.threatlint TL_OUTPUT_DIR=threatlint-reports
             # The runner and the agent never need the comment or mirror token; after-script still receives both.
             - env -u BITBUCKET_ACCESS_TOKEN -u THREATLINT_CLONE_TOKEN bash .threatlint/ci/threatlint-run.sh
+          # python3 -E: a PYTHONPATH a repository variable sets is not read while the comment token is set.
           after-script:
-            - python3 .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-${TL_AGENT:-appsec-code-reviewer}.md" --agent "${TL_AGENT:-appsec-code-reviewer}" || true
+            - python3 -E .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-${TL_AGENT:-appsec-code-reviewer}.md" --agent "${TL_AGENT:-appsec-code-reviewer}" || true
           artifacts:
             - threatlint-reports/**

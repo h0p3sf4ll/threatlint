@@ -53,7 +53,7 @@ spec:
       description: Stage for the job. It starts immediately (needs is empty) whatever the stage order.
       default: test
     image:
-      description: Image with git and python3. Node.js is installed with apt-get for claude when npx is missing.
+      description: Image with git and python3. Node.js and npm are installed with apt-get for claude when npm is missing.
       default: python:3.12
     job-name:
       description: Job name. Include the template again with another job-name to run a second agent.
@@ -100,22 +100,25 @@ spec:
     - |
       case "$THREATLINT_REF" in *[!0-9a-f]*) false ;; *) [ "${#THREATLINT_REF}" -eq 40 ] ;; esac || { echo "threatlint: threatlint-ref must be a reviewed 40-character commit SHA" >&2; exit 2; }
       case "$THREATLINT_REPOSITORY" in *[!A-Za-z0-9._~:/-]*) false ;; https://*) ;; *) false ;; esac || { echo "threatlint: threatlint-repository must be an https URL with no user information, query or fragment" >&2; exit 2; }
-    - rm -rf .threatlint && git init -q .threatlint
+    # A threatlint-reports/ the merge request commits would otherwise reach the note and Code Quality report if the runner stops early.
+    - rm -rf .threatlint threatlint-reports && git init -q .threatlint
     - git -C .threatlint fetch -q --depth 1 "$THREATLINT_REPOSITORY" "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
     - |
-      if [ "$TL_PROVIDER" = claude ] && ! command -v npx > /dev/null 2>&1; then
+      if [ "$TL_PROVIDER" = claude ] && ! command -v npm > /dev/null 2>&1; then
         apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null   # Claude Code needs Node.js
       fi
     - bash .threatlint/ci/threatlint-run.sh
+  # python3 -E: a PYTHONPATH a project variable sets is not read, so the poster, which holds the
+  # comment token, and the converter import no module the reviewed checkout commits.
   after_script:
     - |
       if [ "$(git -C .threatlint rev-parse HEAD 2>/dev/null)" != "$THREATLINT_REF" ]; then
         echo "threatlint: Threatlint was not fetched at threatlint-ref; skipping the Code Quality report and MR note." >&2
       else
-        python3 .threatlint/ci/sarif_to_gitlab_codequality.py --sarif "threatlint-reports/threatlint-$TL_AGENT.sarif" \
+        python3 -E .threatlint/ci/sarif_to_gitlab_codequality.py --sarif "threatlint-reports/threatlint-$TL_AGENT.sarif" \
           --output threatlint-reports/gl-code-quality-report.json --root "$CI_PROJECT_DIR" || true
         if [ "$[[ inputs.comment ]]" = "true" ]; then
-          python3 .threatlint/ci/gitlab_mr_comment.py --report "threatlint-reports/threatlint-$TL_AGENT.md" --agent "$TL_AGENT" || true
+          python3 -E .threatlint/ci/gitlab_mr_comment.py --report "threatlint-reports/threatlint-$TL_AGENT.md" --agent "$TL_AGENT" || true
         fi
       fi
   allow_failure:

@@ -81,6 +81,9 @@ For the composite action, enable each feature deliberately:
 | GitHub Code Scanning | `upload-sarif: 'true'` | `security-events: write` |
 | Claude provider | `provider: claude` + API secret | `id-token: write` |
 
+A PR comment that cannot be posted (no token, or one without `pull-requests: write`) is a
+warning, never a failed job, as on GitLab, Bitbucket and Azure. SARIF conversion reads the
+report leniently and only warns when it cannot open it, so the gate alone decides the result.
 Code Scanning must be available for the repository. Generic templates do **not**
 create issues; use the [per-agent workflows](github-actions.md) for issue filing.
 
@@ -186,7 +189,7 @@ resource alias is not `threatlint`, set `threatlintRepository`.
 | `commentOnPr` | `true` | Creates an Azure Repos PR thread with the executive summary. Skipped for non-PR builds and GitHub-hosted repos. |
 | `pythonVersion` | `3.12` | `UsePythonVersion@0` spec. |
 | `maxTurns` | `25` | Claude turn budget. |
-| `claudeCodeVersion` | `2.1.302` | Exact `@anthropic-ai/claude-code` version run through `npx`. |
+| `claudeCodeVersion` | `2.1.302` | Exact `@anthropic-ai/claude-code` version. npm installs it, without the key, into an empty temporary folder outside the checkout, and the step runs that copy: never `npx` in the checkout, whose `node_modules` or `.npmrc` could supply another `claude`. |
 | `anthropicApiKey` / `openaiApiKey` | `''` | Provider credentials — pass secret variables, never literals. The legacy `githubToken` input does not restore GitHub Models. |
 | `pool`, `timeoutInMinutes`, `dependsOn` (job only) | `ubuntu-latest`, `30`, `[]` | Job placement. |
 | `threatlintRepository` (job only) | `threatlint` | Repository resource alias to check out. |
@@ -218,7 +221,7 @@ Bitbucket Pipelines, Jenkins and [GitLab CI/CD](#gitlab-cicd) run the same share
 
 Bitbucket Pipelines has no "warning" status, so warn mode prints the findings and passes. Download the `threatlint-reports` artifact to read the report.
 
-On Bitbucket Cloud Premium you can share one pipeline across a workspace instead. Mirror Threatlint into the workspace and import [`bitbucket-pipelines/threatlint-shared-pipelines.yml`](../bitbucket-pipelines/threatlint-shared-pipelines.yml) as `threatlint-review@threatlint`. Imported pipelines are configured only through variables; the file's header lists them. Set `THREATLINT_REF` to the full commit SHA that the imported ref points to: the step accepts any ref, and prints the commit it fetched in the build log.
+On Bitbucket Cloud Premium you can share one pipeline across a workspace instead. Mirror Threatlint into the workspace and import [`bitbucket-pipelines/threatlint-shared-pipelines.yml`](../bitbucket-pipelines/threatlint-shared-pipelines.yml) as `threatlint-review@threatlint`. Imported pipelines are configured only through variables; the file's header lists them. Set `THREATLINT_REF` to the full commit SHA that the imported ref points to: the step accepts any ref, and prints the commit it checked out in the build log (for an annotated tag, the commit the tag points to, not the tag object).
 
 ## Jenkins
 
@@ -236,7 +239,7 @@ pipeline {
 }
 ```
 
-The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. Warn mode marks the build **UNSTABLE** when findings reach the threshold or there is no readable report (missing, empty, or not UTF-8 text); fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
+The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. The shared script installs the pinned Claude Code with npm into an empty temporary folder outside the workspace and runs that copy, so a `node_modules` or `.npmrc` the pull request commits cannot replace it. The workspace still holds the pull request's code while the key is bound, and while the shared script removes the checkout's `.claude/` folder and `.mcp.json` (so its own agents, skills, settings and hooks are not used) and stages only Threatlint's agent and skills, Claude Code still reads the checkout's `CLAUDE.md` and runs Bash over the pull request's content with the key set, so do not bind the credential for pull requests from forks or other untrusted authors, even when the Jenkinsfile comes from the trusted target branch. Warn mode marks the build **UNSTABLE** when findings reach the threshold or there is no readable report (missing, empty, or not UTF-8 text); fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
 
 ## GitLab CI/CD
 
@@ -268,7 +271,7 @@ A raw URL at a commit SHA can't change after you review it. To keep the template
 | `comment` | `true` | Create or update one merge-request note when `THREATLINT_GITLAB_TOKEN` is set |
 | `rules` | merge-request pipelines | When the job runs, as a list of `rules:` entries |
 | `model`, `target` | empty | Model override; scope (never instructions) |
-| `stage`, `image`, `timeout` | `test`, `python:3.12`, `60 minutes` | Placement. The job has `needs: []`, so it starts at once. For Claude, Node.js is installed with `apt-get` when the image has no `npx` |
+| `stage`, `image`, `timeout` | `test`, `python:3.12`, `60 minutes` | Placement. The job has `needs: []`, so it starts at once. For Claude, Node.js and npm are installed with `apt-get` when the image has no `npm` |
 | `job-name` | `threatlint` | Include the template again with another `job-name` and `agent` to run a second agent |
 | `threatlint-repository` | `https://github.com/h0p3sf4ll/threatlint.git` | Where Threatlint is fetched from |
 
@@ -283,6 +286,8 @@ The job clones full history (`GIT_DEPTH: 0`) and diffs from `CI_MERGE_REQUEST_DI
 
 `CI_JOB_TOKEN` can't write merge-request notes, so the note needs its own token. Create it in the project's **Settings → Access tokens** with the Reporter role, only the `api` scope, and an expiry date. [`ci/gitlab_mr_comment.py`](../ci/gitlab_mr_comment.py) sends it only to an `https` `CI_API_V4_URL`, doesn't follow redirects and never prints it. It updates its earlier note instead of adding another, and skips with exit 0 outside a merge-request pipeline, without a token, or when the API URL isn't `https`. It keeps the report's executive tier only, defuses quick actions (`/merge`, `/approve`) and `@` mentions in the report text, and redacts known credential values. The job unsets the token before the runner starts, so the runner and the agent don't inherit it; only `after_script`, which posts the note, receives it. This hides the token from honest code only: the agent runs as the same user in the same container, and a process there can still read the job shell's environment (for example in `/proc`). Keep the token to the `api` scope and the Reporter role on this project. A note never fails the job.
 
+The runner and the agent still hold GitLab's own `CI_JOB_TOKEN`, which GitLab gives every job, also inside `CI_REGISTRY_PASSWORD`, `CI_DEPENDENCY_PROXY_PASSWORD`, `CI_REPOSITORY_URL` and the clone's origin URL. The template leaves it set, because the runner fetches the merge-request diff base from `origin`. The agent runs Bash over code the merge request controls, so treat the job token as reachable by the change under review: while the job runs, it can do what your project lets a job token do, such as pushing to this project's container and package registries. In **Settings → CI/CD → Job token permissions**, keep the job token allowlist to the projects that need it, and don't let this project's job token reach other projects' registries or repositories.
+
 **Masked or Protected?** Mark both variables **Masked** (or **Masked and hidden**). GitLab passes a **Protected** variable only to pipelines on protected branches and tags, so a merge request from an unprotected branch runs without it: the job fails without the provider key, and the note is skipped without the token. An unprotected variable can be read by anyone who can push a branch and edit `.gitlab-ci.yml` in it, so keep Developer access tight or review only protected branches. Merge requests from forks run in the fork's project by default and get none of your variables.
 
 ### Gate and job status
@@ -293,7 +298,7 @@ The job clones full history (`GIT_DEPTH: 0`) and diffs from `CI_MERGE_REQUEST_DI
 | `fail` | Exits 1 | **Failed**. With "Pipelines must succeed", the merge is blocked |
 
 No readable report (missing, empty, or not UTF-8 text) takes the same routes: exit 3 in `warn`, and exit 2 from `gate_report.py` in `fail`.
-Setup, authentication and analysis errors exit 2 and fail the job in both modes.
+Setup, authentication and analysis errors exit 2 and fail the job in both modes: the runner turns a failed model call, whatever its own exit code, into 2, so it can never pass as the warning code 3.
 
 ### Code Quality
 
@@ -319,9 +324,9 @@ installation token), `THREATLINT_FLEET_ADO_PAT` (Code read), and the
 
 `appsec-chain-analyst` turns findings that other ThreatLint runs already produced into attack chains, rating a chain above its most severe finding only when every link is verified in source, and naming the cheapest fix that breaks it.
 
-**GitHub Actions:** `.github/workflows/appsec-chain-findings.yml` (**AppSec Chain Findings**) runs after **AppSec Scheduled Review** succeeds on the default branch, weekly (Monday 09:00 UTC), and on demand with optional `target` and `lookback_days` (1-90, default 14) inputs. It downloads the newest report artifact of each other AppSec workflow from that window, taken only from runs on this repository's default branch whose commit is on that branch's history, so a tag or other ref with the same name does not count (`appsec-<kind>-report-<run id>`; it needs `actions: read`), treats them as untrusted data, and then reports, uploads SARIF (tool `appsec-chain-analyst`, finding prefix `FC`), gates and opens issues like the other workflows. With no recent reports it exits with a notice and spends nothing on a model.
+**GitHub Actions:** `.github/workflows/appsec-chain-findings.yml` (**AppSec Chain Findings**) runs after **AppSec Scheduled Review** succeeds on the default branch, weekly (Monday 09:00 UTC), and on demand with optional `target` and `lookback_days` (1-90, default 14) inputs. It downloads the newest report artifact of each other AppSec workflow from that window, taken only from runs on this repository's default branch whose commit is on that branch's history, so a tag or other ref with the same name does not count (`appsec-<kind>-report-<run id>`; it needs `actions: read`), treats them as untrusted data, and then reports, uploads SARIF (tool `appsec-chain-analyst`, finding prefix `FC`), gates and opens issues like the other workflows. With no recent reports it exits with a notice, spends nothing on a model, and skips the gate, so the run passes in either gate mode.
 
-**Azure Pipelines:** `azure-pipelines/chain-findings.yml` wraps the shared job template; pass the prior report as `findingsFile` (Markdown, SARIF or JSON, up to 5 MB), for example after a `DownloadPipelineArtifact` step, and list the producing jobs in `dependsOn`.
+**Azure Pipelines:** `azure-pipelines/chain-findings.yml` wraps the shared job template; pass the prior report as `findingsFile` (Markdown, SARIF or JSON, up to 5 MB), for example after a `DownloadPipelineArtifact` step, and list the producing jobs in `dependsOn`. Pass `threatlintRepository` when you imported Threatlint under an alias other than `threatlint`.
 
 ## Gating
 
@@ -338,8 +343,10 @@ For example, a **HIGH / PLAUSIBLE** finding at a `high` threshold warns in `warn
 mode and fails in `fail` mode. A **HIGH / THEORETICAL** finding stays in the report
 but does not hit this gate. A finding whose severity or confidence the gate cannot read
 hits the gate too ("severity unreadable"), unless the field it can read is below the threshold.
-A report that is empty or not UTF-8 text counts as no readable report, like a missing one. A report with text but no finding headings (`### [CR-001] — Title`) passes;
+A report that is empty or not UTF-8 text counts as no readable report, like a missing one. A report with text but no finding headings (`### [CR-001] — Title`; any capital-letter ID prefix, such as threat-delta's `DELTA-001`) passes;
 inspect report completeness before making the check required.
+Red-team and attack-tree reports have no gateable finding headings, so `fail-on` has no effect for
+`appsec-red-team` and `appsec-attack-tree` on any CI system: their gate passes every run.
 
 After triaging representative PRs, set `gate-mode: fail` (GitHub) or `gateMode: fail`
 (Azure) and configure branch protection/build policy to require that job. Per-agent
@@ -355,7 +362,8 @@ Workbench and Claude Code read them as numbers, so none of them changes value. T
 not CLI codes either: a `warn` gate exits 3 from `gate_report.py --warn-exit-code 3`, set through `TL_WARN_EXIT`
 in `ci/threatlint-run.sh`, which GitLab accepts through `allow_failure` and Jenkins (`vars/threatlint.groovy`)
 turns into an UNSTABLE build (see [Gate and job status](#gate-and-job-status)). The runner's own exit 2 comes
-from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, or a missing API key) or, in `fail` mode, from
+from `die()` (an invalid setting, no Threatlint at `TL_ROOT`, an unknown agent, a missing API key, a failed
+Claude Code or `openai` SDK install, or a failed analysis, whatever exit code the model call returned) or, in `fail` mode, from
 `gate_report.py` when there is no readable report; neither is the 2 in the table below.
 
 | Code | Command | Meaning | Output | Read by |
@@ -485,10 +493,24 @@ Comments by the build service, system comments, and Threatlint's own replies are
   about every legacy or auto-fix workflow.
 - Generic analysis checkouts disable credential persistence. Their third-party
   GitHub actions use full commit SHA pins.
-- The Claude provider copies Threatlint's canonical agent and skill files into the workspace
-  `.claude/` directory only when the repository does not already define them, so repo-local
-  customizations win. The setup writes runner-local support files, not source fixes;
+- Before the Claude provider starts Claude Code, it removes the workspace's `.claude/` directory
+  and `.mcp.json`, then rebuilds `.claude/` holding only Threatlint's canonical agent and
+  `threatlint-*` skill files. The checkout is the change under review: an agent or skill it
+  defines (Claude Code goes by the frontmatter `name:`, so any file name counts) could otherwise
+  replace the reviewer and decide its own gate verdict, and its `.claude/settings.json`,
+  `.claude/settings.local.json`, hooks or MCP servers could run its own commands with the model key
+  in their environment. A `.claude` committed as a symlink is removed as a link: nothing outside
+  the checkout is written or deleted. So the run uses none of the checkout's own agents, skills,
+  commands or settings, and while it runs the working tree has no `.claude/` of the checkout's
+  (the agent still sees changes to it through `git diff`). Claude Code still reads the checkout's
+  `CLAUDE.md` files, and may load a skill from a `.claude/skills` folder in a subdirectory it
+  works in, so with `fail` gating on untrusted changes treat the verdict as advisory unless your
+  CI also controls those files. The setup writes runner-local support files, not source fixes;
   persistent/self-hosted workspaces need their own cleanup and isolation policy.
+- GitLab, Bitbucket and Jenkins remove a `threatlint-reports/` folder the checkout commits
+  before they fetch Threatlint, and the shared runner removes its report and SARIF paths before
+  any step that can fail on the checkout's content. A report the change under review plants is
+  never posted as the Threatlint note, Code Quality report or PR comment, nor kept as an artifact.
 - Review which source/report content the selected provider receives. Claude can
   inspect repository files; prompt-based providers receive a bounded snapshot.
   Read-only agent instructions are not an execution sandbox.

@@ -3,11 +3,15 @@
 DirectoryIndex index.html
 Options -Indexes
 
-# Moved blog posts keep their old links working (shared posts and bookmarks).
+# The blog moved to https://ameli0xaiconsulting.com/blog/ (same slugs). Old links keep working: each post, the sample
+# report's files and the index redirect permanently to their new address; any other /blog/ path goes to the new index.
 <IfModule mod_rewrite.c>
   RewriteEngine On
-  RewriteRule ^blog/react2shell-fleet-scanning(?:/.*)?$ /blog/2shell-code-scanning/ [R=301,L]
-  # The host's daily cron job leaves page-view counts here for the deploy to read over FTPS; never serve them.
+  RewriteRule ^blog/react2shell-fleet-scanning(?:/.*)?$ https://ameli0xaiconsulting.com/blog/2shell-code-scanning/ [R=301,L]
+  RewriteRule ^blog/sample-report/(threatlint-sample-report\.pdf|page-[12]\.png)$ https://ameli0xaiconsulting.com/blog/sample-report/$1 [R=301,L]
+  RewriteRule ^blog/(ai-red-teaming-demystified|product-tour|board-ready-security-metrics|agent-excess-access|artex-agentic-attacks|sample-report|attack-chain-prioritization|2shell-code-scanning)(?:/(?:index\.html)?)?$ https://ameli0xaiconsulting.com/blog/$1/ [R=301,L]
+  RewriteRule ^blog(?:/.*)?$ https://ameli0xaiconsulting.com/blog/ [R=301,L]
+  # Page-view counts the old homepage spotlight read from the host; never serve them while the folder remains.
   RewriteRule ^\.blog-views(?:/|$) - [F,L]
 </IfModule>
 

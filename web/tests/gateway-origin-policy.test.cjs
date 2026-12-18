@@ -124,11 +124,24 @@ describe('Feature: the origin guard admits only its own origin', () => {
   });
 
   it('Scenario: Given cross-site top-level document navigations to entry pages when guarded then they are admitted, and every other cross-site request is refused', () => {
-    for (const path of ['/', '/login', '/login.html', '/c/acme', '/c/acme/', '/c/acme/login'])
+    for (const path of [
+      '/',
+      '/login',
+      '/login.html',
+      '/invite',
+      '/c/acme',
+      '/c/acme/',
+      '/c/acme/login',
+    ])
       assert.equal(originAllowed(ORIGIN, request({ path, headers: NAVIGATION })), true, path);
     for (const [name, value] of [
       ['an API path', request({ path: '/healthz', headers: NAVIGATION })],
       ['a nested company path', request({ path: '/c/acme/x', headers: NAVIGATION })],
+      ['a path under /invite', request({ path: '/invite/x', headers: NAVIGATION })],
+      [
+        'a fetch of /invite',
+        request({ path: '/invite', headers: { 'sec-fetch-site': 'cross-site' } }),
+      ],
       [
         'a frame',
         request({ path: '/login', headers: { ...NAVIGATION, 'sec-fetch-dest': 'iframe' } }),

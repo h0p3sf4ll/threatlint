@@ -1785,3 +1785,184 @@ def test_given_a_tier_2_heading_of_any_level_when_the_body_is_built_then_the_tec
     assert "Summary" in body
     assert "full technical detail" not in body
     assert "full technical detail" not in module.body_for(leading, "appsec-code-reviewer", "")
+
+
+# ── The GitHub poster and issue filer: lenient reading, a post never fails the job ─────────────
+#
+# Like ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py, .github/scripts/post_pr_comment.py
+# reads the report with errors="replace" and turns a failed post into a warning and exit 0, so
+# only gate_report.py decides the job result in warn and fail mode alike.
+
+NOT_UTF8_REPORT = (
+    b"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak \xff here\n\n"
+    b"#### [CR-001] \xe2\x80\x94 Leak \xff\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n"
+)
+
+
+def _post(monkeypatch, tmp_path, report_bytes, gh_status=0, token="test-token"):
+    module = _load("post_pr_comment", MIRRORED / "post_pr_comment.py")
+    report = tmp_path / "report.md"
+    report.write_bytes(report_bytes)
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "no-app"))
+    if token:
+        monkeypatch.setenv("GH_TOKEN", token)
+    calls = []
+
+    def run(command, **_):
+        calls.append(command)
+        if command[:3] == ["gh", "auth", "token"]:
+            return SimpleNamespace(returncode=1, stdout="", stderr="not logged in")
+        return SimpleNamespace(returncode=gh_status, stdout="", stderr="HTTP 403: forbidden")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    argv = ["post_pr_comment.py", "--report", str(report), "--pr", "7"]
+    monkeypatch.setattr(sys, "argv", argv + ["--run-url", "https://github.test/run/1"])
+    try:
+        module.main()
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+    return code, [call for call in calls if call[:3] == ["gh", "pr", "comment"]]
+
+
+def test_given_a_report_that_is_not_utf8_when_the_pr_comment_is_posted_then_it_posts_and_exits_0(
+    monkeypatch, tmp_path, capsys
+):
+    code, posts = _post(monkeypatch, tmp_path, NOT_UTF8_REPORT)
+
+    assert code in (0, None)
+    assert len(posts) == 1
+    assert posts[0][3] == "7" and posts[0][4] == "--body"
+    assert "�" in posts[0][5]
+
+
+@pytest.mark.parametrize(
+    "gh_status, token", [(1, "test-token"), (0, "")], ids=["refused", "no-token"]
+)
+def test_given_a_post_that_cannot_be_made_when_the_pr_comment_runs_then_it_warns_and_exits_0(
+    monkeypatch, tmp_path, capsys, gh_status, token
+):
+    code, _ = _post(monkeypatch, tmp_path, NOT_UTF8_REPORT, gh_status=gh_status, token=token)
+
+    assert code in (0, None)
+    err = capsys.readouterr().err
+    assert "WARNING:" in err and "PR comment" in err
+
+
+def test_given_a_missing_report_when_the_pr_comment_runs_then_it_warns_and_exits_0(
+    monkeypatch, tmp_path, capsys
+):
+    module = _load("post_pr_comment", MIRRORED / "post_pr_comment.py")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "post_pr_comment.py",
+            "--report",
+            str(tmp_path / "none.md"),
+            "--pr",
+            "7",
+            "--run-url",
+            "u",
+        ],
+    )
+    try:
+        module.main()
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+
+    assert code in (0, None)
+    assert "WARNING:" in capsys.readouterr().err
+
+
+def test_given_a_report_that_is_not_utf8_when_issues_are_extracted_then_its_findings_are_read(
+    tmp_path,
+):
+    module = _load("create_issues", MIRRORED / "create_issues.py")
+    report = tmp_path / "report.md"
+    report.write_bytes(NOT_UTF8_REPORT)
+
+    findings = module.extract_findings(str(report))
+
+    assert [(f["id"], f["severity"], f["confidence"]) for f in findings] == [
+        ("CR-001", "HIGH", "CONFIRMED")
+    ]
+
+
+# ── The SARIF converter: a report it cannot decode or open never fails the job ─────────────────
+#
+# Every "Convert report to SARIF" step (the per-agent workflows, the composite action, the Azure
+# templates) runs to_sarif.py without continue-on-error, so it reads leniently like the posters
+# and warns when the report cannot be opened: only gate_report.py decides the job result.
+
+
+def _to_sarif(monkeypatch, report, output):
+    module = _load("to_sarif", MIRRORED / "to_sarif.py")
+    argv = ["to_sarif.py", "--report", str(report), "--output", str(output), "--tool", "t"]
+    monkeypatch.setattr(sys, "argv", argv)
+    try:
+        module.main()
+        return 0
+    except SystemExit as exc:
+        return exc.code
+
+
+def test_given_a_report_that_is_not_utf8_when_converted_to_sarif_then_it_writes_sarif_and_exits_0(
+    monkeypatch, tmp_path
+):
+    report = tmp_path / "report.md"
+    report.write_bytes(NOT_UTF8_REPORT)
+    output = tmp_path / "out.sarif"
+
+    code = _to_sarif(monkeypatch, report, output)
+
+    assert code in (0, None)
+    results = json.loads(output.read_text(encoding="utf-8"))["runs"][0]["results"]
+    assert [result["ruleId"] for result in results] == ["CR-001"]
+
+
+def test_given_a_report_that_cannot_be_opened_when_converted_to_sarif_then_it_warns_and_exits_0(
+    monkeypatch, tmp_path, capsys
+):
+    output = tmp_path / "out.sarif"
+
+    code = _to_sarif(monkeypatch, tmp_path, output)  # A directory: open() raises OSError.
+
+    assert code in (0, None)
+    assert "WARNING:" in capsys.readouterr().err
+    assert not output.exists()
+
+
+# ── Every ID the gate can block on reaches Code Scanning and the issue filer ───────────────────
+#
+# gate_report.py reads any capital-letter ID prefix (threat-delta's DELTA-001 and NEW-001,
+# privacy's PD-001, ...). A finding that fails the gate also gets a SARIF result and an issue.
+
+DELTA_REPORT = (
+    "#### [DELTA-001] — Token leak returns\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n\n"
+    "#### [TM-002] — Prior finding\n**Severity**: LOW\n**Confidence**: PLAUSIBLE\n"
+)
+
+
+def test_given_a_delta_finding_when_converted_to_sarif_then_it_is_a_result():
+    module = _load("to_sarif", MIRRORED / "to_sarif.py")
+    gate = _load("gate_report", MIRRORED / "gate_report.py")
+
+    found = [(f["id"], f["severity"]) for f in module.extract_findings(DELTA_REPORT)]
+
+    assert found == [("DELTA-001", "HIGH"), ("TM-002", "LOW")]
+    assert [m.group(1) for m in gate.HEADING_RE.finditer(DELTA_REPORT)] == ["DELTA-001", "TM-002"]
+
+
+def test_given_a_delta_finding_when_issues_are_extracted_then_it_is_filed(tmp_path):
+    module = _load("create_issues", MIRRORED / "create_issues.py")
+    report = tmp_path / "report.md"
+    report.write_text(DELTA_REPORT, encoding="utf-8")
+
+    found = [(f["id"], f["severity"]) for f in module.extract_findings(str(report))]
+
+    assert found == [("DELTA-001", "HIGH"), ("TM-002", "LOW")]

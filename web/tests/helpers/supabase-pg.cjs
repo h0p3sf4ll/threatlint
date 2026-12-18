@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * A Supabase project for tests, backed by a throwaway PostgreSQL database with the REAL migration
- * (deploy/supabase/migrations/0001_threatlint_shared_library.sql) applied, behind fetchImpl: the
+ * A Supabase project for tests, backed by a throwaway PostgreSQL database with the REAL migrations
+ * (deploy/supabase/migrations/*.sql, in the order of their numbers) applied, behind fetchImpl: the
  * shared library's Node side (lib/shared-library) talks to it exactly as it talks to a project, and
  * row level security, the grants and the security definer functions decide every answer.
  *
@@ -15,12 +15,14 @@
  * (row level security on, with current Storage's user_metadata column) with storage.foldername(),
  * and Supabase's default privileges (every new
  * public table and function granted to the API roles), so the migration's revokes are what keeps
- * them out. The migration is applied twice.
+ * them out. The migrations are applied twice.
  *
  * The services, as far as the Workbench uses them, follow the real ones (supabase/auth, PostgREST,
  * supabase/storage; supa-review/review-1.md has the verified details):
  *
- * - Every request needs the project's apikey (401 Invalid API key otherwise).
+ * - Every request needs the project's apikey (401 Invalid API key otherwise): the publishable key,
+ *   or the secret key (SECRET_KEY), with which a PostgREST request without a token runs as
+ *   service_role, as the web gateway's organization records call it (lib/organization-records).
  * - GoTrue (/auth/v1):
  *   - POST /otp { email, create_user: false }: an unknown email is 422 otp_disabled, an unconfirmed
  *     user 422 signup_disabled, a second code within emailFrequencySeconds 429
@@ -75,7 +77,8 @@
  * Opt-in: SKIP says why when THREATLINT_TEST_DATABASE_URL does not name a loopback postgres:// server.
  * The role in the URL must be a superuser, as a throwaway container's default user is: each database
  * threatlint_supabase_<hex> is created for one scenario and dropped afterwards, and the cluster roles
- * anon and authenticated (NOLOGIN) are created once when missing and left in place.
+ * anon, authenticated and service_role (NOLOGIN; service_role BYPASSRLS, as Supabase has it) are
+ * created once when missing and left in place.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -99,19 +102,22 @@ const SKIP = loopbackUrl(DATABASE_URL)
   ? false
   : 'set THREATLINT_TEST_DATABASE_URL to a loopback postgres:// URL to run against PostgreSQL';
 
-const MIGRATION = fs.readFileSync(
-  path.join(
-    __dirname,
-    '..',
-    '..',
-    '..',
-    'deploy',
-    'supabase',
-    'migrations',
-    '0001_threatlint_shared_library.sql',
-  ),
-  'utf8',
+const MIGRATIONS_DIRECTORY = path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'deploy',
+  'supabase',
+  'migrations',
 );
+/** Every migration, in the order of its number, as the README applies them. */
+const MIGRATIONS = fs
+  .readdirSync(MIGRATIONS_DIRECTORY)
+  .filter(name => /^[0-9]{4}_[a-z0-9_]+\.sql$/.test(name))
+  .sort()
+  .map(name => fs.readFileSync(path.join(MIGRATIONS_DIRECTORY, name), 'utf8'));
+const [MIGRATION] = MIGRATIONS;
 
 /** Supabase's API roles: cluster-wide, so created only when missing (a parallel run may race). */
 const ROLES = `DO $$
@@ -121,6 +127,9 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     CREATE ROLE authenticated NOLOGIN NOINHERIT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
   END IF;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $$`;
@@ -176,10 +185,10 @@ END $$;
 GRANT USAGE ON SCHEMA storage TO anon, authenticated;
 GRANT ALL ON storage.objects, storage.buckets TO anon, authenticated;
 
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
 `;
 
 /**
@@ -208,7 +217,9 @@ async function supabaseDatabase(t) {
     /** Run (in order) before the drop: what still uses the database, such as a Workbench, closes. */
     beforeDrop: [],
     query: (sql, params = []) => pool.query(sql, params),
-    migrate: () => pool.query(MIGRATION),
+    migrate: async () => {
+      for (const migration of MIGRATIONS) await pool.query(migration);
+    },
     drop() {
       dropped ||= (async () => {
         try {
@@ -235,6 +246,8 @@ async function supabaseDatabase(t) {
 
 const PROJECT_URL = 'https://abcdefghijklmnopqrst.supabase.co';
 const PUBLISHABLE_KEY = 'sb_publishable_example';
+/** The project's secret key: a request with it and no token runs as service_role (the web gateway). */
+const SECRET_KEY = 'sb_secret_example';
 const PROJECT_ENV = Object.freeze({
   THREATLINT_SUPABASE_URL: PROJECT_URL,
   THREATLINT_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY,
@@ -807,7 +820,10 @@ async function supabaseProject(
   }
 
   async function rest(method, url, headers, body) {
-    const who = roleOf(headers);
+    const who =
+      headers.get('apikey') === SECRET_KEY && !bearer(headers)
+        ? { role: 'service_role', claims: { iss: 'supabase', role: 'service_role' } }
+        : roleOf(headers);
     if (who.error) return tokenRefused(who.error);
     const route = url.pathname.slice('/rest/v1'.length);
     const call = /^\/rpc\/([^/]+)$/.exec(route);
@@ -1052,7 +1068,7 @@ async function supabaseProject(
     const rpcName = /^\/rest\/v1\/rpc\/([^/]+)$/.exec(url.pathname)?.[1];
     if (!url.pathname.startsWith('/storage/v1/object/'))
       project.calls.push(rpcName ? `rpc:${rpcName}` : `${method} ${url.pathname}`);
-    if (headers.get('apikey') !== PUBLISHABLE_KEY)
+    if (![PUBLISHABLE_KEY, SECRET_KEY].includes(headers.get('apikey')))
       return json(401, {
         message: 'Invalid API key',
         hint: 'Double check your Supabase `anon` or `service_role` API key.',
@@ -1130,10 +1146,12 @@ module.exports = {
   SKIP,
   DATABASE_URL,
   MIGRATION,
+  MIGRATIONS,
   ROLES,
   SUPABASE_STUB,
   PROJECT_URL,
   PUBLISHABLE_KEY,
+  SECRET_KEY,
   PROJECT_ENV,
   BUCKET,
 };

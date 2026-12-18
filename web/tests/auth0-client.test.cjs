@@ -182,21 +182,31 @@ test('callback processing relies on SDK validation, then exchanges only the acce
   assert.equal(calls.find(call => call.kind === 'history').url, 'https://app.threatlint.dev/');
 });
 
-test('failed SDK state validation never creates a server session and clears processed callback parameters', async () => {
-  const { auth, calls } = setup({
-    search: '?code=invalid&state=mismatch',
-    callbackError: new Error('State mismatch'),
-  });
-  await assert.rejects(auth.completeRedirect(), /State mismatch/);
-  assert.equal(
-    calls.some(call => call.kind === 'token'),
-    false,
+test('a failed or refused callback never creates a server session and clears its parameters and pending company', async () => {
+  const refused = Object.assign(
+    new Error('user github|42 is not part of the org_acme organization'),
+    {
+      error: 'access_denied',
+    },
   );
-  assert.equal(
-    calls.some(call => call.url === '/auth/session'),
-    false,
-  );
-  assert.equal(calls.filter(call => call.kind === 'history').length, 1);
+  for (const [search, callbackError, pendingCompany] of [
+    ['?code=invalid&state=mismatch', new Error('State mismatch'), undefined],
+    ['?error=access_denied&state=state', refused, 'acme'],
+  ]) {
+    const { auth, calls, hints } = setup({ search, callbackError, pendingCompany });
+    // login.js tells the two apart by the SDK's own error code, so it must reach the page intact.
+    await assert.rejects(auth.completeRedirect(), error => error === callbackError);
+    assert.equal(
+      calls.some(call => call.kind === 'token'),
+      false,
+    );
+    assert.equal(
+      calls.some(call => call.url === '/auth/session'),
+      false,
+    );
+    assert.equal(calls.filter(call => call.kind === 'history').length, 1);
+    assert.equal(hints.has('threatlint.auth.pending-company.v1'), false);
+  }
 });
 
 test('incomplete callbacks and rejected bearer tokens never redirect into the workbench', async () => {

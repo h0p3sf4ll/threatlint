@@ -105,7 +105,7 @@ jobs:
         env:
           TL_AGENTS: ${{ inputs.agents }}
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json, os, re, sys
           agents = []
           for raw in os.environ['TL_AGENTS'].split(','):
