@@ -52,7 +52,12 @@ definitions:
             # The runner and the agent never need the comment or mirror token; after-script still receives both.
             - env -u BITBUCKET_ACCESS_TOKEN -u THREATLINT_CLONE_TOKEN bash .threatlint/ci/threatlint-run.sh
           # python3 -E: a PYTHONPATH a repository variable sets is not read while the comment token is set.
+          # The runner names the reports after the id a retired id maps to (_AGENT_ALIASES in appsec_api.py). The id comes
+          # from the caller, never from a file the agent could write, so a run cannot pick another job's comment.
           after-script:
-            - python3 -E .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-${TL_AGENT:-appsec-code-reviewer}.md" --agent "${TL_AGENT:-appsec-code-reviewer}" || true
+            - |
+              TL_AGENT="${TL_AGENT:-appsec-code-reviewer}"
+              case "$TL_AGENT" in appsec-fp-reviewer) TL_AGENT=appsec-findings-reviewer ;; esac
+              python3 -E .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-$TL_AGENT.md" --agent "$TL_AGENT" || true
           artifacts:
             - threatlint-reports/**

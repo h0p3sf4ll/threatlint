@@ -1,5 +1,5 @@
 name: Tests
-# Python and Workbench test suites on macOS, Windows and Linux, and the browser smoke tests on Linux.
+# Python and Workbench test suites on macOS, Windows and Linux, and the PostgreSQL tests and browser smoke tests on Linux.
 on:
   pull_request:
   push:
@@ -78,6 +78,56 @@ jobs:
       - name: JavaScript lint (ESLint)
         if: ${{ !cancelled() }}
         run: npm --prefix web run lint
+
+  # The Workbench tests that need a real PostgreSQL server (skipped in the test job, which has none):
+  # the Supabase migrations in deploy/supabase/migrations applied in order, their row level security
+  # and functions, and the PostgreSQL stores. A throwaway server on the runner's loopback only.
+  postgres:
+    name: PostgreSQL tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955  # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install the Workbench
+        run: npm --prefix web ci --ignore-scripts
+      # Every test file that reads THREATLINT_TEST_DATABASE_URL, itself or through
+      # tests/helpers/supabase-pg.cjs or the STORES of tests/helpers/organization-records.cjs.
+      - name: PostgreSQL tests
+        working-directory: web
+        timeout-minutes: 15
+        env:
+          THREATLINT_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+        run: >-
+          node --require ./tests/helpers/no-network.cjs --require ./tests/helpers/no-child-process.cjs
+          --test
+          tests/documents-postgres.test.cjs
+          tests/invitation-service.test.cjs
+          tests/library-database-integration.test.cjs
+          tests/library-worker-gateway-e2e.test.cjs
+          tests/shared-library-e2e.test.cjs
+          tests/shared-library-rls.test.cjs
+          tests/web-entrypoints.test.cjs
 
   smoke:
     name: Browser smoke tests

@@ -1685,14 +1685,19 @@ describe('Feature: the Supabase shared library migration', { skip: SKIP }, () =>
       assert.deepEqual(await ids({ source: 'agent-review' }), [recent.id]);
       assert.deepEqual(await ids({ agent: 'appsec-findings-reviewer' }), [old.id]);
       // A row published before the agent was renamed keeps its stored id (migration 0003): agents
-      // lists it under every id of the agent, and agent alone answers as it did before.
-      await db.query('UPDATE public.threatlint_reports SET agent_id = $1 WHERE id = $2', [
-        'appsec-fp-reviewer',
-        old.id,
-      ]);
+      // lists it under every id of the agent, whichever id it was stored with and in either order,
+      // and agent alone answers as it did before: the stored id only.
       const agents = ['appsec-findings-reviewer', 'appsec-fp-reviewer'];
-      assert.deepEqual(await ids({ agent: agents[0], agents }), [old.id]);
-      assert.deepEqual(await ids({ agent: agents[0] }), []);
+      for (const [stored, other] of [agents, [...agents].reverse()]) {
+        await db.query('UPDATE public.threatlint_reports SET agent_id = $1 WHERE id = $2', [
+          stored,
+          old.id,
+        ]);
+        for (const order of [agents, [...agents].reverse()])
+          assert.deepEqual(await ids({ agent: order[0], agents: order }), [old.id]);
+        assert.deepEqual(await ids({ agent: stored }), [old.id]);
+        assert.deepEqual(await ids({ agent: other }), []);
+      }
       assert.deepEqual(await ids({ agents: [] }), [recent.id, old.id]);
       assert.deepEqual(await ids({ mine: true }), [old.id]);
       assert.deepEqual(await ids({ offset: 1, limit: 1 }), [old.id]);

@@ -61,7 +61,9 @@ Apply `0001_threatlint_shared_library.sql`, then `0002_threatlint_gateway_direct
 
 The migration stops with a clear error if the project has no `auth` or `storage` schema, or if it runs as a role that cannot bypass row level security. Its helper functions read `storage.objects`, so they need `postgres`. The second migration stops if the first is missing, or if the project has no `service_role` role.
 
-You can apply each again at any time. The third only replaces its function and applies its grant again.
+You can apply each again at any time. The third only replaces its function, which keeps its grants.
+
+The repository's tests apply all three migrations, in order and twice, to a real PostgreSQL database with Supabase's API roles, `auth` and `storage` stubbed as a project has them ([web/tests/helpers/supabase-pg.cjs](../../web/tests/helpers/supabase-pg.cjs)), and check the row level security, the functions (the agent filter of the third included) and the Workbench against them. CI runs them on every pull request and on pushes to `main` and `feature/**` branches (the **PostgreSQL tests** job of [tests.yml](../../.github/workflows/tests.yml)). To run them yourself, set `THREATLINT_TEST_DATABASE_URL` to a superuser URL of a throwaway PostgreSQL on this machine (for example `postgres://postgres@127.0.0.1:5432/postgres`) and run `npm --prefix web test`; without it these tests are skipped.
 
 The first two can be applied again too: they create only what is missing, replace their functions, drop and recreate their policies and triggers, and apply their grants again. The first also makes the bucket private again with its limits, even if someone changed them in the Dashboard.
 
