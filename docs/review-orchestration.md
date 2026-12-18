@@ -140,7 +140,7 @@ training data, or independent failure modes.
 | Provider ID | Participant settings in addition to `provider` |
 | --- | --- |
 | `claude` | `model`, optional session `apiKey`; configured server credentials can satisfy authentication |
-| `claude-code` | `model`; the installed client authenticates itself |
+| `claude-code` | `model`, optional `claudeCodeToken` from `claude setup-token`; otherwise the installed client authenticates itself |
 | `openai` | `model`, optional session `openaiApiKey` |
 | `bedrock` | `model`, optional `bedrockApiKey` and `bedrockRegion` |
 | `daybreak` | Supported Daybreak `model`, optional `openaiApiKey`; the existing signed-in Codex fallback remains available |

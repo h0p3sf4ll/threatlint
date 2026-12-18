@@ -1242,12 +1242,14 @@ and messages.
 
 ## The Management page and its parts
 
-index.html loads three parts just before `/management.js`:
+index.html loads four parts just before `/management.js`:
 `management-access.js` (roles, members and the page gating),
 `management-connections.js` (the integrations list and the connection
-dialog) and `management-tickets.js` (the ticket and import dialogs). Each
-assigns one factory on `window.ThreatlintManagement` (`createAccessPanel`,
-`createConnections`, `createTicketDialogs`) and names no browser global but
+dialog), `management-tickets.js` (the ticket and import dialogs) and
+`management-pull-requests.js` (Open pull request on Issue inbox AVITs and
+its selection bar). Each assigns one factory on
+`window.ThreatlintManagement` (`createAccessPanel`, `createConnections`,
+`createTicketDialogs`, `createPullRequests`) and names no browser global but
 `window` (the ESLint override for `web/public/management-*.js`):
 `management.js` passes it, by name, every page global and helper it uses.
 

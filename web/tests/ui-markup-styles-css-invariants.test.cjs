@@ -586,6 +586,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
       "app.js: $('codex-daybreak-label')",
       "app.js: $('directory-browser')",
       "app.js: $('effort-picker')",
+      "app.js: $('foundry-settings')",
       "app.js: $('local-settings')",
       "app.js: $('model-picker')",
       "app.js: $('remove-attachment')",
@@ -659,6 +660,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           'directory-browser',
           'effort-picker',
           'finding-filters',
+          'foundry-settings',
           'local-settings',
           'model-picker',
           'remove-attachment',
@@ -688,7 +690,7 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           return [label(node), outranksHidden(node)];
         })
         .sort(([left], [right]) => left.localeCompare(right));
-      assert.equal(table.length, 25);
+      assert.equal(table.length, 26);
       // .hidden is forced, so no display rule beats it. Before, two rows did: #api-key-label
       // ('.settings-card label:not(.checkbox-label)') and #fpreview-run ('.fp-run').
       assert.deepEqual(

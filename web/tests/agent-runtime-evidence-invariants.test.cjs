@@ -350,7 +350,7 @@ describe('Feature: credentials and transports stay on their own route', () => {
   );
 
   it(
-    'Scenario: Given a provider outside the ten model providers when the provider is resolved ' +
+    'Scenario: Given a provider outside the fourteen model providers when the provider is resolved ' +
       'then it is refused before any run can fall back to the OpenAI client',
     () => {
       for (const provider of ['gitlab', 'unknown', 'constructor']) {

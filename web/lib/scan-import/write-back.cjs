@@ -188,6 +188,8 @@ function groupTargets(mapping, findings) {
 const FP_KEY_VARIABLES = Object.freeze(
   Object.assign(Object.create(null), {
     claude: 'ANTHROPIC_API_KEY',
+    // A `claude setup-token` token typed for the session; the Python runner passes it on to the claude CLI.
+    'claude-code': 'CLAUDE_CODE_OAUTH_TOKEN',
     copilot: 'COPILOT_GITHUB_TOKEN',
   }),
 );

@@ -46,6 +46,7 @@
     <script src="/management-access.js" defer></script>
     <script src="/management-connections.js" defer></script>
     <script src="/management-tickets.js" defer></script>
+    <script src="/management-pull-requests.js" defer></script>
     <script src="/management.js" defer></script>
     <script src="/aws-parameters.js" defer></script>
     <script src="/shared-library.js" defer></script>
@@ -3680,6 +3681,40 @@
             </div>
             <p class="field-note subtle" id="management-sync-status" aria-live="polite"></p>
             <p class="form-error" id="management-findings-error" role="alert"></p>
+            <div
+              id="management-pr-selection"
+              class="management-pull-selection"
+              aria-label="Open pull requests"
+              role="group"
+              hidden
+            >
+              <span class="small subtle" id="management-pr-selection-status" aria-live="polite"
+                >Select open AVITs to open pull requests for their proposed fixes.</span
+              >
+              <div class="management-actions">
+                <button
+                  id="management-pr-select-all"
+                  class="button secondary small-button"
+                  type="button"
+                >
+                  Select all AVITs</button
+                ><button
+                  id="management-pr-clear"
+                  class="button secondary small-button"
+                  type="button"
+                  disabled
+                >
+                  Clear selection</button
+                ><button
+                  id="management-pr-open"
+                  class="button primary small-button"
+                  type="button"
+                  disabled
+                >
+                  Open pull request
+                </button>
+              </div>
+            </div>
             <div id="management-findings" class="management-findings" aria-live="polite"></div>
           </section>
         </section>
@@ -3842,6 +3877,12 @@
                         ><strong>Amazon Bedrock</strong><small>Bedrock API key</small></span
                       ></label
                     >
+                    <label
+                      ><input type="radio" name="provider" value="foundry-claude" /><span
+                        ><strong>Microsoft Foundry</strong
+                        ><small>Claude deployment · Foundry key</small></span
+                      ></label
+                    >
                   </div>
                 </fieldset>
                 <fieldset class="provider-group daybreak-group">
@@ -3878,6 +3919,22 @@
                       ></label
                     >
                     <label
+                      ><input type="radio" name="provider" value="grok" /><span
+                        ><strong>Grok</strong><small>xAI Grok models</small></span
+                      ></label
+                    >
+                    <label
+                      ><input type="radio" name="provider" value="bedrock-models" /><span
+                        ><strong>Amazon Bedrock</strong><small>Any other Bedrock model</small></span
+                      ></label
+                    >
+                    <label
+                      ><input type="radio" name="provider" value="foundry" /><span
+                        ><strong>Microsoft Foundry</strong
+                        ><small>Any Foundry deployment</small></span
+                      ></label
+                    >
+                    <label
                       ><input type="radio" name="provider" value="codex" /><span
                         ><strong>Codex</strong><small>Your Codex login · no API key</small></span
                       ></label
@@ -3907,6 +3964,21 @@
                   <p id="bedrock-region-note" class="field-note small subtle">
                     Use the region where your Bedrock key was created. Leave empty to use your
                     configured AWS region, or us-east-1 when none is configured.
+                  </p>
+                </div>
+                <div id="foundry-settings" class="hidden">
+                  <label for="foundry-resource">Foundry resource name</label
+                  ><input
+                    id="foundry-resource"
+                    maxlength="64"
+                    placeholder="my-foundry"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <p id="foundry-resource-note" class="field-note small subtle">
+                    The name of your Microsoft Foundry (Azure AI Foundry) resource, as in
+                    https://my-foundry.services.ai.azure.com. Leave empty to use
+                    AZURE_FOUNDRY_RESOURCE.
                   </p>
                 </div>
                 <div id="model-picker">

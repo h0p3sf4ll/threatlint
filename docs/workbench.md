@@ -185,6 +185,10 @@ Use **Issue management → Pull issues** to gather saved issues from multiple na
 
 Pulling, importing ticket IDs, or refreshing this inbox does not call a model, generate a Findings report, or change upstream tickets. The dedicated ticket connections used by **Finding triage** and **Metrics** are separate from these named integrations. To review tickets with a model, use **Finding triage → Triage tickets** with that system's dedicated Settings connection. See [Integrations](integrations.md).
 
+#### Open pull requests from the inbox
+
+When a source control connection is enabled under **Settings → Integrations**, each open ServiceNow AVIT in the inbox has **Open pull request** and a checkbox. Select several AVITs (or **Select all AVITs**) and choose **Open N pull requests** to open them together. After you confirm, the AVITs start one **Finding triage** review set with **Open PRs for proposed fixes** on, so pull requests are opened and assigned exactly as in any review set: a true positive with a validated fix gets a pull request against its reviewed branch, branch-policy reviewers and code owners are notified, and the developers who most recently changed the files are asked to review. The set's usual setup checks apply, and like every review set it also attaches each report to its AVIT and closes proven false positives. Jira, Azure Boards and GitHub Issues rows are not offered: a review set reviews AVITs, which carry the repository and branch a fix PR needs.
+
 ## Use findings and reports
 
 The **Findings** page lists every finding from every saved report, across all workspaces, most severe first. Filter by search text, severity, disposition (including **Unverified true positive** and **No disposition**), and source, and choose **Load more findings** for the next page. Select a finding to open its report at that finding. The navigation count is the number of findings.

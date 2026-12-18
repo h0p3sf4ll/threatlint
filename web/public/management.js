@@ -661,6 +661,18 @@
     automaticServiceNow,
     loadFindings,
   });
+  const pullRequests = parts.createPullRequests({
+    $,
+    document,
+    confirm,
+    CustomEvent,
+    state,
+    node,
+    button,
+    can,
+    isClosed,
+    automaticServiceNow,
+  });
   const SETTINGS_CATEGORIES = Object.freeze([
     'general',
     'integrations',
@@ -803,7 +815,9 @@
     );
     const list = $('management-findings');
     list.replaceChildren();
+    pullRequests.beginRender();
     if (!rows.length) {
+      pullRequests.refreshSelection();
       const empty = node('div', 'management-empty');
       empty.append(
         node(
@@ -831,6 +845,8 @@
     }
     for (const finding of rows) {
       const row = node('article', 'management-finding');
+      const pr = pullRequests.rowControls(finding);
+      if (pr) row.append(pr.checkbox);
       const info = node('div', 'management-finding-info');
       const title = node('h3');
       title.append(
@@ -879,8 +895,10 @@
         close.disabled = !can('manageFindings') || !connection || connection.enabled === false;
         row.append(close);
       }
+      if (pr) row.append(pr.open);
       list.append(row);
     }
+    pullRequests.refreshSelection();
   }
   async function syncFindings(buttonNode) {
     buttonNode.disabled = true;
@@ -1007,6 +1025,7 @@
     trackerConnections,
     openConnection,
     openTicket,
+    pullRequests,
     safeLink,
     syncFindings,
   };
@@ -1032,9 +1051,12 @@
     notice.setAttribute('role', 'alert');
     view.append(notice);
   };
-  const missing = ['createAccessPanel', 'createConnections', 'createTicketDialogs'].filter(
-    name => typeof parts[name] !== 'function',
-  );
+  const missing = [
+    'createAccessPanel',
+    'createConnections',
+    'createTicketDialogs',
+    'createPullRequests',
+  ].filter(name => typeof parts[name] !== 'function');
   if (missing.length) {
     console.error(`Management did not start: ${missing.join(', ')} did not load.`);
     unavailable();

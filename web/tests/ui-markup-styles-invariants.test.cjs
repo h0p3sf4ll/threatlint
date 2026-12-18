@@ -175,6 +175,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/management-access.js',
         '/management-connections.js',
         '/management-tickets.js',
+        '/management-pull-requests.js',
         '/management.js',
         '/aws-parameters.js',
         '/shared-library.js',

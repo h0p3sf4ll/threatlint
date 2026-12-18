@@ -770,14 +770,15 @@ describe('Feature: session keys reach the shared context but no global and no st
   }
 
   it(
-    'Scenario: Given Claude Code or Codex is chosen in Settings, when the fields update, then ' +
-      'the API key field and its label carry the hidden class, and for Claude they do not',
+    'Scenario: Given Codex is chosen in Settings, when the fields update, then the API key ' +
+      'field and its label carry the hidden class; for Claude and for Claude Code (whose field takes a ' +
+      '`claude setup-token` token) they do not',
     async () => {
       const f = await openSettings({ preferences: openai });
       const hidden = () =>
         ['api-key', 'api-key-label'].map(id => f.node(id).classList.contains('hidden'));
       for (const [provider, expected] of [
-        ['claude-code', [true, true]],
+        ['claude-code', [false, false]],
         ['claude', [false, false]],
         ['codex', [true, true]],
         ['openai', [false, false]],
@@ -785,6 +786,8 @@ describe('Feature: session keys reach the shared context but no global and no st
         await chooseProvider(f, provider);
         assert.deepEqual(hidden(), expected, provider);
       }
+      await chooseProvider(f, 'claude-code');
+      assert.match(f.node('api-key-label').firstChild.textContent, /^Claude Code token/);
     },
   );
 
@@ -956,10 +959,14 @@ describe("Feature: the Settings model form follows the server's model-provider r
     claude: 'Extra high and Max are available on models that support them.',
     'claude-code': 'Passed to Claude Code as --effort.',
     bedrock: 'Extra high and Max are available on models that support them.',
+    'foundry-claude': 'Extra high and Max are available on models that support them.',
     daybreak: 'Sent only to models that support reasoning effort; others may reject it.',
     'daybreak-bedrock': 'Sent only to models that support reasoning effort; others may reject it.',
     openai: 'Sent only to models that support reasoning effort; others may reject it.',
     gemini: 'Sent only to models that support reasoning effort; others may reject it.',
+    grok: 'Sent only to models that support reasoning effort; others may reject it.',
+    'bedrock-models': 'Sent only to models that support reasoning effort; others may reject it.',
+    foundry: 'Sent only to models that support reasoning effort; others may reject it.',
     copilot: 'Sent only to models that support reasoning effort; others may reject it.',
     codex: 'Passed to Codex as model_reasoning_effort.',
     lmstudio: 'Sent only to models that support reasoning effort; others may reject it.',
@@ -1056,10 +1063,14 @@ describe("Feature: the Settings model form follows the server's model-provider r
         claude: '',
         'claude-code': '',
         bedrock: '',
+        'foundry-claude': '',
         daybreak: 'gpt-6-sol',
         'daybreak-bedrock': 'openai.gpt-daybreak-blue-5.6-sol',
         openai: 'fixture-model',
         gemini: 'g',
+        grok: '',
+        'bedrock-models': '',
+        foundry: '',
         codex: '',
         copilot: '',
       };
@@ -1067,6 +1078,7 @@ describe("Feature: the Settings model form follows the server's model-provider r
       const tail = {
         codexDaybreak: false,
         bedrockRegion: '',
+        foundryResource: '',
         lmstudioUrl: 'http://localhost:1234/v1',
       };
       assert.equal(

@@ -198,10 +198,13 @@ credential as the top-level `key` field.
 | --- | --- |
 | `claude` | `apiKey` |
 | `openai`, `daybreak` | `openaiApiKey` |
-| `bedrock`, `daybreak-bedrock` | `bedrockApiKey`, `bedrockRegion` |
+| `bedrock`, `bedrock-models`, `daybreak-bedrock` | `bedrockApiKey`, `bedrockRegion` |
+| `grok` | `xaiApiKey` |
+| `foundry`, `foundry-claude` | `foundryApiKey`, `foundryResource` (the resource name, never a URL) |
 | `copilot` | `copilotToken` |
 | `lmstudio` | `lmstudioUrl`, `lmstudioModel` |
-| `claude-code`, `codex` | Use the CLI login on the server host |
+| `claude-code` | Optional `claudeCodeToken` (the token `claude setup-token` prints); otherwise the CLI login on the server host |
+| `codex` | Use the CLI login on the server host |
 
 For example, discover a model on a local compatible server, then use its returned model ID:
 
