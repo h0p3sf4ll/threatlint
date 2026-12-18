@@ -800,6 +800,9 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
         hops += 1
         if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
             return True
+        budget = _COMMAND_BUDGET.get()
+        if budget is not None and _holds_dotdot(target, True):
+            budget.dotted_targets += 1
         if inside:
             # The link's folder, spelled on the root the checks use, which a relative target is
             # read from.
@@ -919,10 +922,12 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
 
 def _windows_judged_as_written(repo_root: str, word: str, targets: int) -> str | None:
     """_windows_walk_as_written for a word or an attached value the share walk has walked in the
-    reading of _windows_reading, where the two readings can differ: the word holds a ".." name.
+    reading of _windows_reading, where the two readings can differ: the word holds a ".." name, or
+    the share walk read a link's target that holds one (_dotted_targets, more than targets before
+    it).
     Any other word is walked once, as before. The place outside the root the word reaches on its
     own text, or None."""
-    if ".." in re.split(r"[\\/]", word):
+    if ".." in re.split(r"[\\/]", word) or _dotted_targets() > targets:
         return _windows_walk_as_written(repo_root, word)
     return None
 

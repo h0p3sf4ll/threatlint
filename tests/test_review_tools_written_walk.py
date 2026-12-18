@@ -35,7 +35,7 @@ POSIX_READING = ["posix"] if WINDOWS else ["native"]
 # The readings each refusal is pinned in.
 AFTER_A_LINK_READINGS = READINGS
 COMES_BACK_READINGS = READINGS
-DOTTED_TARGET_READINGS = POSIX_READING
+DOTTED_TARGET_READINGS = READINGS
 # The names next to the folder, each of three letters, so every word through them has one length:
 # missing, a file, a folder, and a link to another folder outside.
 BEYOND = ["mis", "fil", "dir", "lnk"]
@@ -544,6 +544,44 @@ def test_given_names_next_to_the_folder_when_a_word_leaves_the_folder_through_a_
     ],
 )
 def test_given_a_pattern_with_backslashes_and_dotdots_on_windows_that_names_nothing_when_validated_then_it_still_runs(
+    written, reading, monkeypatch, command
+):
+    assert _verdict(monkeypatch, written.repo, command) == "runs", command
+
+
+# The same on Windows with a backslash, a drive, a value attached to an option and the Windows find.exe.
+DOTTED_TARGET_ON_WINDOWS = [
+    "cat 'Sd\\marker.txt'",
+    "cat {repo}/S",
+    "grep --file=S alpha src/a.txt",
+    "grep --exclude-from=S alpha src/a.txt",
+    "find MARKER S",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="backslash and drive words are paths on Windows only")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize("command", DOTTED_TARGET_ON_WINDOWS)
+def test_given_a_link_in_the_folder_whose_target_holds_a_dotdot_after_a_link_to_the_folder_itself_on_windows_when_a_word_with_a_backslash_a_drive_or_an_attached_value_names_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    written, reading, monkeypatch, command
+):
+    verdict, beyond, followed = _recorded(monkeypatch, written, _filled(written, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize("reading", READINGS, indirect=True)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat sub/rel/x.txt",
+        "ls sub/rel",
+        "grep deep sub/rel/x.txt",
+        "git log -- sub/rel/x.txt",
+        "git show HEAD:sub/rel/x.txt",
+    ],
+)
+def test_given_a_relative_link_whose_target_holds_a_dotdot_and_stays_in_the_folder_when_a_word_goes_through_it_then_it_runs(
     written, reading, monkeypatch, command
 ):
     assert _verdict(monkeypatch, written.repo, command) == "runs", command
