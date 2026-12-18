@@ -1572,7 +1572,7 @@ def test_given_a_clone_that_commits_threatlint_reports_when_the_job_sets_up_then
 
 # Stands in for git: rev-parse answers with a commit, every other command does nothing.
 FAKE_GIT_REV_PARSE = f"""\
-git() {{ case " $* " in *" rev-parse FETCH_HEAD "*) printf '%s\\n' {OTHER_SHA} ;; esac; }}
+git() {{ case " $* " in *" rev-parse HEAD "*) printf '%s\\n' {OTHER_SHA} ;; esac; }}
 """
 
 
@@ -1592,6 +1592,62 @@ def test_given_any_threatlint_ref_when_the_shared_pipeline_fetches_then_it_print
     assert result.returncode == 0, result.stderr
     assert result.stdout == (
         f"threatlint: THREATLINT_REF {ref} resolved to Threatlint commit {OTHER_SHA}\n"
+    )
+
+
+def _git(cwd, *args, env):
+    found = subprocess.run(
+        ["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60, check=True
+    )
+    return found.stdout.strip()
+
+
+# An annotated tag names a tag object, not a commit: after fetching it, FETCH_HEAD holds the tag
+# object's id while `checkout FETCH_HEAD` peels it to the commit. The shared pipeline accepts
+# any ref, so the line it prints must name the commit that was checked out and runs. Real git,
+# no network: the mirror URL is redirected to a local repository with url.<base>.insteadOf.
+@NEEDS_BASH
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("ref", ["v1", "main"], ids=["annotated-tag", "branch"])
+def test_given_a_threatlint_ref_when_the_shared_pipeline_fetches_with_real_git_then_it_prints_the_checked_out_commit(
+    tmp_path, ref
+):
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    (tmp_path / ".gitconfig").write_text(
+        "[user]\n\tname = Ref Test\n\temail = ref@example.invalid\n"
+        "[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n"
+        f'[url "{mirror.as_posix()}/"]\n\tinsteadOf = https://bitbucket.org/acme/\n',
+        encoding="utf-8",
+    )
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CEILING_DIRECTORIES": str(tmp_path),
+    }
+    repository = mirror / "threatlint.git"
+    repository.mkdir()
+    _git(repository, "init", "-q", env=env)
+    _git(repository, "commit", "-q", "--allow-empty", "-m", "release", env=env)
+    _git(repository, "tag", "-a", "v1", "-m", "release v1", env=env)
+    commit = _git(repository, "rev-parse", f"{ref}^{{commit}}", env=env)
+    commands = _bitbucket_items(BITBUCKET_SHARED, "script")
+    setup = commands[: next(n for n, command in enumerate(commands) if "apt-get" in command)]
+    variables = {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CEILING_DIRECTORIES": str(tmp_path),
+        "BITBUCKET_WORKSPACE": "acme",
+        "THREATLINT_REF": ref,
+        "THREATLINT_CLONE_TOKEN": "",
+    }
+
+    result = _run_bash(tmp_path, _bitbucket_step(setup), variables, _clone(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        result.stdout
+        == f"threatlint: THREATLINT_REF {ref} resolved to Threatlint commit {commit}\n"
     )
 
 
