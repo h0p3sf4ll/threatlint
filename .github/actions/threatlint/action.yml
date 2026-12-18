@@ -12,7 +12,7 @@
 # Every caller-supplied value reaches shell steps through env, never through ${{ }} interpolation
 # inside a run block. Agents are analysis-only: the action never pushes, commits, or edits source.
 # For provider=claude the canonical agent/skill definitions are copied into the workspace .claude/
-# directory (only where the caller has not defined its own) so claude-code-action can load them.
+# directory, replacing any the checkout defines, so claude-code-action loads Threatlint's own.
 
 name: Threatlint AppSec agent
 description: Run a Threatlint application-security agent and gate the job on finding severity.
@@ -177,13 +177,15 @@ runs:
       run: |
         set -euo pipefail
         source_root="$(cd "$TL_ROOT" && pwd)"
+        # Threatlint's canonical agent and threatlint-* skills always replace the workspace's: the checkout is the change
+        # under review, and its own .claude/agents/<agent>.md or skill (or a symlink there) would decide its own verdict.
         mkdir -p "$GITHUB_WORKSPACE/.claude/agents" "$GITHUB_WORKSPACE/.claude/skills"
-        if [ ! -f "$GITHUB_WORKSPACE/.claude/agents/$TL_AGENT.md" ]; then
-          cp "$source_root/src/threatlint/data/agents/$TL_AGENT.md" "$GITHUB_WORKSPACE/.claude/agents/"
-        fi
+        rm -rf "$GITHUB_WORKSPACE/.claude/agents/$TL_AGENT.md"
+        cp "$source_root/src/threatlint/data/agents/$TL_AGENT.md" "$GITHUB_WORKSPACE/.claude/agents/"
         for skill in "$source_root"/src/threatlint/data/skills/threatlint-*; do
           name="$(basename "$skill")"
-          [ -e "$GITHUB_WORKSPACE/.claude/skills/$name" ] || cp -R "$skill" "$GITHUB_WORKSPACE/.claude/skills/$name"
+          rm -rf "$GITHUB_WORKSPACE/.claude/skills/$name"
+          cp -R "$skill" "$GITHUB_WORKSPACE/.claude/skills/$name"
         done
 
     - name: Run Threatlint agent (Claude)

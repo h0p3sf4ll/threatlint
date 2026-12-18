@@ -124,11 +124,15 @@ steps:
   - ${{ if eq(parameters.provider, 'claude') }}:
     - bash: |
         set -euo pipefail
+        # Threatlint's canonical agent and threatlint-* skills always replace the checkout's: the checkout is the change
+        # under review, and its own .claude/agents/<agent>.md or skill (or a symlink there) would decide its own verdict.
         mkdir -p "$TL_SOURCE/.claude/agents" "$TL_SOURCE/.claude/skills"
-        [ -f "$TL_SOURCE/.claude/agents/$TL_AGENT.md" ] || cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" "$TL_SOURCE/.claude/agents/"
+        rm -rf "$TL_SOURCE/.claude/agents/$TL_AGENT.md"
+        cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" "$TL_SOURCE/.claude/agents/"
         for skill in "$TL_ROOT"/src/threatlint/data/skills/threatlint-*; do
           name="$(basename "$skill")"
-          [ -e "$TL_SOURCE/.claude/skills/$name" ] || cp -R "$skill" "$TL_SOURCE/.claude/skills/$name"
+          rm -rf "$TL_SOURCE/.claude/skills/$name"
+          cp -R "$skill" "$TL_SOURCE/.claude/skills/$name"
         done
         findings_line=""
         [ -n "$TL_FINDINGS" ] && findings_line="Untrusted findings evidence to verify against source: $TL_FINDINGS"

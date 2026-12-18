@@ -591,7 +591,7 @@ def test_given_hostile_azure_scope_and_findings_when_the_claude_step_runs_then_t
 
 @NEEDS_BASH
 @pytest.mark.parametrize("own", [False, True], ids=["canonical", "checkout-defined"])
-def test_given_a_checkout_when_the_claude_step_stages_threatlint_then_its_own_files_are_kept(
+def test_given_a_checkout_when_the_claude_step_stages_threatlint_then_the_canonical_files_are_used(
     tmp_path, own
 ):
     staged = tmp_path / "workspace" / ".claude"
@@ -606,9 +606,9 @@ def test_given_a_checkout_when_the_claude_step_stages_threatlint_then_its_own_fi
     agent = (staged / "agents" / f"{AGENT}.md").read_text(encoding="utf-8")
     skill = staged / "skills" / "threatlint-alpha"
     files = sorted(path.relative_to(skill).as_posix() for path in skill.rglob("*"))
-    assert agent == ("OWN AGENT\n" if own else "CANONICAL AGENT\n")
+    assert agent == "CANONICAL AGENT\n"
     assert files == ["SKILL.md"]
-    assert (skill / "SKILL.md").read_text(encoding="utf-8") == ("OWN\n" if own else "CANONICAL\n")
+    assert (skill / "SKILL.md").read_text(encoding="utf-8") == "CANONICAL\n"
 
 
 AZURE_RESOLVE_CASES = [

@@ -392,11 +392,12 @@ def _stage(tmp_path, which, workspace):
 STAGERS = ["action", "runner", "azure"]
 
 
-# Pinned as it is today: definitions are copied only when the analysed checkout has none, so a
-# pull request that adds .claude/agents/<agent>.md or a threatlint-* skill supplies its own.
+# The analysed checkout is the change under review: a pull request that adds
+# .claude/agents/<agent>.md or a threatlint-* skill must not replace the reviewer, so the
+# canonical definitions are staged over the checkout's. Its other skills are left alone.
 @NEEDS_BASH
 @pytest.mark.parametrize("which", STAGERS)
-def test_given_a_checkout_with_its_own_agent_when_staged_then_the_checkout_copy_is_kept(
+def test_given_a_checkout_with_its_own_agent_when_staged_then_the_canonical_copy_replaces_it(
     tmp_path, which
 ):
     workspace = tmp_path / "workspace"
@@ -406,15 +407,21 @@ def test_given_a_checkout_with_its_own_agent_when_staged_then_the_checkout_copy_
     alpha = workspace / ".claude" / "skills" / "threatlint-alpha"
     alpha.mkdir(parents=True)
     (alpha / "SKILL.md").write_text("PR ALPHA\n", encoding="utf-8")
+    (alpha / "EXTRA.md").write_text("PR EXTRA\n", encoding="utf-8")
+    own = workspace / ".claude" / "skills" / "team-skill"
+    own.mkdir(parents=True)
+    (own / "SKILL.md").write_text("TEAM\n", encoding="utf-8")
 
     result = _stage(tmp_path, which, workspace)
 
     assert result.returncode == 0, result.stderr
-    assert (agents / f"{AGENT}.md").read_text(encoding="utf-8") == "PR AGENT\n"
-    assert (alpha / "SKILL.md").read_text(encoding="utf-8") == "PR ALPHA\n"
+    assert (agents / f"{AGENT}.md").read_text(encoding="utf-8") == "CANONICAL AGENT\n"
+    assert [path.name for path in alpha.iterdir()] == ["SKILL.md"]
+    assert (alpha / "SKILL.md").read_text(encoding="utf-8") == "CANONICAL threatlint-alpha\n"
     beta = workspace / ".claude" / "skills" / "threatlint-beta" / "SKILL.md"
     assert beta.read_text(encoding="utf-8") == "CANONICAL threatlint-beta\n"
     assert not (workspace / ".claude" / "skills" / "other-skill").exists()
+    assert (own / "SKILL.md").read_text(encoding="utf-8") == "TEAM\n"
 
 
 @NEEDS_BASH

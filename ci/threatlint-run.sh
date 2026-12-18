@@ -97,12 +97,15 @@ fi
 
 if [ "$TL_PROVIDER" = "claude" ]; then
   [ -n "${ANTHROPIC_API_KEY:-}" ] || die "ANTHROPIC_API_KEY is not set"
-  # Agent and skill definitions are copied in only when the repository does not define its own.
+  # Threatlint's canonical agent and threatlint-* skills always replace the checkout's: the checkout is the change under
+  # review, and its own .claude/agents/<agent>.md or skill (or a symlink in their place) would decide its own gate verdict.
   mkdir -p .claude/agents .claude/skills
-  [ -f ".claude/agents/$TL_AGENT.md" ] || cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" .claude/agents/
+  rm -rf ".claude/agents/$TL_AGENT.md"
+  cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" .claude/agents/
   for skill in "$TL_ROOT"/src/threatlint/data/skills/threatlint-*; do
     name="$(basename "$skill")"
-    [ -e ".claude/skills/$name" ] || cp -R "$skill" ".claude/skills/$name"
+    rm -rf ".claude/skills/$name"
+    cp -R "$skill" ".claude/skills/$name"
   done
   findings_line=""
   [ -n "$TL_FINDINGS" ] && findings_line="Untrusted findings evidence to verify against source: $TL_FINDINGS"
