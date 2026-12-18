@@ -715,7 +715,8 @@ const WINDOWS_LINK_HOPS = 32;
  * anything follows the link, whatever lies beyond. A path that steps out of the root on its own
  * text is counted to its first name outside the root and walked no further: the checks on its text
  * decide it, and no later check looks up a name beyond that one (looksLikePath). A target spelled
- * through another spelling of the root is read as the root (throughRootSpelling).
+ * through another spelling of the root is read as the root (throughRootSpelling). A target that an
+ * MSYS2 program reads as another path than the system is walked in both readings (shareWalk).
  */
 function linkReachesShare(root, arg, budget = undefined) {
   const anchor = path.isAbsolute(arg) ? path.parse(arg).root : '';
@@ -727,10 +728,30 @@ function linkReachesShare(root, arg, budget = undefined) {
     current = root;
     parts = path.relative(root, path.resolve(arg)).split(path.sep);
   }
-  for (let hops = 0; parts.length;) {
+  return shareWalk(root, current, parts, 0, budget, false);
+}
+
+/**
+ * linkReachesShare's walk of `names` from the folder `from`, after `passed` links.
+ *
+ * The system applies the '..' names of a link's target on the target's text, and so does this walk.
+ * A program built on the MSYS2 runtime reads the target name by name instead, each link in it
+ * followed before the '..' after it applies: S -> a\b\c\shallow\..\marker.txt with shallow a link
+ * to the root is a file in the root to the system and the file above the root to cat. So with a
+ * budget a target that holds a '..' name is walked in that reading too, before the system's
+ * (`asTheNamesLead`): its names as written, from the link's folder or the target's own drive root,
+ * then the rest of the word, with the same edge. In such a walk every step counts one, a '..' and a
+ * name that is not looked up included, so the budget bounds it, and one that ends above the root is
+ * refused as one that meets a name outside it. A drive-relative target is refused there unwalked.
+ */
+function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
+  let current = from;
+  let parts = names;
+  for (let hops = passed; parts.length;) {
     const part = parts.shift();
     if (part === '' || part === '.') continue;
     if (part === '..') {
+      if (asTheNamesLead) lookUp(budget, 1);
       current = path.dirname(current);
       continue;
     }
@@ -762,11 +783,19 @@ function linkReachesShare(root, arg, budget = undefined) {
     }
     hops += 1;
     if (hops > WINDOWS_LINK_HOPS || windowsReading(current, target) === null) return true;
-    const resolved = path.resolve(current, throughRootSpelling(budget, root, target));
+    const read = throughRootSpelling(budget, root, target);
+    const drive = WINDOWS_DRIVE.test(read) ? read.slice(0, 2) : '';
+    const written = read.slice(drive.length).split(/[\\/]/);
+    if (budget && written.includes('..')) {
+      if (drive && written[0] !== '') return true;
+      const start = path.isAbsolute(read) ? path.parse(path.resolve(current, read)).root : current;
+      if (shareWalk(root, start, [...written, ...parts], hops, budget, true)) return true;
+    }
+    const resolved = path.resolve(current, read);
     current = path.parse(resolved).root;
     parts = [...resolved.slice(current.length).split(/[\\/]/), ...parts];
   }
-  return false;
+  return Boolean(asTheNamesLead && budget && !inside(root, current));
 }
 
 /**

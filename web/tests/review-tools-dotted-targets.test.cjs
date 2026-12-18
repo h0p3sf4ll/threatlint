@@ -18,7 +18,16 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { WINDOWS, plant, scratch, verdict } = require('./helpers/review-tool-words.cjs');
+const {
+  KINDS,
+  WINDOWS,
+  judged,
+  plant,
+  recorded,
+  scratch,
+  verdict,
+  within,
+} = require('./helpers/review-tool-words.cjs');
 
 const ONLY_WINDOWS =
   'only Windows has programs that read a link target another way than the system';
@@ -91,6 +100,91 @@ describe('Feature: link targets that stay in the folder in both readings', () =>
       const made = linkFixture(t);
       if (!made) return t.skip(NO_LINKS);
       assert.equal(await verdict(made.repo, 'cat T2'), 'runs');
+    },
+  );
+});
+
+describe("Feature: on Windows a link target that holds a '..' is walked name by name too", () => {
+  it(
+    'Scenario: Given S -> a\\b\\c\\shallow\\..\\marker.txt with shallow a junction to the ' +
+      'folder itself, Sf (the same target with slashes), S2 (a link to S), Sr (the same through ' +
+      'a relative folder link to the folder) and Sd -> a\\b\\c\\shallow\\.., when Bash runs cat ' +
+      'S, cat Sf, cat S2, cat Sr, head -n 1 S, grep m S, grep --file=S, git log -- S, git show ' +
+      'HEAD:S, ls Sd, cat Sd/marker.txt and the same with a backslash, then each gets the ' +
+      'refusal of a link that escapes: an MSYS2 program opens the file above the folder',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = linkFixture(t);
+      if (!made) return t.skip(NO_LINKS);
+      for (const command of [
+        'cat S',
+        'cat Sf',
+        'cat S2',
+        'cat Sr',
+        'head -n 1 S',
+        'grep m S',
+        'grep -n --file=S src/a.txt',
+        'git log -- S',
+        'git show HEAD:S',
+        'ls Sd',
+        'cat Sd/marker.txt',
+        "cat 'Sd\\marker.txt'",
+      ])
+        assert.equal(await verdict(made.repo, command), 'escapes', command);
+    },
+  );
+
+  it(
+    'Scenario: Given the word Sd/out/X/zz, which leaves the folder where Sd leads name by name, ' +
+      'with X beyond it missing, a file, a folder or a link, when Bash checks cat with each, ' +
+      'then every X gets the refusal of a link that escapes with the same count, and no call ' +
+      'looks up a name outside the folder',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = linkFixture(t);
+      if (!made) return t.skip(NO_LINKS);
+      const rows = [];
+      for (const kind of KINDS) {
+        const word = `Sd/out/${kind}/zz`;
+        const { result, calls } = await recorded(() => judged(made.repo, [word]));
+        rows.push(result);
+        assert.equal(result.verdict, 'escapes', word);
+        assert.deepEqual(
+          calls.filter(call => within(made.top, call.file) && !within(made.repo, call.file)),
+          [],
+          word,
+        );
+      }
+      assert.deepEqual(
+        rows.map(row => row.used),
+        rows.map(() => rows[0].used),
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given D1, a file link whose target is 300 steps of src\\..\\ and then ' +
+      'src\\a.txt, and E1 to E5, a chain of five links of 500 such steps each, when Bash checks ' +
+      'cat D1 and cat E1, then cat D1 runs with at least 600 counted (every step of the walk ' +
+      "name by name counts one, a '..' included), and cat E1 passes the bound and gets the " +
+      'outside refusal',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = linkFixture(t);
+      if (!made) return t.skip(NO_LINKS);
+      const steps = count => 'src\\..\\'.repeat(count);
+      const at = name => path.join(made.repo, name);
+      plant(`${steps(300)}src\\a.txt`, at('D1'), 'file');
+      for (const index of [1, 2, 3, 4, 5])
+        plant(
+          `${steps(500)}${index < 5 ? `E${index + 1}` : 'src\\a.txt'}`,
+          at(`E${index}`),
+          'file',
+        );
+      const one = judged(made.repo, ['D1']);
+      assert.equal(one.verdict, 'runs');
+      assert.ok(one.used >= 600, `${one.used} counted`);
+      assert.equal(judged(made.repo, ['E1']).verdict, 'outside');
     },
   );
 });
