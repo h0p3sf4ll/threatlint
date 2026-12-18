@@ -12,7 +12,12 @@
  *   Codex:     the signed-in Codex CLI authenticates itself; Threatlint never reads its login tokens.
  *   Daybreak:  an OpenAI API key takes priority; otherwise the signed-in Codex CLI authenticates itself.
  *   Copilot:   COPILOT_GITHUB_TOKEN / GH_TOKEN / GITHUB_TOKEN, then `gh auth token` (the GitHub CLI sign-in).
- *   Bedrock:   AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY, then the env block of ~/.claude/settings.json.
+ *   Bedrock:   AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY, then the env block of ~/.claude/settings.json; the same
+ *              key serves Claude (bedrock) and every other Bedrock model (bedrock-models, through Bedrock Mantle).
+ *   Grok:      XAI_API_KEY (an xAI API key).
+ *   Foundry:   AZURE_FOUNDRY_API_KEY (Claude deployments also ANTHROPIC_FOUNDRY_API_KEY) and a Foundry resource
+ *              name (foundry.cjs); the model is the deployment name, typed in Settings.
+ *   Claude Code: only a token typed for this session (`claude setup-token`); the CLI reads its own login.
  * Keys never leave this process except to the provider's own API; the UI only learns which source exists.
  */
 
@@ -22,7 +27,12 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { HttpError } = require('./http.cjs');
-const { bedrockCredential, daybreakBedrockCredential } = require('./bedrock.cjs');
+const {
+  bedrockCredential,
+  daybreakBedrockCredential,
+  bedrockModelsCredential,
+} = require('./bedrock.cjs');
+const { foundryCredential } = require('./foundry.cjs');
 // The provider hosts and Copilot headers live with the route registry, so each has one copy.
 const {
   MODEL_PROVIDERS,
@@ -31,12 +41,18 @@ const {
   GEMINI_API,
   COPILOT_API,
   COPILOT_HEADERS,
+  GROK_API,
+  bedrockModelFamily,
 } = require('./model-providers.cjs');
 
 const execFileAsync = promisify(execFile);
 const LIST_TIMEOUT_MS = 8000;
 const ANTHROPIC_API = 'https://api.anthropic.com';
-const KEYED_PROVIDERS = MODEL_PROVIDERS.filter(id => modelProvider(id).sessionKeyField !== null);
+// Providers whose key is sent to an HTTP host. Claude Code also takes a session key (a `claude setup-token`
+// token), but like Codex its credential source is the CLI's own sign-in, which credentialSources probes itself.
+const KEYED_PROVIDERS = MODEL_PROVIDERS.filter(
+  id => modelProvider(id).sessionKeyField !== null && modelProvider(id).origin !== null,
+);
 
 function claudeSettingsEnv(home = os.homedir()) {
   try {
@@ -124,13 +140,34 @@ function readGhToken(run) {
   return ghRead;
 }
 
+/**
+ * A Claude Code token typed for this session (`claude setup-token` prints it), or none. Only the session token is
+ * read here: the CLI reads CLAUDE_CODE_OAUTH_TOKEN, and its own login, from its environment itself.
+ */
+function claudeCodeToken(sessionKey) {
+  const token = typeof sessionKey === 'string' ? sessionKey.trim() : '';
+  if (!token) return { key: '', source: null };
+  if (/^sk-ant-api/.test(token))
+    throw new HttpError(
+      'This is an Anthropic API key. Choose the Claude provider for an API key, or paste the token `claude setup-token` prints.',
+    );
+  if (token.length > 4096 || /\s/.test(token))
+    throw new HttpError('Paste the one token `claude setup-token` prints');
+  return { key: token, source: 'session' };
+}
+
 /** Keys known without running a process: session, environment, ~/.claude/settings.json, and the cached gh token. */
 function configuredKey(
   provider,
   sessionKey,
-  { env = process.env, home = os.homedir(), region } = {},
+  { env = process.env, home = os.homedir(), region, resource, model } = {},
 ) {
+  if (provider === 'claude-code') return claudeCodeToken(sessionKey);
   if (provider === 'bedrock') return bedrockCredential(sessionKey, { env, home, region });
+  if (provider === 'bedrock-models')
+    return bedrockModelsCredential(sessionKey, { env, home, region, model });
+  if (provider === 'foundry' || provider === 'foundry-claude')
+    return foundryCredential(provider, sessionKey, { env, home, resource });
   if (provider === 'daybreak-bedrock')
     return daybreakBedrockCredential(sessionKey, { env, home, region });
   if (provider === 'daybreak') provider = 'openai';
@@ -176,6 +213,8 @@ function configuredKey(
     for (const name of ['GEMINI_API_KEY', 'GOOGLE_API_KEY'])
       if (env[name]) return { key: env[name], source: name };
   }
+  if (provider === 'grok' && env.XAI_API_KEY)
+    return { key: env.XAI_API_KEY, source: 'XAI_API_KEY' };
   if (provider === 'copilot') {
     for (const name of ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'])
       if (env[name]) return { key: env[name], source: name };
@@ -191,9 +230,9 @@ function configuredKey(
 async function resolveKey(
   provider,
   sessionKey,
-  { env = process.env, home = os.homedir(), run, region, refreshCli = false } = {},
+  { env = process.env, home = os.homedir(), run, region, resource, refreshCli = false } = {},
 ) {
-  const known = configuredKey(provider, sessionKey, { env, home, region });
+  const known = configuredKey(provider, sessionKey, { env, home, region, resource });
   if (provider !== 'copilot') return known;
   if (known.key && !(refreshCli && known.source === GH_SOURCE)) return known;
   const token = await readGhToken(run);
@@ -252,6 +291,13 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
         'Set ANTHROPIC_API_KEY (or the env block of ~/.claude/settings.json), or enter a key. To use your Claude Code login instead, choose the Claude Code provider.',
       bedrock:
         'Set AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY, or enter a Bedrock API key in Settings.',
+      'bedrock-models':
+        'Set AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY, or enter a Bedrock API key in Settings.',
+      grok: 'Set XAI_API_KEY to an xAI API key, or enter a key here.',
+      foundry:
+        'Set AZURE_FOUNDRY_API_KEY, or enter the API key of your Microsoft Foundry resource here.',
+      'foundry-claude':
+        'Set AZURE_FOUNDRY_API_KEY (or ANTHROPIC_FOUNDRY_API_KEY), or enter the API key of your Microsoft Foundry resource here.',
       'daybreak-bedrock':
         'Set AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY, or enter a Bedrock API key with Daybreak Blue access.',
       daybreak:
@@ -269,6 +315,48 @@ async function listModels(provider, credential, { fetchImpl = fetch } = {}) {
   }
   // The runtime endpoint has no native model-list route. An exact model or inference profile ID is required.
   if (provider === 'bedrock') return [];
+  // Foundry lists deployments only through Azure Resource Manager (an Entra sign-in), never with the resource key,
+  // so the deployment name is typed in Settings.
+  if (provider === 'foundry' || provider === 'foundry-claude') return [];
+  if (provider === 'bedrock-models') {
+    if (!credential.baseUrl)
+      throw new HttpError(credential.missingAddress || 'No Bedrock region', 400);
+    const data = await listJson(fetchImpl, `${credential.baseUrl}/models`, {
+      Authorization: `Bearer ${credential.key}`,
+    });
+    // Mantle lists every model it serves; Claude runs on the bedrock provider and Daybreak Blue on its own, and
+    // embedding, image and speech models cannot run a review.
+    return (data.data || [])
+      .map(model => model?.id)
+      .filter(
+        id =>
+          typeof id === 'string' &&
+          !/^(?:anthropic\.|openai\.gpt-daybreak)/.test(bedrockModelFamily(id)) &&
+          !/(embed|rerank|image|canvas|video|speech|tts|transcribe|whisper|reel)/.test(id),
+      )
+      .sort()
+      .map(id => ({ id, name: id }));
+  }
+  if (provider === 'grok') {
+    const data = await listJson(fetchImpl, `${GROK_API}/models`, {
+      Authorization: `Bearer ${credential.key}`,
+    });
+    // The list also names image and video generation models (grok-imagine-…), which cannot run a review.
+    return (
+      (data.data || [])
+        .map(model => model?.id)
+        // Multi-agent models answer only through the Responses API, not Chat Completions.
+        .filter(
+          id =>
+            typeof id === 'string' &&
+            /^grok-/.test(id) &&
+            !/(imagine|image|video|multi-agent)/.test(id),
+        )
+        .sort()
+        .reverse()
+        .map(id => ({ id, name: id }))
+    );
+  }
   if (provider === 'daybreak-bedrock')
     return [{ id: 'openai.gpt-daybreak-blue-5.6-sol', name: 'Daybreak Blue · GPT-5.6 Sol' }];
   if (provider === 'daybreak') return [{ id: 'gpt-6-sol', name: 'GPT-6 Sol · Daybreak Blue' }];

@@ -27,6 +27,8 @@
     if (provider === 'openai') settings.openaiApiKey = key;
     if (provider === 'gemini') settings.geminiApiKey = key;
     if (provider === 'claude') settings.apiKey = key;
+    // A token from `claude setup-token`; empty lets Claude Code use its own login on the server.
+    if (provider === 'claude-code') settings.claudeCodeToken = key;
     if (provider === 'bedrock') {
       settings.bedrockApiKey = key;
       settings.bedrockRegion = region.trim();

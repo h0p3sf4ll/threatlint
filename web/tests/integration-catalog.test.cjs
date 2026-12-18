@@ -17,10 +17,14 @@ const MODEL_IDS = [
   'claude',
   'claude-code',
   'bedrock',
+  'foundry-claude',
   'daybreak',
   'daybreak-bedrock',
   'openai',
   'gemini',
+  'grok',
+  'bedrock-models',
+  'foundry',
   'copilot',
   'codex',
   'lmstudio',
@@ -36,7 +40,7 @@ describe('Feature: The integration catalog is one reference file in the Python p
     assert.equal(fs.readFileSync(CATALOG_FILE).includes(13), false, 'LF line endings only');
   });
 
-  it('Scenario: Given the shipped catalog, when loaded, then it holds version 1, the five source providers and the ten model providers in Workbench order', () => {
+  it('Scenario: Given the shipped catalog, when loaded, then it holds version 1, the five source providers and the fourteen model providers in Workbench order', () => {
     const catalog = loadCatalog();
     assert.equal(catalog.version, 1);
     assert.deepEqual(Object.keys(catalog), [

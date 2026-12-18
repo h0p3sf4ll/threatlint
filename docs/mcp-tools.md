@@ -173,15 +173,16 @@ No arguments. Send an empty `arguments` object (`{}`).
 
 ### `list_models`
 
-List models available to a provider using existing environment/CLI credentials or an optional session-only key. Codex and Bedrock allow explicit model entry; LM Studio uses a validated model-server URL.
+List models available to a provider using existing environment/CLI credentials or an optional session-only key. Codex, Claude on Bedrock and Microsoft Foundry (deployment names) allow explicit model entry; LM Studio uses a validated model-server URL.
 
 **MCP annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=true`.
 
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
-| `provider` | string | **Yes** | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
+| `provider` | string | **Yes** | 14 allowed values; see full schema |
 | `key` | string | No | Max length: 4096 |
 | `bedrockRegion` | string | No | Max length: 40 |
+| `foundryResource` | string | No | Max length: 64 |
 | `baseUrl` | string | No | Min length: 1; Max length: 2048 |
 
 <details>
@@ -197,10 +198,14 @@ List models available to a provider using existing environment/CLI credentials o
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
@@ -213,6 +218,10 @@ List models available to a provider using existing environment/CLI credentials o
     "bedrockRegion": {
       "type": "string",
       "maxLength": 40
+    },
+    "foundryResource": {
+      "type": "string",
+      "maxLength": 64
     },
     "baseUrl": {
       "type": "string",
@@ -1233,7 +1242,7 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
 | Argument | Type | Required | Defaults and constraints |
 | --- | --- | --- | --- |
 | `connections` | array of object | **Yes** | Min items: 1; Max items: 16; Connection IDs from list_sources.; Nested constraints: see full schema |
-| `provider` | string | **Yes** | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"`; Model provider that performs the review. |
+| `provider` | string | **Yes** | 14 allowed values; see full schema; Model provider that performs the review. |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `workers` | integer | No | Minimum: 1; Maximum: 8 |
@@ -1317,10 +1326,14 @@ Review many repositories for *-2Shell exposures (React2Shell / Next.js and RSC f
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
@@ -1525,7 +1538,7 @@ Start a background specialist review using a configured server-side provider. Re
 | `sessionId` | string | **Yes** | Min length: 1; Max length: 200 |
 | `agentIds` | array of string | **Yes** | Min items: 1; Max items: 25; Nested constraints: see full schema |
 | `target` | string | No | Max length: 12000 |
-| `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
+| `provider` | string | No | 14 allowed values; see full schema |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `execution` | object | No | Nested constraints: see full schema |
@@ -1591,10 +1604,14 @@ Start a background specialist review using a configured server-side provider. Re
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
@@ -1863,7 +1880,7 @@ Ask the security conversation assistant about a workspace or report; poll get_re
 | `question` | string | **Yes** | Min length: 1; Max length: 8000 |
 | `conversationId` | string | No | Min length: 1; Max length: 200 |
 | `reportId` | string | No | Min length: 1; Max length: 200 |
-| `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
+| `provider` | string | No | 14 allowed values; see full schema |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `confirm` | boolean | **Yes** | Must be `true` |
@@ -1901,10 +1918,14 @@ Ask the security conversation assistant about a workspace or report; poll get_re
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
@@ -2136,7 +2157,7 @@ Import a supported scanner report (including SARIF, JSON or PDF) as base64. Opti
 | `content` | string | **Yes** | Min length: 1 |
 | `sessionId` | string | No | Min length: 1; Max length: 200 |
 | `source` | string | No | Max length: 100 |
-| `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
+| `provider` | string | No | 14 allowed values; see full schema |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `confirm` | boolean | **Yes** | Must be `true` |
@@ -2172,10 +2193,14 @@ Import a supported scanner report (including SARIF, JSON or PDF) as base64. Opti
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
@@ -2288,7 +2313,7 @@ Review selected DefectDojo or SonarQube findings with the existing scanner-revie
 | `tool` | string | **Yes** | Allowed: `"dojo"`, `"sonar"` |
 | `references` | string | No | Max length: 12000 |
 | `filter` | object | No | Scanner-specific filter; a filter or explicit references is required by the shared service.; Nested constraints: see full schema |
-| `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
+| `provider` | string | No | 14 allowed values; see full schema |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `confirm` | boolean | **Yes** | Must be `true` |
@@ -2330,10 +2355,14 @@ Review selected DefectDojo or SonarQube findings with the existing scanner-revie
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
@@ -2378,7 +2407,7 @@ Pull explicit Jira, Azure Boards or GitHub issue references into the shared back
 | `tracker` | string | **Yes** | Allowed: `"github"`, `"jira"`, `"azure-devops"` |
 | `references` | string | **Yes** | Min length: 1; Max length: 12000 |
 | `sessionId` | string | No | Min length: 1; Max length: 200 |
-| `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
+| `provider` | string | No | 14 allowed values; see full schema |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `confirm` | boolean | **Yes** | Must be `true` |
@@ -2414,10 +2443,14 @@ Pull explicit Jira, Azure Boards or GitHub issue references into the shared back
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
@@ -2589,7 +2622,7 @@ Start a ServiceNow review set: review AVIT/SCTASK/ISST references and WRITE BACK
 | --- | --- | --- | --- |
 | `references` | string | **Yes** | Min length: 1; Max length: 1048576 |
 | `label` | string | No | Max length: 1024; Optional name shown for this review set: one line; invisible characters are dropped and at most 80 visible characters are kept. |
-| `provider` | string | No | Allowed: `"claude"`, `"claude-code"`, `"bedrock"`, `"daybreak"`, `"daybreak-bedrock"`, `"openai"`, `"gemini"`, `"copilot"`, `"codex"`, `"lmstudio"` |
+| `provider` | string | No | 14 allowed values; see full schema |
 | `model` | string | No | Max length: 200 |
 | `options` | object | No | Additional existing Workbench request fields, such as provider credentials, ensemble consent, or integration options. Validated by the shared service; never overrides explicit IDs. Prefer environment credentials.; Nested constraints: see full schema |
 | `createFixPr` | boolean | No | Default: `false` |
@@ -2619,10 +2652,14 @@ Start a ServiceNow review set: review AVIT/SCTASK/ISST references and WRITE BACK
         "claude",
         "claude-code",
         "bedrock",
+        "foundry-claude",
         "daybreak",
         "daybreak-bedrock",
         "openai",
         "gemini",
+        "grok",
+        "bedrock-models",
+        "foundry",
         "copilot",
         "codex",
         "lmstudio"
