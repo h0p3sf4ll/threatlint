@@ -945,7 +945,24 @@ In a tail command, before a `--`, both runtimes refuse every word that starts
 with one `-` or with `+` and holds an `f` or `F` (`-2f`, `-nf`, `-fn 2`,
 `+2f`) and every abbreviation of `--follow`, with or without `=value`, with
 the sentence `tail -f` gets: each makes tail wait for the file to grow until
-the tool's time limit. The Workbench refuses `uniq` with any word after its
+the tool's time limit. The command line refuses, with the option sentence,
+the forms of ls and find that look up what a link leads to and print it,
+which for a link out of the folder tells the kind of a name outside it and
+whether it is there, with no word naming that path (measured with GNU ls 9
+and GNU find 4 of Git for Windows): ls in its long format (`-l`, `-g`, `-n`,
+`-o` in a cluster, `--format=long` or `verbose`, `--full-time`) together
+with an indicator of kind (`-F`, `--classify`, `--file-type`,
+`--indicator-style=file-type` or `classify`), which ends a link's line in
+`/` when it leads to a folder; `ls --hyperlink`, which prints the resolved
+path of every link, with the host's name; `ls --group-directories-first`,
+which lists a link to a folder first; and find's `-xtype`, `-printf` with
+`%Y`, `-readable`, `-writable` and `-executable`. Long options count under
+any abbreviation and before a `--`. What a link itself holds runs as
+before: `ls -l` (the link's own text), `ls -F` (an `@`), `ls -lp`,
+`ls -l --color`, `ls -lH`, and find's `-type l`, `-lname`, `-ls`, `%y` and
+`%l`. None of the 933 and 374 everyday commands of the reviews is refused
+by this; `ls -lF` and `ls -laF` are the everyday forms it costs. The Workbench
+refuses `uniq` with any word after its
 first operand, which Apple's uniq takes as OUTPUT and creates or truncates
 (`uniq src/a.js -c` would write a file named `-c` in the root on macOS); the
 command line runs no `uniq`. Both runtimes refuse a word that starts with
@@ -1199,19 +1216,40 @@ cannot be looked up by its own name through Win32, so the walk lists its
 folder instead (`_windows_lists`, one lookup and one more for every 64 names
 listed), and a word that goes through such a name that the folder lists is
 refused whatever the name is, and so is one whose folder cannot be listed.
+A word that holds such a name, one made of dots and spaces only too (`...`,
+`. `), is always walked in this reading. Win32 trims a name before the last
+of one dot only, so `ks `, `kd2..` and `...` are written alike in both
+readings, while a lookup that ends in one is trimmed: followed by `/`, `/.`
+or `/..` alone the name was looked at by no lookup, and with a link under
+it `ls 'kn/ks /'`, `ls kn/.../..` and `cat kn/.../../out/marker.txt` listed
+and read outside the folder until such a word was walked so
+(`_windows_same_names`).
 The Grep tool gives its grep the resolved path of its argument, which keeps
 a name Win32 could not look up as written, so the tool walks the names of
 that path below the folder in the same reading before it starts grep
 (`_windows_grep_leaves`). Read and Glob open a path with Win32 calls, which
-reach none of those names, and are not changed. Such a program opens another
+reach no mapped name and no last name with a dot or space at its end. They
+do go through a name before the last that ends in a space or in two or more
+dots, which Win32 leaves as it is, while the lookup that ends in that name
+is trimmed, so no walk saw a link under it: Glob `kn/.../*` listed the
+folder outside. The walk of Read, Grep and Glob asks such a name of its
+folder's listing and refuses the path when it is there
+(`_windows_kept_before_last`; outside the folder, where nothing is listed,
+always), and Glob's own walk leaves every name with a dot or space at its
+end out of what it lists. Such a program opens another
 thing than Win32 in more ways, each measured with Git for Windows' programs
 and judged by the command line as well. A last name that is not there is
 tried as `<name>.exe` and then as `<name>.lnk`: `cat Fe` opens `Fe.exe` and
 `cat a.txt` opens `a.txt.exe` (`.exe` is added to any last name that does not
-end in `.exe` or `.lnk`, `.lnk` to any, and a `.lnk` name is opened only when
-it is a link; never for a
+end in `.exe` or `.lnk`, `.lnk` to any but never after an added `.exe`
+(`Fu..exe.lnk` is not opened for `Fu.`), and a `.lnk` name is opened only
+when it is a link; never for a
 folder under that name, and only for the last name, of a word or of a link's
-target). So where a walk ends at a last name that is not there, the two names
+target). The name is taken as it is written, a dot or space at its end kept,
+in any case: `cat Fd.` opens `Fd..exe`, `cat Fv.` opens `Fv..lnk`,
+`cat 'Fw '` opens `Fw .lnk` and `cat Fx..` opens `Fx...exe`. A last name
+with a dot or space at its end that its folder does not list is a name that
+is not there, and is tried so. So where a walk ends at a last name that is not there, the two names
 are asked there with one lstat each (`_windows_tried_names`) and each one
 that is there is walked as a word of its own, for a word, an attached value,
 a colon part, a blame value and the Grep tool's path: a link out of the
@@ -1235,18 +1273,13 @@ of a name in the folder, and walks a link there as the name's own. The walk
 is wider than the programs in three places, each a refusal of a command that
 would fail: a junction or folder link named `E.exe` refuses `ls E`, `cat Fe/`
 is refused because Win32 reads it as `Fe`, and the name is asked in the
-Win32 reading too (`cat 'Fe.'` is refused for a link `Fe.exe`). The two
-runtimes do not ask the same names, and each leaves a read outside the
-folder that the other refuses. The command line asks no tried name for a
-last name with a dot or space at its end, though such a program tries
-`.exe` for it: with `Fd..exe` or `Fs .exe` a link out of the folder,
-`cat Fd.`, `cat 'Fs '` and a word through a link whose target is `Fd.` print
-the file outside in the command line and are refused by the Workbench. The
-Workbench asks no `.lnk` name, though such a program opens one that is a
-link: with `Fl.lnk`, `Z.exe.lnk` or `W.lnk.lnk` a symbolic link out of the
-folder, `cat Fl`, `cat Z.exe`, `cat W.lnk` and a word through a link whose
-target is `Fl` print the file outside in the Workbench and are refused by
-the command line. Both are open. For the unread link the Workbench has no
+Win32 reading too (`cat 'Fe.'` is refused for a link `Fe.exe`). The command
+line asks both tried names for a last name with a dot or space at its end
+too: with `Fd..exe`, `Fs .exe`, `Fv..lnk` or `Fw .lnk` a link out of the
+folder, `cat Fd.`, `cat 'Fs '`, `cat Fv.`, `cat 'Fw '`, a word through a
+link whose target is `Fd.` and the Grep tool with such a path are refused
+(until the eighth review's fix they printed the file outside: no tried name
+was asked for such a name). For the unread link the Workbench has no
 tag to read: a name whose `lstat` fails with EACCES or EPERM is a reparse
 point the system opens for no Win32 program (a symbolic link made from the
 Linux subsystem, tag 0xA000001D, is the one Git for Windows' programs
@@ -1319,11 +1352,15 @@ outside the repository (a device name met there refuses the path) and, once
 it has followed a link that lies in the repository, refuses at the first
 name outside it. A path written outside the repository on its own text is
 still resolved, since it may be the repository under another spelling. The
-command line's Read and Grep resolve such a link to its end and judge where
-it ends: a link of the folder to a link outside it that leads back into the
-folder is read by the command line and refused by the Workbench, so there
-the command line's answer still tells whether the name outside is such a
-link. Two kinds of
+command line's Read, Grep and Glob walk a path the same way
+(`_windows_link_reaches_share`): a link of the folder to a link outside it
+that leads back into the folder (`Read Lb/a.txt` with `Lb -> ..\out\back`)
+was read by the command line, whose answer so told whether the name outside
+is such a link, and is refused now, with nothing looked up beyond the first
+link. One such answer remains: a path that is written outside the repository
+and leads back into it through a link out there (`Read ../out/back/a.txt`)
+is read, and is refused when `back` is anything else, so that answer tells
+whether the name outside is a link into the repository. Two kinds of
 path no lookup can see. A lookup whose last name is a reserved device name
 (`CON`, `NUL`, `COM1`, with an extension or not) opens the device whatever
 folder it is in, so no walk and no resolve makes one: at such a name the
@@ -1334,7 +1371,12 @@ and with none listed stop looking and judge the rest on the text, as at a
 name that is not there; resolve is given the names before it only
 (`_windows_resolved`), and a link whose target holds one is refused. No Win32
 program can make such a name, so an honest folder lists none and
-`cat src/con/x` runs as before, for one listing. And where long paths are
+`cat src/con/x` runs as before, for one listing. The command line's Glob
+hands its pattern to a walk that asks a name without a wildcard with a
+lookup and lists below the names it finds, so it refuses a pattern with a
+device name among its names on its text (`con/*`, `*/nul/x.txt`,
+`src\con\*`; one that ends in such a name was refused already), and its
+walk leaves a device name out of what it lists. And where long paths are
 off, the Windows default, Win32 answers
 "path not found" for every path of 260 characters or more, while an MSYS2
 program opens such a path and follows a link in it: a lookup of a path that
@@ -1375,10 +1417,24 @@ the word's last name, as `<name>.exe` and `<name>.lnk`, which such a program
 tries (`cat '..\Fo'` opens `..\Fo.exe`): at most three more lstats, of names
 in that one folder, all asked whatever each answers, and nothing below them
 is looked up. A first outside name with a dot or space at its end cannot be
-asked (Win32 trims it, and no folder outside the folder is listed), so such
-a word is refused unasked: `cat '..\ss.'`, and with it a search word such as
-`grep '\w.' x` or `grep '\bword. ' x`, whose first name on the folder's
-drive ends so. The Workbench asks less there. Its word without `/` that
+asked so, since Win32 trims it, and such a word was refused unasked: with
+it every search word whose first name on the folder's drive ends so
+(`grep -rn '\bimport ' src`, `grep '\w.' x`, `grep '\bword. ' x`), 132 of
+the 933 everyday commands of the eighth review. The name is asked of a
+listing instead (`_windows_outside_lists`): the one folder that would hold
+it, which lies on the folder's own path (the drive's root for a word that
+starts with a backslash), is listed once for a command, up to 4,096 names
+(about 3 ms), and the word is a path only when the listing holds the name
+as such a program would open it, in any case: the name itself, or, where
+it is the word's last name, the name with `.exe` or `.lnk`. Nothing in
+that folder is looked up, and each ask counts one lookup and the folder's
+text whatever the folder holds. A folder that holds more names or cannot
+be listed refuses the word, and so does such a name on another drive than
+the folder's, where nothing is listed. So `cat '..\ss.'` is refused where
+`ss.` is there, and the search words run. What the listing can tell that
+the one lstat could not: whether a name with a dot or space at its end is
+in that folder, and, by a refusal, that the folder holds more than 4,096
+names. The Workbench asks less there. Its word without `/` that
 leaves the folder on its own text is asked for its first outside name in
 each reading and, where that is its last name and is missing, for that name
 with `.exe` (`cat 'src\..\..\om'` opens `om.exe`). The second lookup counts
@@ -1468,8 +1524,8 @@ asked again); a name that ends in a dot or space in a folder of 20,000 names
 costs about 315 lookups, so a command may name 12 of them. The longest attached
 pattern the command line takes on Windows is about 775 characters (about
 1,330 before the tried names were asked for each of its tails), about 640
-when it ends in a mapped character, and what it was when it ends in a dot or
-space, which is tried under no other name; a grep may name about 455 search
+when it ends in a mapped character, and about 570 when it ends in a dot or
+space (about 830 before such a name was tried too); a grep may name about 455 search
 words with `-e`, where it could name about 915. A word through a reserved
 device name costs one listing of its folder more.
 The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
@@ -1506,7 +1562,19 @@ there: its `exists()` answers `False`, and its `resolve()` gives a loop's own
 path, which the program then fails to open. Glob's walk of `**` (`glob.glob`)
 recurses once a folder, so on any Python a chain of about 1,000 folders
 raised `RecursionError` there (1,100 did, with 3.13 on Windows), which ended
-the run too; Glob now answers it with the outside refusal. On Linux and macOS
+the run too; Glob now answers it with the outside refusal. That walk asks of
+every name a folder lists whether it is a folder, which follows a link, and
+lists below it: below a link that leaves the folder as well, and for a link
+to a share the question alone would have been a lookup there. The command
+line gives the walk listings without a link that leaves the folder
+(`_glob_keeps`; the standard library's glob loaded a second time, with the
+listing and the lookup of a name filtered, the walk itself unchanged), so
+Glob lists nothing below such a link and prints no path through one. A link
+to a folder above the repository no longer sends the walk round: Glob `**`
+in a folder with one such link took 19.6 s and 256 listings, and takes 3
+listings now. A link to a folder of the repository itself is still walked,
+round until the path is too long (12.1 s before and 5.7 s now for one such
+link), which is left for the next release. On Linux and macOS
 a program's arguments are bytes made from each word as the system's file
 names are (`os.fsencode`), and a word holding a lone surrogate (the model's
 JSON escape `\ud800`) cannot be made so: Python 3.12's `Path.exists` answered
