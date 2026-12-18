@@ -639,3 +639,52 @@ describe('Scanner Workbench routes', () => {
     assert.ok(calls.every(call => call.host === 'sonar.example.test'));
   });
 });
+
+describe('Feature: a DefectDojo or SonarQube token can come from one Parameter Store reference', () => {
+  it('Scenario: Given tokenParameter, when the settings are saved, then the server reads it, validates it as a typed token and saves it without returning it; an unreachable server answers a fixed 502', async t => {
+    const TOKEN = 'squ_parameter_token_123';
+    const seen = [];
+    let reachable = true;
+    const wb = createWorkbench({
+      storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-scanner-parameter-')),
+      integrations: {
+        readParameters: async names => ({ [names[0]]: TOKEN }),
+        fetchImpl: async (url, options) => {
+          seen.push({ url: String(url), auth: options.headers.Authorization });
+          if (!reachable) throw new Error('fixture-private-network-detail');
+          return reply({ valid: true });
+        },
+      },
+    });
+    await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
+    t.after(() => wb.close());
+    const post = async body => {
+      const response = await fetch(
+        `http://127.0.0.1:${wb.server.address().port}/api/scanners/sonar/settings`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      return { status: response.status, text: await response.text() };
+    };
+    const saved = await post({ url: SONAR, tokenParameter: { parameter: '/team/sonar-token' } });
+    assert.equal(saved.status, 200, saved.text);
+    assert.deepEqual(seen, [
+      {
+        url: `${SONAR}/api/authentication/validate`,
+        auth: `Basic ${Buffer.from(`${TOKEN}:`).toString('base64')}`,
+      },
+    ]);
+    assert.equal(saved.text.includes(TOKEN), false);
+    assert.equal(scanners.readConfig('sonar').token, TOKEN);
+    reachable = false;
+    const unreachable = await post({ url: SONAR, token: 'squ_other_token_456' });
+    assert.equal(unreachable.status, 502);
+    assert.deepEqual(JSON.parse(unreachable.text), {
+      error: 'SonarQube could not be reached. Check the URL and try again.',
+    });
+    assert.equal(scanners.readConfig('sonar').token, TOKEN);
+  });
+});
