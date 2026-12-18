@@ -187,7 +187,14 @@ const CORPUS = [
   [String.raw`cat '\\host.invalid\share\x'`, 'outside', 'outside', 'outside'],
   // git reads a rooted word the Win32 way, as the containment check does (the measurement).
   ['git log -- /src/a.js', 'outside', 'runs', 'escapes'],
-  ['git show HEAD:/x', 'outside', 'outside', 'outside'],
+  // A rooted part right after a letter and its colon is judged as that drive's path, where git
+  // reads it (colonPathParts): HEAD:/x as D:/x, inside the root only at the root of drive D:, so
+  // the verdict there follows the drive of the process's folder (C: on most machines, D: on
+  // GitHub's Windows runner). After any other character the part is rooted and refused everywhere.
+  ['git show HEAD:/x', 'outside', DRIVE === 'D:' ? 'runs' : 'outside', 'outside'],
+  ['git show HEAD~0:/x', 'outside', 'outside', 'outside'],
+  ['git show x{drive}/x', 'outside', 'runs', 'outside'],
+  ['git show x{other}/x', 'outside', 'outside', 'runs'],
   ['git ls-files /c/x', 'outside', 'runs', 'escapes'],
   ['git status /', 'outside', 'runs', 'escapes'],
   ['git diff -- /tl-fake/repo/src/a.js', 'runs', 'runs', 'escapes'],

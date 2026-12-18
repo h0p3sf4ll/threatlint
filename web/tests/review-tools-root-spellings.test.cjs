@@ -366,7 +366,11 @@ describe('Feature: a link target spelled through another spelling of the folder 
       const repo = path.join(long, 'repo');
       fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
       fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'alpha\n');
-      fs.symlinkSync(path.join(repo, 'src'), path.join(repo, 'in'), 'junction');
+      // The target as the file system spells it, every name long: the temporary folder itself may
+      // be spelled through a short name (GitHub's Windows runner: C:\Users\RUNNER~1), which
+      // realpath keeps, and a target that mixes the two is none of the root's spellings.
+      const target = fs.realpathSync.native(path.join(repo, 'src'));
+      fs.symlinkSync(target, path.join(repo, 'in'), 'junction');
       const given = path.join(short, 'repo');
       for (const command of THROUGH_THE_ALIAS)
         assert.equal(
