@@ -794,7 +794,7 @@ function construct(factory, values = {}, functions = []) {
 }
 
 describe('Feature: createConnections owns the saved connections and the connection dialog', () => {
-  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its three controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
     const { part, calls, listeners } = construct(
       'createConnections',
       { state: { connections: [], providers: [] }, fallbackProviders: [] },
@@ -812,16 +812,17 @@ describe('Feature: createConnections owns the saved connections and the connecti
         'automaticServiceNow',
         'fillTrackerFilters',
         'renderConnections',
+        'wireSecretSource',
       ],
     );
     assert.deepEqual(Object.keys(part), ['loadConnections', 'connectionCard', 'openConnection']);
-    assert.deepEqual(calls, Array(2).fill('$'));
+    assert.deepEqual(calls, Array(3).fill('$'));
     assert.deepEqual(listeners, []);
   });
 });
 
 describe('Feature: createIntegrations owns the Integrations rows and the connect sub-card', () => {
-  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two dialogs to wire them, sends no request, adds no document listener and returns the five functions the page calls', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two dialogs to wire them, sends no request, adds no document listener and returns the six functions the page calls', () => {
     const { part, calls, listeners } = construct(
       'createIntegrations',
       { state: { connections: [], providers: [] }, profile: null },
@@ -842,6 +843,7 @@ describe('Feature: createIntegrations owns the Integrations rows and the connect
       'openSection',
       'integrationStatus',
       'integrationConnected',
+      'wireSecretSource',
     ]);
     assert.deepEqual(calls, Array(2).fill('$'));
     assert.deepEqual(listeners, []);

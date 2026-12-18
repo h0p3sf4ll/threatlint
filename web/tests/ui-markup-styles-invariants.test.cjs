@@ -240,7 +240,6 @@ const CREDENTIAL_FIELDS = [
   ['api-key', null, 'off', 'session only'],
   ['snow-client-secret', null, 'new-password', 'Leave it blank to keep the saved secret'],
   ['semgrep-token', null, 'new-password', 'Leave it blank to keep the saved token'],
-  ['ado-pat', null, 'new-password', 'One PAT is kept per organization'],
   ['dojo-token', null, 'new-password', 'Leave it blank to keep the saved token'],
   ['sonar-token', null, 'new-password', 'Leave it blank to keep the saved token'],
   ['management-connection-token', null, 'new-password', 'never returned to this page'],
@@ -272,7 +271,7 @@ function credentialWording(input) {
 }
 
 describe('Feature: credential fields are masked and say how long they are kept', () => {
-  it('Scenario: Given index.html when password inputs are listed then they are exactly ten', () => {
+  it('Scenario: Given index.html when password inputs are listed then they are exactly nine', () => {
     const passwords = INDEX.elements.filter(element => attr(element, 'type') === 'password');
     const expected = CREDENTIAL_FIELDS.map(credentialElement);
     assert.equal(passwords.length, expected.length);

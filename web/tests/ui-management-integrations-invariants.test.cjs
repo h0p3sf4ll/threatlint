@@ -23,7 +23,7 @@ const ADMIN = { manageFindings: true, manageSettings: true, review: true, manage
 const ANALYST = { review: true, manageFindings: true, manageSettings: false };
 const CATEGORIES = ['general', 'integrations', 'access'];
 // The single-configuration forms of the connect sub-card, as index.html has them.
-const FORMS = ['github-form', 'ado-form', 'servicenow-form', 'dojo-form', 'sonar-form'];
+const FORMS = ['servicenow-form', 'dojo-form', 'sonar-form'];
 // The secret inputs that carry a Secret source control in these fixtures.
 const SECRETS = ['snow-client-secret', 'dojo-token', 'management-connection-token'];
 
@@ -231,11 +231,8 @@ describe('Feature: the connect sub-card shows the chosen integration alone', () 
       assert.deepEqual(f.shownForms(), ['servicenow-form']);
       assert.equal(f.$('servicenow-form-alert').textContent, '');
       assert.equal(f.$('dojo-form-alert').textContent, 'An earlier error');
-      assert.equal(
-        f.$('integration-connect-eyebrow').textContent,
-        'VULNERABILITY AND TICKET SOURCES',
-      );
-      assert.equal(f.$('integration-connect-title').textContent, 'Connect ServiceNow AVIT');
+      assert.equal(f.$('integration-connect-eyebrow').textContent, 'ISSUE TRACKERS');
+      assert.equal(f.$('integration-connect-title').textContent, 'Connect ServiceNow AVR');
       assert.equal(
         f.$('servicenow-form').querySelector('button[type="submit"]').textContent,
         'Connect',
@@ -354,9 +351,6 @@ describe('Feature: old Settings links land on Integrations', () => {
     async () => {
       const cases = [
         ['servicenow', 'servicenow-form'],
-        ['github', 'github-form'],
-        ['github-app', 'github-form'],
-        ['ado', 'ado-form'],
         ['defectdojo', 'dojo-form'],
         ['sonarqube', 'sonar-form'],
       ];
@@ -477,14 +471,17 @@ describe('Feature: a secret can come from AWS Parameter Store, and only its name
   );
 
   it(
-    'Scenario: Given a hosted workspace, when the page loads, then no Secret source control is ' +
-      'offered, since its server refuses Parameter Store',
+    'Scenario: Given a hosted workspace, when the page loads and the GitHub App dialog builds ' +
+      'its private key, then no Secret source control is offered, since its server refuses ' +
+      'Parameter Store',
     async () => {
       const hosted = page({ web: true });
       await hosted.ready();
       const local = page();
       await local.ready();
-      for (const id of SECRETS) {
+      for (const f of [hosted, local])
+        f.row('github-app').querySelector('.integration-row-actions button').click();
+      for (const id of [...SECRETS, 'management-connection-privateKey']) {
         assert.equal(hosted.$(`${id}-source`).hidden, true, id);
         assert.notEqual(local.$(`${id}-source`).hidden, true, id);
       }
@@ -494,7 +491,7 @@ describe('Feature: a secret can come from AWS Parameter Store, and only its name
 
 /** A saved connection as GET /api/management/connections lists it. */
 function saved(provider, overrides = {}) {
-  const kind = ['github', 'azure-devops'].includes(provider) ? 'scm' : 'tracker';
+  const kind = ['jira', 'azure-boards', 'github-issues'].includes(provider) ? 'tracker' : 'scm';
   return {
     id: `${provider}-1`,
     name: `${provider} prod`,
@@ -541,8 +538,17 @@ describe('Feature: a link to a connected provider shows its saved connections', 
         ['azure-boards', 'azure-boards'],
         ['tracker-azure-devops', 'azure-boards'],
         ['azure-devops', 'azure-devops'],
+        ['ado', 'azure-devops'],
+        ['github', 'github-app'],
+        ['github-app', 'github-app'],
+        ['github-enterprise-cloud', 'github-enterprise-cloud'],
+        ['github-enterprise-server', 'github-enterprise-server'],
+        ['gitlab', 'gitlab'],
+        // A row may hold several providers: a Bitbucket Data Center connection is listed under
+        // the Bitbucket row.
+        ['bitbucket', 'bitbucket', 'bitbucket-server'],
       ];
-      for (const [section, provider] of cases) {
+      for (const [section, row, provider = row] of cases) {
         const connections = heldConnections([saved(provider)]);
         const f = page({ routes: { '/api/management/connections': connections.route } });
         await f.ready();
@@ -551,14 +557,14 @@ describe('Feature: a link to a connected provider shows its saved connections', 
         await settle(5);
         assert.equal(f.$('management-connection-dialog').open, undefined, section);
         connections.release();
-        await until(() => f.row(provider).querySelector('.integration-connections') !== null);
+        await until(() => f.row(row).querySelector('.integration-connections') !== null);
         await settle(5);
-        const manage = f.row(provider).querySelector('.integration-row-actions button');
+        const manage = f.row(row).querySelector('.integration-row-actions button');
         assert.equal(f.$('management-connection-dialog').open, undefined, section);
-        assert.deepEqual(f.status(provider), ['Connected', 'Manage'], section);
-        assert.equal(f.$(`integration-connections-${provider}`).hidden, false, section);
+        assert.deepEqual(f.status(row), ['Connected', 'Manage'], section);
+        assert.equal(f.$(`integration-connections-${row}`).hidden, false, section);
         assert.equal(manage.getAttribute('aria-expanded'), 'true', section);
-        assert.equal(f.row(provider).scrolled, true, section);
+        assert.equal(f.row(row).scrolled, true, section);
         assert.equal(f.document.activeElement, manage, section);
       }
     },

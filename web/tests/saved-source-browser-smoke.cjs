@@ -175,12 +175,13 @@ const { createWorkbench } = require('../server.js');
     await page.waitForFunction(() => !document.querySelector('#scm-connections .saved'));
     assert.equal(await page.locator('#scm-token').inputValue(), '');
 
-    // GitHub App settings open the GitHub App sub-card of Integrations, which needs no PAT.
+    // GitHub App settings open the GitHub App connection of Integrations, which needs a private
+    // key and no PAT.
     await page.locator('#scm-github-app-settings').click();
-    await page.locator('#github-form').waitFor({ state: 'visible' });
+    await page.locator('#management-connection-privateKey').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#management-connection-token').isVisible(), false);
-    await page.locator('#integration-connect-dialog .close-dialog').click();
-    await page.locator('#integration-connect-dialog').waitFor({ state: 'hidden' });
+    await page.locator('#management-connection-dialog .close-dialog').click();
+    await page.locator('#management-connection-dialog').waitFor({ state: 'hidden' });
     // Issue Management uses the full Metrics filter vocabulary and preserves loaded records after failure.
     const requests = [];
     let failAvits = false;

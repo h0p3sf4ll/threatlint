@@ -402,17 +402,22 @@ describe('Feature: an expired session stops an issue pull', () => {
   );
 });
 
-function connectionRoutes() {
-  const connection = {
-    id: 'jira-1',
-    name: 'Team Jira',
-    kind: 'tracker',
-    provider: 'jira',
-    enabled: true,
-    hasToken: true,
-    token: 'leaked-secret',
-    baseUrl: 'https://acme.example',
-  };
+const JIRA = {
+  id: 'jira-1',
+  name: 'Team Jira',
+  kind: 'tracker',
+  provider: 'jira',
+  enabled: true,
+  hasToken: true,
+  token: 'leaked-secret',
+  baseUrl: 'https://acme.example',
+};
+
+/**
+ * The connections route listing one saved connection. The server describes Jira only, so every
+ * other provider comes from the page's fallback list, as when the server lists none.
+ */
+function connectionRoutes(connection = JIRA, extra = {}) {
   const providers = [
     {
       id: 'jira',
@@ -426,11 +431,12 @@ function connectionRoutes() {
   ];
   return {
     '/api/management/connections': () => response({ connections: [connection], providers }),
+    ...extra,
   };
 }
 
-async function integrations(options = {}) {
-  const page = management({ ...options, routes: connectionRoutes() });
+async function integrations(options = {}, connection = JIRA, extra = {}) {
+  const page = management({ ...options, routes: connectionRoutes(connection, extra) });
   await page.ready();
   page.document.dispatchEvent(
     new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
@@ -444,46 +450,380 @@ async function integrations(options = {}) {
   return { page, find };
 }
 
-describe('Feature: saved connection tokens are never echoed', () => {
-  it('Scenario: Given a connection with a saved token when edited then no field holds it', async () => {
-    const { page, find } = await integrations();
-    find('Edit').click();
-    assert.equal(page.$('management-connection-dialog').open, true);
-    assert.equal(page.$('management-connection-token').value, '');
-    assert.equal(page.$('management-connection-token').required, false);
-    const inputs = descendants(
-      page.$('management-connection-fields'),
-      element => element.tagName === 'INPUT',
-    );
-    assert.deepEqual(
-      inputs.map(input => input.name),
-      ['baseUrl'],
-    );
-    assert.equal(
-      inputs.some(input => input.value === 'leaked-secret'),
-      false,
-    );
-    assert.match(page.$('management-token-note').textContent, /token is saved/);
-  });
+/** Opens the connect dialog of a catalogue row from its Connect button. */
+function connectRow(page, row) {
+  page
+    .$('management-connections')
+    .querySelectorAll('li')
+    .find(item => item.dataset.integration === row)
+    .querySelector('.integration-row-actions button')
+    .click();
+}
 
-  it('Scenario: Given a typed token when the dialog closes then the field is cleared', async () => {
-    const { page, find } = await integrations();
-    find('Edit').click();
-    page.$('management-connection-token').value = 'typed-replacement';
-    page.$('management-connection-dialog').dispatchEvent(new Event('close'));
-    assert.equal(page.$('management-connection-token').value, '');
-  });
+/** Chooses a select's option and tells its listeners, as the browser does. */
+function choose(control, value) {
+  control.value = value;
+  control.dispatchEvent(new Event('change'));
+}
 
-  it('Scenario: Given an empty token field when an edit is saved then no token is sent', async () => {
-    const { page, find } = await integrations();
-    find('Edit').click();
-    page.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await until(() => page.requests.some(request => request.method === 'POST'));
-    const save = page.requests.find(request => request.method === 'POST');
-    assert.equal(save.url, '/api/management/connections/connect');
-    assert.equal(save.body.id, 'jira-1');
-    assert.equal(Object.hasOwn(save.body, 'token'), false);
-  });
+function submitConnection(page) {
+  page.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+/** The names of the fields the dialog rendered, hidden ones included, in order. */
+function fieldNames(page) {
+  return page
+    .$('management-connection-fields')
+    .querySelectorAll('input, select')
+    .map(control => control.name);
+}
+
+/** The names of the secrets the dialog rendered: the static token row, then the built ones. */
+function secretNames(page) {
+  const row = page.$('management-connection-token-row');
+  const token = !row.hidden || row.dataset.whenField ? ['token'] : [];
+  return token.concat(
+    page
+      .$('management-connection-secrets')
+      .querySelectorAll('.secret-field')
+      .map(wrap => wrap.dataset.secret),
+  );
+}
+
+// One saved connection per secret: each is saved, and its public row says so but never holds it.
+const SAVED_SECRETS = [
+  { secret: 'token', note: 'management-token-note', connection: JIRA, fields: ['baseUrl'] },
+  {
+    secret: 'password',
+    note: 'management-connection-password-note',
+    connection: {
+      id: 'ado-1',
+      name: 'Team Azure DevOps',
+      kind: 'scm',
+      provider: 'azure-devops',
+      enabled: true,
+      organization: 'your-organization',
+      signIn: 'entra-password',
+      username: 'name@example.com',
+      tenantId: 'organizations',
+      clientId: '00000000-0000-0000-0000-000000000000',
+      hasPassword: true,
+      password: 'leaked-secret',
+    },
+    fields: ['organization', 'signIn', 'username', 'tenantId', 'clientId'],
+  },
+  {
+    secret: 'privateKey',
+    note: 'management-connection-privateKey-note',
+    connection: {
+      id: 'app-1',
+      name: 'Team App',
+      kind: 'scm',
+      provider: 'github-app',
+      enabled: true,
+      appId: '12345',
+      installationId: '67890',
+      hasPrivateKey: true,
+      privateKey: 'leaked-secret',
+    },
+    fields: ['appId', 'installationId', 'baseUrl'],
+  },
+];
+const secretControl = (page, secret) =>
+  page.$(secret === 'token' ? 'management-connection-token' : `management-connection-${secret}`);
+
+describe('Feature: saved connection secrets are never echoed', () => {
+  for (const { secret, note, connection, fields } of SAVED_SECRETS) {
+    it(`Scenario: Given a connection with a saved ${secret} when edited then no field holds it`, async () => {
+      const { page, find } = await integrations({}, connection);
+      find('Edit').click();
+      assert.equal(page.$('management-connection-dialog').open, true);
+      assert.equal(secretControl(page, secret).value, '');
+      assert.equal(secretControl(page, secret).required, false);
+      assert.deepEqual(fieldNames(page), fields);
+      const controls = descendants(page.$('management-connection-fields'), element =>
+        ['INPUT', 'SELECT', 'TEXTAREA'].includes(element.tagName),
+      );
+      assert.equal(
+        controls.some(control => control.value === 'leaked-secret'),
+        false,
+      );
+      assert.match(page.$(note).textContent, / is saved\. Leave this field empty to keep it/);
+    });
+
+    it(`Scenario: Given a typed ${secret} when the dialog closes then the field is cleared`, async () => {
+      const { page, find } = await integrations({}, connection);
+      find('Edit').click();
+      secretControl(page, secret).value = 'typed-replacement';
+      page.$('management-connection-dialog').dispatchEvent(new Event('close'));
+      assert.equal(secretControl(page, secret).value, '');
+    });
+
+    it(`Scenario: Given an empty ${secret} field when an edit is saved then no secret is sent`, async () => {
+      const { page, find } = await integrations({}, connection);
+      find('Edit').click();
+      submitConnection(page);
+      await until(() => page.requests.some(request => request.method === 'POST'));
+      const save = page.requests.find(request => request.method === 'POST');
+      assert.equal(save.url, '/api/management/connections/connect');
+      assert.equal(save.body.id, connection.id);
+      for (const name of ['token', 'password', 'privateKey'])
+        for (const key of [name, `${name}Parameter`])
+          assert.equal(Object.hasOwn(save.body, key), false, key);
+    });
+  }
+});
+
+describe('Feature: the connection dialog renders the fields and secrets its provider describes', () => {
+  for (const source of ['typed', 'parameter']) {
+    it(
+      `Scenario: Given the Azure DevOps sub-card, when Sign-in type is Username and password ` +
+        `with a ${source} password, then username, tenant ID, client ID, password and the MFA ` +
+        'warning show, the token row is hidden, and Connect posts the sign-in fields and the ' +
+        'password as given, with no token and no hidden field',
+      async () => {
+        const { page } = await integrations({}, { ...JIRA, id: 'jira-x' });
+        connectRow(page, 'azure-devops');
+        const wrap = name =>
+          page
+            .$('management-connection-fields')
+            .querySelectorAll('.management-field')
+            .find(item => item.dataset.field === name);
+        const password = page
+          .$('management-connection-secrets')
+          .querySelectorAll('.secret-field')
+          .find(item => item.dataset.secret === 'password');
+        const entra = ['username', 'tenantId', 'clientId'];
+        assert.equal(page.$('management-field-signIn').value, 'pat');
+        assert.deepEqual(
+          entra.map(name => wrap(name).hidden),
+          [true, true, true],
+        );
+        assert.equal(password.hidden, true);
+        assert.equal(page.$('management-connection-token-row').hidden, false);
+        assert.equal(page.$('management-connection-token').required, true);
+        choose(page.$('management-field-signIn'), 'entra-password');
+        assert.deepEqual(
+          entra.map(name => [wrap(name).hidden, page.$(`management-field-${name}`).disabled]),
+          [
+            [false, false],
+            [false, false],
+            [false, false],
+          ],
+        );
+        assert.equal(password.hidden, false);
+        assert.match(
+          password.querySelector('.field-warning').textContent,
+          /multi-factor authentication/,
+        );
+        assert.equal(page.$('management-connection-token-row').hidden, true);
+        assert.equal(page.$('management-connection-token').required, false);
+        assert.equal(page.$('management-connection-password').required, true);
+        page.$('management-field-organization').value = ' your-organization ';
+        page.$('management-field-username').value = 'name@example.com';
+        page.$('management-field-tenantId').value = 'organizations';
+        page.$('management-field-clientId').value = '00000000-0000-0000-0000-000000000000';
+        page.$('management-connection-token').value = 'hidden-token';
+        if (source === 'typed') page.$('management-connection-password').value = ' pass word ';
+        else {
+          choose(page.$('management-connection-password-source'), 'parameter');
+          page.$('management-connection-password-parameter').value = ' /your-team/ado/password ';
+        }
+        submitConnection(page);
+        await until(() => page.requests.some(request => request.method === 'POST'));
+        const save = plain(page.requests.find(request => request.method === 'POST'));
+        assert.deepEqual(save.body, {
+          name: 'Azure DevOps',
+          provider: 'azure-devops',
+          kind: 'scm',
+          enabled: true,
+          isDefault: false,
+          organization: 'your-organization',
+          signIn: 'entra-password',
+          username: 'name@example.com',
+          tenantId: 'organizations',
+          clientId: '00000000-0000-0000-0000-000000000000',
+          ...(source === 'typed'
+            ? { password: ' pass word ' }
+            : { passwordParameter: { parameter: '/your-team/ado/password' } }),
+        });
+        assert.equal(JSON.stringify(page.requests).includes('hidden-token'), false);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given the Bitbucket row, when Hosting is Data Center, then the URL field ' +
+      'replaces workspace and email, the post names bitbucket-server and the Bitbucket row ' +
+      'shows it; on Edit the Hosting select is locked',
+    async () => {
+      const saved = {
+        id: 'bb-1',
+        name: 'Bitbucket Data Center',
+        kind: 'scm',
+        provider: 'bitbucket-server',
+        enabled: true,
+        hasToken: true,
+        baseUrl: 'https://bitbucket.example.com',
+      };
+      const { page } = await integrations(
+        {},
+        { ...JIRA, id: 'jira-x' },
+        {
+          '/api/management/connections/connect': () =>
+            response({ connection: saved, connections: [saved] }),
+        },
+      );
+      const toasts = [];
+      page.document.addEventListener('threatlint:toast', event => toasts.push(event.detail));
+      connectRow(page, 'bitbucket');
+      const select = page.$('management-connection-provider');
+      assert.deepEqual(
+        select.children[0].children.map(item => [item.value, item.textContent]),
+        [
+          ['bitbucket', 'Bitbucket Cloud'],
+          ['bitbucket-server', 'Bitbucket Data Center'],
+        ],
+      );
+      assert.equal(select.disabled, false);
+      assert.equal(page.$('management-connection-provider-label').textContent, 'Hosting');
+      assert.equal(page.$('management-connection-title').textContent, 'Connect Bitbucket Cloud');
+      assert.deepEqual(fieldNames(page), ['organization', 'email']);
+      choose(select, 'bitbucket-server');
+      assert.deepEqual(fieldNames(page), ['baseUrl']);
+      assert.equal(
+        page.$('management-connection-title').textContent,
+        'Connect Bitbucket Data Center',
+      );
+      assert.equal(page.$('management-connection-name').value, 'Bitbucket Data Center');
+      assert.equal(
+        page.$('management-connection-default-label').textContent,
+        'Use as the default Bitbucket Data Center connection',
+      );
+      assert.equal(page.$('management-connection-token-label').textContent, 'HTTP access token');
+      page.$('management-field-baseUrl').value = 'https://bitbucket.example.com';
+      page.$('management-connection-token').value = 'typed-token';
+      submitConnection(page);
+      await until(() => toasts.length === 1);
+      const save = plain(page.requests.find(request => request.method === 'POST'));
+      assert.deepEqual(
+        [save.body.provider, save.body.baseUrl, save.body.token, Object.hasOwn(save.body, 'email')],
+        ['bitbucket-server', 'https://bitbucket.example.com', 'typed-token', false],
+      );
+      assert.deepEqual(plain(toasts), [{ message: 'Bitbucket connected.', error: false }]);
+      assert.equal(page.$('integration-connections-bitbucket').hidden, false);
+      page
+        .$('integration-connections-bitbucket')
+        .querySelectorAll('button')
+        .find(item => item.textContent === 'Edit')
+        .click();
+      assert.deepEqual(
+        select.children[0].children.map(item => item.value),
+        ['bitbucket-server'],
+      );
+      assert.equal(select.disabled, true);
+      assert.equal(page.$('management-connection-provider-label').textContent, 'Provider');
+    },
+  );
+
+  for (const answer of ['the connections', 'nothing']) {
+    it(
+      `Scenario: Given an enabled non-default connection, when Set default is chosen and the ` +
+        `server answers with ${answer}, then POST /connections/:id/default is sent and the card ` +
+        'reads Default; the default and a disabled connection offer no Set default',
+      async () => {
+        const github = (id, extra) => ({
+          id,
+          name: `${id} name`,
+          kind: 'scm',
+          provider: 'github',
+          enabled: true,
+          ...extra,
+        });
+        let listed = [
+          github('gh-1', { isDefault: true }),
+          github('gh-2'),
+          github('gh-3', { enabled: false }),
+        ];
+        const page = management({
+          routes: {
+            '/api/management/connections': () => response({ connections: listed, providers: [] }),
+            '/api/management/connections/gh-2/default': () => {
+              listed = [github('gh-1'), github('gh-2', { isDefault: true }), listed[2]];
+              return response(answer === 'nothing' ? { ok: true } : { connections: listed });
+            },
+          },
+        });
+        await page.ready();
+        page.document.dispatchEvent(
+          new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
+        );
+        const card = id =>
+          page
+            .$('management-connections')
+            .querySelectorAll('article')
+            .find(item => item.querySelector('strong').textContent === `${id} name`);
+        const offers = id =>
+          card(id)
+            .querySelectorAll('button')
+            .some(item => item.textContent === 'Set default');
+        await until(() => card('gh-2'));
+        assert.deepEqual(['gh-1', 'gh-2', 'gh-3'].map(offers), [false, true, false]);
+        const toasts = [];
+        page.document.addEventListener('threatlint:toast', event => toasts.push(event.detail));
+        card('gh-2')
+          .querySelectorAll('button')
+          .find(item => item.textContent === 'Set default')
+          .click();
+        await until(() => toasts.length === 1);
+        const post = plain(page.requests.find(request => request.url.endsWith('/default')));
+        assert.deepEqual(
+          [post.url, post.method, post.body],
+          ['/api/management/connections/gh-2/default', 'POST', {}],
+        );
+        assert.deepEqual(plain(toasts), [
+          { message: 'gh-2 name is now the default GitHub connection.', error: false },
+        ]);
+        assert.equal(card('gh-2').querySelector('.management-badge').textContent, 'Default');
+        assert.deepEqual(['gh-1', 'gh-2', 'gh-3'].map(offers), [true, false, false]);
+      },
+    );
+  }
+
+  it(
+    'Scenario: Given the server lists no providers, when the connect dialog opens for each ' +
+      'provider the server registry publishes, then it renders exactly that provider field and ' +
+      'secret names, so the fallback list mirrors the registry',
+    async () => {
+      const { PROVIDERS } = require('../lib/trackers/registry.cjs');
+      const published = PROVIDERS.filter(item => !item.credentialSource && !item.pullOnly);
+      const page = management();
+      await page.ready();
+      page.document.dispatchEvent(
+        new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
+      );
+      await until(() => page.$('management-connections').querySelectorAll('li').length > 0);
+      const rows = page
+        .$('management-connections')
+        .querySelectorAll('li')
+        .map(item => item.dataset.integration);
+      const rendered = [];
+      for (const provider of published) {
+        connectRow(page, rows.includes(provider.id) ? provider.id : provider.id.split('-')[0]);
+        const select = page.$('management-connection-provider');
+        if (select.value !== provider.id) choose(select, provider.id);
+        rendered.push([provider.id, fieldNames(page), secretNames(page)]);
+      }
+      assert.deepEqual(
+        rendered,
+        published.map(provider => [
+          provider.id,
+          provider.fields.map(field => field.name),
+          (provider.secrets ?? [{ name: 'token' }]).map(secret => secret.name),
+        ]),
+      );
+    },
+  );
 });
 
 const HOSTILE = '<img src=x onerror=alert(1)>';

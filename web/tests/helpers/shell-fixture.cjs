@@ -205,9 +205,6 @@ function addPageMarkup(document) {
   const submit = document.createElement('button');
   submit.type = 'submit';
   document.getElementById('settings-form').append(submit);
-  const personal = document.createElement('option');
-  personal.value = 'personal';
-  document.getElementById('ado-auth-mode').append(personal);
   document.getElementById('api-key-label').append(document.createTextNode('API key '));
   addSelectorBoundControls(document);
 }

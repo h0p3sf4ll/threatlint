@@ -1262,10 +1262,19 @@ describe('Feature: Integrations rows connect, and saved connections are activate
           group.querySelectorAll('li').map(item => item.dataset.integration),
         ]),
         [
-          ['Issue trackers', ['jira', 'azure-boards', 'github-issues']],
-          ['Source control', ['github', 'github-app', 'azure-devops', 'ado']],
-          ['Vulnerability and ticket sources', ['servicenow']],
-          ['Findings management', ['defectdojo']],
+          ['Issue trackers', ['azure-boards', 'jira', 'github-issues', 'defectdojo', 'servicenow']],
+          [
+            'Source control',
+            [
+              'github',
+              'github-enterprise-cloud',
+              'github-enterprise-server',
+              'github-app',
+              'azure-devops',
+              'gitlab',
+              'bitbucket',
+            ],
+          ],
           ['Scanning and code analysis', ['sonarqube', 'semgrep']],
         ],
       );
@@ -1456,7 +1465,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       const connect = f
         .$('management-connections')
         .querySelectorAll('.integration-row-actions button');
-      assert.equal(connect.length, 11);
+      assert.equal(connect.length, 14);
       assert.equal(
         connect.every(item => item.disabled),
         true,

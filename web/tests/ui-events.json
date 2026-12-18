@@ -199,7 +199,7 @@
       "dispatchers": ["management-connections.js", "scanners.js", "workbench-integration-settings.js"],
       "listeners": ["management.js"],
       "detail": {
-        "integration": "The integration id of the row, for example servicenow, semgrep, defectdojo or jira."
+        "integration": "The integration id of the row, for example servicenow, semgrep, defectdojo or jira, or a saved-connection provider id, which names the row that holds it (bitbucket-server is the Bitbucket row)."
       },
       "bubbles": false,
       "listenerChecks": [
@@ -216,7 +216,7 @@
     },
     "threatlint:integration-status": {
       "kind": "state",
-      "summary": "A script that owns a single-configuration integration form (ServiceNow, Semgrep, the Azure DevOps service account, the GitHub App, DefectDojo, SonarQube) loaded its saved settings. The Integrations page shows the row as Connected or Not connected.",
+      "summary": "A script that owns a single-configuration integration form (the ServiceNow and Semgrep forms and the DefectDojo and SonarQube forms) loaded its saved settings. The Integrations page shows the row as Connected or Not connected.",
       "dispatchers": ["scanners.js", "workbench-integration-settings.js"],
       "listeners": ["management.js"],
       "detail": {
