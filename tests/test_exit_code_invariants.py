@@ -17,26 +17,9 @@ import subprocess
 import sys
 
 import pytest
+from helpers.cli import main as _main
 
 NO_FINDINGS = "ERROR: The report has no structured finding to summarize\n"
-
-
-@pytest.fixture
-def cli(monkeypatch):
-    from threatlint import cli as module
-    from threatlint import integrations as registry
-
-    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
-    registry.reload()
-    yield module
-    registry.reload()
-
-
-def _main(cli, monkeypatch, argv) -> int:
-    monkeypatch.setattr(sys, "argv", ["threatlint", *argv])
-    with pytest.raises(SystemExit) as exit_info:
-        cli.main()
-    return exit_info.value.code
 
 
 def _write(root, files):

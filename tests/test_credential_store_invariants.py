@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from helpers.fake_os import OsView as _OsView
 
 from threatlint import ado_login, org_config, setup_wizard
 from threatlint import bitbucket_login as bl
@@ -247,25 +248,6 @@ def test_given_the_setup_wizard_when_it_saves_servicenow_then_lines_follow_the_p
     )
     # Text mode with default newline translation: CRLF on Windows, LF elsewhere, no final newline.
     assert path.read_bytes() == text.replace("\n", os.linesep).encode("utf-8")
-
-
-class _OsView:
-    """The os module as setup_wizard sees it, with a chosen os.name and recorded writes."""
-
-    def __init__(self, name):
-        self.name = name
-        self.opened = []
-        self.chmods = []
-
-    def __getattr__(self, attribute):
-        return getattr(os, attribute)
-
-    def open(self, path, flags, mode=0o777):
-        self.opened.append((Path(path), flags, mode))
-        return os.open(path, flags, mode)
-
-    def chmod(self, path, mode):
-        self.chmods.append((Path(path), mode))
 
 
 @pytest.mark.parametrize(("name", "chmods"), [("posix", 1), ("nt", 0)])

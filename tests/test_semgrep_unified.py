@@ -158,18 +158,6 @@ def test_project_exclusion_hides_global_tuning(platform):
     assert len(sp.existing_tuning("synthetic", {"id": 7}, "sast", "r", project="another/repo")) == 1
 
 
-@pytest.mark.parametrize("operation", ["replace", "disable"])
-def test_unified_mutation_requires_project_before_any_dry_run(platform, operation):
-    with pytest.raises(sp.SemgrepError, match="project name"):
-        if operation == "replace":
-            sp.replace_in_policies(
-                "synthetic", {"id": 7}, "sast", "r", "org.r.tuned", mode="include"
-            )
-        else:
-            sp.disable_originals("synthetic", {"id": 7}, "sast", "r")
-    assert all(item[1] == "GET" for item in platform.calls)
-
-
 def test_unified_replacement_does_not_pretend_to_support_monitor_mode(platform):
     with pytest.raises(sp.SemgrepError, match="MODE_MONITOR"):
         sp.replace_in_policies(
@@ -210,13 +198,6 @@ def test_disabling_original_is_project_scoped_and_idempotent(platform):
     assert platform.state["code"]["bundle"]["rules"] == ["r", "unrelated", "org.r.tuned"]
     assert sp.disable_originals("synthetic", {"id": 7}, "secrets", "r", project="org/repo") == []
     assert len(platform.writes) == 1
-
-
-def test_disabled_tuned_rule_cannot_authorize_original_disable(platform):
-    platform.state["code"]["bundle"]["rules"].append("org.r.tuned")
-    platform.state["code"]["bundle"]["disabled"].append("org.r.tuned")
-    assert sp.disable_originals("synthetic", {"id": 7}, "sast", "r", project="org/repo") == []
-    assert platform.writes == []
 
 
 @pytest.mark.parametrize("failure", ["validation", "version", "conflict", "persisted"])

@@ -15,11 +15,12 @@ import urllib.error
 import urllib.parse
 
 import pytest
+from helpers.integrations import Fake, http_error, run
 
 from threatlint import cli
 from threatlint import servicenow as sn
 from threatlint.integrations import common as base
-from threatlint.integrations import reviewable, verbs
+from threatlint.integrations import verbs
 from threatlint.integrations.common import IntegrationError
 from threatlint.integrations.findings_management import defectdojo
 from threatlint.integrations.scanning import sonarqube
@@ -27,33 +28,6 @@ from threatlint.servicenow_checkout import mark_checkout
 
 DOJO = "https://dojo.example.test"
 SONAR = "https://sonar.example.test"
-
-
-class Fake:
-    """Stands in for the module-level `request`; records every call and serves canned routes."""
-
-    def __init__(self, routes):
-        self.routes = routes
-        self.calls = []
-
-    def __call__(self, url, *, label, headers, method="GET", data=None, hints=None):
-        parts = urllib.parse.urlsplit(url)
-        call = {"method": method, "path": parts.path, "data": data, "headers": headers}
-        self.calls.append(call)
-        ordered = sorted(self.routes.items(), key=lambda entry: -len(entry[0][1]))
-        for (route_method, prefix), response in ordered:
-            if route_method == method and parts.path.startswith(prefix):
-                return response(call) if callable(response) else response
-        raise AssertionError(f"unexpected {method} {url}")
-
-    def writes(self):
-        return [(call["method"], call["path"]) for call in self.calls if call["method"] != "GET"]
-
-
-def http_error(status):
-    error = IntegrationError(f"HTTP {status}")
-    error.status = status
-    return error
 
 
 def raising(status):
@@ -132,11 +106,6 @@ def resolve_args(tmp_path, disposition="FALSE POSITIVE", reference="DOJO-123", *
     }
     values.update(extra)
     return types.SimpleNamespace(**values)
-
-
-def run(args):
-    args.integration = reviewable()[args.command]
-    return verbs.cmd_integration(args)
 
 
 def owned_checkout(tmp_path):
