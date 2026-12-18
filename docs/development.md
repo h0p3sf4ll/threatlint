@@ -950,7 +950,8 @@ the forms of ls and find that look up what a link leads to and print it,
 which for a link out of the folder tells the kind of a name outside it and
 whether it is there, with no word naming that path (measured with GNU ls 8.32
 and GNU find 4.10 of Git for Windows): ls in its long format (`-l`, `-g`, `-n`,
-`-o` in a cluster, `--format=long` or `verbose`, `--full-time`) together
+`-o` in a cluster, `--numeric-uid-gid`, `--format=long` or `verbose`,
+`--full-time`) together
 with an indicator of kind (`-F`, `--classify`, `--file-type`,
 `--indicator-style=file-type` or `classify`), which ends a link's line in
 `/` when it leads to a folder; `ls --hyperlink`, which prints the resolved
@@ -1272,8 +1273,9 @@ are asked there with one lstat each (`_windows_tried_names`) and each one
 that is there is walked as a word of its own, for a word, an attached value,
 a colon part, a blame value and the Grep tool's path: a link out of the
 folder under either name refuses the word, whichever the program would take.
-The command line asks the two names for a last name only, and that is not
-all such a program opens. On Windows an MSYS2 program that is given a
+The command line asks the two names for a last name only (and `name.lnk`
+for one more name, a first name outside the folder that ends in a dot or a
+space, below), and that is not all such a program opens. On Windows an MSYS2 program that is given a
 missing name also opens that name with `.lnk` when it is a symbolic link
 made as a file link: for the last name after `name.exe`, and for any other
 name of the path when the link leads to a folder. The Workbench judges every
@@ -1285,9 +1287,38 @@ folder, `cat Xfl/marker.txt`, `ls Xfl/`, `ls Xfl/..`, `cat sub/Mfl/marker.txt`,
 `cat 'src\..\..\Xo\marker.txt'`, `cat '..\Xo\marker.txt'` and the Grep
 tool with `Xfl/marker.txt` print or list what lies outside the folder in the
 command line, and are refused by the Workbench. That read outside the folder
-is open in the command line. (Python's `os.symlink` makes a folder link when
+is open in the command line. It is as open where the name before the last
+stands in a link's target (`cat K2` with `K2 -> Xfl\marker.txt`), in an
+attached value (`grep -n --file=Xfl/marker.txt src/a.txt`) and in the Grep
+tool's path (Grep with the path `K2`). (Python's `os.symlink` makes a folder link when
 its target is a folder, which no such program opens so; the link is made
 with `mklink` without `/D`, or by Node with the type `file`.)
+More reads outside the folder are open on Windows, each older than this
+release and on main too. In both runtimes: an MSYS2 program that reads a
+symbolic link's target turns a private-use character U+F000 to U+F0FF in
+it back into the character it stands for (U+F02E into `.`, U+F03A into `:`)
+and drops a lone surrogate at the end of a name, while Win32, Python and
+Node read the same target as an ordinary name in the folder that is not
+there, so the checks let the program start: with `Tq` a link whose target
+is `<U+F02E><U+F02E>\marker.txt`, `cat Tq` prints the file above the
+folder, and with a target `C<U+F03A>\...` (`cat Ta`) a file at any path. A
+clone made with symbolic links on delivers such a link. In both runtimes
+too: `ls -R` follows a link it meets beside a folder whose listed name holds
+such a character, since the listing gives it that name turned back and with
+the kind of a folder: with a folder `pu/<U+F0C3><U+F0A9>` beside a link
+`pu/<U+00E9>` out of the folder, `ls -R pu` lists the folder outside, and no
+word names the link. In the command line alone: the Grep tool hands grep the
+path Python resolved, so with `Tsg -> G<U+D800>`, a target that ends in a
+lone surrogate, Grep with the path `Tsg` searches what the link
+`G<U+27B3>` leads to, which is how grep reads that name. And the command
+line's Read, Grep and Glob follow a link whose target passes a folder with
+one dot at its end: Win32 takes that dot off a name of a path it is given,
+but not off a name in a link's target, so the walk asks the trimmed name,
+finds nothing and looks no further, and `resolve()` then follows the link
+out of the folder: with `kd.` a folder, `kd.\L` a junction out of the
+folder and `Tk2 -> kd.\L\back\a.txt`, `Read Tk2` prints the file when
+`back` out there is a link into the folder and is refused otherwise, after
+lookups outside. All four are open.
 A reparse point that stands for another place and that Python cannot read as
 a link is followed by such a program and is a plain file to `os.lstat`: a WSL
 symbolic link (tag 0xA000001D, what a checkout made from WSL leaves for every
@@ -1399,7 +1430,12 @@ command line's Read, Grep and Glob walk a path the same way
 that leads back into the folder (`Read Lb/a.txt` with `Lb -> ..\out\back`)
 was read by the command line, whose answer so told whether the name outside
 is such a link, and is refused now, with nothing looked up beyond the first
-link. One such answer remains, in both runtimes: a path that is written
+link. That holds on Windows only. On Linux and macOS the command line's
+Read, Grep and Glob still resolve a path through a link that leaves the
+folder and keep it when the answer lies in the folder (`Read Lb/a.txt` with
+`Lb -> ../out/back` prints the file when `back` is a link into the folder),
+with lookups outside the folder; read from the code, not run on this
+machine. That is open. One such answer remains, in both runtimes: a path that is written
 outside the repository and leads back into it through a link out there
 (`Read ../out/back/a.txt`) is read, and is refused when `back` is anything
 else, so that answer tells whether the name outside is a link into the
@@ -1473,8 +1509,11 @@ listing instead (`_windows_outside_lists`): the one folder that would hold
 it, which lies on the folder's own path (the drive's root for a word that
 starts with a backslash), is listed once for a command, up to 4,096 names
 (about 3 ms), and the word is a path only when the listing holds the name
-as such a program would open it, in any case: the name itself, or, where
-it is the word's last name, the name with `.exe` or `.lnk`. Nothing in
+as such a program would open it, in any case: the name itself, the name
+with `.lnk` wherever it stands in the word (`cat '..\Xq.\marker.txt'` goes
+through a link `Xq..lnk` to a folder; between the eighth review's fix and
+the ninth's that word ran and printed the file outside), or, where
+it is the word's last name, the name with `.exe`. Nothing in
 that folder is looked up, and each ask counts one lookup and the folder's
 text whatever the folder holds. A folder that holds more names or cannot
 be listed refuses the word, and so does such a name on another drive than
@@ -1490,9 +1529,10 @@ the word (`cat 'src\..\..\Xo\marker.txt'` goes through a link `Xo.lnk`), and
 before that with `.exe` where it is the word's last name
 (`cat 'src\..\..\om'` opens `om.exe`). Each tried name counts one lookup
 whether or not it is asked, and anything under one counts as there, a plain
-file `name.lnk` too, which no program opens. The command line asks `.exe` and
-`.lnk` only where the first outside name is the word's last, which leaves
-the read through `Xo.lnk` above (a word that starts with `..\`
+file `name.lnk` too, which no program opens. For a first outside name
+without a dot or space at its end, the command line asks `.exe` and
+`.lnk` only where that name is the word's last, which leaves
+the read through `Xo.lnk` above open (a word that starts with `..\`
 the Workbench refuses on its shape). The Workbench asks a first outside name
 with a dot or space at its end with its own lookup, which keeps the name as
 written, and lists no folder outside, so the search words above run there. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
