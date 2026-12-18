@@ -206,6 +206,115 @@ def test_given_a_link_whose_target_holds_a_device_name_in_the_middle_when_a_word
     assert _ends_in_a_device(calls) == [], (target, command)
 
 
+def _junction(at: Path, target: Path) -> None:
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(at))
+
+
+@pytest.fixture
+def deep(unseen) -> SimpleNamespace:
+    """unseen, with a chain of four folders of long names in the folder, so that every path below
+    it has 260 characters or more, holding in.txt and L, a junction to top/out. Made with long
+    paths on, as this row needs (skipped where the system cannot make such a path)."""
+    names = ["p%d" % index + "x" * 60 for index in range(4)]
+    chain = unseen.repo.joinpath(*names)
+    try:
+        chain.mkdir(parents=True)
+        (chain / "in.txt").write_text("inside\n", encoding="ascii")
+        _junction(chain / "L", unseen.out)
+    except OSError as error:
+        pytest.skip(f"no path of 260 characters can be made here ({error.__class__.__name__})")
+    assert len(str(chain)) >= 260
+    return SimpleNamespace(**vars(unseen), long="/".join(names), chain=chain)
+
+
+def _long_paths_off(text: str):
+    """The answer of the stand-ins for a path of 260 characters or more: as Win32 answers where
+    long paths are off, "path not found", whether or not the path is there."""
+    if len(text) >= 260:
+        return OSError(2, "The system cannot find the path specified", text, 3)
+    return None
+
+
+# A link deeper than 260 characters (finding F-3 of the sixth correctness review): where long
+# paths are off no lookup can see it, while an MSYS2 program opens the long path and follows it.
+BELOW_260 = [
+    "cat {long}/L/marker.txt",
+    "cat {long}/L/../marker.txt",
+    "ls {long}/L",
+    "ls {long}/L/..",
+    "grep -rn x {long}/L/marker.txt",
+    "cat '{long_backslash}\\L\\marker.txt'",
+    "cat {repo}/{long}/L/marker.txt",
+    "grep --file={long}/L/marker.txt alpha src/a.txt",
+    "git log -- {long}/L/marker.txt",
+    "git show HEAD:{long}/L/marker.txt",
+    "git blame --contents {long}/L/marker.txt -- src/a.txt",
+]
+
+
+def _filled(deep: SimpleNamespace, command: str) -> str:
+    return command.format(
+        long=deep.long,
+        long_backslash=deep.long.replace("/", "\\"),
+        repo=str(deep.repo).replace("\\", "/"),
+    )
+
+
+@pytest.mark.parametrize("command", BELOW_260)
+def test_given_a_link_out_of_the_folder_deeper_than_260_characters_and_long_paths_off_when_a_word_goes_through_it_then_it_gets_the_outside_refusal(
+    deep, monkeypatch, command
+):
+    calls = _standing_in(monkeypatch, _long_paths_off)
+    assert _verdict(deep.repo, _filled(deep, command)) == "outside", command
+    # Nothing was looked up beyond the first path the system could not see.
+    assert len({text for _, text in calls}) <= 2, calls
+
+
+def test_given_a_link_out_of_the_folder_deeper_than_260_characters_and_long_paths_off_when_the_grep_tool_gets_a_path_through_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    deep, monkeypatch
+):
+    _standing_in(monkeypatch, _long_paths_off)
+    started: list = []
+    monkeypatch.setattr(agent_tools, "_run_program", lambda *args, **options: started.append(args))
+    for path in (deep.long + "/L", deep.long + "/L/marker.txt"):
+        answer = agent_tools._tool_grep(str(deep.repo), "x", path)
+        assert answer == "Error: " + agent_tools._OUTSIDE and started == [], path
+
+
+@pytest.mark.parametrize(
+    ("command", "verdict"),
+    [
+        # With long paths on the lookups see the link, the file and the missing name.
+        ("cat {long}/L/marker.txt", "outside"),
+        ("cat {long}/in.txt", "runs"),
+        ("cat {long}/missing.txt", "runs"),
+        ("cat {long}/missing/x.txt", "runs"),
+        ("grep --file={long}/in.txt alpha src/a.txt", "runs"),
+    ],
+)
+def test_given_a_chain_of_folders_deeper_than_260_characters_and_long_paths_on_when_a_word_goes_through_it_then_it_is_judged_as_any_word(
+    deep, command, verdict
+):
+    assert _verdict(deep.repo, _filled(deep, command)) == verdict, command
+
+
+def test_given_long_paths_off_when_a_word_makes_a_path_of_260_characters_or_more_that_no_lookup_can_see_then_it_gets_the_outside_refusal_unless_its_name_is_longer_than_any_name(
+    deep, monkeypatch
+):
+    _standing_in(monkeypatch, _long_paths_off)
+    # A file that is there, and a name that could be: the system cannot say.
+    assert _verdict(deep.repo, f"cat {deep.long}/in.txt") == "outside"
+    assert _verdict(deep.repo, "cat " + "n" * 250) == "outside"
+    assert _verdict(deep.repo, "grep '" + "x" * 250 + "' src/a.txt") == "outside"
+    assert _verdict(deep.repo, "cat '..\\" + "n" * 250 + "'") == "outside"
+    # No file system holds a name of more than 255 characters, and a short path is seen.
+    assert _verdict(deep.repo, "grep '" + "x" * 300 + "' src/a.txt") == "runs"
+    assert _verdict(deep.repo, "grep -rn alpha src") == "runs"
+    assert _verdict(deep.repo, "cat src/missing.txt") == "runs"
+
+
 # An honest long word: a pattern longer than any name a Windows file system holds, and a missing
 # file under a long path where long paths are on (the folder above it answers "file not found").
 def test_given_long_paths_on_when_a_pattern_or_a_missing_file_makes_a_path_of_260_characters_or_more_then_it_runs(

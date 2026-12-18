@@ -553,6 +553,27 @@ def _count_resolve(repo_root: str, path: str) -> None:
 # Windows' "the file name, directory name, or volume label syntax is incorrect": a name no folder
 # can hold (a wildcard, a name too long), which Node's libuv reports as ENOENT.
 _ERROR_INVALID_NAME = 123
+_ERROR_FILE_NOT_FOUND = 2
+# Where long paths are off (the Windows default) Win32 looks up no path of this many characters:
+# it answers "path not found" whether or not the path is there.
+_WINDOWS_MAX_PATH = 260
+# The longest name a Windows file system holds.
+_WINDOWS_LONGEST_NAME = 255
+
+
+def _windows_unseen(path: str, error: BaseException) -> bool:
+    """Whether a lookup of path that failed with error says nothing about what is there: a path of
+    _WINDOWS_MAX_PATH characters or more, where long paths may be off, while a program built on
+    the MSYS2 runtime opens such a path whatever that setting is, so a link under it would be
+    followed unseen. Three answers are still an answer: "file not found" (the folder above was
+    looked at, so long paths work here), a name Win32 rejects (_ERROR_INVALID_NAME), and any
+    failure for a last name longer than any file system holds. A word whose lookup is unseen is
+    refused with _OUTSIDE."""
+    return (
+        len(path) >= _WINDOWS_MAX_PATH
+        and getattr(error, "winerror", None) not in (_ERROR_FILE_NOT_FOUND, _ERROR_INVALID_NAME)
+        and len(re.split(r"[\\/]", path)[-1]) <= _WINDOWS_LONGEST_NAME
+    )
 
 
 def _first_outside_exists(name: str) -> bool:
@@ -567,8 +588,9 @@ def _first_outside_exists(name: str) -> bool:
         return True
     try:
         os.lstat(name)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
+    except (FileNotFoundError, NotADirectoryError) as error:
+        # Not seen (a path too long where long paths are off) counts as exists.
+        return _WINDOWS and _windows_unseen(name, error)
     except OSError as error:
         return getattr(error, "winerror", None) != _ERROR_INVALID_NAME
     except ValueError:
@@ -839,8 +861,9 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
             return bool(hops)
         try:
             status = os.lstat(candidate)
-        except (OSError, ValueError):
-            return False
+        except (OSError, ValueError) as error:
+            # A name that is not there ends the walk; one the system could not see refuses the word.
+            return _windows_unseen(candidate, error)
         if not (
             stat.S_ISLNK(status.st_mode)
             or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
@@ -850,8 +873,8 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
         _look_up(1, candidate)
         try:
             target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
-        except (OSError, ValueError):
-            return False
+        except (OSError, ValueError) as error:
+            return _windows_unseen(candidate, error)
         hops += 1
         if hops > _WINDOWS_LINK_HOPS or _windows_refused(target):
             return True
@@ -947,12 +970,12 @@ def _windows_lists(folder: str, name: str) -> bool:
     folder is listed instead and its names compared, in any case, as the system compares them.
     The listing counts one lookup and the folder's text before it is asked, and one more for every
     _NAMES_PER_LOOKUP names read. A folder that is none or is not there holds nothing; one that
-    cannot be listed counts as holding the name."""
+    cannot be listed, or seen (_windows_unseen), counts as holding the name."""
     _look_up(1, folder)
     try:
         listing = os.scandir(folder)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
+    except (FileNotFoundError, NotADirectoryError) as error:
+        return _windows_unseen(folder, error)
     except (OSError, ValueError):
         return True
     read = 0
@@ -1025,7 +1048,9 @@ def _windows_walk_names(
             continue
         try:
             status = os.lstat(candidate)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            if _windows_unseen(candidate, error):
+                raise ValueError(_OUTSIDE) from None
             current, looking = candidate, False
             continue
         if not (
@@ -1037,7 +1062,9 @@ def _windows_walk_names(
         _look_up(1, candidate)
         try:
             target = re.sub(r"^\\\\\?\\(?=[A-Za-z]:\\)", "", os.readlink(candidate))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            if _windows_unseen(candidate, error):
+                raise ValueError(_OUTSIDE) from None
             current, looking = candidate, False
             continue
         hops += 1
