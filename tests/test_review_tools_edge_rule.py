@@ -389,11 +389,13 @@ def test_given_a_root_given_with_a_dotdot_after_a_link_on_linux_and_macos_when_a
         return path
 
     looked = [(name, path) for name, path in calls if _under(opened(path), decoy)]
+    # Reading the link itself follows nothing; any call on a name below it does.
+    link = _key(top / "repo" / "in")
     followed = [
         (name, path)
         for name, path in calls
-        if name not in ("lstat", "lexists", "readlink")
-        and _under(opened(path), top / "repo" / "in")
+        if _under(opened(path), top / "repo" / "in")
+        and not (name in ("lstat", "lexists", "readlink") and _key(opened(path)) == link)
     ]
     assert looked == [] and followed == [], (looked, followed)
 

@@ -291,7 +291,7 @@ def test_given_the_tools_temporary_folder_below_a_name_that_is_not_utf8_when_bas
 ):
     # The builder writes the tool's own git directory with a configuration that names it, as UTF-8
     # (git_shadow.config_text), which a name that is not UTF-8 cannot be written in: nothing is
-    # built, no git starts and the reply is the refusal of a folder the builder cannot serve, with
+    # built and the reply is the refusal of a folder the builder cannot serve, with
     # no error escaping the tool and no part of the temporary folder in the reply. The name is a
     # POSIX one holding byte 0x81 (Linux; APFS takes only UTF-8 names), and on Windows one holding
     # a lone surrogate, which NTFS takes.
