@@ -1209,7 +1209,7 @@ and judged by the command line as well. A last name that is not there is
 tried as `<name>.exe` and then as `<name>.lnk`: `cat Fe` opens `Fe.exe` and
 `cat a.txt` opens `a.txt.exe` (`.exe` is added to any last name that does not
 end in `.exe` or `.lnk`, `.lnk` to any, and a `.lnk` name is opened only when
-it is a link; never for a name with a dot or space at its end, never for a
+it is a link; never for a
 folder under that name, and only for the last name, of a word or of a link's
 target). So where a walk ends at a last name that is not there, the two names
 are asked there with one lstat each (`_windows_tried_names`) and each one
@@ -1223,7 +1223,41 @@ link) and an app execution alias (0x8000001B). Every walk, those of Read,
 Grep and Glob too, takes a name whose tag is a name surrogate other than a
 symbolic link's or a junction's, or an app execution alias, for a link that
 leaves the folder (`_windows_unread_link`), so a word through one is refused,
-one that leads into the folder too, and Glob leaves it out. A tag that holds
+one that leads into the folder too, and Glob leaves it out. The Workbench
+asks the `.exe` name in another place and decides the unread link by another
+sign. A program built on the MSYS2 runtime opens `name.exe` when the last
+name of a word does not exist: the name as it writes it (`Fx.txt` opens
+`Fx.txt.exe`, `Fd.` opens `Fd..exe`), in any case, only for a file or a link
+to one, never for a name that ends in `.exe` or `.lnk`, and also for the last
+name of a link's target. The Workbench's share walk (`shareWalk`, `exeTwin`)
+therefore looks at a missing last name with `.exe`, with one counted `lstat`
+of a name in the folder, and walks a link there as the name's own. The walk
+is wider than the programs in three places, each a refusal of a command that
+would fail: a junction or folder link named `E.exe` refuses `ls E`, `cat Fe/`
+is refused because Win32 reads it as `Fe`, and the name is asked in the
+Win32 reading too (`cat 'Fe.'` is refused for a link `Fe.exe`). The two
+runtimes do not ask the same names, and each leaves a read outside the
+folder that the other refuses. The command line asks no tried name for a
+last name with a dot or space at its end, though such a program tries
+`.exe` for it: with `Fd..exe` or `Fs .exe` a link out of the folder,
+`cat Fd.`, `cat 'Fs '` and a word through a link whose target is `Fd.` print
+the file outside in the command line and are refused by the Workbench. The
+Workbench asks no `.lnk` name, though such a program opens one that is a
+link: with `Fl.lnk`, `Z.exe.lnk` or `W.lnk.lnk` a symbolic link out of the
+folder, `cat Fl`, `cat Z.exe`, `cat W.lnk` and a word through a link whose
+target is `Fl` print the file outside in the Workbench and are refused by
+the command line. Both are open. For the unread link the Workbench has no
+tag to read: a name whose `lstat` fails with EACCES or EPERM is a reparse
+point the system opens for no Win32 program (a symbolic link made from the
+Linux subsystem, tag 0xA000001D, is the one Git for Windows' programs
+follow). Node cannot read where it leads, so the Workbench's share walk
+takes it for a link that leaves the folder, one that stays inside included
+(`notOpenedBySystem`). Read and Grep refuse such a name, since `realpath`
+fails and their walk takes it so too; Grep on a folder and Glob skip it
+because a folder lists every reparse point as a link. An app execution alias
+answers Node as a link whose target `readlink` gives, so the Workbench
+judges it by where it leads and runs a word through one that leads into the
+folder, where the command line refuses every one. A tag that holds
 a file's own contents (a cloud file, a deduplicated or compressed file) is
 the same for every program and stays a plain name. A Windows shortcut with
 the read-only attribute and a link file with the system attribute, which
@@ -1279,7 +1313,17 @@ Workbench's Read and Grep tools open what
 `git grep --no-index`, and git reads a path the Win32 way), Glob lists the
 folder itself and matches its pattern on the text, and none of the three
 starts an MSYS2 program on the word, so they need no second reading; the
-command line's Grep tool starts grep, hence its walk above. Two kinds of
+command line's Grep tool starts grep, hence its walk above. The Workbench's
+Read and Grep walk a path without a budget. That walk lists no folder
+outside the repository (a device name met there refuses the path) and, once
+it has followed a link that lies in the repository, refuses at the first
+name outside it. A path written outside the repository on its own text is
+still resolved, since it may be the repository under another spelling. The
+command line's Read and Grep resolve such a link to its end and judge where
+it ends: a link of the folder to a link outside it that leads back into the
+folder is read by the command line and refused by the Workbench, so there
+the command line's answer still tells whether the name outside is such a
+link. Two kinds of
 path no lookup can see. A lookup whose last name is a reserved device name
 (`CON`, `NUL`, `COM1`, with an extension or not) opens the device whatever
 folder it is in, so no walk and no resolve makes one: at such a name the
@@ -1313,7 +1357,8 @@ Grep tools refuse a path with a device name anywhere below the folder on its
 text. Paths longer than 260 characters need nothing special in the
 Workbench: Node opens them itself, and a link at the end of one is refused
 like any other; the command line's rule for a lookup it could not see has no
-twin there. On Windows no check looks up a name beyond the first
+twin there. The Workbench's Grep tool answers no matches for a file below a
+folder deeper than 260 characters: its git runs without `core.longpaths`. On Windows no check looks up a name beyond the first
 name outside the folder either, before the program starts. A word that
 holds `/` is a path whatever exists, and is refused on its text. A word
 without `/` that leaves the folder on its own text (`src\..\..\outside\x`, or
@@ -1333,7 +1378,15 @@ is looked up. A first outside name with a dot or space at its end cannot be
 asked (Win32 trims it, and no folder outside the folder is listed), so such
 a word is refused unasked: `cat '..\ss.'`, and with it a search word such as
 `grep '\w.' x` or `grep '\bword. ' x`, whose first name on the folder's
-drive ends so. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
+drive ends so. The Workbench asks less there. Its word without `/` that
+leaves the folder on its own text is asked for its first outside name in
+each reading and, where that is its last name and is missing, for that name
+with `.exe` (`cat 'src\..\..\om'` opens `om.exe`). The second lookup counts
+whether or not it is made. It asks no `.lnk` name, so with `Fol.lnk` a link
+beside the folder `cat 'src\..\..\Fol'` prints that link's file in the
+Workbench and is refused by the command line (a word that starts with `..\`
+the Workbench refuses on its shape); and it asks a first outside name with a
+dot or space at its end too, so the search words above run there. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
 refused where `outside` and `\Program Files` exist, and `grep '\bfoo\b'`,
 `grep '\d+'` and `sort -t '\0'` run, as before. The folder a tool call
 receives may be spelled through a link above it (the temporary folder on
@@ -1377,9 +1430,10 @@ spellings look up the folder only and do not depend on the command, so they
 stay out of its count; the command line resolves each working-folder
 candidate at most once for a command, only for a target spelled through it
 by its text, and outside the count too. The honest commands of the
-review corpus count at most 155 in the Workbench and 285 in the command line
-on Windows, where a `find` with twenty options asks the two tried names for
-each (1,972 commands, both roots;
+review corpus count at most 205 in the Workbench (202.1 measured) and 285 in
+the command line on Windows, where a `find` with twenty options asks the
+tried names for each, one in the Workbench and two in the command line
+(1,972 commands, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
 over a minute (`cat -n` before a 7,800-character chain of `src/../`, or 64
