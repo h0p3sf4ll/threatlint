@@ -1167,6 +1167,11 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
             outside = _windows_judged_as_written(repo_root, operand, targets)
             if operand == argument:
                 left = outside
+            elif outside is not None and _windows_in_either_root(repo_root, reading):
+                # An attached value that leaves the root on its own text and comes back is refused
+                # as such a word is (_check_path_word): the program follows the names outside the
+                # root. One that stays outside on its text is not judged here (see below).
+                raise ValueError(_OUTSIDE)
         form = _windows_reading(repo_root, argument) or argument
     # A git word that starts with "-" and holds a separator is judged as a whole relative path, as
     # the Workbench's verifyCommandPaths judges it, for every subcommand: git blame reads the

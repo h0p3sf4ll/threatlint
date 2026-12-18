@@ -39,6 +39,7 @@ DOTTED_TARGET_READINGS = READINGS
 # The names next to the folder, each of three letters, so every word through them has one length:
 # missing, a file, a folder, and a link to another folder outside.
 BEYOND = ["mis", "fil", "dir", "lnk"]
+PADDING = " ".join(f"src/f/{index}.txt" for index in range(150))
 
 
 @pytest.fixture
@@ -423,7 +424,52 @@ def test_given_a_value_attached_to_an_option_on_windows_when_it_stays_in_the_fol
     assert beyond == [] and followed == [], (command, beyond, followed)
 
 
-PADDING = " ".join(f"src/f/{index}.txt" for index in range(150))
+# A value attached to an option that leaves the folder on its own text and comes back: grep reads
+# the file through the names outside the folder (a link next to it), as an operand is read.
+ATTACHED_VALUE_COMES_BACK = [
+    "grep -n --file=../xj/../repo/src/a.txt src/a.txt",
+    "grep -nf../xj/../repo/src/a.txt src/a.txt",
+    "grep -n --exclude-from=../xj/../repo/src/a.txt alpha src/a.txt",
+    "grep -n --file=../out/dir/../../repo/src/a.txt src/a.txt",
+    "grep -n --file=../out/mis/../../repo/src/a.txt src/a.txt",
+    "grep -n --file=../out/fil/../../repo/src/a.txt src/a.txt",
+    "grep -n '--file=..\\xj\\..\\repo\\src\\a.txt' src/a.txt",
+    "grep -n --file={repo}/../xj/../repo/src/a.txt src/a.txt",
+    "grep -e../xj/../repo/src/a.txt src/a.txt",
+    "head -n../xj/../repo/src/a.txt src/a.txt",
+    "git log --format=../xj/../repo/src/a.txt -- src/a.txt",
+]
+
+
+@pytest.mark.skipif(
+    not WINDOWS, reason="only the Windows checks walk a value attached to an option"
+)
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize("command", ATTACHED_VALUE_COMES_BACK)
+def test_given_names_next_to_the_folder_on_windows_when_a_value_attached_to_an_option_leaves_the_folder_on_its_own_text_and_comes_back_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    written, reading, monkeypatch, command
+):
+    verdict, beyond, followed = _recorded(monkeypatch, written, _filled(written, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.skipif(
+    not WINDOWS, reason="only the Windows checks walk a value attached to an option"
+)
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize("padding", ["", PADDING], ids=["alone", "padded"])
+def test_given_names_next_to_the_folder_on_windows_when_an_attached_value_leaves_the_folder_through_a_missing_name_a_file_a_folder_or_a_link_there_and_comes_back_then_its_verdict_and_its_count_are_the_same_for_each(
+    written, reading, monkeypatch, padding
+):
+    seen = {}
+    for name in BEYOND:
+        command = f"grep -n --file=../out/{name}/../../repo/src/a.txt alpha {padding}".strip()
+        verdict, used = _judged(monkeypatch, written.repo, command, lifted=True)
+        bounded, _ = _judged(monkeypatch, written.repo, command)
+        seen[name] = (verdict, bounded, used)
+    assert len(set(seen.values())) == 1, seen
+    assert seen["mis"][:2] == ("outside", "outside"), seen
 
 
 @pytest.mark.parametrize("reading", READINGS, indirect=True)
