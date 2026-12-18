@@ -48,6 +48,7 @@
     <script src="/management-integrations.js" defer></script>
     <script src="/management-tickets.js" defer></script>
     <script src="/management.js" defer></script>
+    <script src="/aws-sign-in.js" defer></script>
     <script src="/shared-library.js" defer></script>
     <script src="/scan-import.js" defer></script>
     <script src="/charts.js" defer></script>
@@ -219,7 +220,7 @@
       <main id="main" tabindex="-1">
         <div class="aws-banner" id="aws-banner" role="status" hidden>
           <span id="aws-banner-text"
-            >Sign in with your company to load your keys and connections.</span
+            >Sign in with your company to read your keys from AWS Parameter Store.</span
           >
           <button class="button primary" id="aws-banner-sign-in" type="button">Sign in</button>
           <button class="button secondary" id="aws-banner-dismiss" type="button">Not now</button>
@@ -3740,6 +3741,37 @@
                   <p class="subtle">Loading integrations…</p>
                 </div>
                 <p class="form-error" id="management-connections-error" role="alert"></p>
+                <details class="aws-company" id="aws-company" hidden>
+                  <summary>Company AWS sign-in</summary>
+                  <p class="field-note small subtle">
+                    A secret whose source is AWS Parameter Store is read with your AWS session. If
+                    your company set up Threatlint, sign in with your company; nothing is loaded
+                    until a connect form names a parameter.
+                  </p>
+                  <div id="aws-easy" hidden>
+                    <div class="settings-actions">
+                      <button class="button primary" id="aws-easy-sign-in" type="button">
+                        Sign in with your company
+                      </button>
+                    </div>
+                  </div>
+                  <div id="aws-setup" hidden>
+                    <label for="aws-setup-code">Setup code from your administrator</label
+                    ><input
+                      id="aws-setup-code"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="Paste your setup code"
+                    />
+                    <div class="settings-actions">
+                      <button class="button secondary" id="aws-setup-save" type="button">
+                        Save setup code
+                      </button>
+                    </div>
+                  </div>
+                  <p id="aws-status" class="field-note small subtle" aria-live="polite"></p>
+                  <p id="aws-error" class="form-error" role="alert"></p>
+                </details>
               </section>
               <section
                 class="settings-card management-access"

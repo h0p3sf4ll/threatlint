@@ -649,6 +649,7 @@
       "dispatchers": ["app.js"],
       "listeners": [
         "app.js",
+        "aws-sign-in.js",
         "chat.js",
         "finding-intelligence.js",
         "insights.js",

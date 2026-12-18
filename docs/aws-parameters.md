@@ -15,8 +15,8 @@ Each secret in a connect sub-card of **Settings → Integrations** can come from
 
 If your administrator gave you a **setup code**, or your installer already includes your company's settings, you need no AWS CLI, Python or profile.
 
-1. Open Threatlint Desktop. A banner offers **Sign in**; you can also use **Settings → Integrations**.
-2. If asked, click the `threatlint://setup?c=…` link your administrator sent. Threatlint shows the sign-in portal and asks you to confirm before it saves anything. This is needed once.
+1. Open Threatlint Desktop. A banner offers **Sign in**; you can also use **Settings → Integrations → Company AWS sign-in**.
+2. If asked, paste the setup code under **Company AWS sign-in** and choose **Save setup code**, or click the `threatlint://setup?c=…` link your administrator sent. Threatlint shows the sign-in portal and asks you to confirm before it saves anything. This is needed once.
 3. Choose **Sign in with your company**. A private window of your default browser (Incognito, InPrivate, Private Window) opens the company sign-in page; approve it, including MFA. If no private window can open, Threatlint shows a link to paste into one. It never uses a normal window.
 4. Return to Threatlint. In a connect sub-card, choose **AWS Parameter Store** as the secret's source and name the parameter: Threatlint reads it with your company session when you choose **Connect**. A reference that names an AWS CLI profile of its own is read with that profile instead.
 
