@@ -12,7 +12,9 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
 - a link's target is read name by name in the names such a program opens: the characters it maps,
   a trailing dot or space kept (_windows_walk_names with opened);
 - a word without a slash that leaves the folder on its text is a path when its first name outside
-  is there in that reading, or under a name such a program tries (_windows_outside_as_opened).
+  is there in that reading, or under a name such a program tries (_windows_outside_as_opened);
+- Read, Grep and Glob judge the path the system will really open for a link it cannot follow
+  (_windows_settled).
 
 Every row plants its links in the test's own temporary folder and starts no program: only
 _validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
@@ -845,3 +847,35 @@ def test_given_a_search_word_whose_first_name_outside_the_folder_ends_in_a_dot_o
     verdict, beyond, followed = _verdict_recorded(monkeypatch, folder, command)
     assert verdict == "outside", command
     assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+# ---------------------------------------------------------------------------------------------
+# E: Read, Grep and Glob judge the path the system will really open for a link it cannot follow
+# (finding M-4 of the seventh correctness review).
+
+
+@pytest.mark.parametrize("path", ["F1", "G1", "G4", "G8", "G9", "G11", "./G1", "src/../G4"])
+@pytest.mark.parametrize("tool", ["Read", "Grep"])
+def test_given_a_link_the_system_cannot_follow_whose_target_leads_out_of_the_folder_when_read_or_grep_gets_it_then_it_gets_the_outside_refusal_and_nothing_is_opened(
+    linked, monkeypatch, tool, path
+):
+    opened: list[str] = []
+    real_open = agent_tools._without_waiting
+
+    def opener(file, flags):
+        opened.append(file)
+        return real_open(file, flags)
+
+    monkeypatch.setattr(agent_tools, "_without_waiting", opener)
+    if tool == "Read":
+        answer = agent_tools._tool_read(str(linked.repo), path)
+    else:
+        answer, opened = _grep_tool(monkeypatch, linked.repo, path)
+    assert (answer, opened) == (OUTSIDE, []), (tool, path)
+
+
+def test_given_links_the_system_cannot_follow_when_glob_lists_their_folder_then_it_leaves_out_those_that_lead_out_of_it(
+    linked,
+):
+    assert agent_tools._tool_glob(str(linked.repo), "G*").split("\n") == ["Gin"]
+    assert agent_tools._tool_glob(str(linked.repo), "F1") == OUTSIDE

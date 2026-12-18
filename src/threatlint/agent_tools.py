@@ -1447,6 +1447,26 @@ def _resolved(path: Path) -> Path:
         raise ValueError(_OUTSIDE) from error
 
 
+def _windows_settled(candidate: Path, root: Path) -> Path:
+    """The path Read, Grep or Glob will really open for candidate, a path resolve() gave inside
+    root: resolved again until the answer no longer changes, each answer inside root. Where the
+    system cannot follow a link (a target written with "/", or one that holds a name with a
+    trailing dot or space that is not there), ntpath.realpath reads the target itself and joins it
+    on the text without resolving what it joined: F1 -> L/marker.txt gives <root>\\L\\marker.txt and
+    G1 -> Q.\\marker.txt gives <root>\\Q.\\marker.txt, inside the root on the text, and Win32 then
+    trims the dot and follows the link L or Q out of it. So the answer is asked again, as the
+    system will read it; one that leaves the root, or still changes after _WINDOWS_LINK_HOPS
+    rounds, is refused with _OUTSIDE."""
+    for _ in range(_WINDOWS_LINK_HOPS):
+        again = _windows_resolved(candidate)
+        if not again.is_relative_to(root):
+            break
+        if again == candidate:
+            return candidate
+        candidate = again
+    raise ValueError(_OUTSIDE)
+
+
 def _repository_path(repo_root: str, file_path: str) -> Path:
     # On Windows a share, namespace or device path is refused on its text, and a path through a
     # link that leads to one before resolve() could follow it.
@@ -1478,6 +1498,10 @@ def _repository_path(repo_root: str, file_path: str) -> Path:
     candidate = _windows_resolved(full) if _WINDOWS else _resolved(full)
     if not candidate.is_relative_to(root):
         raise ValueError(_OUTSIDE)
+    # Read, Grep and Glob open the path themselves or hand it on, so they judge the one the system
+    # will really open; a word of Bash is the program's to open, and the walks have judged it.
+    if _WINDOWS and budget is None:
+        candidate = _windows_settled(candidate, root)
     return candidate
 
 
@@ -2443,11 +2467,19 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
 
 def _glob_match_inside(repo_root: str, root: Path, match: str) -> bool:
     """Whether Glob keeps a match: not through a link that leads to a share (on Windows), and
-    resolved inside the root; one whose resolve() raises (_resolved) is left out too."""
+    resolved inside the root, on Windows until the answer no longer changes (_windows_settled);
+    one whose resolve() raises (_resolved) is left out too."""
     if _WINDOWS and _windows_path_reaches_share(repo_root, match):
         return False
     try:
-        return _resolved(Path(match)).is_relative_to(root)
+        resolved = _resolved(Path(match))
+        if not resolved.is_relative_to(root):
+            return False
+        # A match that resolve() left as it is, is settled already: only one it changed is asked
+        # again.
+        if _WINDOWS and resolved != Path(match):
+            _windows_settled(resolved, root)
+        return True
     except ValueError:
         return False
 
