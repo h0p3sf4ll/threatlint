@@ -59,4 +59,29 @@ describe('Feature: Azure DevOps connections in Integrations connect themselves o
     await routes.facade.list();
     assert.equal(routes.connects.length, 2, 'a live session is reused; a failure waits to retry');
   });
+
+  for (const [change, edit] of [
+    ['deleted', { deletedAt: 1, enabled: false }],
+    ['disabled', { enabled: false }],
+  ])
+    it(`Scenario: Given an auto-connected Azure DevOps row, when it is ${change} in Integrations, then its session is disconnected and a repository read with it is refused`, async t => {
+      const rows = [row('Contoso')];
+      const routes = savedTokenRoutes(t, {
+        managedSources: () => rows,
+        connect: () => ({
+          id: 'session-1',
+          provider: 'azure-devops',
+          account: 'contoso',
+          host: 'dev.azure.com',
+        }),
+      });
+      assert.equal((await routes.facade.list()).length, 1);
+      rows[0] = { ...rows[0], ...edit };
+      await assert.rejects(routes.facade.repositories('session-1', {}), {
+        status: 409,
+        message: /removed or disabled in Integrations/,
+      });
+      assert.deepEqual(await routes.facade.list(), []);
+      assert.equal(routes.connects.length, 1);
+    });
 });

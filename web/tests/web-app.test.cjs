@@ -40,6 +40,7 @@ async function start(root, options = {}) {
       directory: root,
       origin,
       mode: 'process',
+      workerSealCli: false,
       auth0: provider.configuration,
       auth0Fetch: provider.fetch,
       ...options,

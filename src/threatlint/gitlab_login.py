@@ -307,15 +307,15 @@ def instances() -> list[str]:
     return [base for base in dict.fromkeys(found) if base]
 
 
-def load(base_url: str = "") -> tuple[str, str]:
+def load(base_url: str = "", *, group: str = "") -> tuple[str, str]:
     """(token, source) for one instance (GitLab.com by default); ('', '') when none is configured. With a
-    Workbench hand-off only its connection for the instance is used."""
+    Workbench hand-off only its connection for the instance is used: for the project's group when given."""
     try:
         key = instance(base_url)
     except GitLabLoginError:
         return "", ""
     if handoff.active():
-        row = handoff.find("gitlab", base_url=key, normalize=instance)
+        row = handoff.find("gitlab", base_url=key, normalize=instance, group=group)
         return (row.token, handoff.SOURCE) if row else ("", "")
     if os.environ.get(ENV_TOKEN) and _environment_instance() == key:
         return os.environ[ENV_TOKEN], ENV_TOKEN

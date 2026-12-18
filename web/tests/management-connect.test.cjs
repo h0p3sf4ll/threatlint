@@ -240,6 +240,45 @@ describe('Feature: Connect tests a tracker or source-control connection before i
     );
   });
 
+  const { privateKey: PEM } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const GHES = {
+    provider: 'github-enterprise-server',
+    kind: 'scm',
+    name: 'GitHub Enterprise Server',
+    baseUrl: 'https://ghes.example.com/api/v3',
+    token: 'fixture-ghes-token',
+  };
+  const APP = {
+    provider: 'github-app',
+    kind: 'scm',
+    name: 'GitHub App 12345',
+    appId: '12345',
+    installationId: '678',
+    privateKey: PEM,
+  };
+  const REBINDS = [
+    ['a GHES token', GHES, 'token', { baseUrl: 'https://ghes.example.net/api/v3' }],
+    ['a GitHub App key', APP, 'privateKey', { baseUrl: 'https://ghes.example.net/api/v3' }],
+    ['an Entra password', ADO_ENTRA, 'password', { username: 'other@example.com' }],
+    ['an Entra password', ADO_ENTRA, 'password', { tenantId: 'other.example.com' }],
+  ];
+  for (const route of ['/connections', '/connections/connect'])
+    for (const [label, row, secret, change] of REBINDS)
+      it(`Scenario: Given ${label} saved, when ${route} edits ${Object.keys(change)} and leaves it blank, then the edit is refused before any request and the saved row is unchanged`, async t => {
+        const f = await fixture(t, { answer: minting });
+        const id = (await f.call('/connections', row)).body.connection.id;
+        const before = f.saved();
+        const refused = await f.call(route, { ...row, id, [secret]: '', ...change });
+        assert.equal(refused.status, 400, refused.text);
+        assert.match(refused.body.error, /again, or choose its Parameter Store reference/);
+        assert.equal(f.requests.length, 0);
+        assert.equal(f.saved(), before);
+      });
+
   it('Scenario: Given a connection with ticket history, when Connect changes its destination, then the 409 lock answers before any provider request, with or without a new token', async t => {
     let id;
     const f = await fixture(t, {
@@ -397,24 +436,6 @@ describe('Feature: Azure DevOps connections sign in with a PAT or Microsoft Entr
       assert.equal(refused.body.error, 'Remove fields this sign-in type does not use');
     }
     assert.equal(f.requests.length, 0);
-  });
-
-  it('Scenario: Given a saved Entra connection, when an edit changes the user and leaves the password blank, then it asks for the password again before any request', async t => {
-    const f = await fixture(t, { answer: minting });
-    const id = (await f.call('/connections/connect', ADO_ENTRA)).body.connection.id;
-    const sent = f.requests.length;
-    const refused = await f.call('/connections/connect', {
-      ...ADO_ENTRA,
-      id,
-      username: 'other@example.com',
-      password: '',
-    });
-    assert.equal(refused.status, 400);
-    assert.equal(
-      refused.body.error,
-      'Enter the password again, or choose its Parameter Store reference, to sign in to a new destination or as another user.',
-    );
-    assert.equal(f.requests.length, sent);
   });
 
   it('Scenario: Given a connected organization, when another connection names it in any case, then it is refused with 409 before any request', async t => {

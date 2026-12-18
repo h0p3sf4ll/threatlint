@@ -11,8 +11,8 @@
  *
  * A registry saved by an older build holds unprefixed tokens under integration-management.key. While that key
  * exists they are read as before (bound to tokenBinding, else unbound), and the first load re-seals every row
- * under secrets.key and then renames the old key integration-management.key.retired: right after the write
- * with the file adapter, after documents.flush() with the database one, so the old key is retired only once
+ * under secrets.key and then renames the old key integration-management.key.retired: with the file adapter
+ * once the registry, secrets.key and their directory are fsynced, after documents.flush() with the database one, so the old key is retired only once
  * the sealed registry is durable. A crash in between is finished by the next load. Once it is retired an
  * unprefixed value, from a backup or an older copy, makes the whole file refused: there is no unbound read.
  *
@@ -76,6 +76,27 @@ const SECRET_BINDING = Object.freeze({
     'clientId',
   ]),
   privateKey: Object.freeze(['baseUrl', 'appId']),
+});
+/**
+ * Per secret, the fields whose change sends a connection somewhere new or signs in as someone else, so an
+ * edit may not keep the saved secret: the ticket destination and the secret's own binding. checkUpsert
+ * applies it, so every writer (save, Connect, import) refuses the same edit.
+ */
+const REBIND = Object.freeze(
+  Object.fromEntries(
+    Object.keys(SECRET_COLUMNS).map(name => [
+      name,
+      Object.freeze([...new Set([...DESTINATION_FIELDS, ...SECRET_BINDING[name]])]),
+    ]),
+  ),
+);
+const NEW_DESTINATION = Object.freeze({
+  token:
+    'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.',
+  password:
+    'Enter the password again, or choose its Parameter Store reference, to sign in to a new destination or as another user.',
+  privateKey:
+    'Upload the private key again, or choose its Parameter Store reference, to connect to a new destination.',
 });
 /** The fields an older build bound into its tokens; read only while integration-management.key exists. */
 const TOKEN_BINDING_FIELDS = Object.freeze(['baseUrl', 'project', 'repository', 'organization']);
@@ -160,6 +181,18 @@ function legacyToken(key, value, connection) {
     return open(tokenBinding(connection));
   } catch {
     return open(null);
+  }
+}
+/** Flushes one file or directory to disk; a platform that cannot open a directory (Windows) is skipped. */
+function fsyncPath(target) {
+  let descriptor;
+  try {
+    descriptor = fs.openSync(target, 'r');
+    fs.fsyncSync(descriptor);
+  } catch {
+    /* Best effort: NTFS commits the directory entries in order. */
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
   }
 }
 /**
@@ -287,7 +320,13 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
         }
       };
       if (typeof documents.flush === 'function') documents.flush().then(retire, () => {});
-      else retire();
+      else {
+        // The file adapter renames without an fsync: make the sealed registry, secrets.key and their
+        // directory entries durable first, so a crash cannot keep the retire but lose either.
+        for (const target of [file, path.join(directory, 'secrets.key'), directory])
+          fsyncPath(target);
+        retire();
+      }
     }
   }
   function save() {
@@ -325,11 +364,12 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
   }
   /**
    * upsert's refusals without changing anything: the connection limit, a provider or kind change, a second
-   * Azure DevOps connection for one organization, and the ticket-history destination lock. Returns the
-   * validated candidate and the row it edits, so a caller that must ask the provider first (Connect)
-   * refuses before any request.
+   * Azure DevOps connection for one organization, the ticket-history destination lock, and the rebind
+   * rule: a secret kept from the saved row (blank and not a pending reference) stays with the destination
+   * and sign-in it was saved for. Returns the validated candidate and the row it edits, so a caller that
+   * must ask the provider first (Connect) refuses before any request.
    */
-  function checkUpsert(raw, { pending } = {}) {
+  function checkUpsert(raw, { pending = [] } = {}) {
     const previous = raw?.id ? connection(raw.id, { enabled: false }) : null;
     if (!previous) roomFor(1);
     const candidate = validateConnection(raw, previous, { pending });
@@ -361,6 +401,19 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
           );
       }
     }
+    if (previous)
+      for (const name of SECRETS) {
+        const value = raw[name];
+        const kept =
+          candidate[name] !== undefined &&
+          !pending.includes(name) &&
+          (value === undefined || value === null || value === '');
+        if (
+          kept &&
+          REBIND[name].some(field => (candidate[field] || '') !== (previous[field] || ''))
+        )
+          throw new HttpError(NEW_DESTINATION[name]);
+      }
     return { previous, candidate };
   }
   function upsert(raw) {
@@ -582,6 +635,8 @@ module.exports = {
   publicFinding,
   reviewReference,
   DESTINATION_FIELDS,
+  REBIND,
+  NEW_DESTINATION,
   CURSOR_SCOPE_FIELDS,
   TOKEN_BINDING_FIELDS,
   SECRET_COLUMNS,

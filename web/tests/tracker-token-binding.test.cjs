@@ -148,10 +148,16 @@ describe('Feature: A saved tracker token is stored encrypted and read back', () 
       assert.equal(restored.connection(id).token, RAW[name].token);
   });
 
-  it('Scenario: Given a connection without ticket history, when its destination is changed through upsert and the store is saved, then the reloaded row keeps its token', t => {
+  it('Scenario: Given a connection without ticket history, when upsert changes its destination, then a blank token is refused and a typed one is re-sealed for the new destination', t => {
     const { directory, ids } = savedStore(t, ['jira', 'github-issues']);
     const store = createManagementStore(directory);
-    store.upsert({ ...RAW.jira, id: ids.jira, baseUrl: 'https://other.atlassian.net', token: '' });
+    const moved = { ...RAW.jira, id: ids.jira, baseUrl: 'https://other.atlassian.net' };
+    assert.throws(() => store.upsert({ ...moved, token: '' }), {
+      status: 400,
+      message:
+        'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.',
+    });
+    store.upsert(moved);
     store.upsert({ ...RAW['github-issues'], id: ids['github-issues'], repository: 'example/next' });
     store.save();
     const restored = createManagementStore(directory);
@@ -327,6 +333,28 @@ describe('Feature: A file an older build saved is migrated once and its key reti
     assert.equal(fs.existsSync(`${legacyKeyOf(directory)}.retired`), true);
     assert.equal(fs.existsSync(path.join(directory, 'secrets.key')), true);
     assert.equal(createManagementStore(directory).connection(id).token, 'github-token');
+  });
+
+  it('Scenario: Given an older file and the file adapter, when the store migrates it, then the registry, secrets.key and their directory are flushed to disk before the old key is retired', t => {
+    const { directory } = legacyStore(t);
+    const steps = [];
+    const { openSync, renameSync } = fs;
+    t.mock.method(fs, 'openSync', (target, flags, ...rest) => {
+      if (flags === 'r') steps.push(`flush ${path.relative(directory, target) || '.'}`);
+      return openSync(target, flags, ...rest);
+    });
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (from === legacyKeyOf(directory)) steps.push('retire');
+      return renameSync(from, to);
+    });
+    createManagementStore(directory);
+    // Reading the keys opens them too; the last steps are the flushes and then the retire.
+    assert.deepEqual(steps.slice(-4), [
+      'flush integration-management.json',
+      'flush secrets.key',
+      'flush .',
+      'retire',
+    ]);
   });
 
   it('Scenario: Given a migration that re-sealed the file but stopped before retiring the old key, when the store loads again, then it retires the key and reads the token', t => {

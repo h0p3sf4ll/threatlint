@@ -113,15 +113,18 @@ function derive(key, info) {
   return Buffer.from(crypto.hkdfSync('sha256', key, Buffer.alloc(0), info, KEY_BYTES));
 }
 
-function pause(milliseconds) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-}
+/** The blocking wait readKey takes before it reads an empty key again; a seam, as Python's time.sleep is. */
+const timing = {
+  pause(milliseconds) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+  },
+};
 
 function readKey(file) {
   let key = fs.readFileSync(file);
   if (key.length === 0) {
     // A creator on the no-hard-link path has made the file but not written it yet.
-    pause(50);
+    timing.pause(50);
     key = fs.readFileSync(file);
   }
   if (key.length !== KEY_BYTES) throw new Error(MESSAGES.invalidKey);
@@ -268,4 +271,5 @@ module.exports = {
   homeSecretBox,
   readSecret,
   sealInto,
+  timing,
 };

@@ -12,10 +12,13 @@ const {
   handoffFor,
   handoffEnv,
   acceptHandoff,
+  heldRows,
+  HELD_MS,
   SCM_CREDENTIALS_ENV,
   MAX_HANDOFF_CHARS,
   REMINT_MS,
 } = require('../lib/scm-handoff.cjs');
+const { activationInput } = require('../lib/connection-activation.cjs');
 const {
   ID,
   PROFILE,
@@ -161,6 +164,31 @@ describe('Feature: Saved rows become the hand-off', () => {
     assert.deepEqual(result.providers, ['azure-devops']);
   });
 
+  it('Scenario: Given two GitHub Apps on github.com installed on different accounts, when handed over, then both go, each scoped to its account', async () => {
+    const apps = ['2', '3'].map(installationId =>
+      row(`app${installationId}`, 'github-app', { appId: '1', installationId, baseUrl: '' }),
+    );
+    const accounts = { 2: 'acme', 3: 'beta' };
+    const result = await handoff(apps, {
+      resolve: saved =>
+        activationInput(saved, {
+          mintInstallation: async app => ({
+            token: `${TOKEN}-${app.installationId}`,
+            expiresAt: NOW + REMINT_MS * 6,
+            account: accounts[app.installationId],
+          }),
+        }),
+    });
+    assert.deepEqual(
+      handed(result).map(item => [item.id, item.organization]),
+      [
+        ['app2', 'acme'],
+        ['app3', 'beta'],
+      ],
+    );
+    assert.deepEqual(result.skipped, []);
+  });
+
   it('Scenario: Given a minted token with under ten minutes left, when handed over, then it is forgotten and minted again', async () => {
     const forgotten = [];
     let calls = 0;
@@ -204,6 +232,30 @@ describe('Feature: Saved rows become the hand-off', () => {
     assert.deepEqual(handoffEnv([]), {});
   });
 
+  for (const [policy, env, expected] of [
+    ['a local Workbench', {}, true],
+    ['a profile worker', { THREATLINT_PROFILE_WORKER: '1' }, false],
+    [
+      'a profile worker whose operator allows private hosts',
+      { THREATLINT_PROFILE_WORKER: '1', THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: '1' },
+      true,
+    ],
+  ])
+    it(`Scenario: Given ${policy}, when the environment is built, then it carries allowPrivate ${expected} for the CLI's address check`, t => {
+      for (const name of ['THREATLINT_PROFILE_WORKER', 'THREATLINT_SCM_ALLOW_PRIVATE_HOSTS']) {
+        const before = process.env[name];
+        t.after(() =>
+          before === undefined ? delete process.env[name] : (process.env[name] = before),
+        );
+        if (env[name] === undefined) delete process.env[name];
+        else process.env[name] = env[name];
+      }
+      const built = handoffEnv([
+        { id: 'g1', provider: 'gitlab', apiBase: 'https://gl.example', token: TOKEN },
+      ]);
+      assert.equal(JSON.parse(built[SCM_CREDENTIALS_ENV]).allowPrivate, expected);
+    });
+
   it('Scenario: Given handed tokens, when a child prints one in any encoding, then the redactor removes it', () => {
     const { redact } = handoffFor([{ id: 'g1', provider: 'github', token: TOKEN }]);
     const basic = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
@@ -241,6 +293,21 @@ describe('Feature: The worker keeps only the hand-off the gateway resolved', () 
     ]);
     assert.deepEqual(acceptHandoff({}), []);
   });
+
+  const PAT = { id: 'a1', provider: 'azure-devops', organization: 'contoso', token: TOKEN };
+  const MINTED = { ...PAT, id: 'a2', tokenType: 'bearer', expiresAt: NOW + 60_000 };
+  // name: (held since, run starts at, ids a run may use)
+  for (const [name, at, now, ids] of [
+    ['a fresh hand-off', NOW, NOW, ['a1', 'a2']],
+    ['a minted token that has expired', NOW, NOW + 60_000, ['a1']],
+    ['a hand-off older than HELD_MS', NOW - HELD_MS, NOW, []],
+  ])
+    it(`Scenario: Given ${name}, when a run starts, then it may use only ${JSON.stringify(ids)}`, () => {
+      assert.deepEqual(
+        heldRows({ rows: [PAT, MINTED], at }, now).map(item => item.id),
+        ids,
+      );
+    });
 });
 
 describe('Feature: Only the review commands that reach a repository get the hand-off', () => {

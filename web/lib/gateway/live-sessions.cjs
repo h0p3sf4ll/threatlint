@@ -144,6 +144,8 @@ function createLiveSessions({
       tunnels.delete(tunnel);
     };
   }
+  /** The tracked tunnels' upgrade requests, each with its session once admitted (a snapshot). */
+  const liveTunnels = () => [...tunnels].map(tunnel => tunnel.req);
   /** Stops the periodic sweep (gateway shutdown). */
   const stopSweep = () => clearInterval(sweep);
   /**
@@ -162,6 +164,7 @@ function createLiveSessions({
     mayPublish,
     forgetMemberships,
     trackTunnel,
+    liveTunnels,
     expireTunnels,
     stopSweep,
     closeTunnels,

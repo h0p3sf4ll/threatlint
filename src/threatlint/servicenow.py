@@ -589,7 +589,10 @@ def repository_target(context: dict[str, str]) -> dict[str, str]:
     return servicenow_checkout.repository_target(context, error_type=ServiceNowError)
 
 
-def git_credential(scm: str, organization: str = "") -> tuple[str, str]:
+credential_scope = servicenow_checkout.credential_scope
+
+
+def git_credential(scm: str, organization: str = "", group: str = "") -> tuple[str, str]:
     """(Authorization header value, source) for one clone; ('', '') means fall back to git's own credential helper.
 
     Azure DevOps uses the PAT saved for the clone's organization; an organization with none uses the `az login`
@@ -599,14 +602,17 @@ def git_credential(scm: str, organization: str = "") -> tuple[str, str]:
     from threatlint.scm.handoff import HandoffError  # noqa: PLC0415
 
     try:
-        return servicenow_checkout.git_credential(scm, organization, run_tool=_run_tool)
+        return servicenow_checkout.git_credential(
+            scm, organization, run_tool=_run_tool, group=group
+        )
     except (AdoLoginError, GitHubAppError, HandoffError, secret_box.SecretBoxError) as exc:
         raise ServiceNowError(str(exc)) from exc
 
 
-def _git_auth_env(scm: str, organization: str = "") -> dict[str, str]:
+def _git_auth_env(scm: str, organization: str = "", group: str = "") -> dict[str, str]:
     """Credentials as GIT_CONFIG_* variables, kept out of argv and .git/config."""
-    header, _source = git_credential(scm, organization)  # The credential is read before the host.
+    scope = {"group": group} if group else {}
+    header, _source = git_credential(scm, organization, **scope)  # Read before the host.
     if not header:
         return {}
     from threatlint.github_repository import GitHubAppError  # noqa: PLC0415

@@ -4,7 +4,7 @@
  * The Workbench's source-control connections handed to one CLI child: THREATLINT_SCM_CREDENTIALS in its
  * environment, never argv (src/threatlint/scm/handoff.py reads and pops it).
  *
- *   { "version": 1, "connections": [
+ *   { "version": 1, "allowPrivate": boolean, "connections": [
  *     { id, provider: 'azure-devops', organization, token, tokenType?: 'bearer', expiresAt? },
  *     { id, provider: 'github', apiBase, organization?, kind: 'pat' | 'installation', token, expiresAt? },
  *     { id, provider: 'bitbucket', organization, email?, token },
@@ -24,7 +24,9 @@
  *   child's output; handoffFor(connections) builds the same from rows already resolved (the worker's).
  * - skipped lists { id, reason } with fixed reasons only, never a minter's or a token's text.
  * - acceptHandoff(body) is the worker's check of rows the gateway resolved (/internal/management/scm):
- *   only the hand-off's own fields of each well-formed row are kept.
+ *   only the hand-off's own fields of each well-formed row are kept. heldRows(held, now) is what a run
+ *   started now may use of them: nothing once the hand-off is older than HELD_MS (the gateway re-hands an
+ *   open socket every five minutes), and never a row whose minted token has expired.
  */
 
 const { HttpError } = require('./http.cjs');
@@ -34,10 +36,12 @@ const { clearInstallationTokens } = require('./github-app.cjs');
 const { githubEndpoints } = require('./github-endpoints.cjs');
 const { serverBase } = require('./scm-providers/shared.cjs');
 const { redactor } = require('./redaction.cjs');
+const { privateHostsAllowed } = require('./pinned-https.cjs');
 
 const SCM_CREDENTIALS_ENV = 'THREATLINT_SCM_CREDENTIALS';
 const MAX_HANDOFF_CHARS = 30_000;
 const REMINT_MS = 10 * 60_000;
+const HELD_MS = 15 * 60_000;
 const GITLAB_URL = 'https://gitlab.com';
 const GITHUB_API = 'https://api.github.com';
 const TOO_LARGE =
@@ -163,10 +167,14 @@ async function resolveHandoff(
   return { connections, skipped };
 }
 
-/** The child's environment for the resolved rows: {} for none; refused over MAX_HANDOFF_CHARS. */
-function handoffEnv(connections) {
+/**
+ * The child's environment for the resolved rows: {} for none; refused over MAX_HANDOFF_CHARS. allowPrivate is
+ * this process's private-network policy (privateHostsAllowed: false on a profile worker unless its operator
+ * allows them), so the CLI applies the same address check to a custom host before it sends a token there.
+ */
+function handoffEnv(connections, { allowPrivate = privateHostsAllowed() } = {}) {
   if (!connections?.length) return {};
-  const value = JSON.stringify({ version: 1, connections });
+  const value = JSON.stringify({ version: 1, allowPrivate, connections });
   if (value.length > MAX_HANDOFF_CHARS) throw new HttpError(TOO_LARGE, 413);
   return { [SCM_CREDENTIALS_ENV]: value };
 }
@@ -214,8 +222,16 @@ function acceptHandoff(body) {
   );
 }
 
+/** The rows of a hand-off held since `held.at` that a run started at `now` may use. */
+function heldRows(held, now = Date.now()) {
+  if (!held?.rows?.length || !(now - held.at < HELD_MS)) return [];
+  return held.rows.filter(row => row.expiresAt === undefined || row.expiresAt > now);
+}
+
 module.exports = {
   scmHandoff,
+  heldRows,
+  HELD_MS,
   handoffFor,
   NO_HANDOFF,
   resolveHandoff,

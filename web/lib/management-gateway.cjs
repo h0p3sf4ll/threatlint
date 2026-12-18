@@ -4,7 +4,7 @@ const http = require('node:http');
 const express = require('express');
 const { HttpError } = require('./http.cjs');
 const { registerManagementRoutes } = require('./routes/management.cjs');
-const { prepareHandoff } = require('./ticket-ingestion.cjs');
+const { prepareHandoff, trackerChoices } = require('./ticket-ingestion.cjs');
 const { pickActivation } = require('./saved-sources.cjs');
 const { activationInput, activationAuth } = require('./connection-activation.cjs');
 const { resolveHandoff } = require('./scm-handoff.cjs');
@@ -95,10 +95,27 @@ async function workerCall(workers, user, pathname, body) {
  */
 function registerGatewayManagement(
   app,
-  { scopeDirectory, userForRequest, workers, integrations = {}, documents },
+  {
+    scopeDirectory,
+    userForRequest,
+    workers,
+    integrations = {},
+    documents,
+    mayUseScm = () => true,
+    scmChanged = () => {},
+  },
 ) {
   // This router is mounted after session, organization and role checks and before the worker proxy.
   app.use('/api/management', express.json({ limit: '128kb' }));
+  // A connection saved, connected, made default or deleted changes what the organization's open sockets
+  // may hand their runs: once it is answered, scmChanged(req) re-hands every live socket of the scope.
+  app.use('/api/management/connections', (req, res, next) => {
+    if (req.method !== 'GET' && !/\/(?:test|activate)\/?$/i.test(req.path))
+      res.once('finish', () => {
+        if (res.statusCode < 300) scmChanged(req);
+      });
+    next();
+  });
   const management = registerManagementRoutes(app, {
     scopeDirectory,
     documents,
@@ -140,15 +157,20 @@ function registerGatewayManagement(
   /**
    * Hand the member's worker the organization's source-control connections, resolved here (Entra and
    * GitHub App tokens minted at the gateway; a password or private key never leaves it), for the CLI runs
-   * of the request about to be proxied. When the registry cannot be read an empty list is handed over, so
-   * the worker keeps no connection that may have been removed. Never throws.
+   * of the request about to be proxied. Only a member whose role may review (mayUseScm, read again on every
+   * call) is handed any: anyone else's worker, and a worker whose registry cannot be read, is handed an
+   * empty list, so it keeps no connection it may not use or that may have been removed. Never throws.
    */
   async function handScm(req) {
     let connections = [];
     try {
-      ({ connections } = await resolveHandoff((await management.storeFor(req)).state.connections, {
-        resolve: row => activationInput(row, activationAuth(network)),
-      }));
+      if (mayUseScm(req))
+        ({ connections } = await resolveHandoff(
+          (await management.storeFor(req)).state.connections,
+          {
+            resolve: row => activationInput(row, activationAuth(network)),
+          },
+        ));
     } catch {
       /* Hand over none rather than rows that may be stale. */
     }
@@ -161,25 +183,28 @@ function registerGatewayManagement(
   // Ticket triage and Metrics run in the member's worker, which cannot read this registry. Before a
   // request that may need a tracker is proxied, the worker is handed the organization's chosen tracker
   // rows (prepareHandoff: each provider's default, plus the row ?connection= names) over the private
-  // worker transport, as activateSource hands it a source. The request body is left unread for the
-  // proxy. When the registry cannot be read an empty list is handed over, so the worker keeps no row
-  // that may have been removed.
+  // worker transport, as activateSource hands it a source, and every connection triage may name, by id
+  // and name only (trackerChoices). The request body is left unread for the proxy. When the registry
+  // cannot be read empty lists are handed over, so the worker keeps no row that may have been removed.
   app.use(async (req, _res, next) => {
     if (AVIT_REQUEST.test(req.path)) await handScm(req);
     if (!TRACKER_REQUEST.test(req.path)) return next();
-    let connections = [];
+    let connections = [],
+      choices = [];
     try {
       const connectionId =
         typeof req.query?.connection === 'string' ? req.query.connection : undefined;
-      connections = await prepareHandoff((await management.storeFor(req)).state.connections, {
-        connectionId,
-      });
+      const rows = (await management.storeFor(req)).state.connections;
+      connections = await prepareHandoff(rows, { connectionId });
+      choices = trackerChoices(rows);
     } catch {
-      /* Hand over none rather than rows that may be stale. */
+      connections = [];
+      choices = [];
     }
     try {
       await workerCall(workers, userForRequest(req), '/internal/management/trackers', {
         connections,
+        choices,
       });
     } catch {
       /* The proxy reaches the worker next and answers its own error. */

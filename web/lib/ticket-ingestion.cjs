@@ -211,6 +211,36 @@ function handoffRows(rows) {
       isDefault: row.isDefault === true,
     }));
 }
+/** Every eligible tracker row as a choice triage may name: { id, provider, name, isDefault }, never a token. */
+function trackerChoices(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter(row => Object.values(MANAGED_PROVIDERS).some(provider => eligible(row, provider)))
+    .map(row => ({
+      id: row.id,
+      provider: row.provider,
+      name: row.name,
+      isDefault: row.isDefault === true,
+    }));
+}
+/** The trackerChoices() a worker keeps from the gateway's hand-off: well-formed entries only, at most 100. */
+function acceptChoices(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter(
+      row =>
+        row &&
+        typeof row.id === 'string' &&
+        Object.values(MANAGED_PROVIDERS).includes(row.provider) &&
+        typeof row.name === 'string' &&
+        row.name.length <= 100,
+    )
+    .slice(0, 100)
+    .map(row => ({
+      id: row.id,
+      provider: row.provider,
+      name: row.name,
+      isDefault: row.isDefault === true,
+    }));
+}
 /** The managedRows() row of each provider, reduced by handoffRows. */
 function trackerHandoff(rows, options) {
   return handoffRows(Object.values(managedRows(rows, options)));
@@ -517,7 +547,11 @@ async function fetchItems(
   }
   return rows.map(row => normalize(id, row, conn));
 }
-function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, connections }) {
+/**
+ * choices(), when given (a hosted worker: the gateway's trackerChoices), lists the connections triage may
+ * name; otherwise they are read from connections().
+ */
+function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, connections, choices }) {
   // Connections are saved in Settings → Integrations. A tracker-<id>.json from an older build is read
   // as a fallback and can be removed here; nothing writes one any more.
   app.get(
@@ -532,16 +566,18 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, conne
         /* An invalid saved connection is reported as none. */
       }
       // The connections triage may choose among, by name only: never a token.
-      let rows = [];
+      let listed = [];
       try {
-        rows = (connections && (await connections())) || [];
+        listed = choices
+          ? await choices()
+          : trackerChoices((connections && (await connections())) || []);
       } catch {
-        rows = [];
+        listed = [];
       }
-      const choices = (Array.isArray(rows) ? rows : [])
-        .filter(row => eligible(row, MANAGED_PROVIDERS[id]))
-        .map(row => ({ id: row.id, name: row.name, isDefault: row.isDefault === true }));
-      return { ...legacy, hasToken: source !== null, source, connections: choices };
+      const named = listed
+        .filter(row => row.provider === MANAGED_PROVIDERS[id])
+        .map(row => ({ id: row.id, name: row.name, isDefault: row.isDefault }));
+      return { ...legacy, hasToken: source !== null, source, connections: named };
     }),
   );
   app.delete(
@@ -593,6 +629,8 @@ module.exports = {
   managedRows,
   trackerHandoff,
   handoffRows,
+  trackerChoices,
+  acceptChoices,
   prepareHandoff,
   sealLegacyTrackers,
   HANDOFF_FIELDS,

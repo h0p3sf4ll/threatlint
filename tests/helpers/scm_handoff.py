@@ -7,11 +7,18 @@ import json
 from threatlint.scm import handoff
 
 
-def handed(monkeypatch, *rows: dict, raw: str | None = None) -> None:
-    """Make rows (none: an empty hand-off) or a raw variable value the active hand-off until the test ends."""
+def handed(
+    monkeypatch, *rows: dict, raw: str | None = None, allow_private: bool | None = None
+) -> None:
+    """Make rows (none: an empty hand-off) or a raw variable value the active hand-off until the test ends;
+    allow_private, when given, is the Workbench's private-network policy the hand-off carries."""
     monkeypatch.setattr(handoff, "_rows", None)
     monkeypatch.setattr(handoff, "_invalid", False)
-    value = raw if raw is not None else json.dumps({"version": 1, "connections": list(rows)})
+    monkeypatch.setattr(handoff, "_allow_private", None)
+    policy = {} if allow_private is None else {"allowPrivate": allow_private}
+    value = (
+        raw if raw is not None else json.dumps({"version": 1, **policy, "connections": list(rows)})
+    )
     handoff.take({handoff.ENV: value})
 
 

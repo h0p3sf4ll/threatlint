@@ -8,8 +8,6 @@ const {
   publicConnection,
   publicFinding,
   MAX_FINDINGS,
-  DESTINATION_FIELDS,
-  SECRET_BINDING,
   SECRET_COLUMNS,
 } = require('../integration-management.cjs');
 const { hasFpEvidence, structure } = require('../finding-disposition.cjs');
@@ -19,26 +17,6 @@ const { activationInput, activationAuth } = require('../connection-activation.cj
 const { clearEntraTokens } = require('../entra-signin.cjs');
 const githubApp = require('../github-app.cjs');
 
-/**
- * Per secret, the fields whose change sends a connection somewhere new or signs in as someone else, so
- * Connect will not reuse the saved secret: the ticket destination and the secret's own binding.
- */
-const REBIND = Object.freeze(
-  Object.fromEntries(
-    Object.keys(SECRET_COLUMNS).map(name => [
-      name,
-      Object.freeze([...new Set([...DESTINATION_FIELDS, ...SECRET_BINDING[name]])]),
-    ]),
-  ),
-);
-const NEW_DESTINATION = Object.freeze({
-  token:
-    'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.',
-  password:
-    'Enter the password again, or choose its Parameter Store reference, to sign in to a new destination or as another user.',
-  privateKey:
-    'Upload the private key again, or choose its Parameter Store reference, to connect to a new destination.',
-});
 const PEM_FILE_LIMIT = 16 * 1024;
 const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
 
@@ -370,9 +348,10 @@ function registerManagementRoutes(app, options = {}) {
           if (!typed && reference !== undefined && reference !== null) referenced.add(name);
         }
         // The store's refusals (connection limit, provider change, duplicate organization, ticket-history
-        // destination lock) run before AWS or the provider is asked. A reference is not read yet, so its
-        // secret's place is held unchecked; the read value is validated again below.
-        const { previous, candidate: checked } = store.checkUpsert(raw, {
+        // destination lock, and a kept secret sent to a new destination or user) run before AWS or the
+        // provider is asked. A reference is not read yet, so its secret's place is held unchecked; the read
+        // value is validated again below.
+        const { candidate: checked } = store.checkUpsert(raw, {
           pending: [...referenced],
         });
         const shown = trackers
@@ -383,18 +362,6 @@ function registerManagementRoutes(app, options = {}) {
           .map(secret => secret.name);
         if ([...referenced].some(name => !shown.includes(name)))
           throw new HttpError(trackers.HIDDEN_SECRET);
-        // A saved secret stays with the destination and sign-in it was saved for: changing one needs it again.
-        for (const name of shown) {
-          const kept =
-            previous &&
-            !referenced.has(name) &&
-            !(typeof raw[name] === 'string' && raw[name].trim());
-          if (
-            kept &&
-            REBIND[name].some(field => (checked[field] || '') !== (previous[field] || ''))
-          )
-            throw new HttpError(NEW_DESTINATION[name]);
-        }
         // A blank secret with no reference keeps the saved one when editing (validateConnection).
         const input = { ...raw };
         for (const name of shown) {

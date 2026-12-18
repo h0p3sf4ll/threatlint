@@ -223,7 +223,7 @@ def _publish(provider, tmp_path, monkeypatch, pushes, verdict=VERDICT):
         monkeypatch.setattr(bb.bitbucket_login, "load", lambda *a, **k: (TOKEN, EMAIL, "test"))
         monkeypatch.setattr(bb, "_request", _bitbucket_routes(head, pushes, requests))
     else:
-        monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+        monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
         monkeypatch.setattr(gm, "_request", _gitlab_routes(head, pushes, requests))
     result = module.publish(AVIT, verdict, repo, canonical, PATCH, head, changes, tree, AVIT)
     return result, requests, head, tree
@@ -392,7 +392,7 @@ def test_given_a_patch_holding_the_publishing_token_when_publishing_then_nothing
     if provider == "bitbucket":
         monkeypatch.setattr(bb.bitbucket_login, "load", lambda *a, **k: (TOKEN, "", "test"))
     else:
-        monkeypatch.setattr(gm.gitlab_login, "load", lambda base: (TOKEN, "test"))
+        monkeypatch.setattr(gm.gitlab_login, "load", lambda base, **_: (TOKEN, "test"))
     monkeypatch.setattr(module, "_request", lambda *a, **k: pytest.fail("no API call"))
     with pytest.raises(ResolveError) as error:
         module.publish(AVIT, VERDICT, repo, canonical, patch, head, changes, tree, AVIT)

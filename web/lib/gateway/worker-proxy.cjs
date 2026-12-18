@@ -72,7 +72,8 @@ function relayedHeaders(reply, securityHeaders) {
  * beforeUpgrade(req), when given, runs once an upgrade is admitted after the lease, with
  * req.threatlintSession set, before the worker is reached: a WebSocket bypasses the express middleware,
  * so this is where the gateway hands the worker what the runs started over it need (management.handScm).
- * It must never throw.
+ * It must never throw. While the socket stays open it runs again every handoffRefreshMs (5 minutes), so runs
+ * started over a long-lived socket get freshly minted tokens and no connection removed since.
  */
 function createWorkerProxy({
   workers,
@@ -83,6 +84,7 @@ function createWorkerProxy({
   origin,
   securityHeaders,
   beforeUpgrade,
+  handoffRefreshMs = 5 * 60_000,
 }) {
   function workerHeaders(req, worker) {
     const headers = {
@@ -217,6 +219,9 @@ function createWorkerProxy({
         req.threatlintSession = currentSession;
         await beforeUpgrade(req);
         if (socket.destroyed) return lease.release();
+        const refresh = setInterval(() => void beforeUpgrade(req), handoffRefreshMs);
+        refresh.unref?.();
+        socket.once('close', () => clearInterval(refresh));
       }
       const request = http.request({
         hostname: '127.0.0.1',

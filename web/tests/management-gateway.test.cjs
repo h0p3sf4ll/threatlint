@@ -19,6 +19,9 @@ const COMPANY = { slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123'
 async function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-management-gateway-'));
   const seen = [];
+  const waiting = [];
+  /** Resolves with the next body the worker receives at url. */
+  const nextAt = url => new Promise(resolve => waiting.push({ url, resolve }));
   const worker = http.createServer((req, res) => {
     assert.equal(req.headers['x-threatlint-worker'], 'private-worker-transport');
     assert.equal(req.headers.cookie, undefined);
@@ -28,6 +31,9 @@ async function fixture(t) {
     });
     req.on('end', () => {
       seen.push({ url: req.url, body: body ? JSON.parse(body) : null });
+      for (const waiter of waiting.splice(0))
+        if (waiter.url === req.url) waiter.resolve(seen.at(-1).body);
+        else waiting.push(waiter);
       res.setHeader('Content-Type', 'application/json');
       if (req.url === `/internal/management/report/${REPORT}`)
         return res.end(
@@ -65,6 +71,14 @@ async function fixture(t) {
       res.writeHead(404);
       res.end('{}');
     });
+  });
+  // A worker WebSocket stays open until the test ends, as the page's does.
+  const sockets = [];
+  worker.on('upgrade', (_req, socket) => {
+    sockets.push(socket);
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n',
+    );
   });
   await new Promise(resolve => worker.listen(0, '127.0.0.1', resolve));
   let released = 0;
@@ -117,6 +131,7 @@ async function fixture(t) {
   });
   await new Promise(resolve => web.server.listen(port, '127.0.0.1', resolve));
   t.after(async () => {
+    for (const socket of sockets) socket.destroy();
     await web.close();
     worker.closeAllConnections();
     await new Promise(resolve => worker.close(resolve));
@@ -151,7 +166,43 @@ async function fixture(t) {
       json: {},
     });
   }
-  return { web, call, signIn, seen, upstream, workers, acquired, released: () => released };
+  /** Opens the page's WebSocket for a signed-in cookie; resolves with the open client socket. */
+  function openSocket(cookie) {
+    return new Promise((resolve, reject) => {
+      const request = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/',
+        headers: {
+          Cookie: cookie,
+          Origin: origin,
+          Connection: 'Upgrade',
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Key': Buffer.from('fixture-ws-key16').toString('base64'),
+          'Sec-WebSocket-Version': '13',
+        },
+      });
+      request.once('upgrade', (_response, socket) => {
+        t.after(() => socket.destroy());
+        resolve(socket);
+      });
+      request.once('response', response => reject(new Error(`upgrade ${response.statusCode}`)));
+      request.once('error', reject);
+      request.end();
+    });
+  }
+  return {
+    web,
+    call,
+    signIn,
+    seen,
+    nextAt,
+    openSocket,
+    upstream,
+    workers,
+    acquired,
+    released: () => released,
+  };
 }
 
 it('shares named connections and finding records within a verified organization, keeping other companies separate', async t => {
@@ -317,6 +368,9 @@ it('Scenario: Given an organization tracker connection on the gateway, when a me
         isDefault: true,
       },
     ],
+    choices: [
+      { id: saved.body.connection.id, provider: 'jira', name: 'Security Jira', isDefault: true },
+    ],
   });
   f.seen.length = 0;
   await f.call('/api/issue-trackers/jira/triage', {
@@ -326,10 +380,17 @@ it('Scenario: Given an organization tracker connection on the gateway, when a me
   });
   assert.deepEqual(f.seen[0], {
     url: '/internal/management/trackers',
-    body: { connections: [] },
+    body: { connections: [], choices: [] },
   });
   assert.equal(f.seen[1].url, '/api/issue-trackers/jira/triage');
   assert.deepEqual(f.seen[1].body, { references: 'SEC-7' });
+});
+
+const SOURCE = Object.freeze({
+  name: 'Engineering source',
+  kind: 'scm',
+  provider: 'github',
+  organization: 'acme',
 });
 
 describe('Feature: The member worker is handed the organization source-control connections for CLI runs', () => {
@@ -375,6 +436,52 @@ describe('Feature: The member worker is handed the organization source-control c
         f.seen.map(entry => entry.url),
         ['/api/sidekick/jobs/fixture-job'],
       );
+    },
+  );
+
+  it(
+    'Scenario: Given a saved source connection and a viewer, when the viewer reads Sidekick, then the ' +
+      'worker is handed an empty list and no organization credential',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const viewer = await f.signIn('viewer', COMPANY.auth0OrganizationId, 'viewer');
+      await f.call('/api/management/connections', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...SOURCE, token: 'fixture-source-token' },
+      });
+      f.seen.length = 0;
+      await f.call('/api/sidekick/owner?repository=app&project=p&organization=acme', {
+        cookie: viewer.cookie,
+      });
+      assert.deepEqual(f.seen[0], { url: '/internal/management/scm', body: { connections: [] } });
+      assert.equal(JSON.stringify(f.seen).includes('fixture-source-token'), false);
+    },
+  );
+
+  it(
+    'Scenario: Given a member with an open WebSocket, when an administrator deletes the source ' +
+      'connection, then the open socket’s worker is handed the list without it at once',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const analyst = await f.signIn('analyst');
+      const saved = await f.call('/api/management/connections', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...SOURCE, token: 'fixture-source-token' },
+      });
+      const handed = f.nextAt('/internal/management/scm');
+      await f.openSocket(analyst.cookie);
+      assert.equal((await handed).connections.length, 1);
+      const rehanded = f.nextAt('/internal/management/scm');
+      const deleted = await f.call(`/api/management/connections/${saved.body.connection.id}`, {
+        method: 'DELETE',
+        cookie: admin.cookie,
+      });
+      assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+      assert.deepEqual(await rehanded, { connections: [] });
     },
   );
 });

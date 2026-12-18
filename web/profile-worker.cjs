@@ -52,10 +52,16 @@ async function main() {
     ),
   );
   // The start's sealing pass (seal-at-start.cjs), after listen. Its background CLI run stops when the
-  // worker closes, so no `threatlint setup --seal-secrets` outlives the worker.
+  // worker closes, so no `threatlint setup --seal-secrets` outlives the worker. A test that boots the real
+  // entry sets THREATLINT_WORKER_SEAL_CLI=0 (createProfileWorkers({ sealCli: false })) to start no CLI;
+  // profileEnvironment never forwards it from the gateway's own environment.
   const sealing = new AbortController();
+  const sealCli = process.env.THREATLINT_WORKER_SEAL_CLI !== '0';
+  delete process.env.THREATLINT_WORKER_SEAL_CLI;
   void require('./lib/seal-at-start.cjs').sealSecretsAtStart({
-    runCli: args => require('./lib/python-cli.cjs').runCli(args, { signal: sealing.signal }),
+    runCli: sealCli
+      ? args => require('./lib/python-cli.cjs').runCli(args, { signal: sealing.signal })
+      : async () => ({ code: 0, stdout: '', stderr: '' }),
   }).cli;
   process.send?.({ type: 'ready', port: workbench.server.address().port });
   let closing = false;
