@@ -11,8 +11,8 @@
  *
  * A registry saved by an older build holds unprefixed tokens under integration-management.key. While that key
  * exists they are read as before (bound to tokenBinding, else unbound), and the first load re-seals every row
- * under secrets.key and then renames the old key integration-management.key.retired: right after the write
- * with the file adapter, after documents.flush() with the database one, so the old key is retired only once
+ * under secrets.key and then renames the old key integration-management.key.retired: with the file adapter
+ * once the registry, secrets.key and their directory are fsynced, after documents.flush() with the database one, so the old key is retired only once
  * the sealed registry is durable. A crash in between is finished by the next load. Once it is retired an
  * unprefixed value, from a backup or an older copy, makes the whole file refused: there is no unbound read.
  *
@@ -183,6 +183,18 @@ function legacyToken(key, value, connection) {
     return open(null);
   }
 }
+/** Flushes one file or directory to disk; a platform that cannot open a directory (Windows) is skipped. */
+function fsyncPath(target) {
+  let descriptor;
+  try {
+    descriptor = fs.openSync(target, 'r');
+    fs.fsyncSync(descriptor);
+  } catch {
+    /* Best effort: NTFS commits the directory entries in order. */
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
 /**
  * The registry for one scope. With a directory, integration-management.json is read and written through
  * `documents` (the file adapter unless one is given), and its key, secrets.key, is always a private file in
@@ -308,7 +320,13 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
         }
       };
       if (typeof documents.flush === 'function') documents.flush().then(retire, () => {});
-      else retire();
+      else {
+        // The file adapter renames without an fsync: make the sealed registry, secrets.key and their
+        // directory entries durable first, so a crash cannot keep the retire but lose either.
+        for (const target of [file, path.join(directory, 'secrets.key'), directory])
+          fsyncPath(target);
+        retire();
+      }
     }
   }
   function save() {

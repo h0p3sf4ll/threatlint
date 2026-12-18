@@ -130,6 +130,28 @@ describe('Feature: a directory has one secrets.key that is created once and neve
       if (code === 'EEXIST') assert.deepEqual(key, winner);
     });
 
+  for (const [outcome, written] of [
+    ['it is read once more after one pause', Buffer.alloc(32, 9)],
+    ['the invalid-key message is thrown after one pause and the file is kept', null],
+  ])
+    it(`Scenario: Given an empty secrets.key that another creator ${written ? 'writes' : 'never writes'}, when it is used, then ${outcome}`, t => {
+      const directory = keyed(t, Buffer.alloc(0));
+      const file = path.join(directory, 'secrets.key');
+      const pauses = [];
+      t.mock.method(box.timing, 'pause', milliseconds => {
+        pauses.push(milliseconds);
+        if (written) fs.writeFileSync(file, written);
+      });
+      const opened = box.createSecretBox(directory, NO_SEALED_DATA);
+      if (written) opened.seal('v', Buffer.from('a'));
+      else
+        assert.throws(() => opened.seal('v', Buffer.from('a')), {
+          message: FIXTURE.messages.invalidKey,
+        });
+      assert.deepEqual(pauses, [50]);
+      assert.deepEqual(fs.readFileSync(file), written || Buffer.alloc(0));
+    });
+
   for (const length of [16, 33])
     it(`Scenario: Given a ${length}-byte secrets.key, when it is used, then the invalid-key message is thrown and the file is kept`, t => {
       const directory = keyed(t, Buffer.alloc(length, 1));

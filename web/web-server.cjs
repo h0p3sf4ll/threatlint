@@ -195,6 +195,8 @@ function createWebApp(options = {}) {
           : {}),
         // An idle worker's new reports reach the shared library before it stops.
         beforeRetire: (user, worker) => librarySync?.beforeRetire(user, worker),
+        // A test's gateway passes workerSealCli: false, so its process workers start no Python.
+        ...(options.workerSealCli === false ? { sealCli: false } : {}),
       });
   } catch (error) {
     release();

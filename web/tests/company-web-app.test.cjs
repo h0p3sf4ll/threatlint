@@ -42,6 +42,7 @@ async function start(root, active, companies = COMPANIES) {
     directory: root,
     origin,
     mode: 'process',
+    workerSealCli: false,
     companies,
     auth0: provider.configuration,
     auth0Fetch: provider.fetch,

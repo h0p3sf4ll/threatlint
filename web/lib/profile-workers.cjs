@@ -321,6 +321,9 @@ function createProfileWorkers({
   recoverRuntime,
   beforeRetire,
   beforeRetireTimeoutMs = BEFORE_RETIRE_TIMEOUT_MS,
+  // false: a process-mode worker skips the CLI part of its start's sealing pass (a test's gateway, whose
+  // workers must start no Python; profile-worker.cjs reads THREATLINT_WORKER_SEAL_CLI).
+  sealCli = true,
 }) {
   if (!['docker', 'process'].includes(mode)) throw new Error('Unknown profile worker mode');
   // A limit every worker would refuse stops the gateway now, with its name, not each user's Workbench later.
@@ -382,7 +385,11 @@ function createProfileWorkers({
       for (const sub of ['', 'tmp', 'workspace', '.config', '.threatlint', '.codex'])
         fs.mkdirSync(path.join(home, sub), { recursive: true, mode: 0o700 });
       const child = fork(ENTRY, [], {
-        env: { ...profileEnvironment(home), THREATLINT_WORKER_TOKEN: token },
+        env: {
+          ...profileEnvironment(home),
+          THREATLINT_WORKER_TOKEN: token,
+          ...(sealCli ? {} : { THREATLINT_WORKER_SEAL_CLI: '0' }),
+        },
         cwd: home,
         silent: true,
         windowsHide: true,

@@ -335,6 +335,28 @@ describe('Feature: A file an older build saved is migrated once and its key reti
     assert.equal(createManagementStore(directory).connection(id).token, 'github-token');
   });
 
+  it('Scenario: Given an older file and the file adapter, when the store migrates it, then the registry, secrets.key and their directory are flushed to disk before the old key is retired', t => {
+    const { directory } = legacyStore(t);
+    const steps = [];
+    const { openSync, renameSync } = fs;
+    t.mock.method(fs, 'openSync', (target, flags, ...rest) => {
+      if (flags === 'r') steps.push(`flush ${path.relative(directory, target) || '.'}`);
+      return openSync(target, flags, ...rest);
+    });
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (from === legacyKeyOf(directory)) steps.push('retire');
+      return renameSync(from, to);
+    });
+    createManagementStore(directory);
+    // Reading the keys opens them too; the last steps are the flushes and then the retire.
+    assert.deepEqual(steps.slice(-4), [
+      'flush integration-management.json',
+      'flush secrets.key',
+      'flush .',
+      'retire',
+    ]);
+  });
+
   it('Scenario: Given a migration that re-sealed the file but stopped before retiring the old key, when the store loads again, then it retires the key and reads the token', t => {
     const { directory, id } = legacyStore(t);
     createManagementStore(directory);

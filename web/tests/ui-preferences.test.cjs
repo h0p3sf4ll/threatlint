@@ -280,6 +280,7 @@ it('isolates real personal/company workers, preserves Experience on a new gatewa
       directory: root,
       origin: base,
       mode: 'process',
+      workerSealCli: false,
       companies: [COMPANY],
       auth0: provider.configuration,
       auth0Fetch: provider.fetch,

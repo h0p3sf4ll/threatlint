@@ -40,6 +40,7 @@ function harness() {
     `const SERVER = ${real(path.join(WEB, 'server.js'))};`,
     `const SYSTEM_ENV = ${real(path.join(WEB, 'lib', 'system-env.cjs'))};`,
     `const SEAL_AT_START = ${real(path.join(WEB, 'lib', 'seal-at-start.cjs'))};`,
+    `const PYTHON_CLI = ${real(path.join(WEB, 'lib', 'python-cli.cjs'))};`,
     'const events = [];',
     'const systemEnv = {',
     '  extendPath(env, platform, options) {',
@@ -48,8 +49,22 @@ function harness() {
     '  },',
     "  prepareProcess() { events.push({ event: 'prepareProcess' }); },",
     '};',
+    // The fake pass runs the CLI it is given, then the worker is told to close.
     'const sealAtStart = {',
-    "  sealSecretsAtStart() { events.push({ event: 'seal secrets' }); return { sealed: [], cli: Promise.resolve(0) }; },",
+    '  sealSecretsAtStart({ runCli }) {',
+    "    events.push({ event: 'seal secrets' });",
+    "    const cli = Promise.resolve(runCli(['setup', '--seal-secrets', '--json']));",
+    "    setImmediate(() => process.emit('SIGTERM'));",
+    '    return { sealed: [], cli };',
+    '  },',
+    '};',
+    // The CLI run never ends by itself: only the worker's abort stops it.
+    'const pythonCli = {',
+    '  runCli(args, { signal }) {',
+    "    events.push({ event: 'seal cli', args });",
+    "    signal.addEventListener('abort', () => events.push({ event: 'seal cli aborted' }));",
+    '    return new Promise(() => {});',
+    '  },',
     '};',
     'const workbench = {',
     "  server: { listen(port, host, done) { events.push({ event: 'listen' }); done(); }, address: () => ({ port: 1 }) },",
@@ -62,6 +77,7 @@ function harness() {
     "    if (file === SERVER) { events.push({ event: 'require server.js' }); return workbench; }",
     '    if (file === SYSTEM_ENV) return systemEnv;',
     '    if (file === SEAL_AT_START) return sealAtStart;',
+    '    if (file === PYTHON_CLI) return pythonCli;',
     '  }',
     '  return load.apply(this, arguments);',
     '};',
@@ -71,40 +87,51 @@ function harness() {
 }
 
 describe('Feature: a profile worker starts no login shell', () => {
-  it('Scenario: Given the worker entry with fake server.js, system-env and seal-at-start modules when it boots then it extends PATH without the login shell before it loads server.js, and seals secrets after listen', t => {
-    const dir = temporaryFolder(t, 'threatlint-worker-entry-');
-    const home = path.join(dir, 'home');
-    fs.mkdirSync(home);
-    const program = path.join(dir, 'harness.cjs');
-    fs.writeFileSync(program, harness());
-    const env = {
-      ...process.env,
-      HOME: home,
-      USERPROFILE: home,
-      THREATLINT_WORKER_TOKEN: 'a'.repeat(64),
-    };
-    for (const name of ['NODE_TEST_CONTEXT', 'THREATLINT_WORKER_STDIN', 'PORT']) delete env[name];
-    const child = spawnSync(process.execPath, [program], {
-      cwd: dir,
-      env,
-      encoding: 'utf8',
-      timeout: 60_000,
-      windowsHide: true,
+  const SEAL_CLI = [
+    { event: 'seal cli', args: ['setup', '--seal-secrets', '--json'] },
+    { event: 'seal cli aborted' },
+  ];
+  for (const [switchValue, cli] of [
+    [undefined, SEAL_CLI],
+    ['0', []],
+  ])
+    it(`Scenario: Given the worker entry with fake server.js, system-env, seal-at-start and python-cli modules and THREATLINT_WORKER_SEAL_CLI ${switchValue ?? 'unset'} when it boots and closes then it extends PATH without the login shell before it loads server.js, seals secrets after listen, and ${cli.length ? 'aborts its seal CLI on close' : 'starts no seal CLI'}`, t => {
+      const dir = temporaryFolder(t, 'threatlint-worker-entry-');
+      const home = path.join(dir, 'home');
+      fs.mkdirSync(home);
+      const program = path.join(dir, 'harness.cjs');
+      fs.writeFileSync(program, harness());
+      const env = {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        THREATLINT_WORKER_TOKEN: 'a'.repeat(64),
+        ...(switchValue === undefined ? {} : { THREATLINT_WORKER_SEAL_CLI: switchValue }),
+      };
+      for (const name of ['NODE_TEST_CONTEXT', 'THREATLINT_WORKER_STDIN', 'PORT']) delete env[name];
+      if (switchValue === undefined) delete env.THREATLINT_WORKER_SEAL_CLI;
+      const child = spawnSync(process.execPath, [program], {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+        timeout: 60_000,
+        windowsHide: true,
+      });
+      assert.equal(child.status, 0, `harness failed: ${child.stderr || child.error}`);
+      const events = JSON.parse(child.stdout.trim().split('\n').at(-1));
+      assert.deepEqual(events, [
+        {
+          event: 'extendPath',
+          processEnv: true,
+          platform: process.platform,
+          options: { loginShell: false },
+        },
+        { event: 'require server.js' },
+        { event: 'listen' },
+        { event: 'seal secrets' },
+        ...cli,
+      ]);
     });
-    assert.equal(child.status, 0, `harness failed: ${child.stderr || child.error}`);
-    const events = JSON.parse(child.stdout.trim().split('\n').at(-1));
-    assert.deepEqual(events, [
-      {
-        event: 'extendPath',
-        processEnv: true,
-        platform: process.platform,
-        options: { loginShell: false },
-      },
-      { event: 'require server.js' },
-      { event: 'listen' },
-      { event: 'seal secrets' },
-    ]);
-  });
 
   it(
     'Scenario: Given a real worker booted with THREATLINT_TEST_PROCESS_LOG set on macOS or Linux when it is ready and closed then its log names no shell',
@@ -133,6 +160,7 @@ describe('Feature: a profile worker starts no login shell', () => {
           TMP: os.tmpdir(),
           TMPDIR: os.tmpdir(),
           THREATLINT_TEST_PROCESS_LOG: log,
+          THREATLINT_WORKER_SEAL_CLI: '0',
         },
         silent: true,
         windowsHide: true,
