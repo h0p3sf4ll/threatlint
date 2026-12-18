@@ -5,7 +5,9 @@
  *
  * activationInput(row, auth) -> Promise<ActivationInput> ({ connectionId, provider, token, tokenType?, expiresAt?,
  * organization?, email?, baseUrl? }, the ACTIVATION_FIELDS of ./saved-sources.cjs). auth = { mintEntra(row),
- * mintInstallation(row) } returns { token, expiresAt }; activationAuth(network) builds the default pair. A long-lived
+ * mintInstallation(row) } returns { token, expiresAt } (and, for an installation, the account it is on when
+ * GitHub names it, which becomes the input's organization: two Apps on one host stay apart in the CLI
+ * hand-off); activationAuth(network) builds the default pair. A long-lived
  * secret (an Entra password, a GitHub App private key) never leaves this process: the input holds only the derived
  * short-lived token, or the row's own token for a PAT row. A mint failure rejects with the minter's fixed error.
  *
@@ -13,7 +15,7 @@
  * | github                                | github, token, organization?                                |
  * | github-enterprise-cloud               | github-enterprise-cloud with baseUrl (github when it is blank) |
  * | github-enterprise-server              | github-enterprise-server, token, baseUrl, organization?     |
- * | github-app                            | by the API URL's kind (github / -enterprise-cloud / -server), installation token |
+ * | github-app                            | by the API URL's kind (github / -enterprise-cloud / -server), installation token, organization = its account |
  * | azure-devops (signIn pat)             | azure-devops, token, organization                           |
  * | azure-devops (signIn entra-password)  | azure-devops, Entra access token, tokenType bearer          |
  * | gitlab                                | gitlab, token, baseUrl? (blank is gitlab.com), organization? (group) |
@@ -23,7 +25,7 @@
 
 const { HttpError } = require('./http.cjs');
 const { entraAccessToken } = require('./entra-signin.cjs');
-const { installationFor, DEFAULT_API_URL } = require('./github-app.cjs');
+const { installationFor, installationAccountFor, DEFAULT_API_URL } = require('./github-app.cjs');
 const { githubEndpoints } = require('./github-endpoints.cjs');
 const { pickActivation } = require('./saved-sources.cjs');
 
@@ -37,7 +39,13 @@ const SOURCE_BY_KIND = Object.freeze({
 function activationAuth({ fetchImpl, lookup, allowPrivate } = {}) {
   return Object.freeze({
     mintEntra: row => entraAccessToken(row, fetchImpl ? { fetchImpl } : {}),
-    mintInstallation: row => installationFor(row, { fetchImpl, lookup, allowPrivate }),
+    async mintInstallation(row) {
+      const network = { fetchImpl, lookup, allowPrivate };
+      const minted = await installationFor(row, network);
+      // Without the account the row is handed unscoped, as before; the token itself is still good.
+      const account = await installationAccountFor(row, network).catch(() => '');
+      return { ...minted, account };
+    },
   });
 }
 
@@ -72,12 +80,13 @@ const ADAPTERS = Object.freeze({
   }),
   async 'github-app'(row, auth) {
     const endpoints = githubKind(row.baseUrl);
-    const { token, expiresAt } = await auth.mintInstallation(row);
+    const { token, expiresAt, account } = await auth.mintInstallation(row);
     return {
       provider: SOURCE_BY_KIND[endpoints.kind],
       token,
       tokenType: 'installation',
       expiresAt,
+      organization: account,
       ...(endpoints.kind === 'github' ? {} : { baseUrl: endpoints.apiUrl }),
     };
   },

@@ -314,12 +314,13 @@ function createWorkbench(options = {}) {
   });
   registerModelPreferenceRoutes(app, { store });
   registerUiPreferenceRoutes(app, { store });
-  // The local Integrations rows the source routes connect from: the registry loads on its first request,
-  // so until then there are none (a profile worker's rows stay with the gateway).
+  // The local Integrations rows the source routes connect from, or null while they are unknown: the registry
+  // loads on its first request, and a profile worker's rows stay with the gateway. Only an array lets the
+  // source routes disconnect the session of a row that is gone.
   const managedSources = () => {
-    if (process.env.THREATLINT_PROFILE_WORKER === '1' || !management) return [];
+    if (process.env.THREATLINT_PROFILE_WORKER === '1' || !management) return null;
     void management.storeFor({}).catch(() => {});
-    return management.stores.get(store.directory || 'memory')?.liveConnections() || [];
+    return management.stores.get(store.directory || 'memory')?.liveConnections() || null;
   };
   const sources = registerSourceRoutes(app, {
     store,

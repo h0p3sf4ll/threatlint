@@ -12,10 +12,13 @@ const {
   handoffFor,
   handoffEnv,
   acceptHandoff,
+  heldRows,
+  HELD_MS,
   SCM_CREDENTIALS_ENV,
   MAX_HANDOFF_CHARS,
   REMINT_MS,
 } = require('../lib/scm-handoff.cjs');
+const { activationInput } = require('../lib/connection-activation.cjs');
 const {
   ID,
   PROFILE,
@@ -159,6 +162,31 @@ describe('Feature: Saved rows become the hand-off', () => {
       { id: 'first', reason: 'Another connection already covers it' },
     ]);
     assert.deepEqual(result.providers, ['azure-devops']);
+  });
+
+  it('Scenario: Given two GitHub Apps on github.com installed on different accounts, when handed over, then both go, each scoped to its account', async () => {
+    const apps = ['2', '3'].map(installationId =>
+      row(`app${installationId}`, 'github-app', { appId: '1', installationId, baseUrl: '' }),
+    );
+    const accounts = { 2: 'acme', 3: 'beta' };
+    const result = await handoff(apps, {
+      resolve: saved =>
+        activationInput(saved, {
+          mintInstallation: async app => ({
+            token: `${TOKEN}-${app.installationId}`,
+            expiresAt: NOW + REMINT_MS * 6,
+            account: accounts[app.installationId],
+          }),
+        }),
+    });
+    assert.deepEqual(
+      handed(result).map(item => [item.id, item.organization]),
+      [
+        ['app2', 'acme'],
+        ['app3', 'beta'],
+      ],
+    );
+    assert.deepEqual(result.skipped, []);
   });
 
   it('Scenario: Given a minted token with under ten minutes left, when handed over, then it is forgotten and minted again', async () => {

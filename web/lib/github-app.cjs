@@ -34,6 +34,8 @@ const JWT_LIFETIME_S = 540;
 const TIMEOUT_MS = 15_000;
 const APP_ID = /^[A-Za-z0-9.]{1,64}$/;
 const INSTALLATION_ID = /^[0-9]{1,20}$/;
+/** A GitHub account login: what an installation's owner may be called. */
+const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const ENV = {
   appId: 'THREATLINT_GITHUB_APP_ID',
   installationId: 'THREATLINT_GITHUB_APP_INSTALLATION_ID',
@@ -223,6 +225,29 @@ function createGitHubApp({
     return entry;
   }
 
+  /**
+   * The login of the account (organization or user) the installation is on, or '' when GitHub names none;
+   * asked once with the App JWT and cached with the installation's tokens. Server-side only.
+   */
+  async function installationAccount(input) {
+    const config = validate(input || {});
+    const key = `${config.apiUrl}\n${config.appId}\n${config.installationId}\naccount\n${
+      typeof config.privateKey === 'string' ? sha256(config.privateKey) : ''
+    }`;
+    const cached = cache.get(key);
+    if (cached) return cached.account;
+    const data = await request(
+      'GET',
+      `${config.apiUrl}/app/installations/${config.installationId}`,
+      `Bearer ${appJwt(config, now())}`,
+      config.apiUrl,
+    );
+    const login = data?.account?.login;
+    const account = typeof login === 'string' && GITHUB_OWNER.test(login) ? login : '';
+    cache.set(key, { account });
+    return account;
+  }
+
   /** Repositories visible to the installation (count and first owner), to validate settings. */
   async function check(input = readConfig()) {
     const config = validate(input || {});
@@ -288,6 +313,7 @@ function createGitHubApp({
 
   return {
     installationToken,
+    installationAccount,
     check,
     publicStatus,
     save,
@@ -337,6 +363,13 @@ function installationFor(row, network = {}) {
     privateKey: typeof row.privateKey === 'string' ? row.privateKey : '',
   });
 }
+/** The account login a saved github-app connection's installation is on ('' when unknown); cached in memory. */
+function installationAccountFor(row, network = {}) {
+  return minterFor(network).installationAccount({
+    ...installationOf(row),
+    privateKey: typeof row.privateKey === 'string' ? row.privateKey : '',
+  });
+}
 /** Forget the installation tokens minted for one saved connection, or for every one. */
 function clearInstallationTokens(row) {
   let installation;
@@ -351,6 +384,7 @@ function clearInstallationTokens(row) {
 module.exports = {
   createGitHubApp,
   installationFor,
+  installationAccountFor,
   clearInstallationTokens,
   appJwt,
   readConfig,

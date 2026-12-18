@@ -20,6 +20,7 @@ const {
   appJwt,
   configPath,
   installationFor,
+  installationAccountFor,
   clearInstallationTokens,
 } = require('../lib/github-app.cjs');
 const { createWorkbench } = require('../server.js');
@@ -40,10 +41,16 @@ const CONFIG = {
 };
 const decode = part => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 
-function fakeGitHub({ expiresAt = '2099-01-01T00:00:00Z', tokens = [TOKEN] } = {}) {
+function fakeGitHub({
+  expiresAt = '2099-01-01T00:00:00Z',
+  tokens = [TOKEN],
+  account = 'example-org',
+} = {}) {
   const calls = [];
   const fetch = async (url, init) => {
     calls.push({ url, init });
+    if (url.endsWith(`/app/installations/${INSTALLATION_ID}`))
+      return { ok: true, status: 200, json: async () => ({ account: { login: account } }) };
     if (url.endsWith('/access_tokens'))
       return {
         ok: true,
@@ -209,6 +216,22 @@ describe('Feature: GitHub App API URLs follow the GitHub host rule and custom ho
       /private key/,
     );
   });
+
+  for (const [login, expected] of [
+    ['second-org', 'second-org'],
+    ['https://evil.example/', ''],
+  ])
+    it(`Scenario: Given an installation on account ${JSON.stringify(login)}, when its account is asked twice and then cleared, then ${JSON.stringify(expected)} is answered from one request per mint`, async () => {
+      const github = fakeGitHub({ account: login });
+      const row = { ...ROW, installationId: INSTALLATION_ID };
+      assert.equal(await installationAccountFor(row, { fetchImpl: github.fetch }), expected);
+      assert.equal(await installationAccountFor(row, { fetchImpl: github.fetch }), expected);
+      assert.equal(github.calls.length, 1);
+      assert.match(github.calls[0].init.headers.Authorization, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+      clearInstallationTokens(row);
+      await installationAccountFor(row, { fetchImpl: github.fetch });
+      assert.equal(github.calls.length, 2);
+    });
 
   for (const [address, allowPrivate, outcome] of [
     ['140.82.112.4', false, 'allowed'],

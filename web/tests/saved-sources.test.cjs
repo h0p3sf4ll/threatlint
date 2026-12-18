@@ -181,7 +181,10 @@ describe('Feature: A saved source-control row becomes one activation input', () 
   const MINTED = { token: 'minted-token-0001', expiresAt: 1_900_000_000_000 };
   const auth = {
     mintEntra: async row => (assert.equal(row.password, 'synthetic password'), MINTED),
-    mintInstallation: async row => (assert.match(row.privateKey, /PRIVATE KEY/), MINTED),
+    mintInstallation: async row => (
+      assert.match(row.privateKey, /PRIVATE KEY/),
+      row.installationId === '3' ? { ...MINTED, account: 'acme-two' } : MINTED
+    ),
   };
   const row = fields => ({ id: ROW_ID, kind: 'scm', name: 'Row', enabled: true, ...fields });
   const minted = { token: MINTED.token, expiresAt: MINTED.expiresAt };
@@ -234,6 +237,17 @@ describe('Feature: A saved source-control row becomes one activation input', () 
         privateKey: '-----BEGIN PRIVATE KEY-----',
       },
       { provider: 'github', ...minted, tokenType: 'installation' },
+    ],
+    [
+      'a github.com App whose installation GitHub names the account of',
+      {
+        provider: 'github-app',
+        appId: '1',
+        installationId: '3',
+        baseUrl: '',
+        privateKey: '-----BEGIN PRIVATE KEY-----',
+      },
+      { provider: 'github', ...minted, tokenType: 'installation', organization: 'acme-two' },
     ],
     [
       'a GHE.com App',

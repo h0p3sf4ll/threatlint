@@ -252,9 +252,34 @@ function registerSourceRoutes(
       });
     return [...live, ...degraded];
   }
+  /*
+   * A session activated from an Integrations row (here or through /connections/:id/activate) lasts only while its
+   * row is live and enabled: a deleted or disabled row's session is disconnected. Only when the registry answers
+   * with its rows (integrations.managedSources() gives an array; a profile worker's rows stay with the gateway).
+   */
+  function retainManaged() {
+    let rows;
+    try {
+      rows = integrations.managedSources?.();
+    } catch {
+      return;
+    }
+    if (!Array.isArray(rows) || typeof activateSavedSource.retain !== 'function') return;
+    activateSavedSource.retain(
+      new Set(
+        rows
+          .filter(
+            row =>
+              row && row.kind === 'scm' && row.deletedAt === undefined && row.enabled !== false,
+          )
+          .map(row => row.id),
+      ),
+    );
+  }
   // Enabled Azure DevOps connections in Integrations connect themselves, keyed by their row, as `ado token` once did.
   // A PAT, or an Entra token minted here, is held only by the source manager and never returned.
   async function connectManaged() {
+    retainManaged();
     const rows = managedSources().filter(
       row => row.provider === 'azure-devops' && row.enabled !== false,
     );
@@ -353,6 +378,14 @@ function registerSourceRoutes(
   }
   app.get('/api/scm/providers', (_req, res) => res.json(SOURCE_MANAGER_CAPABILITIES));
   async function currentConnection(id) {
+    if (activateSavedSource.owns?.(id)) {
+      retainManaged();
+      if (!scm.list().some(item => item.id === id))
+        throw new HttpError(
+          'This connection was removed or disabled in Integrations. Refresh Connected accounts and select the repository again.',
+          409,
+        );
+    }
     const previous = scm.list().find(item => item.id === id);
     if (previous && appConnection?.id === id) {
       appConnecting ||= connectApp().finally(() => {

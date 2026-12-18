@@ -51,6 +51,10 @@ function connectInput(input) {
  * fingerprint of provider, organization and token, as before. Concurrent activations of one key share a promise,
  * and a failure is not kept.
  *
+ * activate.retain(ids) disconnects and forgets every keyed session whose connection id is not in ids (a Set of
+ * the rows still live and enabled), so a deleted or disabled row stops serving at once; it returns how many it
+ * dropped. activate.owns(sessionId) says whether a keyed session is that source-manager session.
+ *
  * activate.renewDue({ now? }) renews, through the renew() the caller passed (which resolves to a fresh input),
  * every live keyed session whose token ends within five minutes. It is lazy: the caller decides when to ask, and
  * a failed renewal leaves the session as it was.
@@ -128,6 +132,18 @@ function createSavedSourceActivator(scm) {
     pending.set(key, operation);
     return operation;
   }
+
+  activate.retain = ids => {
+    let dropped = 0;
+    for (const [key, session] of [...sessions])
+      if (!ids.has(key)) {
+        sessions.delete(key);
+        if (scm.list().some(item => item.id === session.id)) scm.disconnect(session.id);
+        dropped++;
+      }
+    return dropped;
+  };
+  activate.owns = sessionId => [...sessions.values()].some(session => session.id === sessionId);
 
   activate.renewDue = async ({ now = Date.now() } = {}) => {
     const live = new Set(scm.list().map(item => item.id));
