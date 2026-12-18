@@ -325,20 +325,33 @@ function validateTicketRequest(message) {
     : request.references;
   if (typeof value !== 'string' || !value.trim() || value.length > MAX_SCOPE)
     throw new HttpError('Enter the ticket IDs to triage');
+  const references = ticketReferences(tracker, value);
   const dojo = tracker === 'defectdojo';
-  // DOJO-123 or 123 (scanners.cjs), as DefectDojo review sets and scan-import write-back name findings.
-  const references = dojo
-    ? scanners.parseReferences('dojo', value)
-    : tickets.references(tracker, value);
-  if (references.length > MAX_TICKETS)
-    throw new HttpError(`Review at most ${MAX_TICKETS} explicit tickets per batch`);
   const config = dojo ? scanners.publicConfig('dojo') : tickets.publicConfig(tracker);
   if (!config.hasToken || (dojo && !config.url))
     throw new HttpError(`Connect ${label} in Settings before triaging its tickets`, 412);
   return { tracker, label, references };
 }
 
-/** One tracker's tickets as review items: DefectDojo findings by id, or the ticket-ingestion.cjs fetch. */
+/**
+ * A TICKET_TRACKERS tracker's references, canonical and de-duplicated: DOJO-123 or 123 (scanners.cjs), as
+ * DefectDojo review sets and scan-import write-back name findings, or the ticket-ingestion.cjs forms. The
+ * pipeline and the MCP triage_tickets tool both validate with it.
+ */
+function ticketReferences(tracker, value) {
+  const references =
+    tracker === 'defectdojo'
+      ? scanners.parseReferences('dojo', value)
+      : tickets.references(tracker, value);
+  if (references.length > MAX_TICKETS)
+    throw new HttpError(`Review at most ${MAX_TICKETS} explicit tickets per batch`);
+  return references;
+}
+
+/**
+ * One tracker's tickets as review items: DefectDojo findings by id, or the ticket-ingestion.cjs fetch (options
+ * may name its connections). The pipeline and the MCP triage_tickets tool both fetch with it.
+ */
 function fetchTickets(tracker, references, options) {
   return tracker === 'defectdojo'
     ? scanners.fetchDojoFindings(references, options)
@@ -761,4 +774,7 @@ module.exports = {
   buildUserMessage,
   redact,
   redactSecrets,
+  TICKET_TRACKERS,
+  ticketReferences,
+  fetchTickets,
 };

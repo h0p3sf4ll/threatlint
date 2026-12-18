@@ -2,9 +2,11 @@
 
 // Outbound connections of finding intake: DefectDojo and SonarQube (scanners.cjs), the tracker
 // clients in ticket-ingestion.cjs and the Semgrep platform client (semgrep-cloud.cjs). Every
-// transport is a fake fetch; nothing reaches a network.
+// transport is a fake fetch or a replaced https.request, and every name is answered by an injected
+// lookup; nothing reaches a network.
 
 const fs = require('node:fs');
+const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -25,6 +27,7 @@ const assert = require('node:assert/strict');
 const scanners = require('../lib/scanners.cjs');
 const tickets = require('../lib/ticket-ingestion.cjs');
 const semgrepCloud = require('../lib/semgrep-cloud.cjs');
+const { privateHostsAllowed } = require('../lib/pinned-https.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { withEnvironment } = require('./helpers/fs-env.cjs');
 
@@ -219,6 +222,69 @@ describe('Feature: scanner requests keep the token on the validated host', () =>
       );
     },
   );
+
+  const PRIVATE = { status: 400, message: /resolves to a private network address/ };
+  const REFUSED = { status: 502, message: /request failed: its address was refused/ };
+  const NAMED = 'https://scanner.example.test';
+  const optedIn = privateHostsAllowed({
+    hosted: true,
+    env: { THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: '1' },
+  });
+  // [tool, base URL, the address an injected lookup answers (none: an IP-literal host), allowPrivate,
+  //  refusal or null when sent]
+  for (const [id, base, address, allowPrivate, refusal] of [
+    ['dojo', 'https://10.0.0.5', null, false, PRIVATE],
+    ['dojo', 'https://127.0.0.1', null, true, REFUSED],
+    ['dojo', 'https://[::1]', null, true, REFUSED],
+    ['sonar', 'https://169.254.169.254', null, true, REFUSED],
+    ['dojo', NAMED, '10.0.0.5', false, PRIVATE],
+    ['dojo', NAMED, '127.0.0.1', true, REFUSED],
+    ['dojo', NAMED, 'fe80::1', true, REFUSED],
+    ['sonar', NAMED, '169.254.169.254', true, REFUSED],
+    ['dojo', NAMED, '10.0.0.5', optedIn, null],
+    ['sonar', NAMED, '140.82.112.4', false, null],
+  ])
+    it(`Scenario: Given ${id} at ${base}${address ? ` resolving to ${address}` : ''} with private networks ${allowPrivate ? 'allowed' : 'refused'}, when its token is checked, then it is ${refusal ? 'refused before any request' : 'sent'}`, async () => {
+      const calls = [],
+        lookups = [];
+      const fetchImpl = recordingFetch(calls, url =>
+        reply(url.includes('validate') ? { valid: true } : {}),
+      );
+      const lookup = address
+        ? async host => {
+            lookups.push({ host, sent: calls.length });
+            return [{ address, family: address.includes(':') ? 6 : 4 }];
+          }
+        : undefined;
+      const checking = scanners.validateToken(id, base, 'scanner-token-0123', {
+        fetchImpl,
+        lookup,
+        allowPrivate,
+      });
+      if (refusal) await assert.rejects(checking, refusal);
+      else await checking;
+      assert.equal(calls.length, refusal ? 0 : 1);
+      assert.deepEqual(lookups, address ? [{ host: 'scanner.example.test', sent: 0 }] : []);
+    });
+
+  it('Scenario: Given the global fetch as fetchImpl, when a token is checked, then the request is sent through the DNS pin and not through fetch', async t => {
+    const requests = [];
+    t.mock.method(https, 'request', (url, options) => {
+      requests.push({ url: String(url), options });
+      throw new Error('pinned request');
+    });
+    await assert.rejects(
+      scanners.validateToken('dojo', NAMED, 'dojo-token-0123', {
+        fetchImpl: fetch,
+        lookup: async () => [{ address: '140.82.112.4', family: 4 }],
+      }),
+      { status: 502, message: 'DefectDojo request failed: pinned request' },
+    );
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, `${NAMED}/api/v2/findings/?limit=1`);
+    assert.equal(requests[0].options.agent, false);
+    assert.equal(requests[0].options.headers.Authorization, 'Token dojo-token-0123');
+  });
 
   it(
     'Scenario: Given a SonarQube write-back, when every request is sent, ' +

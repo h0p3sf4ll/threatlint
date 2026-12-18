@@ -359,89 +359,123 @@ test('scan import adapters pin file, source and workspace fields, use shared bas
   assert.equal(posts[1].input.confirm, true);
 });
 
-test('Azure DevOps ticket triage accepts the canonical tracker ID and forwards normalized evidence to imports', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-mcp-ticket-')),
-    previous = process.env.THREATLINT_HOME;
-  process.env.THREATLINT_HOME = root;
-  t.after(() => {
-    if (previous === undefined) delete process.env.THREATLINT_HOME;
-    else process.env.THREATLINT_HOME = previous;
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  fs.writeFileSync(
-    path.join(root, 'tracker-azure-devops.json'),
-    JSON.stringify({
-      organization: 'synthetic',
-      project: 'Security',
-      token: 'synthetic-not-a-real-token',
+// Trackers the MCP tool accepts: the saved connection, the fake server's answer, the request it must make
+// (and the ids it posts), the label the import names it by, a tracker id it must refuse and the refusal
+// of a malformed reference.
+const TICKET_TRACKERS = [
+  {
+    tracker: 'azure-devops',
+    file: 'tracker-azure-devops.json',
+    saved: { organization: 'synthetic', project: 'Security', token: 'synthetic-not-a-real-token' },
+    references: 'ADO-123',
+    answer: () => ({
+      value: [
+        {
+          id: 123,
+          fields: {
+            'System.Title': 'Synthetic scanner finding',
+            'System.Description': 'Review app.py:2',
+            'System.State': 'Active',
+            'System.CreatedDate': '2026-01-01T00:00:00Z',
+          },
+        },
+      ],
     }),
-  );
-  const fetches = [],
-    uploads = [];
-  const { call, rejected } = await fixture(t, {
-    integrations: {
-      fetchImpl: async (url, options) => {
-        fetches.push({ url, body: JSON.parse(options.body) });
-        return {
-          ok: true,
-          json: async () => ({
-            value: [
-              {
-                id: 123,
-                fields: {
-                  'System.Title': 'Synthetic scanner finding',
-                  'System.Description': 'Review app.py:2',
-                  'System.State': 'Active',
-                  'System.CreatedDate': '2026-01-01T00:00:00Z',
-                },
-              },
-            ],
-          }),
-        };
+    url: /^https:\/\/dev\.azure\.com\/synthetic\/Security\/_apis\/wit\/workitemsbatch/,
+    ids: [123],
+    id: 'ADO-123',
+    target: 'Azure DevOps Boards',
+    unknown: 'ado',
+    bad: /work item IDs/,
+  },
+  {
+    tracker: 'defectdojo',
+    file: 'defectdojo.json',
+    saved: { url: 'https://dojo.example.test', token: 'synthetic-not-a-real-token' },
+    references: 'DOJO-123',
+    answer: () => ({
+      id: 123,
+      title: 'Synthetic scanner finding',
+      severity: 'High',
+      file_path: 'app.py',
+      line: 2,
+    }),
+    url: /^https:\/\/dojo\.example\.test\/api\/v2\/findings\/123\/$/,
+    ids: undefined,
+    id: 'DOJO-123',
+    target: 'DefectDojo',
+    // The scanner tool id names the same server, but the tracker id is the review pipeline's.
+    unknown: 'dojo',
+    bad: /Not a DefectDojo finding id/,
+  },
+];
+
+for (const expected of TICKET_TRACKERS)
+  test(`${expected.target} ticket triage accepts the canonical tracker ID and forwards normalized evidence to imports`, async t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-mcp-ticket-')),
+      previous = process.env.THREATLINT_HOME;
+    process.env.THREATLINT_HOME = root;
+    t.after(() => {
+      if (previous === undefined) delete process.env.THREATLINT_HOME;
+      else process.env.THREATLINT_HOME = previous;
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+    fs.writeFileSync(path.join(root, expected.file), JSON.stringify(expected.saved));
+    const fetches = [],
+      uploads = [];
+    const { call, rejected } = await fixture(t, {
+      integrations: {
+        fetchImpl: async (url, options) => {
+          fetches.push({ url, body: options.body && JSON.parse(options.body) });
+          const body = expected.answer();
+          return { ok: true, status: 200, json: async () => body };
+        },
       },
-    },
-    scanImports: {
-      create: async upload => {
-        uploads.push(upload);
-        return { accepted: { id: 'tickets-import' } };
+      scanImports: {
+        create: async upload => {
+          uploads.push(upload);
+          return { accepted: { id: 'tickets-import' } };
+        },
+        list: () => [],
+        get: () => ({}),
       },
-      list: () => [],
-      get: () => ({}),
-    },
+    });
+    assert.equal(
+      (
+        await call('triage_tickets', {
+          tracker: expected.tracker,
+          references: expected.references,
+          sessionId: 'one',
+          provider: 'lmstudio',
+          model: 'fixture',
+          confirm: true,
+          options: { workspaceId: 'two', source: 'overridden' },
+        })
+      ).id,
+      'tickets-import',
+    );
+    assert.match(fetches[0].url, expected.url);
+    assert.deepEqual(fetches[0].body?.ids, expected.ids);
+    assert.equal(uploads[0].filename, `${expected.tracker}-tickets.json`);
+    const artifact = JSON.parse(uploads[0].content.toString());
+    assert.equal(artifact.tracker, expected.tracker);
+    assert.equal(artifact.target, expected.target);
+    assert.equal(artifact.threatlintFindings[0].id, expected.id);
+    assert.equal(artifact.threatlintFindings[0].hasEvidence, true);
+    assert.equal(uploads[0].fields.workspaceId, 'one');
+    assert.equal(uploads[0].fields.source, 'tickets');
+    await rejected('triage_tickets', {
+      tracker: expected.unknown,
+      references: expected.references,
+      confirm: true,
+    });
+    await rejected(
+      'triage_tickets',
+      { tracker: expected.tracker, references: 'not-an-ID', confirm: true },
+      expected.bad,
+    );
+    assert.equal(fetches.length, 1);
   });
-  assert.equal(
-    (
-      await call('triage_tickets', {
-        tracker: 'azure-devops',
-        references: 'ADO-123',
-        sessionId: 'one',
-        provider: 'lmstudio',
-        model: 'fixture',
-        confirm: true,
-        options: { workspaceId: 'two', source: 'overridden' },
-      })
-    ).id,
-    'tickets-import',
-  );
-  assert.match(
-    fetches[0].url,
-    /^https:\/\/dev\.azure\.com\/synthetic\/Security\/_apis\/wit\/workitemsbatch/,
-  );
-  assert.deepEqual(fetches[0].body.ids, [123]);
-  const artifact = JSON.parse(uploads[0].content.toString());
-  assert.equal(artifact.tracker, 'azure-devops');
-  assert.equal(artifact.threatlintFindings[0].id, 'ADO-123');
-  assert.equal(artifact.threatlintFindings[0].hasEvidence, true);
-  assert.equal(uploads[0].fields.workspaceId, 'one');
-  assert.equal(uploads[0].fields.source, 'tickets');
-  await rejected('triage_tickets', { tracker: 'ado', references: '123', confirm: true });
-  await rejected(
-    'triage_tickets',
-    { tracker: 'azure-devops', references: 'not-an-ID', confirm: true },
-    /work item IDs/,
-  );
-  assert.equal(fetches.length, 1);
-});
 
 test('runtime adapters preserve authorization and authentication configuration while requiring explicit action confirmation', async t => {
   const requests = [],

@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * Specification of signInClaimsAccepted (web/lib/gateway/account-routes.cjs), the gateway's own check of
+ * Specification of signInClaimsAccepted (web/lib/auth0-config.cjs), the gateway's own check of
  * Auth0 access-token claims after the SDK has verified the signature. Several rows here cannot be reached
  * over HTTP, because the SDK already refuses them (a foreign issuer), so this is the only place they are
  * pinned.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { signInClaimsAccepted } = require('../lib/gateway/account-routes.cjs');
+const { signInClaimsAccepted } = require('../lib/auth0-config.cjs');
 
 const EXPECTED = { issuer: 'https://tenant.auth0.test/', clientId: 'fixture-client' };
 const VALID = Object.freeze({

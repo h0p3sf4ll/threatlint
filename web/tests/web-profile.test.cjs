@@ -44,7 +44,8 @@ function start(
       sessionStorage: session,
       addEventListener: () => {},
       ThreatlintAuth: { logout: authLogout },
-      ...(desktop ? { threatlintDesktop: { version: '1.0' } } : {}),
+      // true is the desktop bridge with no signed-in account; an object is the bridge itself.
+      ...(desktop ? { threatlintDesktop: desktop === true ? { version: '1.0' } : desktop } : {}),
     },
     document: {
       readyState: 'loading',
@@ -262,6 +263,69 @@ test('native desktop preserves the OS-user profile and works without any authent
   );
   assert.equal(await client.profile.check(), true);
   assert.deepEqual(client.navigations, []);
+});
+
+test('native desktop shows its signed-in account and signs out through the desktop app, never the web', async () => {
+  const node = () => {
+    const listeners = {};
+    return {
+      hidden: true,
+      attributes: {},
+      setAttribute(name, value) {
+        this.attributes[name] = value;
+      },
+      addEventListener: (type, listener) => {
+        listeners[type] = listener;
+      },
+      listeners,
+    };
+  };
+  const nodes = Object.fromEntries(
+    [
+      'web-profile',
+      'web-profile-name',
+      'web-signout',
+      'web-workspaces',
+      'profile-avatar',
+      'web-profile-error',
+    ].map(id => [id, node()]),
+  );
+  nodes['web-workspaces'].hidden = false;
+  let signedOut = 0;
+  const requests = [];
+  const client = start(
+    async url => {
+      requests.push(url);
+      return response(200, {});
+    },
+    {
+      nodes,
+      desktop: {
+        version: '1.0',
+        account: async () => ({ email: 'dev@example.test', displayName: 'Dev Person' }),
+        signOut: async () => {
+          signedOut += 1;
+        },
+      },
+      authLogout: async () => assert.fail('the desktop never ends a web session'),
+    },
+  );
+  await client.profile.ready;
+  client.events['document:DOMContentLoaded']();
+  assert.equal(client.profile.web, false);
+  assert.deepEqual(
+    { ...client.profile.account },
+    { email: 'dev@example.test', displayName: 'Dev Person' },
+  );
+  assert.equal(nodes['web-profile'].hidden, false);
+  assert.equal(nodes['web-workspaces'].hidden, true);
+  assert.equal(nodes['web-profile-name'].textContent, 'Dev Person');
+  assert.equal(nodes['profile-avatar'].textContent, 'DE');
+  assert.equal(nodes['profile-avatar'].attributes['aria-label'], 'dev@example.test');
+  await nodes['web-signout'].listeners.click();
+  assert.equal(signedOut, 1);
+  // No sign-in or sign-out request goes to a server: the desktop app owns the account.
+  assert.deepEqual(requests, ['/api/shared-library']);
 });
 
 test('company session expiry keeps its company sign-in route', async () => {

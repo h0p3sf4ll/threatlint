@@ -10,12 +10,20 @@
  * SonarQube), and the DefectDojo findings a Workbench review triages as issue tracker tickets. Tokens are never
  * returned to the page and every request refuses redirects.
  *
+ * Both servers are self-hosted, so every request (the token check when settings are saved included) goes through
+ * hostFetch: the host is resolved first and refused on a loopback, link-local or unspecified address, and on a
+ * private one unless privateHostsAllowed() (./pinned-https.cjs) allows it, and the connection is pinned to the
+ * addresses checked. network = { fetchImpl?, lookup?, allowPrivate? } is the test seam of every request below;
+ * the global fetch counts as no fetchImpl.
+ *
  * Secrets at rest (secret-box.cjs): the token is saved sealed as encryptedToken, bound to the URL, under
  * the secrets.key the CLI shares; a file an older build saved in plaintext is read, and sealSaved (run at
  * Workbench start) seals it once. readConfig(id, { secret: false }) and publicConfig never decrypt.
  */
 
+const { lookup: nativeLookup } = require('node:dns');
 const fs = require('node:fs');
+const { isIP } = require('node:net');
 const path = require('node:path');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const { HttpError } = require('./http.cjs');
@@ -25,6 +33,10 @@ const { CLOSING_COMMENT, TRUE_POSITIVE_COMMENT } = require('./servicenow.cjs');
 
 const { dispositionState, CONSERVATIVE_NOTE } = require('./finding-disposition.cjs');
 const { redactText } = require('./scan-import/redaction.cjs');
+const { pinnedFetch, resolveHost, privateHostsAllowed } = require('./pinned-https.cjs');
+
+/** The fetch Node provides, taken before any test can replace it: passed as fetchImpl, it is not an injected one. */
+const NATIVE_FETCH = globalThis.fetch;
 
 const HTTP_TIMEOUT_MS = 30_000;
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -179,19 +191,48 @@ function authHeaders(id, token) {
     : { Authorization: `Basic ${Buffer.from(`${token}:`).toString('base64')}` };
 }
 
-async function requestJson(fetchImpl, id, url, options = {}) {
+/**
+ * fetch(url, init) for a saved DefectDojo or SonarQube host. Without an injected fetchImpl (or with the global
+ * fetch) it is pinnedFetch: resolved, checked and pinned. An injected fetchImpl, a test seam, is still refused an
+ * IP-literal host, and every host when a lookup is injected too. A refusal is a SourceManagerError: code
+ * SCM_PRIVATE_HOST for a private address this deployment refuses, else SCM_PROVIDER_FAILED.
+ */
+async function hostFetch(
+  url,
+  init,
+  { fetchImpl, lookup, allowPrivate = privateHostsAllowed() } = {},
+) {
+  const network = { lookup: lookup || nativeLookup, allowPrivate, customHost: true };
+  if (!fetchImpl || fetchImpl === NATIVE_FETCH) return pinnedFetch(url, init, network);
+  // An IPv6 literal is checked as the address itself, without its URL brackets.
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  if (lookup || isIP(host))
+    await resolveHost(network.lookup, host, init.signal || new AbortController().signal, network);
+  return fetchImpl(url, init);
+}
+
+async function requestJson(network, id, url, options = {}) {
   const { label } = tool(id);
   let response;
   try {
     // redirect: 'error' keeps the token on the validated host.
-    response = await fetchImpl(url, {
-      ...options,
-      headers: { Accept: 'application/json', ...options.headers },
-      redirect: 'error',
-      signal: options.signal || AbortSignal.timeout(HTTP_TIMEOUT_MS),
-    });
+    response = await hostFetch(
+      url,
+      {
+        ...options,
+        headers: { Accept: 'application/json', ...options.headers },
+        redirect: 'error',
+        signal: options.signal || AbortSignal.timeout(HTTP_TIMEOUT_MS),
+      },
+      network,
+    );
   } catch (error) {
-    throw new HttpError(`${label} request failed: ${error.cause?.message || error.message}`, 502);
+    if (error?.code === 'SCM_PRIVATE_HOST') throw new HttpError(error.message, 400);
+    const reason =
+      error?.code === 'SCM_PROVIDER_FAILED'
+        ? 'its address was refused or could not be resolved'
+        : error.cause?.message || error.message;
+    throw new HttpError(`${label} request failed: ${reason}`, 502);
   }
   if (!response.ok) {
     const hint =
@@ -216,17 +257,17 @@ async function requestJson(fetchImpl, id, url, options = {}) {
   }
 }
 
-/** Checks a token against the server before it is saved. */
-async function validateToken(id, url, token, { fetchImpl = fetch } = {}) {
+/** Checks a token against the server, and its address, before it is saved. */
+async function validateToken(id, url, token, network = {}) {
   if (typeof token !== 'string' || !/^[\x21-\x7e]{8,400}$/.test(token))
     throw new HttpError(`That does not look like a ${tool(id).label} API token`);
   if (tool(id).id === 'dojo') {
-    await requestJson(fetchImpl, id, `${url}/api/v2/findings/?limit=1`, {
+    await requestJson(network, id, `${url}/api/v2/findings/?limit=1`, {
       headers: authHeaders(id, token),
     });
     return;
   }
-  const result = await requestJson(fetchImpl, id, `${url}/api/authentication/validate`, {
+  const result = await requestJson(network, id, `${url}/api/authentication/validate`, {
     headers: authHeaders(id, token),
   });
   if (result?.valid !== true) throw new HttpError('SonarQube did not accept the token', 400);
@@ -342,11 +383,11 @@ function dojoItem(row, test, engagement) {
  * fetch` adds it. A test or engagement that cannot be read is left out; a finding that cannot be read stops the
  * fetch. Titles, descriptions and the repository URI are redacted, and the token is only ever sent to the saved host.
  */
-async function fetchDojoFindings(references, { fetchImpl = fetch, signal } = {}) {
+async function fetchDojoFindings(references, { signal, ...network } = {}) {
   const conn = connection('dojo');
   const headers = authHeaders('dojo', conn.token);
   const get = route =>
-    requestJson(fetchImpl, 'dojo', `${conn.url}/api/v2/${route}/`, {
+    requestJson(network, 'dojo', `${conn.url}/api/v2/${route}/`, {
       headers,
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT_MS)])
@@ -396,7 +437,7 @@ async function resolveDojo(
   conn,
   reference,
   { disposition, unverified = false, files = [] },
-  { fetchImpl = fetch } = {},
+  network = {},
 ) {
   const [ref] = parseReferences('dojo', reference);
   if (!LEGACY_DISPOSITIONS.includes(disposition))
@@ -407,7 +448,7 @@ async function resolveDojo(
   const headers = authHeaders('dojo', conn.token);
   let finding;
   try {
-    finding = await requestJson(fetchImpl, 'dojo', `${base}/`, { headers });
+    finding = await requestJson(network, 'dojo', `${base}/`, { headers });
   } catch (error) {
     if ([403, 404].includes(error.upstreamStatus))
       throw Object.assign(
@@ -418,7 +459,7 @@ async function resolveDojo(
   }
   let existing = new Set();
   try {
-    const listed = await requestJson(fetchImpl, 'dojo', `${base}/files/`, { headers });
+    const listed = await requestJson(network, 'dojo', `${base}/files/`, { headers });
     existing = new Set(
       (listed?.files || listed?.results || []).map(row => String(row?.title || '')),
     );
@@ -435,7 +476,7 @@ async function resolveDojo(
     const form = new FormData();
     form.append('title', file.name);
     form.append('file', new Blob([file.content], { type: file.type }), file.name);
-    await requestJson(fetchImpl, 'dojo', `${base}/files/`, { method: 'POST', headers, body: form });
+    await requestJson(network, 'dojo', `${base}/files/`, { method: 'POST', headers, body: form });
     attachments.push({ name: file.name });
   }
   const falsePositive = disposition === 'FALSE POSITIVE';
@@ -444,7 +485,7 @@ async function resolveDojo(
     : unverified
       ? CONSERVATIVE_NOTE
       : TRUE_POSITIVE_COMMENT;
-  await requestJson(fetchImpl, 'dojo', `${base}/notes/`, {
+  await requestJson(network, 'dojo', `${base}/notes/`, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({ entry: note, private: false }),
@@ -455,7 +496,7 @@ async function resolveDojo(
       ? { verified: true, ...(finding?.false_p ? { false_p: false, active: true } : {}) }
       : null;
   const stored = patch
-    ? (await requestJson(fetchImpl, 'dojo', `${base}/`, {
+    ? (await requestJson(network, 'dojo', `${base}/`, {
         method: 'PATCH',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
@@ -506,7 +547,7 @@ async function resolveSonar(
   conn,
   reference,
   { disposition, unverified = false, summary = '', where = '' },
-  { fetchImpl = fetch } = {},
+  network = {},
 ) {
   const [ref] = parseReferences('sonar', reference);
   if (!LEGACY_DISPOSITIONS.includes(disposition))
@@ -519,7 +560,7 @@ async function resolveSonar(
     'Content-Type': 'application/x-www-form-urlencoded',
   };
   const post = (route, params) =>
-    requestJson(fetchImpl, 'sonar', `${conn.url}${route}`, {
+    requestJson(network, 'sonar', `${conn.url}${route}`, {
       method: 'POST',
       headers,
       body: new URLSearchParams(params).toString(),
@@ -590,6 +631,7 @@ module.exports = {
   publicConfig,
   validateBaseUrl,
   connection,
+  hostFetch,
   validateToken,
   parseReferences,
   mentions,

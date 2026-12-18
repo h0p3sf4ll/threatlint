@@ -2,8 +2,9 @@
 
 /**
  * The one outbound HTTPS path for a host a user typed: GitHub Enterprise Server, GitLab Self-Managed, Bitbucket
- * Data Center and the API URL of a GitHub App. The name is resolved once, every answer must be a public address
- * (private networks only where privateHostsAllowed() says so), and the socket connects to exactly those answers.
+ * Data Center, the API URL of a GitHub App, DefectDojo and SonarQube. The name is resolved once, every answer must
+ * be a public address (private networks only where privateHostsAllowed() says so), and the socket connects to
+ * exactly those answers.
  * There is no redirect handling (a 3xx reaches the caller as a response that is not ok), no proxy, no keep-alive
  * agent, no cookies and no automatic unzip.
  *
@@ -13,7 +14,7 @@
  * - httpsFetch(lookup, url, init) -> { status, headers, body (a Node stream), url, redirected: false }: the source
  *   manager's transport.
  * - pinnedFetch(url, init?, { lookup?, allowPrivate?, customHost? }) -> a WHATWG Response, for callers written
- *   against fetch (the tracker transport, GitHub App minting).
+ *   against fetch (the tracker transport, GitHub App minting, the DefectDojo and SonarQube connections).
  * - privateHostsAllowed({ hosted?, env? }): private networks are allowed on desktop and local installs, and refused
  *   on the hosted gateway and profile workers unless THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1.
  * lookup and the other injected seams accept either a Node callback or a promise-returning function (invoke).
@@ -147,7 +148,9 @@ async function resolveHost(
 // another dependency. No redirect handling, proxy, cookies, or automatic unzip.
 async function httpsFetch(lookup, urlString, init) {
   const url = new URL(urlString);
-  const addresses = await resolveHost(lookup, url.hostname, init.signal, {
+  // An IPv6 literal keeps its brackets in url.hostname; the resolver and Node's lookup take the bare address.
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const addresses = await resolveHost(lookup, host, init.signal, {
     allowPrivate: init.allowPrivate === true,
     customHost: init.customHost === true,
   });
@@ -160,8 +163,8 @@ async function httpsFetch(lookup, urlString, init) {
         signal: init.signal,
         agent: false,
         maxHeaderSize: 16 * 1024,
-        lookup(host, options, callback) {
-          if (host !== url.hostname) return callback(failure('SCM_PROVIDER_FAILED'));
+        lookup(name, options, callback) {
+          if (name !== host) return callback(failure('SCM_PROVIDER_FAILED'));
           if (options?.all) callback(null, addresses);
           else callback(null, addresses[0].address, addresses[0].family);
         },
@@ -190,9 +193,11 @@ function webHeaders(headers) {
   return list;
 }
 /**
- * fetch(url, init) through the DNS pin: init.method, init.headers (an object or a Headers), init.body (a string or
- * a Buffer) and init.signal are honoured; redirect and the other fetch options do not apply, since nothing is
- * followed. customHost defaults to true because every caller here names a host a user typed.
+ * fetch(url, init) through the DNS pin: init.method, init.headers (an object or a Headers), init.body and
+ * init.signal are honoured; redirect and the other fetch options do not apply, since nothing is followed. A body
+ * that is not a string or a Buffer (FormData, URLSearchParams, a Blob) is encoded as fetch encodes it, and its
+ * Content-Type (a multipart boundary included) is sent unless the caller set one. customHost defaults to true
+ * because every caller here names a host a user typed.
  */
 async function pinnedFetch(
   urlString,
@@ -206,10 +211,18 @@ async function pinnedFetch(
     typeof init.headers?.entries === 'function'
       ? Object.fromEntries(init.headers.entries())
       : { ...init.headers };
+  let { body } = init;
+  if (body != null && typeof body !== 'string' && !Buffer.isBuffer(body)) {
+    const encoded = new Response(body);
+    const type = encoded.headers.get('content-type');
+    if (type && !Object.keys(headers).some(name => name.toLowerCase() === 'content-type'))
+      headers['content-type'] = type;
+    body = Buffer.from(await encoded.arrayBuffer());
+  }
   const raw = await httpsFetch(lookup, url.href, {
     method: init.method || 'GET',
     headers,
-    body: init.body,
+    body: body ?? undefined,
     signal: init.signal || new AbortController().signal,
     allowPrivate: allowPrivate === true,
     customHost: customHost === true,

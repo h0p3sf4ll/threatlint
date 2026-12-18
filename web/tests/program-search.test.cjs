@@ -277,6 +277,7 @@ const ENTRY_POINTS = Object.freeze([
   '.github/scripts/main-release-notes.cjs',
 ]);
 const NOT_ENTRY_POINTS = Object.freeze({
+  'web/desktop/account.cjs': 'a module of desktop/main.cjs',
   'web/desktop/preload.cjs': 'a sandboxed renderer preload, which has no process API',
   'web/desktop/splash-preload.cjs': 'a sandboxed renderer preload, which has no process API',
   'web/desktop/release-update.cjs': 'a module of desktop/main.cjs',
