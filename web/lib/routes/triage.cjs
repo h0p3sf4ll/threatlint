@@ -5,6 +5,10 @@
  * then tune Semgrep so the same finding stays quiet. Both act only on findings the FP reviewer marked
  * FALSE POSITIVE, and only after the user confirms in the UI. Credentials and tokens are used per
  * request and never stored.
+ *
+ * Every write to ServiceNow, Semgrep or SonarQube here respects review sets (manual-writes.cjs): it is refused with
+ * 409 while a set holds the record, and otherwise runs in the Workbench's update lane, one at a time with the sets'
+ * updates. Trivy, MobSF, ABAP, CodeSonar and Datadog tuning only saves local files, so it does neither.
  */
 
 const fs = require('node:fs');
@@ -16,6 +20,12 @@ const onePager = require('../one-pager.cjs');
 const semgrep = require('../semgrep-cloud.cjs');
 const scanners = require('../scanners.cjs');
 const { onFirstUse } = require('../scan-import/vocabulary.cjs');
+const {
+  createManualWrites,
+  configuredInstance,
+  serviceNowRecord,
+  scannerRecord,
+} = require('../manual-writes.cjs');
 
 // The Semgrep bridge loads with the first false-positive close that needs it, not with the Workbench.
 const fromWriteBack = onFirstUse(() => require('../scan-import/write-back.cjs'));
@@ -50,7 +60,11 @@ function closingNote() {
   return servicenow.CLOSING_COMMENT;
 }
 
-function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {} }) {
+/** `manualWrites` (manual-writes.cjs) is the Workbench's; without it the routes get a lane and claims of their own. */
+function registerTriageRoutes(
+  app,
+  { reports, scannerPolicies, integrations = {}, manualWrites = createManualWrites() },
+) {
   const fetchImpl = integrations.fetchImpl;
   const tokenFor = integrations.semgrepToken || semgrep.semgrepToken;
 
@@ -90,15 +104,18 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
             'No exact SonarQube issue reference was recorded; supply a SonarQube export with issue keys',
             409,
           );
-        const result = await scanners.resolveSonar(
-          scanners.connection('sonar'),
-          ref,
-          {
-            disposition: 'FALSE POSITIVE',
-            summary: finding.title,
-            where: `Threatlint Findings: ${report.id} / ${finding.id}`,
-          },
-          { fetchImpl },
+        const connection = scanners.connection('sonar');
+        const result = await manualWrites.run([scannerRecord('sonar', connection.url, ref)], () =>
+          scanners.resolveSonar(
+            connection,
+            ref,
+            {
+              disposition: 'FALSE POSITIVE',
+              summary: finding.title,
+              where: `Threatlint Findings: ${report.id} / ${finding.id}`,
+            },
+            { fetchImpl },
+          ),
         );
         return { scanner: 'sonarqube', ...result };
       }
@@ -351,9 +368,9 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
       if (located.report.agentId !== FP_REVIEWER)
         throw new HttpError('Only Finding Review reports can be attached from this view');
       const credentials = servicenow.validateCredentials(connection);
-      const action = await servicenow.attachReview(credentials, ticket, located.report, {
-        fetchImpl,
-      });
+      const action = await manualWrites.run([serviceNowRecord(credentials.instance, ticket)], () =>
+        servicenow.attachReview(credentials, ticket, located.report, { fetchImpl }),
+      );
       return { ok: true, actions: [action] };
     }),
   );
@@ -364,6 +381,9 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
       const { report, finding } = falsePositive(req.body?.reportId, req.body?.findingId);
       const avit = avitFor(finding);
       const credentials = servicenow.validateCredentials(req.body?.servicenow);
+      const records = [serviceNowRecord(credentials.instance, avit)];
+      // A set's AVIT is refused before the one-page summary is rendered, and again when the update's turn comes.
+      manualWrites.check(records);
       // The PDF report and its one-page summary are attached together.
       const document = requireDocument(report, (message, status) => {
         throw new HttpError(message, status);
@@ -373,19 +393,22 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
         { name, content: fs.readFileSync(document.path), type: document.type },
         await onePager.attachment(report.mdPath, name, { avit, findingId: finding.id }),
       ];
-      return servicenow.resolveAvit(
-        credentials,
-        avit,
-        { disposition: 'FALSE POSITIVE', files },
-        {
-          fetchImpl,
-          reviewSemgrep: number =>
-            fromWriteBack().reviewSemgrepAvit(number, {
-              body: req.body || {},
-              credentials,
-              integrations,
-            }),
-        },
+      // The AVIT closure and its Semgrep tuning take one turn of the lane together.
+      return manualWrites.run(records, () =>
+        servicenow.resolveAvit(
+          credentials,
+          avit,
+          { disposition: 'FALSE POSITIVE', files },
+          {
+            fetchImpl,
+            reviewSemgrep: number =>
+              fromWriteBack().reviewSemgrepAvit(number, {
+                body: req.body || {},
+                credentials,
+                integrations,
+              }),
+          },
+        ),
       );
     }),
   );
@@ -416,22 +439,30 @@ function registerTriageRoutes(app, { reports, scannerPolicies, integrations = {}
       }
       const note = `False positive per Threatlint ${report.label}, ${finding.id}${avit ? ` (ServiceNow ${avit})` : ''}: ${finding.title}`;
       const target = semgrep.validateTarget(req.body?.target);
+      // The AVIT's Semgrep findings are what a set updating that AVIT tunes; without an AVIT, only the lane applies.
+      const instance = avit && configuredInstance();
+      const records = instance ? [serviceNowRecord(instance, avit)] : [];
+      manualWrites.check(records);
       const token = await tokenFor({ profile: req.body?.profile || undefined });
-      // Re-match server-side so only findings inside the narrow rule/repo/file scope can be ignored.
-      const { deployment, matches } = await semgrep.matchFindings(token, target, { fetchImpl });
-      const allowed = new Set(matches.map(match => match.id));
-      const ids = (Array.isArray(req.body?.issueIds) ? req.body.issueIds.map(Number) : []).filter(
-        id => allowed.has(id),
-      );
-      if (!ids.length)
-        throw new HttpError(
-          'None of the selected findings are still open for this rule, repository, and file',
-          409,
+      // Matched again in the lane, so only findings still open inside the narrow rule/repo/file scope are ignored.
+      return manualWrites.run(records, async () => {
+        const { deployment, matches } = await semgrep.matchFindings(token, target, { fetchImpl });
+        const allowed = new Set(matches.map(match => match.id));
+        const ids = (Array.isArray(req.body?.issueIds) ? req.body.issueIds.map(Number) : []).filter(
+          id => allowed.has(id),
         );
-      return {
-        deployment,
-        ...(await semgrep.ignoreAsFalsePositive(token, deployment.slug, ids, note, { fetchImpl })),
-      };
+        if (!ids.length)
+          throw new HttpError(
+            'None of the selected findings are still open for this rule, repository, and file',
+            409,
+          );
+        return {
+          deployment,
+          ...(await semgrep.ignoreAsFalsePositive(token, deployment.slug, ids, note, {
+            fetchImpl,
+          })),
+        };
+      });
     }),
   );
 }

@@ -6,6 +6,7 @@ const {
   normalizeReviewMarkdown,
   structure,
 } = require('./finding-disposition.cjs');
+const { NO_MATERIAL, reviewKind } = require('./one-pager.cjs');
 
 function plain(text) {
   return text.replaceAll(/[*_`]/g, '').trim();
@@ -154,9 +155,12 @@ function findingIssues(finding, agentId) {
   if (!finding.evidence.length && !finding.located) add('no path:line evidence was detected.');
   if (finding.severity === 'UNSPECIFIED') add('severity was not explicitly reported.');
   if (finding.confidence === 'UNSPECIFIED') add('confidence was not explicitly reported.');
+  // A THEORETICAL threat or design finding gives the runtime evidence that would confirm it instead of a fix.
   const actionable =
     finding.disposition === 'TRUE POSITIVE' ||
-    (!finding.disposition && !['INFO', 'UNSPECIFIED'].includes(finding.severity));
+    (!finding.disposition &&
+      !['INFO', 'UNSPECIFIED'].includes(finding.severity) &&
+      !(finding.confidence === 'THEORETICAL' && reviewKind(agentId)));
   if (actionable && !/proposed fix|remediation|mitigation/i.test(finding.body))
     add('proposed remediation was not detected.');
   if (agentId !== 'appsec-fp-reviewer') return issues;
@@ -192,9 +196,12 @@ function parseReport(markdown, agentId = '') {
   ).slice(0, 8000);
   const issues = findings.flatMap(finding => findingIssues(finding, agentId));
   if (!text.trim()) issues.unshift('The agent returned an empty report.');
+  // The whole report says it found nothing material: the reader offers its one-page summary.
+  const noMaterial = !findings.length && NO_MATERIAL.test(text);
   if (
     text.trim() &&
     !findings.length &&
+    !noMaterial &&
     !/no (?:material |actionable |security )?findings|zero findings|no (?:material )?security (?:regressions|issues|threats)/i.test(
       text,
     )
@@ -208,6 +215,7 @@ function parseReport(markdown, agentId = '') {
     markdown: text,
     summary,
     findings,
+    noMaterial,
     quality: {
       status: issues.length ? 'needs-review' : 'format-checked',
       issues,

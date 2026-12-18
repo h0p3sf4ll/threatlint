@@ -160,7 +160,7 @@
             ? `${p.phase ? `${p.phase} · ` : ''}${fmt(p.current)} of ${fmt(p.total)}`
             : p.triaged != null
               ? `${fmt(p.triaged)} findings triaged`
-              : 'Working…'
+              : p.detail || 'Working…'
           : job.state;
       log.textContent = (job.log || []).join('\n');
       if (job.state !== 'running' && job.state !== 'cancelling') {
@@ -871,6 +871,7 @@
             a => {
               const box = input('checkbox');
               box.dataset.sysId = a.sys_id;
+              box.dataset.number = a.number || '';
               box.dataset.state = a.state;
               box.dataset.active = a.active;
               return [
@@ -893,6 +894,8 @@
     const closeSelected = button('Close selected', 'button secondary', () => {
       const records = [...results.querySelectorAll('input[type=checkbox]:checked')].map(b => ({
         sysId: b.dataset.sysId,
+        // The number lets the Workbench refuse only the AVITs a review set is updating.
+        number: b.dataset.number,
         state: b.dataset.state,
         active: b.dataset.active,
       }));

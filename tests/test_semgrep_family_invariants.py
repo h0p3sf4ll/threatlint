@@ -38,7 +38,7 @@ TOKEN = "synthetic-semgrep-token-0123456789"
 API = "https://semgrep.example"
 ELSEWHERE = "https://elsewhere.example/landing"
 AVIT = "AVIT000000095938462"
-REPORT = """#### [FP-001] — safe
+REPORT = """#### [FR-001] — safe
 **Original finding**: AVIT000000041277488; js.rule; Semgrep Code; a.js:10
 **Disposition**: FALSE POSITIVE
 
@@ -557,7 +557,7 @@ def _repair_setup(monkeypatch, failure):
         prompts.append(prompt)
         disposition = "FALSE POSITIVE" if len(prompts) == 1 else "TRUE POSITIVE"
         return (
-            f"#### [FP-001] — Finding\n**Original finding**: {AVIT}; js.rule; Semgrep; "
+            f"#### [FR-001] — Finding\n**Original finding**: {AVIT}; js.rule; Semgrep; "
             f"src/flagged.js:2\n**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n"
             "**Evidence**: `src/flagged.js:2` passes caller input.\n"
             "**Verified Safe Behavior**: Synthetic.\n"

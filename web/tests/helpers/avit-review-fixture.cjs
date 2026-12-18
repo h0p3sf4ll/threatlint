@@ -19,7 +19,7 @@ const TP_RESOLVED = '  ✓ Attached report.pdf\n  ✓ Work note added; AVIT left
 const TUNED = '  ✓ Rule tuning verified: fixture.rule.tuned\n';
 
 const report = (id, disposition, extra = '') =>
-  `# Finding Review\n\n## [FP-001] Synthetic finding\n**Original finding**: ${id}; fixture.rule; Semgrep Code; src/app.js:3\n**Disposition**: ${disposition}\n**Severity**: LOW\n**Confidence**: CONFIRMED\n**Evidence**: src/app.js:3 reads a synthetic value.\n**Verified Safe Behavior**: The synthetic value never reaches a sink.\n**Proposed fix**: Validate the value.\n${extra}`;
+  `# Finding Review\n\n## [FR-001] Synthetic finding\n**Original finding**: ${id}; fixture.rule; Semgrep Code; src/app.js:3\n**Disposition**: ${disposition}\n**Severity**: LOW\n**Confidence**: CONFIRMED\n**Evidence**: src/app.js:3 reads a synthetic value.\n**Verified Safe Behavior**: The synthetic value never reaches a sink.\n**Proposed fix**: Validate the value.\n${extra}`;
 
 const ok = value => ({
   code: 0,
@@ -155,6 +155,9 @@ function avitReviewFixture(t, options = {}) {
     store,
     reports,
     override,
+    // The Workbench's shared record claims and update lane, when a scenario holds them itself.
+    claims: options.claims,
+    updateLane: options.updateLane,
     integrations: {
       threatlintCli,
       semgrepVersion: async () => (options.semgrep === undefined ? '1.186.0' : options.semgrep),

@@ -43,8 +43,40 @@ MERGE_REC_STYLE = {
     "MERGE": "✅ **MERGE**",
 }
 
+# An architecture review's headline: **Decision**: APPROVED | APPROVED WITH CONDITIONS | CHANGES REQUIRED
+DECISION_STYLE = {
+    "CHANGES REQUIRED": "🚫 **CHANGES REQUIRED**",
+    "APPROVED WITH CONDITIONS": "⚠️ **APPROVED WITH CONDITIONS**",
+    "APPROVED": "✅ **APPROVED**",
+}
+
 
 DEFAULT_REPORT_TYPE = "code-review"
+
+# The agent a report names in its header (**Reviewed by**: appsec-...) decides its type, so a finding ID it only
+# cites, such as a prior threat model's [TM-004] in an architecture review, does not.
+AGENT_REPORT_TYPES = {
+    "appsec-threat-modeler": "threat-model",
+    "appsec-architecture-reviewer": "architecture-review",
+    "appsec-code-reviewer": DEFAULT_REPORT_TYPE,
+    "appsec-dependency-auditor": "dependency-audit",
+    "appsec-secrets-scanner": "secrets-scan",
+    "appsec-iac-reviewer": "iac-review",
+    "appsec-cicd-auditor": "cicd-audit",
+    "appsec-api-security-reviewer": "api-security",
+    "appsec-auth-reviewer": "auth-review",
+}
+# Without that line, the report's title: "# Threat Model: <repo>" or "# AppSec Architecture Review: <repo>".
+TITLE_REPORT_TYPES = (
+    (re.compile(r"(?:AppSec\s+)?Architecture Review\b"), "architecture-review"),
+    (re.compile(r"(?:AppSec\s+)?Threat Model\b"), "threat-model"),
+)
+
+
+def _field(name):
+    """A bold field at the start of a line, **Name**: or **Name:**, with an optional bold value after it."""
+    return rf"^\*\*{name}(?:\*\*:|:\*\*)[ \t]*\**"
+
 
 # The rule of ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py, extended to HTML character references; this
 # script runs standalone, so it keeps its own copy (create_issues.py has the same lines).
@@ -82,13 +114,22 @@ class Summary:
     report_type: str = DEFAULT_REPORT_TYPE
     risk_level: str = "UNKNOWN"
     merge_recommendation: str = ""
+    decision: str = ""
     findings_by_severity: dict = field(default_factory=dict)
     top_issues: list = field(default_factory=list)
 
 
 def _detect_report_type(report_text):
+    m = re.search(_field("Reviewed by") + r"`?(appsec-[a-z-]+)", report_text, re.M)
+    if m and m.group(1) in AGENT_REPORT_TYPES:
+        return AGENT_REPORT_TYPES[m.group(1)]
+    title = re.search(r"^#[ \t]+(.*)$", report_text, re.M)
+    for pattern, report_type in TITLE_REPORT_TYPES:
+        if title and pattern.match(title.group(1)):
+            return report_type
     for prefix, report_type in [
         ("[TM-", "threat-model"),
+        ("[SA-", "architecture-review"),
         ("[DA-", "dependency-audit"),
         ("[SS-", "secrets-scan"),
         ("[IC-", "iac-review"),
@@ -106,18 +147,32 @@ def extract_summary(report_text):
     """Parse the executive summary section of a threatlint report."""
     summary = Summary(report_type=_detect_report_type(report_text))
 
-    # Risk level / Change Risk Level
+    # Threat models and architecture reviews state the risk as a field (**Overall risk**: HIGH — ...), and it wins
+    # over a bold severity elsewhere in the report. Other reports put it in bold: Risk level / Change Risk Level.
     m = re.search(
-        r"\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*(?:/\s*\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*)*\n",
-        report_text,
+        _field("Overall risk") + r"(CRITICAL|HIGH|MEDIUM|LOW)\b", report_text, re.M | re.I
     )
+    if not m:
+        m = re.search(
+            r"\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*(?:/\s*\*\*(CRITICAL|HIGH|MEDIUM|LOW|CLEAN)\*\*\s*)*\n",
+            report_text,
+        )
     if m:
-        summary.risk_level = m.group(1)
+        summary.risk_level = m.group(1).upper()
 
     # Merge recommendation
     m = re.search(r"\*\*(BLOCK|MERGE WITH ACTION|MERGE)\*\*", report_text)
     if m:
         summary.merge_recommendation = m.group(1)
+
+    # Architecture decision
+    m = re.search(
+        _field("Decision") + r"(CHANGES REQUIRED|APPROVED WITH CONDITIONS|APPROVED)\b",
+        report_text,
+        re.M | re.I,
+    )
+    if m:
+        summary.decision = m.group(1).upper()
 
     # Finding summary table
     table_pattern = re.compile(
@@ -144,6 +199,22 @@ def extract_summary(report_text):
             m = re.match(r"\s*[-*]\s*\*\*(\[(?:TM|CR|DA|IC|CI|AR|AU|SS)-\d+\])\*\*\s*(.*)", line)
             if m:
                 summary.top_issues.append({"id": m.group(1), "detail": m.group(2).strip()})
+    else:
+        # The Finding Review layout: the Priority Actions table of | P1 | TM-001 | required action | ... in Tier 1.
+        # Only that table: the Remediation Roadmap in Tier 3 has rows of the same shape for every finding.
+        # The label may be a bold field or a heading, with prose lines before the table.
+        table = re.search(
+            r"^(?:#{2,6}[ \t]+Priority Actions\b|\*\*Priority Actions(?:\*\*|:\*\*))[^\n]*\n"
+            r"(?:(?![ \t]*\||[ \t]{0,3}#)[^\n]*\n)*?((?:[ \t]*\|[^\n]*(?:\n|\Z))+)",
+            report_text,
+            re.M | re.I,
+        )
+        for m in re.finditer(
+            r"^[ \t]*\|\s*P\d+\s*\|\s*\[?((?:TM|SA)-\d+)\]?\s*\|\s*([^|\n]+?)\s*\|",
+            table.group(1) if table else "",
+            re.M,
+        ):
+            summary.top_issues.append({"id": f"[{m.group(1)}]", "detail": m.group(2)})
 
     return summary
 
@@ -155,6 +226,7 @@ def build_comment(summary, run_url):
 
     report_type_label = {
         "threat-model": "Threat Model",
+        "architecture-review": "Architecture Review",
         DEFAULT_REPORT_TYPE: "Code Review",
         "dependency-audit": "Dependency Audit",
         "secrets-scan": "Secrets Scan",
@@ -165,6 +237,10 @@ def build_comment(summary, run_url):
     }.get(summary.report_type, "Security Review")
     lines.append(f"## {emoji} AppSec {report_type_label}: **{risk}**")
     lines.append("")
+
+    if summary.decision:
+        lines.append(f"**Architecture decision**: {DECISION_STYLE[summary.decision]}")
+        lines.append("")
 
     if summary.merge_recommendation:
         rec = summary.merge_recommendation

@@ -37,7 +37,8 @@ function registerManagementRoutes(app, options = {}) {
       ? await options.scopeDirectory(req)
       : options.directory || null;
     const key = directory || 'memory';
-    if (!stores.has(key)) stores.set(key, createManagementStore(directory));
+    if (!stores.has(key))
+      stores.set(key, createManagementStore(directory, { documents: options.documents }));
     return stores.get(key);
   }
   function route(work) {

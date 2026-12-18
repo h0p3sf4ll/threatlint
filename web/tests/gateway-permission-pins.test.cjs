@@ -52,7 +52,8 @@ async function gateway(t, { managed = false } = {}) {
   const worker = { port: upstream.address().port, workerPort: 3000, token: 'pin-worker-token' };
   const holds = new Map(),
     stalls = new Map(),
-    released = [];
+    released = [],
+    stopped = [];
   const workers = {
     async acquire(user) {
       const hold = holds.get(user.id);
@@ -62,6 +63,10 @@ async function gateway(t, { managed = false } = {}) {
         await hold.gate.promise;
       }
       return { worker, release: () => released.push(user.id) };
+    },
+    async stopProfile(id) {
+      stopped.push(id);
+      return true;
     },
     close: async () => {},
   };
@@ -172,6 +177,7 @@ async function gateway(t, { managed = false } = {}) {
     provider,
     management,
     released,
+    stopped,
     call,
     login,
     hold,
@@ -226,6 +232,7 @@ describe('Feature: the gateway re-checks a role after the profile runtime is acq
       code: 'role_forbidden',
     });
     assert.deepEqual(app.released, [member.user.id]);
+    assert.deepEqual(app.stopped, [member.user.id], 'a viewer keeps no review work running');
   });
 
   it('Scenario: Given a member removed while workers.acquire is pending, when the proxied /api request re-checks, then the error handler replies 403 "Company membership was removed" and the lease is released', async t => {

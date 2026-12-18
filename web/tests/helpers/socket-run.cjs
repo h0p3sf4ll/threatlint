@@ -10,19 +10,19 @@
  * ends that action. A run that never ends rejects at the deadline instead of hanging the suite:
  * node --test has no default timeout, so a missing terminal event would otherwise stall CI.
  *
- * Events carry no correlation id, so the collector sees everything the connection receives while
- * it waits. Use one collector per connection at a time; open a second connection to follow a
- * second run.
+ * The collector does not filter by correlation id (only review-set events carry one, their set's
+ * runId), so it sees everything the connection receives while it waits. Use one collector per
+ * connection at a time; open a second connection to follow a second run.
  */
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 // The event types that end each action. 'error' is the connection-level refusal (a malformed
-// workspace list, a run already active on the connection). Chat and finding triage report every
-// failure through their own *_error event, so a bare 'error' never answers those two actions.
+// workspace list, a pipeline already running on the connection). Chat and review sets report every
+// failure through their own *_error event, so a bare 'error' never answers those actions.
 const TERMINAL_EVENTS = Object.freeze({
   run_pipeline: Object.freeze(['pipeline_complete', 'error']),
-  run_scanner_batch: Object.freeze(['scanner_batch_complete', 'scanner_batch_error', 'error']),
+  run_scanner_batch: Object.freeze(['scanner_batch_complete', 'scanner_batch_error']),
   chat: Object.freeze(['chat_complete', 'chat_error']),
   run_avit_batch: Object.freeze(['avit_batch_complete', 'avit_batch_error']),
 });

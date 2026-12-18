@@ -2,13 +2,10 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { createWorkbench } = require('../server.js');
+const { startWorkbench } = require('./helpers/workbench.cjs');
 
 describe('Saved Bitbucket tokens', () => {
-  let wb, base;
+  let harness, base;
   const connected = [];
   before(async () => {
     const threatlintCli = async args => {
@@ -64,15 +61,10 @@ describe('Saved Bitbucket tokens', () => {
       },
       disconnect: () => true,
     };
-    wb = createWorkbench({
-      storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')),
-      integrations: { threatlintCli },
-      sourceManagers: scm,
-    });
-    await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
-    base = `http://127.0.0.1:${wb.server.address().port}`;
+    harness = await startWorkbench(null, { integrations: { threatlintCli }, sourceManagers: scm });
+    base = harness.base;
   });
-  after(() => wb.close());
+  after(() => harness?.close());
 
   it('connects saved workspaces and servers once, keeps a broken one visible, and never returns a token', async () => {
     const text = await (await fetch(`${base}/api/scm/connections`)).text();

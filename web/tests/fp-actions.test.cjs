@@ -310,7 +310,7 @@ describe('Closing an AVIT as a false positive', () => {
   it('requires exactly one AVIT per finding', () => {
     assert.equal(
       avitFor({
-        id: 'FP-001',
+        id: 'FR-001',
         title: 't',
         body: '**Original finding**: AVIT000000000010001; rule.x.y',
       }),
@@ -319,14 +319,14 @@ describe('Closing an AVIT as a false positive', () => {
     assert.throws(
       () =>
         avitFor({
-          id: 'FP-001',
+          id: 'FR-001',
           title: 't',
           body: '**Original finding**: AVIT000000000010001, AVIT000000000010002',
         }),
       /several AVITs/,
     );
     assert.throws(
-      () => avitFor({ id: 'FP-001', title: 't', body: 'no reference' }),
+      () => avitFor({ id: 'FR-001', title: 't', body: 'no reference' }),
       /does not reference/,
     );
   });
@@ -390,7 +390,7 @@ describe('False-positive action routes', () => {
     '',
     '## TIER 2 — DETAILED FINDINGS',
     '',
-    '#### [FP-001] — Escaped template output flagged as XSS',
+    '#### [FR-001] — Escaped template output flagged as XSS',
     '**Original finding**: AVIT000000000010001; xss.direct-response-write; src/routes/view.js:42',
     '**Disposition**: FALSE POSITIVE',
     '**Severity**: LOW',
@@ -399,7 +399,7 @@ describe('False-positive action routes', () => {
     '**Verified Safe Behavior**: The template escapes this value for the HTML text context on every path.',
     'Blast radius: one rule.',
     '',
-    '#### [FP-002] — Real injection',
+    '#### [FR-002] — Real injection',
     '**Original finding**: AVIT000000000010002',
     '**Disposition**: TRUE POSITIVE',
     '**Severity**: HIGH',
@@ -513,7 +513,7 @@ describe('False-positive action routes', () => {
   it('requires a shared-review provider before closing a code-scanner FP', async () => {
     const result = await post('/api/servicenow/close-false-positive', {
       reportId,
-      findingId: 'FP-001',
+      findingId: 'FR-001',
       servicenow: CREDENTIALS,
     });
     assert.equal(result.status, 412);
@@ -529,7 +529,7 @@ describe('False-positive action routes', () => {
   it('uses the shared executor to attach, close, and prove tuning before declaring success', async () => {
     const result = await post('/api/servicenow/close-false-positive', {
       reportId,
-      findingId: 'FP-001',
+      findingId: 'FR-001',
       servicenow: CREDENTIALS,
       provider: 'claude-code',
     });
@@ -559,7 +559,7 @@ describe('False-positive action routes', () => {
     try {
       const result = await post('/api/servicenow/close-false-positive', {
         reportId,
-        findingId: 'FP-001',
+        findingId: 'FR-001',
         servicenow: CREDENTIALS,
         provider: 'claude-code',
       });
@@ -578,7 +578,7 @@ describe('False-positive action routes', () => {
   it('refuses findings that are not FALSE POSITIVE', async () => {
     const error = await post('/api/servicenow/close-false-positive', {
       reportId,
-      findingId: 'FP-002',
+      findingId: 'FR-002',
       servicenow: CREDENTIALS,
     });
     assert.equal(error.status, 400);
@@ -593,7 +593,7 @@ describe('False-positive action routes', () => {
     };
     const preview = await post('/api/semgrep/false-positive/matches', {
       reportId,
-      findingId: 'FP-001',
+      findingId: 'FR-001',
       target,
     });
     assert.deepEqual(
@@ -602,7 +602,7 @@ describe('False-positive action routes', () => {
     );
     const result = await post('/api/semgrep/false-positive/ignore', {
       reportId,
-      findingId: 'FP-001',
+      findingId: 'FR-001',
       target: { ...target, deployment: 'acme' },
       issueIds: [101, 102, 103],
     });
@@ -611,6 +611,6 @@ describe('False-positive action routes', () => {
       semgrepCalls.findLast(call => call.url.endsWith('/triage')).options.body,
     );
     assert.deepEqual(triage.issue_ids, [101]);
-    assert.match(triage.new_note, /FP-001 \(ServiceNow AVIT000000000010001\)/);
+    assert.match(triage.new_note, /FR-001 \(ServiceNow AVIT000000000010001\)/);
   });
 });

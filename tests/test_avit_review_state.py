@@ -126,7 +126,7 @@ def _write_back(**overrides) -> WriteBack:
 
 
 def _state(disposition: str, **overrides) -> ReviewState:
-    state = ReviewState(verdict={"disposition": disposition, "id": "FP-001"})
+    state = ReviewState(verdict={"disposition": disposition, "id": "FR-001"})
     for name, value in overrides.items():
         setattr(state, name, value)
     return state

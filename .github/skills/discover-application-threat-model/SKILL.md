@@ -1,10 +1,10 @@
 ---
 name: discover-application-threat-model
-description: "Autonomously discover an unfamiliar repository's application architecture, select an evidence-supported security scope, and produce a two-tier AppSec threat model: executive summary with risk posture and top actions, plus a full technical threat register with attack chains, STRIDE/OWASP/CWE mapping, confidence levels, and a prioritized remediation roadmap."
+description: "Autonomously discover an unfamiliar repository's application architecture, select an evidence-supported security scope, and produce a three-tier AppSec threat model in the Finding Review layout: overall risk, decision and priority actions; a threat register with STRIDE/OWASP/CWE mapping and confidence levels; and an engineering action plan with attack chains and a remediation roadmap."
 disable-model-invocation: true
 argument-hint: "Optional focus, risk area, or path; leave blank to discover the application"
 ---
-Start an initial threat model without assuming the user knows the application or can name a target. Autonomously inspect the repository, select an evidence-supported scope, and produce a two-tier report.
+Start an initial threat model without assuming the user knows the application or can name a target. Autonomously inspect the repository, select an evidence-supported scope, and produce a three-tier report.
 
 ## Discovery Instructions
 
@@ -17,26 +17,34 @@ Clearly separate repository evidence, assumptions, unknowns, and items that need
 
 ## Required Output
 
-Produce a two-tier report directly in the response. Do not create, edit, or save workspace files.
+Produce a three-tier report directly in the response, in the same layout as a Threatlint Finding Review: a decision first, then the evidence, then the plan. Do not create, edit, or save workspace files.
 
-**TIER 1 — EXECUTIVE SUMMARY** must include:
-- Risk posture (one to two sentences: overall security maturity and highest-priority concern)
-- Finding summary table (severity × confidence tier: CONFIRMED / PLAUSIBLE / THEORETICAL)
-- Top Immediate Actions — Critical and High findings only, each with a one-sentence business risk and one-sentence technical action
-- Regulatory and compliance exposure when evidence supports it (PCI-DSS, GDPR, HIPAA, SOC 2, ISO 27001)
-- A single Recommended Next Step for the team
+Begin with `# Threat Model: <Repo Name>` and **Date**, **Reviewed by**, **Scope**, **Revision**, **Design inputs** and **Threats reviewed** fields. Write each tier as a `## TIER N — NAME` heading and each label below in bold followed by a colon (`**Overall risk**: HIGH`), as the PDF and the one-page summary read them. Be concise; leave out an optional section that has nothing to say.
 
-**TIER 2 — TECHNICAL THREAT MODEL** must include:
-- Discovery and scope selection: inventory summary, candidate ranking, selected scope rationale, excluded components
-- Scope and assumptions: reviewed components, exclusions, numbered assumption list, unresolved unknowns
-- System model: assets with data classifications, actors with trust levels, entry points, data flows, trust boundaries, key dependencies
-- Threat register: each finding as a structured block with Finding ID, severity, confidence tier, attacker persona, STRIDE/OWASP/CWE, preconditions, step-by-step attack chain, code/configuration evidence (file:line), affected asset, impact, likelihood, mitigation, validation step, and remediation effort (Immediate / Short-term / Long-term)
-- Prioritized remediation roadmap table: Priority, Finding ID, Severity, Effort, Suggested Owner
-- Residual risk and open questions: THEORETICAL findings, unresolved runtime unknowns, evidence needed to close open questions
+### TIER 1 — EXECUTIVE SUMMARY
+
+- **Overall risk**: CRITICAL / HIGH / MEDIUM / LOW — the highest severity among CONFIRMED and PLAUSIBLE findings, or LOW when there are none
+- **Risk and decision**: two to four sentences: what an attacker can reach, the highest-priority concern, and the decision the team must take; with no material threat, write "No material threats in the inspected scope."
+- **Finding Summary**: table of severity counts broken down by CONFIRMED / PLAUSIBLE / THEORETICAL
+- **Priority Actions**: table of CONFIRMED and PLAUSIBLE findings, Critical and High first: priority, finding ID, required action, business impact, suggested owner, effort, acceptance criterion
+
+### TIER 2 — DETAILED FINDINGS
+
+- **System Model**: short. **Discovery and scope selection** (candidates ranked, why the selected scope ranked highest, excluded components); **Scope and assumptions** with numbered assumptions [A-N]; **Crown jewels** on one line, each asset with its classification, business impact, primary threat vector, and whether its controls are commensurate; **Actors and entry points**; **Trust boundaries**; and a Mermaid data flow diagram. Design inputs and drift, and regulatory exposure, only when they apply
+- **Threat Register**: each finding as `#### [TM-NNN] — Title` with **Severity**, **Confidence**, **Location** (`path:line`), **Classification** (STRIDE; CWE; OWASP), **Persona**, **Owner**, **Effort**, then **Finding and impact**, **Evidence**, **Attack path** and **Assessment and alternative interpretation**
+- For a CONFIRMED or PLAUSIBLE finding: **Proposed Fix** (PROPOSED — NOT APPLIED), **Regression Tests** (NOT RUN) and **Acceptance Criteria**. For a THEORETICAL finding, give the runtime evidence that would confirm or retire it instead of a fix
+
+### TIER 3 — ENGINEERING ACTION PLAN
+
+- **Control Bypass Analysis**: each defensive control, its location, the bypass path found, and feasibility
+- **Chained Attack Scenarios**: foothold → escalation → impact across findings, rated above the components only when every link is CONFIRMED or PLAUSIBLE
+- **Systemic Root Causes**, **Remediation Roadmap** and **Acceptance Matrix**
+- **Limitations and Open Questions**: THEORETICAL findings, a Runtime Blindspot for each security decision deferred to runtime configuration, excluded areas with unknown risk, and the next concrete step
+- **Suggested Focused Follow-Ups**, as described below
 
 ## Focused Follow-Ups
 
-End the report with **Suggested Focused Follow-Ups** — three to five ready-to-send prompts, each:
+End the report with **Suggested Focused Follow-Ups**: three to five ready-to-send prompts, each:
 - Naming an actual discovered component, path, workflow, integration, or trust boundary
 - Asking one narrow security question rather than requesting another repository-wide review
 - Prioritizing the highest-risk or least-certain areas from the discovery findings

@@ -20,7 +20,7 @@ const { createWorkbench } = require('../server.js');
       JSON.stringify({
         verdicts: [
           {
-            id: 'FP-001',
+            id: 'FR-001',
             disposition: 'TRUE POSITIVE',
             rationale: 'Synthetic fixture review',
             evidence: 'src/query.js:2',
@@ -174,11 +174,14 @@ const { createWorkbench } = require('../server.js');
     await page.locator('#triage-source').selectOption('github');
     await page.getByRole('button', { name: 'Triage tickets', exact: true }).click();
     await page.locator('#scanimport-job-status', { hasText: 'DONE' }).waitFor();
-    assert.equal(await page.locator('#scanimport-findings tr').count(), 1);
-    await page.locator('#scanimport-open-report').click();
-    await page.locator('#report-dialog[open]').waitFor();
+    assert.equal(await page.locator('#scanimport-count-total').innerText(), '1');
+    await page.locator('#scanimport-view-findings').click();
+    await page.locator('#view-reports:not([hidden])').waitFor();
+    // The badge counts library findings, fetched after the view opens, so wait for the count.
+    await page.waitForFunction(
+      () => document.getElementById('report-nav-count').textContent === '1',
+    );
     assert.equal(await page.locator('#report-nav-count').innerText(), '1');
-    await page.locator('#report-dialog .close-dialog').click();
     await page.locator('[data-view="metrics"]').click();
     await page.locator('#metrics-source option[value=github]').waitFor({ state: 'attached' });
     await page.locator('#metrics-source').selectOption(['github', 'jira']);
@@ -203,7 +206,7 @@ const { createWorkbench } = require('../server.js');
     await page.screenshot({ path: '/tmp/threatlint-unified-runtime.png', fullPage: true });
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: all 24 agent entry points, accessible grouped tabs, mobile layouts, control spacing, unified scanner triage, GitHub ticket ingestion, private tracker settings, finding counts, persisted multi-source metrics, Pro descriptor, and source-runtime prompts.',
+      'PASS: all 25 agent entry points, accessible grouped tabs, mobile layouts, control spacing, unified scanner triage, GitHub ticket ingestion, private tracker settings, finding counts, persisted multi-source metrics, Pro descriptor, and source-runtime prompts.',
     );
   } catch (error) {
     console.error(error);

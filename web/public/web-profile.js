@@ -180,7 +180,7 @@
       avatar.textContent = (profile.user.displayName || profile.user.email)
         .slice(0, 2)
         .toUpperCase();
-      avatar.setAttribute('aria-label', profile.user.email);
+      avatar.setAttribute('aria-label', profile.user.email || profile.user.displayName);
     }
     signout.addEventListener('click', async () => {
       signout.disabled = true;
@@ -196,6 +196,11 @@
           throw new Error('Sign out could not complete. Please try again.');
         sessionRevoked = true;
         channel?.postMessage({ type: 'session-changed' });
+        // An anonymous workspace never went through the identity provider: there is nothing to end there.
+        if (profile.user.anonymous) {
+          location.replace(loginPath());
+          return;
+        }
         await window.ThreatlintAuth.logout();
       } catch (error) {
         if (sessionRevoked) {
@@ -207,10 +212,51 @@
       }
     });
   }
+  /**
+   * Local mode (the desktop, or `npm start` in a browser): whether this Workbench is signed in to a
+   * team's shared library (GET /api/shared-library, answered by the local server from memory).
+   * Shared only when the answer says active: signed in as a member who answered the consent
+   * question. Anything else, an older server or a failed read, keeps today's local mode.
+   */
+  async function readSharedLibrary() {
+    profile.sharedLibrary = null;
+    profile.shared = false;
+    let status;
+    try {
+      const response = await fetch('/api/shared-library', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json'))
+        return;
+      status = await response.json();
+    } catch {
+      return;
+    }
+    if (!status || typeof status !== 'object' || Array.isArray(status)) return;
+    profile.sharedLibrary = status;
+    const user = status.user;
+    const member =
+      user &&
+      typeof user === 'object' &&
+      typeof user.id === 'string' &&
+      user.id &&
+      typeof user.email === 'string';
+    if (status.active !== true || !member) return;
+    profile.shared = true;
+    profile.user = {
+      id: user.id,
+      name: typeof user.name === 'string' ? user.name : '',
+      email: user.email,
+    };
+  }
+  profile.sharedLibrary = null;
+  profile.shared = false;
   profile.ready = (async () => {
     // Native desktop is an individual local application, even when no network is available.
     if (window.threatlintDesktop) {
       identityResolved = true;
+      await readSharedLibrary();
       return;
     }
     // The Electron/local server has no auth endpoint and serves its app HTML instead.
@@ -227,6 +273,7 @@
       !response.headers.get('content-type')?.includes('application/json')
     ) {
       identityResolved = true;
+      await readSharedLibrary();
       return;
     }
     if (!response.ok) throw new Error('Your profile could not be loaded. Reload to try again.');

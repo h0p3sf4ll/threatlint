@@ -1,8 +1,11 @@
 'use strict';
 
 /**
- * Manual PDF or supported structured scan report upload: POST queues the import for background triage,
- * GET polls it, and POST /:id/servicenow (or /:id/scanner with {tool}) posts the finished report only with {confirm: true}.
+ * Manual PDF or supported structured scan report upload: POST queues the import for background triage
+ * (and, when it names a ServiceNow record, the report's attachment to it once triage is done), GET polls
+ * it, and POST /:id/cancel stops it while it is live. POST /:id/upload attaches the finished report to
+ * its record again, and POST /:id/servicenow (or /:id/scanner with {tool}) posts the finished report;
+ * each of those three only with {confirm: true}.
  */
 
 const express = require('express');
@@ -115,6 +118,18 @@ function registerScanImportRoutes(app, { scanImports }) {
   app.get(
     '/api/scan-import/:id',
     handle(req => scanImports.get(req.params.id)),
+  );
+  // {id, accepted}: accepted is false once the import has ended (an import whose triage is done has
+  // ended, even while its report is still being attached to its record). A stopped import posts nothing.
+  app.post(
+    '/api/scan-import/:id/cancel',
+    handle(req => scanImports.cancel(req.params.id)),
+  );
+  // Starts the report's attachment to the import's ServiceNow record again ({"number"} names one for an
+  // import without a record); answers the job at once, with job.upload pending.
+  app.post(
+    '/api/scan-import/:id/upload',
+    handle(req => scanImports.upload(req.params.id, req.body || {})),
   );
   app.post(
     '/api/scan-import/:id/servicenow',

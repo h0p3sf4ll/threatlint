@@ -18,6 +18,9 @@ OPENAI_DEFAULT_MODEL = "gpt-5.6"
 # Gemini through its OpenAI-compatible Chat Completions endpoint (Google AI Studio API key).
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
+# xAI's API host: its documentation moved from docs.x.ai to docs.grok.com, whose examples name api.grok.com.
+GROK_BASE_URL = "https://api.grok.com/v1"
+GROK_DEFAULT_MODEL = "grok-4.7"
 ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 DAYBREAK_OPENAI_MODEL = "gpt-6-sol"
 
@@ -49,13 +52,15 @@ class ModelProvider:
     """One of PROTOCOLS."""
     api_base_url: str | None = None
     """Set only on the rows the shared keyed resolver serves: the fixed https origin their key is sent to.
-    None for lmstudio (--base-url), bedrock and daybreak-bedrock (bedrock builds a regional URL) and the CLIs.
-    Callers build the endpoint from the resolved base URL, never from this field."""
+    None for lmstudio (--base-url), bedrock, bedrock-models and daybreak-bedrock (bedrock builds a regional URL),
+    foundry and foundry-claude (foundry builds the resource's URL) and the CLIs. Callers build the endpoint from
+    the resolved base URL, never from this field."""
     endpoint_path: str = ""
     """Appended to the resolved base URL to make the runner's endpoint ("" when it is already complete)."""
     key_envs: tuple[str, ...] = ()
     """Environment variables the shared keyed resolver reads, in precedence order; the first is named in the
-    missing-key message. Empty for every row without api_base_url: bedrock.configuration owns its own."""
+    missing-key message. Empty for every row without api_base_url: bedrock.configuration and
+    foundry.configuration own theirs."""
     default_model: str = ""
     default_model_source: str = "row"
     """One of DEFAULT_MODEL_SOURCES."""
@@ -110,6 +115,14 @@ REGISTRY = _index(
             default_model=GEMINI_DEFAULT_MODEL,
         ),
         ModelProvider(
+            "grok",
+            "xAI Grok",
+            "chat",
+            api_base_url=GROK_BASE_URL,
+            key_envs=("XAI_API_KEY",),
+            default_model=GROK_DEFAULT_MODEL,
+        ),
+        ModelProvider(
             "claude",
             "Anthropic (Claude)",
             "messages",
@@ -129,6 +142,17 @@ REGISTRY = _index(
         ModelProvider("codex", "Codex (your login)", "codex", headless=True),
         ModelProvider("copilot", "GitHub Copilot CLI (your login)", "copilot", headless=True),
         ModelProvider("bedrock", "Amazon Bedrock (Claude API key)", "messages"),
+        # Bedrock's other models through Bedrock Mantle's OpenAI-compatible Chat Completions; --model is required.
+        ModelProvider("bedrock-models", "Amazon Bedrock (other models, Bedrock API key)", "chat"),
+        # Claude deployed in a Microsoft Foundry resource; --model is the deployment name and is required.
+        ModelProvider(
+            "foundry-claude",
+            "Claude in Microsoft Foundry (API key)",
+            "messages",
+            endpoint_path="/messages",
+        ),
+        # Any model deployed in a Microsoft Foundry resource, through its OpenAI-compatible v1 Chat Completions.
+        ModelProvider("foundry", "Microsoft Foundry (API key)", "chat"),
         ModelProvider(
             "daybreak",
             "Daybreak Blue (OpenAI API)",

@@ -407,4 +407,4 @@ function main(argv = process.argv.slice(2), root = MARKETING) {
 }
 
 if (require.main === module) process.exitCode = main();
-module.exports = { ArchiveError, readPage, validate, render, splice, main };
+module.exports = { ArchiveError, escapeHtml, readPage, validate, render, splice, main };

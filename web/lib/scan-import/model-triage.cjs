@@ -66,7 +66,7 @@ function triagePrompt(parsed, batch, { workspace, filename, supportingEvidence }
     '- Severity is your assessed severity; confidence is CONFIRMED, PLAUSIBLE, THEORETICAL, or UNSPECIFIED when not assessed. Never reproduce secret values; redacted values stay redacted.',
     '',
     'Return ONLY one ```json block, no prose, of this shape with one entry per finding id below:',
-    '{"verdicts":[{"id":"FP-001","disposition":"TRUE POSITIVE|FALSE POSITIVE","unverified":false,"severity":"CRITICAL|HIGH|MEDIUM|LOW|INFO","confidence":"CONFIRMED|PLAUSIBLE|THEORETICAL|UNSPECIFIED",',
+    '{"verdicts":[{"id":"FR-001","disposition":"TRUE POSITIVE|FALSE POSITIVE","unverified":false,"severity":"CRITICAL|HIGH|MEDIUM|LOW|INFO","confidence":"CONFIRMED|PLAUSIBLE|THEORETICAL|UNSPECIFIED",',
     '"rationale":"why, citing the evidence","evidence":"file:line, request/response details, or observations relied on","impact":"one sentence","originalCodeSource":"cited file:line","originalCode":"optional quoted original","fixedCode":"optional proposed replacement","proposedFix":"TRUE POSITIVE only","acceptanceCriteria":["TRUE POSITIVE only"],',
     '"owner":"suggested owner","effort":"Small|Medium|Large","blockingEvidence":"missing evidence for an unverified TRUE POSITIVE","resolutionPlan":"how to verify an unverified TRUE POSITIVE","verifiedSafeBehavior":"FALSE POSITIVE proof","blastRadius":"FALSE POSITIVE only"}]}',
     '',

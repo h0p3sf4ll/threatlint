@@ -373,7 +373,7 @@ NAMES = {
     f"{AVIT}-threatlint-review-0123456789abcdef012.pdf": (False, None, False, False),
 }
 REPORT_MARKDOWN = (
-    "# FP Review\n\n#### [FP-001] — Literal query in synthetic handler\n\n"
+    "# FP Review\n\n#### [FR-001] — Literal query in synthetic handler\n\n"
     f"**Original finding**: {AVIT}; python.synthetic.rule; Semgrep; src/app.py:12\n"
     "**Disposition**: TRUE POSITIVE\n**Severity**: INFO\n**Confidence**: CONFIRMED\n"
     "**Evidence**: `src/app.py:12` passes a bound value.\n"

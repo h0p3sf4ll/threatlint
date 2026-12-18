@@ -11,10 +11,10 @@
  * the fallback. Both stay so until the owner decides on a one-way key migration.
  */
 const crypto = require('node:crypto');
-const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('./http.cjs');
+const { documentsOption } = require('./data/documents.cjs');
 const {
   validateConnection,
   descriptorFor,
@@ -105,15 +105,31 @@ function publicFinding(finding) {
   const { body, revision, closed, closureAcknowledgement, ...safe } = finding;
   return { ...safe };
 }
-function createManagementStore(directory = null) {
+/**
+ * The registry for one scope. With a directory, integration-management.json is read and written through
+ * `documents` (the file adapter unless one is given), and its encryption key, integration-management.key,
+ * is always a private file in that directory: the key never goes where the documents go. Without a
+ * directory the registry lives in memory only.
+ */
+function createManagementStore(directory = null, { documents: documentsAdapter } = {}) {
+  const documents = documentsOption(documentsAdapter);
   const file = directory ? path.join(directory, 'integration-management.json') : null;
   let key = null;
   let state = { version: 1, connections: [], findings: [], operations: [], audit: [] };
   if (file) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    // Read before the key is checked: a saved registry without its key must be refused, not re-keyed.
+    // A registry that exists but cannot be read counts as saved, as existsSync counted it.
+    let text = null,
+      unreadable = false;
+    try {
+      text = documents.read(file);
+    } catch {
+      unreadable = true;
+    }
     const keyFile = path.join(directory, 'integration-management.key');
     if (!fs.existsSync(keyFile)) {
-      if (fs.existsSync(file))
+      if (text !== null || unreadable)
         throw new Error(
           'The integration encryption key is unavailable; existing data was preserved',
         );
@@ -125,9 +141,10 @@ function createManagementStore(directory = null) {
     }
     key = fs.readFileSync(keyFile);
     if (key.length !== 32) throw new Error('The integration encryption key is invalid');
-    if (fs.existsSync(file)) {
+    if (text !== null || unreadable) {
       try {
-        const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (unreadable) throw new Error('Unreadable registry');
+        const saved = JSON.parse(text);
         if (
           ![1, 2].includes(saved.version) ||
           !Array.isArray(saved.connections) ||
@@ -198,7 +215,7 @@ function createManagementStore(directory = null) {
         ? safe
         : { ...safe, encryptedToken: encrypt(token, connection) };
     });
-    writeFileAtomic(file, JSON.stringify({ ...state, connections }, null, 2), {
+    documents.write(file, JSON.stringify({ ...state, connections }, null, 2), {
       ifModeRefused: 'continue',
     });
   }

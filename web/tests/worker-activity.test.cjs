@@ -298,6 +298,73 @@ it('preserves detached AVIT work after the starting connection closes', async t 
   await eventually(async () => !(await f.call('/internal/activity')).body.busy);
 });
 
+it('stays busy while any review set is active, and a hosted worker runs two at once', async t => {
+  const setups = [deferred(), deferred()],
+    entered = [deferred(), deferred()];
+  let started = 0;
+  const f = await fixture(t, {
+    integrations: {
+      semgrepVersion: async () => '1.99.0',
+      threatlintCli: async args => {
+        if (args[0] === 'setup') {
+          const index = started++;
+          entered[index].resolve();
+          await setups[index].promise;
+          return { code: 0, stdout: '[]', stderr: '' };
+        }
+        return { code: 1, stdout: '', stderr: 'Fixture stops before external integration work' };
+      },
+    },
+  });
+  const ws = await f.connect();
+  const replies = [];
+  ws.on('message', raw => replies.push(JSON.parse(raw)));
+  const start = (avits, requestId) =>
+    ws.send(
+      JSON.stringify({
+        action: 'run_avit_batch',
+        avits,
+        requestId,
+        provider: 'lmstudio',
+        model: 'fixture',
+        createFixPr: false,
+      }),
+    );
+  start('AVIT000000000000001', 'first');
+  start('AVIT000000000000002', 'second');
+  await Promise.all(entered.map(entry => entry.promise));
+  start('AVIT000000000000003', 'third');
+  await eventually(() => replies.some(reply => reply.requestId === 'third'));
+  assert.deepEqual(
+    replies
+      .filter(reply => reply.type === 'avit_batch_error')
+      .map(reply => [reply.requestId, reply.code, reply.message]),
+    [
+      [
+        'third',
+        'set_limit',
+        '2 review sets are already running, the most this Workbench runs at once. Stop one or wait for one to finish.',
+      ],
+    ],
+  );
+  const closed = new Promise(resolve => ws.once('close', resolve));
+  ws.terminate();
+  await closed;
+  assert.equal(f.workbench.reviewSets.activeCount, 2);
+  setups[0].resolve();
+  await eventually(() => f.workbench.reviewSets.activeCount === 1);
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  setups[1].resolve();
+  await eventually(async () => !(await f.call('/internal/activity')).body.busy);
+  assert.deepEqual(
+    f.workbench.reviewSets.list().map(summary => [summary.name, summary.status]),
+    [
+      ['Set 2', 'complete'],
+      ['Set 1', 'complete'],
+    ],
+  );
+});
+
 it('reports real runtime scans and unexpired browser authentication sessions as active', async () => {
   const response = deferred(),
     requestStarted = deferred();

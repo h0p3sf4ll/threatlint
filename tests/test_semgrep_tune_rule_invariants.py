@@ -36,7 +36,7 @@ TOKEN = "synthetic-semgrep-token-0123456789"
 VERSION = "r.tl-" + "a" * 32 + ".tuned"
 BUNDLE_RULE = "javascript.app.r"
 
-LEGACY_REPORT = """#### [FP-001] - safe
+LEGACY_REPORT = """#### [FR-001] - safe
 **Tuned rule**:
 
 ```yaml

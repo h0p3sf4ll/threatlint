@@ -1,5 +1,6 @@
 """Organization bootstrap imports metadata atomically, without credential values."""
 
+import base64
 import json
 import os
 import stat
@@ -14,6 +15,15 @@ def isolated_org(monkeypatch, tmp_path):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
     for variable in org_config.ENV.values():
         monkeypatch.delenv(variable, raising=False)
+
+
+def _jwt(claims):
+    """The header and payload of a JWT with these claims; the caller appends a signature."""
+
+    def part(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'HS256', 'typ': 'JWT'})}.{part(claims)}"
 
 
 def _parameter(monkeypatch, payload):
@@ -107,6 +117,12 @@ def test_region_uses_app_environment_then_saved_then_legacy_default(monkeypatch)
         {"ssoUrl": "https://exa mple.com"},
         {"snowClientSecretParameter": "--debug"},
         {"awsProfile": "--debug"},
+        {"supabaseUrl": "http://abcdefghijklmnopqrst.supabase.co"},
+        {"supabaseUrl": "https://user:synthetic-secret@abcdefghijklmnopqrst.supabase.co"},
+        {"supabasePublishableKey": "sb_secret_synthetic-secret"},
+        {"supabasePublishableKey": f"{_jwt({'role': 'service_role'})}.synthetic-secret"},
+        {"supabasePublishableKey": f"{_jwt({'role': 'authenticated'})}.synthetic-secret"},
+        {"supabasePublishableKey": "synthetic-secret"},
         "malformed-synthetic-secret",
     ],
 )
@@ -178,3 +194,18 @@ def test_metadata_update_preserves_unrelated_settings_on_atomic_failure(monkeypa
         )
     assert org_config.path().read_text() == original
     assert list(org_config.path().parent.glob(".org-*.tmp")) == []
+
+
+@pytest.mark.parametrize("key", ["sb_publishable_example", f"{_jwt({'role': 'anon'})}.signature"])
+def test_shared_library_project_and_publishable_key_are_distributed(monkeypatch, key):
+    payload = {
+        "supabaseUrl": "https://abcdefghijklmnopqrst.supabase.co",
+        "supabasePublishableKey": key,
+    }
+    _parameter(monkeypatch, payload)
+    destination = org_config.bootstrap("/example/org")
+    saved = json.loads(destination.read_text())
+    assert saved["supabaseUrl"] == payload["supabaseUrl"]
+    assert saved["supabasePublishableKey"] == key
+    assert org_config.ENV["supabaseUrl"] == "THREATLINT_SUPABASE_URL"
+    assert org_config.ENV["supabasePublishableKey"] == "THREATLINT_SUPABASE_PUBLISHABLE_KEY"

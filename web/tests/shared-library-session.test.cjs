@@ -1,0 +1,719 @@
+'use strict';
+
+/**
+ * Feature: a member signs in to the shared library with an email code, and the session keeps its
+ * tokens safe, fresh and single-use (web/lib/shared-library/session.cjs).
+ *
+ * Supabase is a fake behind fetchImpl: it issues numbered token pairs, rotates refresh tokens once,
+ * and answers the membership table. No scenario reaches the network.
+ */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { describe, it } = require('node:test');
+const { createSupabaseClient } = require('../lib/shared-library/client.cjs');
+const { createSharedSession, TEXTS, NOTICES } = require('../lib/shared-library/session.cjs');
+
+const HOST = 'abcdefghijklmnopqrst.supabase.co';
+const CONFIG = Object.freeze({
+  url: `https://${HOST}`,
+  key: 'sb_publishable_example',
+  host: HOST,
+});
+const ALICE = '11111111-1111-4111-8111-111111111111';
+const EMAIL = 'alice@example.com';
+const CODE = '12345678';
+const HOUR = 3600;
+
+function temporary(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-shared-session-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+const reply = (status, body, headers = {}) =>
+  new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  });
+
+/**
+ * A fake Supabase project. Token pairs are numbered (access-N, refresh-N); a refresh token works
+ * once. members maps user id to its membership row. fail(name) may return a Response to answer
+ * instead (name: otp, verify, token, logout, members). clock() is the fake's own now in seconds.
+ */
+function fakeSupabase({
+  members = { [ALICE]: { display_name: 'Alice', email: EMAIL } },
+  clock,
+} = {}) {
+  const fake = {
+    calls: [],
+    issued: 0,
+    refreshTokens: new Map(),
+    rejected: new Set(),
+    members,
+    failures: {},
+    /** Called when a request with an access token arrives (to check what was saved by then). */
+    onToken: null,
+    expiresIn: HOUR,
+    /** delays[name]: a promise the request waits for before it is answered (a slow project). */
+    delays: {},
+  };
+  const pair = () => {
+    fake.issued++;
+    const n = fake.issued;
+    fake.refreshTokens.set(`refresh-${n}`, 'live');
+    return {
+      access_token: `access-${n}`,
+      refresh_token: `refresh-${n}`,
+      token_type: 'bearer',
+      expires_in: fake.expiresIn,
+      expires_at: Math.floor(clock() / 1000) + fake.expiresIn,
+      user: { id: ALICE, email: EMAIL },
+    };
+  };
+  fake.fetchImpl = async (url, init) => {
+    const target = new URL(url);
+    const body = init.body ? JSON.parse(init.body) : null;
+    const token = (init.headers.Authorization || '').replace(/^Bearer /, '');
+    const name =
+      {
+        '/auth/v1/otp': 'otp',
+        '/auth/v1/verify': 'verify',
+        '/auth/v1/token': 'token',
+        '/auth/v1/logout': 'logout',
+        '/rest/v1/threatlint_members': 'members',
+      }[target.pathname] || target.pathname;
+    fake.calls.push({ name, url, method: init.method, body, token, headers: init.headers });
+    if (fake.delays[name]) await fake.delays[name];
+    if (token) fake.onToken?.(token, name);
+    const injected = fake.failures[name]?.(body);
+    if (injected) return injected;
+    if (name === 'otp') return reply(200, {});
+    if (name === 'verify')
+      return body.token === CODE
+        ? reply(200, pair())
+        : reply(403, { code: 'otp_expired', message: 'Token has expired or is invalid' });
+    if (name === 'token') {
+      const state = fake.refreshTokens.get(body.refresh_token);
+      if (state === 'used')
+        return reply(400, { code: 'refresh_token_already_used', message: 'Already Used' });
+      if (state !== 'live') return reply(400, { code: 'refresh_token_not_found' });
+      fake.refreshTokens.set(body.refresh_token, 'used');
+      return reply(200, pair());
+    }
+    if (name === 'logout') return new Response(null, { status: 204 });
+    if (name === 'members') {
+      if (fake.rejected.has(token)) return reply(401, { code: 'PGRST301', message: 'JWT expired' });
+      const id = target.searchParams.get('user_id').replace(/^eq\./, '');
+      const row = fake.members[id];
+      return reply(200, row ? [{ user_id: id, ...row }] : []);
+    }
+    return reply(404, { message: 'unknown' });
+  };
+  return fake;
+}
+
+/** A secretBox that "encrypts" reversibly and records its use; broken() makes decryption fail. */
+function fakeBox() {
+  const box = {
+    encrypted: [],
+    decrypted: [],
+    broken: false,
+    rotate: false,
+    /** A promise each encryption waits for (a slow safeStorage), and how many are waiting. */
+    gate: null,
+    waiting: 0,
+    async encrypt(text) {
+      box.encrypted.push(text);
+      if (box.gate) {
+        box.waiting++;
+        await box.gate;
+      }
+      return Buffer.from(`sealed:${text}`).toString('base64');
+    },
+    async decrypt(base64) {
+      const text = Buffer.from(base64, 'base64').toString();
+      if (box.broken || !text.startsWith('sealed:')) throw new Error('cannot decrypt');
+      box.decrypted.push(text.slice(7));
+      return box.rotate ? { text: text.slice(7), reEncrypt: true } : text.slice(7);
+    },
+  };
+  return box;
+}
+
+function setup(t, { members, secretBox = null, storageDir = temporary(t), config = CONFIG } = {}) {
+  let time = 1_765_700_000_000;
+  const clock = () => time;
+  const fake = fakeSupabase({ members, clock });
+  const logs = [];
+  const make = (options = {}) =>
+    createSharedSession({
+      config,
+      storageDir,
+      client: createSupabaseClient({ url: config.url, key: config.key, fetchImpl: fake.fetchImpl }),
+      secretBox,
+      now: clock,
+      log: message => logs.push(message),
+      ...options,
+    });
+  return {
+    fake,
+    logs,
+    storageDir,
+    file: path.join(storageDir, 'shared-library.json'),
+    session: make(),
+    make,
+    advance: ms => {
+      time += ms;
+    },
+    clock,
+  };
+}
+
+const saved = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+async function signedIn(t, options) {
+  const context = setup(t, options);
+  await context.session.requestCode(EMAIL);
+  await context.session.verifyCode(EMAIL, CODE);
+  return context;
+}
+
+/** A promise and the function that resolves it. */
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** Lets pending callbacks run until check() holds (at most 200 turns of the event loop). */
+async function until(check) {
+  for (let turn = 0; turn < 200 && !check(); turn++)
+    await new Promise(resolve => setImmediate(resolve));
+  assert.ok(check(), 'the awaited step happened');
+}
+
+async function rejection(promise) {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  assert.fail('expected a refusal');
+}
+
+describe('Feature: requesting a sign-in code', () => {
+  it('Scenario: Given an email when a code is requested then the project is asked without creating a user and the state is code_sent', async t => {
+    const { fake, session } = setup(t);
+    assert.equal(session.status().state, 'signed_out');
+    const status = await session.requestCode(` ${EMAIL} `);
+    assert.deepEqual(fake.calls[0].body, { email: EMAIL, create_user: false });
+    assert.equal(fake.calls[0].headers['X-Supabase-Api-Version'], '2024-01-01');
+    assert.equal(status.state, 'code_sent');
+    assert.equal(status.email, EMAIL);
+  });
+
+  it('Scenario: Given an email with no account, an unconfirmed account or too many requests when a code is requested then each answers its own text and code', async t => {
+    for (const [answer, status, code, text] of [
+      [
+        reply(422, { code: 'otp_disabled', message: 'Signups not allowed for otp' }),
+        403,
+        'otp_disabled',
+        TEXTS.otp_disabled(EMAIL),
+      ],
+      [reply(422, { code: 'signup_disabled' }), 403, 'signup_disabled', TEXTS.signup_disabled()],
+      [
+        reply(429, { code: 'over_email_send_rate_limit' }),
+        429,
+        'rate_limited',
+        TEXTS.rate_limited(),
+      ],
+      [reply(400, { code: 'over_request_rate_limit' }), 429, 'rate_limited', TEXTS.rate_limited()],
+      [reply(503, { message: 'down' }), 503, 'library_unavailable', null],
+    ]) {
+      const { fake, session } = setup(t);
+      fake.failures.otp = () => answer;
+      const error = await rejection(session.requestCode(EMAIL));
+      assert.equal(error.status, status, code);
+      assert.equal(error.code, code);
+      if (text) assert.equal(error.message, text);
+      assert.equal(session.status().state, 'signed_out');
+    }
+  });
+
+  it('Scenario: Given something that is not an email when a code is requested then it is refused before Supabase is asked', async t => {
+    const { fake, session } = setup(t);
+    for (const value of ['', 'alice', 'a b@example.com', `${'a'.repeat(400)}@example.com`, 42]) {
+      const error = await rejection(session.requestCode(value));
+      assert.equal(error.code, 'invalid_email');
+    }
+    assert.equal(fake.calls.length, 0);
+  });
+});
+
+describe('Feature: signing in with the code', () => {
+  it('Scenario: Given the right code when verified then the member is signed in, the pair is saved at mode 0600, and the status carries no token', async t => {
+    const { fake, session, file } = await signedIn(t);
+    const status = session.status();
+    assert.equal(status.state, 'signed_in');
+    assert.deepEqual(status.user, { id: ALICE, name: 'Alice', email: EMAIL });
+    assert.deepEqual(status.consent, { needed: true });
+    assert.equal(status.active, false);
+    assert.equal(status.protection, 'file');
+    assert.equal(JSON.stringify(status).includes('access-1'), false);
+    assert.equal(JSON.stringify(status).includes('refresh-1'), false);
+    assert.deepEqual(fake.calls[1].body, { type: 'email', email: EMAIL, token: CODE });
+    const stored = saved(file);
+    assert.equal(stored.version, 1);
+    assert.equal(stored.project, HOST);
+    assert.equal(stored.session.protection, 'file');
+    assert.equal(stored.session.refreshToken, 'refresh-1');
+    assert.equal(stored.session.userId, ALICE);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(session.member(), { id: ALICE, name: 'Alice', email: EMAIL });
+    // The membership read carried the new token.
+    assert.equal(fake.calls.at(-1).name, 'members');
+    assert.equal(fake.calls.at(-1).token, 'access-1');
+  });
+
+  it('Scenario: Given a wrong or expired code when verified then the scanner-aware text is answered and nothing is saved', async t => {
+    const { session, file } = setup(t);
+    await session.requestCode(EMAIL);
+    const error = await rejection(session.verifyCode(EMAIL, '99999999'));
+    assert.equal(error.code, 'otp_expired');
+    assert.equal(error.message, TEXTS.otp_expired());
+    assert.equal(fs.existsSync(file) ? saved(file).session : null, null);
+    assert.equal(session.status().state, 'code_sent');
+  });
+
+  it('Scenario: Given a code that is not 6 to 10 digits when verified then it is refused before Supabase is asked', async t => {
+    const { fake, session } = setup(t);
+    for (const code of ['12345', '12345678901', 'abcdef', '', null]) {
+      const error = await rejection(session.verifyCode(EMAIL, code));
+      assert.equal(error.code, 'invalid_code');
+    }
+    assert.equal(fake.calls.length, 0);
+  });
+
+  it('Scenario: Given a signed-in user with no membership row when verified then not_member is answered and the state is not_member', async t => {
+    const { session } = setup(t, { members: {} });
+    await session.requestCode(EMAIL);
+    const error = await rejection(session.verifyCode(EMAIL, CODE));
+    assert.equal(error.status, 403);
+    assert.equal(error.code, 'not_member');
+    assert.equal(error.message, TEXTS.not_member(EMAIL));
+    const status = session.status();
+    assert.equal(status.state, 'not_member');
+    assert.equal(status.user, null);
+    assert.equal(status.active, false);
+    assert.equal(session.member(), null);
+  });
+
+  it('Scenario: Given the membership read fails once right after the code is verified, when signing in, then it is read again after a moment and the member is asked the consent question', async t => {
+    const { fake, make, logs } = setup(t);
+    const session = make({ membershipRetryMs: 5 });
+    let failures = 1;
+    fake.failures.members = () => (failures-- > 0 ? reply(503, { message: 'down' }) : null);
+    await session.requestCode(EMAIL);
+    const status = await session.verifyCode(EMAIL, CODE);
+    assert.equal(fake.calls.filter(call => call.name === 'members').length, 2);
+    assert.equal(status.state, 'signed_in');
+    assert.deepEqual(status.user, { id: ALICE, name: 'Alice', email: EMAIL });
+    assert.deepEqual(status.consent, { needed: true });
+    assert.equal(status.notice, undefined);
+    assert.match(logs[0], /trying again/);
+  });
+
+  it('Scenario: Given the membership read fails twice after the code is verified, when signing in, then it is signed in with the membership unknown, and the status says it is being checked', async t => {
+    const { fake, make } = setup(t);
+    const session = make({ membershipRetryMs: 5 });
+    fake.failures.members = () => reply(503, { message: 'down' });
+    await session.requestCode(EMAIL);
+    const status = await session.verifyCode(EMAIL, CODE);
+    assert.equal(fake.calls.filter(call => call.name === 'members').length, 2);
+    assert.equal(status.state, 'signed_in');
+    assert.equal(status.user, null);
+    assert.equal(status.active, false);
+    assert.equal(status.notice, NOTICES.checking);
+    assert.equal(NOTICES.checking, 'Checking your membership of the library…');
+    delete fake.failures.members;
+    await session.checkMembership();
+    assert.equal(session.status().notice, undefined);
+    assert.deepEqual(session.status().consent, { needed: true });
+  });
+
+  it('Scenario: Given a membership added later when membership is checked then the state flips to signed_in, and a removal flips it back', async t => {
+    const { fake, session } = setup(t, { members: {} });
+    await session.requestCode(EMAIL);
+    await rejection(session.verifyCode(EMAIL, CODE));
+    const changes = [];
+    session.onChange(status => changes.push(status.state));
+    fake.members[ALICE] = { display_name: 'Alice', email: EMAIL };
+    assert.deepEqual(await session.checkMembership(), { id: ALICE, name: 'Alice', email: EMAIL });
+    assert.equal(session.status().state, 'signed_in');
+    delete fake.members[ALICE];
+    assert.equal(await session.checkMembership(), null);
+    assert.equal(session.status().state, 'not_member');
+    assert.deepEqual(changes, ['signed_in', 'not_member']);
+  });
+
+  it('Scenario: Given a hostile display name when membership is read then it is one bounded line', async t => {
+    const { session } = await signedIn(t, {
+      members: { [ALICE]: { display_name: `Al\u0000ice\n${'x'.repeat(200)}`, email: EMAIL } },
+    });
+    const { name } = session.member();
+    assert.ok(name.length <= 80);
+    assert.equal(/[\u0000-\u001f]/.test(name), false);
+  });
+});
+
+describe('Feature: access tokens stay fresh through one refresh at a time', () => {
+  it('Scenario: Given a token valid for more than a minute when asked then it is used as is', async t => {
+    const { fake, session, advance } = await signedIn(t);
+    advance((HOUR - 61) * 1000);
+    assert.equal(await session.accessToken(), 'access-1');
+    assert.equal(fake.calls.filter(call => call.name === 'token').length, 0);
+  });
+
+  it('Scenario: Given a token about to expire and five concurrent callers when asked then one refresh runs, all get the new token, and it was saved before its first use', async t => {
+    const { fake, session, advance, file } = await signedIn(t);
+    advance((HOUR - 30) * 1000);
+    const seenOnDisk = [];
+    fake.onToken = token => {
+      if (token === 'access-2') seenOnDisk.push(saved(file).session.refreshToken);
+    };
+    const tokens = await Promise.all(Array.from({ length: 5 }, () => session.accessToken()));
+    assert.deepEqual(tokens, Array(5).fill('access-2'));
+    const refreshes = fake.calls.filter(call => call.name === 'token');
+    assert.equal(refreshes.length, 1);
+    assert.deepEqual(refreshes[0].body, { refresh_token: 'refresh-1' });
+    assert.equal(new URL(refreshes[0].url).searchParams.get('grant_type'), 'refresh_token');
+    // The membership read after the refresh used access-2, and the file held refresh-2 by then.
+    assert.ok(seenOnDisk.length >= 1);
+    assert.deepEqual([...new Set(seenOnDisk)], ['refresh-2']);
+    assert.equal(saved(file).session.accessToken, 'access-2');
+  });
+
+  it('Scenario: Given a token the database refused when the work is retried then it is refreshed once, and a refusal of an old token does not refresh again', async t => {
+    const { fake, session } = await signedIn(t);
+    fake.rejected.add('access-1');
+    assert.deepEqual(await session.checkMembership(), { id: ALICE, name: 'Alice', email: EMAIL });
+    assert.equal(fake.calls.filter(call => call.name === 'token').length, 1);
+    assert.equal(await session.accessToken({ refused: 'access-1' }), 'access-2');
+    assert.equal(fake.calls.filter(call => call.name === 'token').length, 1);
+  });
+
+  it('Scenario: Given a refresh token used elsewhere when a refresh is refused then the session signs out locally with a notice and is never retried', async t => {
+    const { fake, session, advance, file } = await signedIn(t);
+    fake.refreshTokens.set('refresh-1', 'used');
+    advance(HOUR * 1000);
+    const error = await rejection(session.accessToken());
+    assert.equal(error.kind, 'unavailable');
+    assert.equal(error.code, 'signed_out');
+    const status = session.status();
+    assert.equal(status.state, 'signed_out');
+    assert.equal(status.notice, NOTICES.signedOut);
+    assert.equal(saved(file).session, null);
+    await rejection(session.accessToken());
+    assert.equal(fake.calls.filter(call => call.name === 'token').length, 1);
+  });
+
+  it('Scenario: Given each code that means the session is gone when a refresh is refused then it signs out', async t => {
+    for (const code of [
+      'refresh_token_not_found',
+      'session_not_found',
+      'session_expired',
+      'user_banned',
+      'user_not_found',
+    ]) {
+      const { fake, session, advance } = await signedIn(t);
+      fake.failures.token = () => reply(400, { code });
+      advance(HOUR * 1000);
+      await rejection(session.accessToken());
+      assert.equal(session.status().state, 'signed_out', code);
+    }
+  });
+
+  it('Scenario: Given the project cannot be reached when a refresh is needed then the session is kept and the error is unavailable', async t => {
+    const { fake, session, advance } = await signedIn(t);
+    fake.failures.token = () => reply(502, { message: 'bad gateway' });
+    advance(HOUR * 1000);
+    const error = await rejection(session.accessToken());
+    assert.equal(error.kind, 'unavailable');
+    assert.equal(session.status().state, 'signed_in');
+    delete fake.failures.token;
+    assert.equal(await session.accessToken(), 'access-2');
+  });
+});
+
+describe('Feature: signing out', () => {
+  it('Scenario: Given a fresh token when signing out then logout?scope=local is called with it and the session leaves the file', async t => {
+    const { fake, session, file } = await signedIn(t);
+    const status = await session.signOut();
+    const logout = fake.calls.find(call => call.name === 'logout');
+    assert.equal(new URL(logout.url).searchParams.get('scope'), 'local');
+    assert.equal(logout.token, 'access-1');
+    assert.equal(status.state, 'signed_out');
+    assert.equal(status.notice, undefined);
+    assert.equal(saved(file).session, null);
+  });
+
+  it('Scenario: Given an expired token when signing out then it refreshes first and logs out with the new token', async t => {
+    const { fake, session, advance } = await signedIn(t);
+    advance(HOUR * 1000 + 1);
+    await session.signOut();
+    const names = fake.calls.map(call => call.name);
+    assert.deepEqual(names.slice(-3), ['token', 'members', 'logout']);
+    assert.equal(fake.calls.at(-1).token, 'access-2');
+  });
+
+  it('Scenario: Given an expired token whose session is already gone when signing out then no logout is sent and the file is cleared', async t => {
+    const { fake, session, advance, file } = await signedIn(t);
+    fake.failures.token = () => reply(400, { code: 'session_not_found' });
+    advance(HOUR * 1000 + 1);
+    const status = await session.signOut();
+    assert.equal(
+      fake.calls.some(call => call.name === 'logout'),
+      false,
+    );
+    assert.equal(status.state, 'signed_out');
+    assert.equal(status.notice, undefined);
+    assert.equal(saved(file).session, null);
+  });
+
+  it('Scenario: Given the project is unreachable when signing out then the session still leaves this computer', async t => {
+    const { fake, session, file } = await signedIn(t);
+    fake.failures.logout = () => reply(503, {});
+    await session.signOut();
+    assert.equal(saved(file).session, null);
+  });
+});
+
+describe('Feature: a sign-out is never undone by work still in flight', () => {
+  it('Scenario: Given a refresh whose box is still encrypting when the member signs out, then the sign-out stands in memory and on disk, and the caller waiting for a token gets signed_out', async t => {
+    const box = fakeBox();
+    const { fake, session, advance, file } = await signedIn(t, { secretBox: box });
+    // The token is still fresh, so the sign-out sends its (slow) logout without refreshing first.
+    const logout = deferred();
+    fake.delays.logout = logout.promise;
+    const signingOut = session.signOut();
+    await until(() => fake.calls.some(call => call.name === 'logout'));
+    // Meanwhile the token falls due: a publish refreshes it, and safeStorage is slow to encrypt.
+    advance(HOUR * 1000);
+    const sealed = deferred();
+    box.gate = sealed.promise;
+    const token = session.accessToken().then(
+      value => ({ value }),
+      error => ({ error }),
+    );
+    await until(() => box.waiting > 0);
+    logout.resolve();
+    assert.equal((await signingOut).state, 'signed_out');
+    sealed.resolve();
+    const { value, error } = await token;
+    assert.equal(value, undefined);
+    assert.equal(error.code, 'signed_out');
+    assert.equal(session.status().state, 'signed_out');
+    assert.equal(saved(file).session, null);
+    assert.equal(session.member(), null);
+    await rejection(session.accessToken());
+  });
+
+  it('Scenario: Given a refresh in flight when settle() is awaited then it resolves only once the rotated pair is saved', async t => {
+    const { fake, session, advance, file } = await signedIn(t);
+    advance(HOUR * 1000);
+    const answer = deferred();
+    fake.delays.token = answer.promise;
+    const pending = session.accessToken();
+    await until(() => fake.calls.some(call => call.name === 'token'));
+    let settled = false;
+    const settling = session.settle().then(() => {
+      settled = true;
+    });
+    for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    answer.resolve();
+    await settling;
+    assert.equal(saved(file).session.refreshToken, 'refresh-2');
+    assert.equal(await pending, 'access-2');
+    // Nothing in flight: it resolves at once.
+    await session.settle();
+  });
+
+  it('Scenario: Given the session was closed and its folder removed when a refresh still in flight finishes, then the folder is not created again and the failed save is logged', async t => {
+    const { fake, session, advance, storageDir, logs } = await signedIn(t);
+    advance(HOUR * 1000);
+    const answer = deferred();
+    fake.delays.token = answer.promise;
+    const pending = session.accessToken();
+    await until(() => fake.calls.some(call => call.name === 'token'));
+    session.close();
+    fs.rmSync(storageDir, { recursive: true, force: true });
+    answer.resolve();
+    assert.equal(await pending, 'access-2');
+    assert.equal(fs.existsSync(storageDir), false);
+    assert.ok(logs.some(line => /could not be saved \(ENOENT\)/.test(line)));
+  });
+});
+
+describe('Feature: the saved file across restarts, projects and protection', () => {
+  it('Scenario: Given a saved sign-in when the Workbench starts again then it is signed in with the saved token and member', async t => {
+    const { make, fake } = await signedIn(t);
+    const again = make();
+    assert.equal(again.status().state, 'signed_in');
+    assert.deepEqual(again.member(), { id: ALICE, name: 'Alice', email: EMAIL });
+    const calls = fake.calls.length;
+    assert.equal(await again.accessToken(), 'access-1');
+    assert.equal(fake.calls.length, calls);
+  });
+
+  it('Scenario: Given a saved sign-in of another project when the session starts then it is discarded, and consent is kept per project and user', async t => {
+    const first = await signedIn(t);
+    first.session.consent(false);
+    const before = saved(first.file).consent;
+    const otherHost = 'bbbbbbbbbbbbbbbbbbbb.supabase.co';
+    const other = first.make({
+      config: { url: `https://${otherHost}`, key: CONFIG.key, host: otherHost },
+    });
+    assert.equal(other.status().state, 'signed_out');
+    assert.equal(other.status().project, otherHost);
+    const stored = saved(first.file);
+    assert.equal(stored.session, null);
+    assert.equal(stored.project, otherHost);
+    assert.deepEqual(stored.consent, before);
+    assert.deepEqual(Object.keys(before), [`${HOST}|${ALICE}`]);
+  });
+
+  it('Scenario: Given a secretBox when signed in then the file holds only ciphertext, and a restart decrypts it', async t => {
+    const box = fakeBox();
+    const { file, make, session } = await signedIn(t, { secretBox: box });
+    const text = fs.readFileSync(file, 'utf8');
+    for (const token of ['access-1', 'refresh-1']) assert.equal(text.includes(token), false);
+    assert.equal(saved(file).session.protection, 'safeStorage');
+    assert.equal(session.status().protection, 'safeStorage');
+    const again = make();
+    assert.equal(await again.accessToken(), 'access-1');
+    assert.deepEqual(box.decrypted, ['refresh-1', 'access-1']);
+  });
+
+  it('Scenario: Given a box whose key has rotated when the saved sign-in is read then it is encrypted again', async t => {
+    const box = fakeBox();
+    const { make } = await signedIn(t, { secretBox: box });
+    box.rotate = true;
+    box.encrypted.length = 0;
+    const again = make();
+    await again.load();
+    assert.deepEqual(box.encrypted.sort(), ['access-1', 'refresh-1']);
+  });
+
+  it('Scenario: Given a file that cannot be decrypted when the session loads then it is signed out with a notice, and a new sign-in replaces it', async t => {
+    const box = fakeBox();
+    const { make, file } = await signedIn(t, { secretBox: box });
+    box.broken = true;
+    const again = make();
+    await again.load();
+    const status = again.status();
+    assert.equal(status.state, 'signed_out');
+    assert.equal(status.notice, NOTICES.unreadable);
+    await rejection(again.accessToken());
+    box.broken = false;
+    await again.requestCode(EMAIL);
+    await again.verifyCode(EMAIL, CODE);
+    assert.equal(again.status().state, 'signed_in');
+    assert.equal(again.status().notice, undefined);
+    assert.equal(saved(file).session.protection, 'safeStorage');
+  });
+
+  it('Scenario: Given a safeStorage file and no secretBox when the session starts then it is signed out with a notice and the ciphertext is never rewritten in a weaker form', async t => {
+    const box = fakeBox();
+    const { make, file } = await signedIn(t, { secretBox: box });
+    const sealed = saved(file).session;
+    const plain = make({ secretBox: null });
+    assert.equal(plain.status().state, 'signed_out');
+    assert.equal(plain.status().notice, NOTICES.unreadable);
+    plain.dismissBanner();
+    plain.origin();
+    assert.deepEqual(saved(file).session, sealed);
+    assert.equal(saved(file).bannerDismissed, true);
+  });
+
+  it('Scenario: Given an unreadable or malformed file when the session starts then it starts signed out', async t => {
+    const storageDir = temporary(t);
+    fs.writeFileSync(path.join(storageDir, 'shared-library.json'), '{not json');
+    const { session, logs } = setup(t, { storageDir });
+    assert.equal(session.status().state, 'signed_out');
+    assert.equal(logs.length, 1);
+    fs.writeFileSync(
+      path.join(storageDir, 'shared-library.json'),
+      JSON.stringify({ project: HOST, session: { protection: 'file', userId: 'not-a-uuid' } }),
+    );
+    assert.equal(setup(t, { storageDir }).session.status().state, 'signed_out');
+  });
+});
+
+describe('Feature: origin, consent and the banner', () => {
+  it('Scenario: Given a new installation when its origin is asked twice and after a restart then it is one random UUID', async t => {
+    const { session, make, file } = setup(t);
+    const origin = session.origin();
+    assert.match(origin, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.equal(session.origin(), origin);
+    assert.equal(make().origin(), origin);
+    assert.equal(saved(file).origin, origin);
+  });
+
+  it('Scenario: Given a signed-in member when consent is answered then shareFrom is now or 0, the session is active, and it is kept per project and user', async t => {
+    const { session, clock, make } = await signedIn(t);
+    assert.equal(session.shareFrom(), null);
+    const status = session.consent(false);
+    assert.equal(session.shareFrom(), clock());
+    assert.equal(status.active, true);
+    assert.equal(Object.hasOwn(status, 'consent'), false);
+    session.consent(true);
+    assert.equal(session.shareFrom(), 0);
+    assert.equal(make().shareFrom(), 0);
+  });
+
+  it('Scenario: Given consent was answered when it is answered again then it only widens: "only new" never moves shareFrom forward, so no report that was shared drops out', async t => {
+    const { session, clock, advance, make } = await signedIn(t);
+    session.consent(false);
+    const first = clock();
+    advance(60_000);
+    session.consent(false);
+    assert.equal(session.shareFrom(), first);
+    session.consent(true);
+    assert.equal(session.shareFrom(), 0);
+    advance(60_000);
+    const status = session.consent(false);
+    assert.equal(session.shareFrom(), 0);
+    assert.equal(status.active, true);
+    assert.equal(make().shareFrom(), 0);
+  });
+
+  it('Scenario: Given no sign-in or a non-boolean answer when consent is given then it is refused', async t => {
+    const { session } = setup(t);
+    assert.equal(
+      (await rejection(Promise.resolve().then(() => session.consent(true)))).code,
+      'not_signed_in',
+    );
+    const member = await signedIn(t);
+    assert.equal(
+      (await rejection(Promise.resolve().then(() => member.session.consent('yes')))).code,
+      'invalid_consent',
+    );
+  });
+
+  it('Scenario: Given the banner when it is dismissed then it stays dismissed after a restart and listeners hear of it', async t => {
+    const { session, make } = setup(t);
+    const heard = [];
+    const unsubscribe = session.onChange(status => heard.push(status.bannerDismissed));
+    session.dismissBanner();
+    unsubscribe();
+    session.dismissBanner();
+    assert.deepEqual(heard, [true]);
+    assert.equal(make().status().bannerDismissed, true);
+  });
+});

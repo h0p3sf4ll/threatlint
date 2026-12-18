@@ -53,6 +53,7 @@ TOP_LEVEL = [
     "detect-xshell",
     "detect-2shell",
     "detect-4shell",
+    "bom",
 ]
 
 # name -> (minimal valid argv, module the handler is patched on, handler attribute)
@@ -116,6 +117,7 @@ DISPATCH = {
         "threatlint.detect_xshell.cli",
         "cmd_detect_xshell",
     ),
+    "bom": (["bom", "store"], "threatlint.bom.cli", "cmd_bom"),
 }
 
 
@@ -182,7 +184,7 @@ def test_given_plugins_are_disabled_when_the_parser_builds_then_the_top_level_na
     cli,
 ):
     assert _top_level(cli.build_parser()) == TOP_LEVEL
-    assert len(TOP_LEVEL) == 31
+    assert len(TOP_LEVEL) == 32
     assert set(DISPATCH) == set(TOP_LEVEL)
 
 

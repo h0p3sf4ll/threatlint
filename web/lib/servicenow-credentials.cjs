@@ -7,6 +7,13 @@
  */
 
 const { HttpError } = require('./http.cjs');
+const {
+  ServiceNowStepError,
+  SETTINGS,
+  webWorker,
+  serverSetting,
+  ATTACH_BY_HAND,
+} = require('./servicenow-client.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
 const { orgValue } = require('./org-config.cjs');
 const { awsRegion } = require('./parameter-store.cjs');
@@ -55,14 +62,51 @@ function validateInstanceUrl(value) {
   );
   if (!extra.has(host) && !SERVICENOW_DOMAINS.some(domain => host.endsWith(domain))) {
     throw new HttpError(
-      `${host} is not a ServiceNow host. Add custom instance domains to THREATLINT_SNOW_ALLOWED_HOSTS.`,
+      webWorker()
+        ? `${host} is not a ServiceNow host. Use the instance's https://<instance>.service-now.com URL, or ${serverSetting('THREATLINT_SNOW_ALLOWED_HOSTS', host, { add: true })}.`
+        : `${host} is not a ServiceNow host. Add custom instance domains to THREATLINT_SNOW_ALLOWED_HOSTS.`,
     );
   }
   return url.origin;
 }
 
-/** Credentials from the request, with any field left empty taken from the saved Threatlint config. */
-function validateCredentials(value) {
+/**
+ * Where to add the client ID and secret, ending with its full stop; with `upload` (an upload to a
+ * record), also when to retry. A web profile worker cannot sign in to AWS (aws-login.cjs refuses
+ * it there), so it is not sent to Parameter Store. There the connection belongs to the member's own
+ * profile and saving it needs the administrator role: no one can save it for another member, so a
+ * member without that role (an analyst, the role that imports scans) is told to ask an administrator
+ * of their company for the role, and for an upload also how to attach the report by hand meanwhile.
+ */
+function missingCredentialsRemedy({ upload = false } = {}) {
+  const role =
+    'Only a member with the administrator role can save it, and only for their own profile; without that role, ask a company administrator for it';
+  if (webWorker())
+    return upload
+      ? `Connect ServiceNow for your profile in ${SETTINGS}, then retry. ${role}, or ${ATTACH_BY_HAND}.`
+      : `Connect ServiceNow for your profile in ${SETTINGS}. ${role}.`;
+  const remedy =
+    'Add the ServiceNow client ID and secret in Settings → Integrations → ServiceNow AVIT. The secret can come from AWS Parameter Store; sign in through SSO to request access.';
+  return upload ? remedy.replace(/\.$/, ', then retry.') : remedy;
+}
+
+/** The credentials step of an upload to `record`: ServiceNow is not connected for this profile. */
+function notConnected(record, remedy) {
+  return new ServiceNowStepError({
+    record,
+    step: 'credentials',
+    status: 400,
+    what: 'ServiceNow is not connected for this profile',
+    remedy,
+  });
+}
+
+/**
+ * Credentials from the request, with any field left empty taken from the saved Threatlint config.
+ * With options.record (the AVIT, ISST or SCTASK an upload is for), a missing or unusable connection is
+ * a ServiceNowStepError of the credentials step that names that record.
+ */
+function validateCredentials(value, { record } = {}) {
   const sent = value && typeof value === 'object' ? value : {};
   const saved = readServiceNow();
   const pick = name => (typeof sent[name] === 'string' && sent[name].trim()) || saved[name];
@@ -80,15 +124,21 @@ function validateCredentials(value) {
     clientId.length > 500 ||
     clientSecret.length > 2000
   ) {
-    throw new HttpError(
-      'Add the ServiceNow client ID and secret in Settings. They are in AWS Parameter Store; sign in through SSO to request access.',
-    );
+    if (record)
+      throw notConnected(
+        record,
+        `No client ID and secret are saved. ${missingCredentialsRemedy({ upload: true })}`,
+      );
+    throw new HttpError(missingCredentialsRemedy());
   }
-  return {
-    instance: validateInstanceUrl(credentials.instance),
-    clientId: clientId.trim(),
-    clientSecret: clientSecret.trim(),
-  };
+  let instance;
+  try {
+    instance = validateInstanceUrl(credentials.instance);
+  } catch (error) {
+    if (record) throw notConnected(record, `${error.message.replace(/\.?$/, '.')} Then retry.`);
+    throw error;
+  }
+  return { instance, clientId: clientId.trim(), clientSecret: clientSecret.trim() };
 }
 
 module.exports = { access, validateInstanceUrl, validateCredentials };

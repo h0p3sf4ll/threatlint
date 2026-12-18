@@ -14,7 +14,7 @@ REAL_VALIDATE = sp.validate_tuned_rule
 
 def report(*, rule="python.synthetic", location="example.py:2", disposition="FALSE POSITIVE"):
     return f"""# Finding Review: example
-#### [FP-001] — Literal-only query
+#### [FR-001] — Literal-only query
 **Original finding**: SG-001; {rule}; Semgrep; example.py:2
 **Disposition**: {disposition}
 **Evidence**: example.py:2 — a quoted literal reaches execute.
@@ -150,7 +150,7 @@ def test_given_two_locations_when_tune_report_proves_them_then_each_gets_a_folde
         return REAL_VALIDATE(*args, work=work)
 
     monkeypatch.setattr(sp, "validate_tuned_rule", validate)
-    markdown = report() + report().replace("FP-001", "FP-002")
+    markdown = report() + report().replace("FR-001", "FR-002")
     result = review.tune_report(markdown, repo, output)
     assert result["complete"] and len(result["findings"]) == 2
     # Each proof ran in a folder of its own, made under the temp folder.
@@ -190,7 +190,7 @@ def test_missing_proof_does_not_become_success_or_publish(setup, monkeypatch):
 
 def test_multiple_fp_locations_share_one_cumulative_rule(setup):
     repo, output, calls = setup
-    markdown = report() + report().replace("FP-001", "FP-002")
+    markdown = report() + report().replace("FR-001", "FR-002")
     result = review.tune_report(markdown, repo, output)
     assert result["complete"] and len(calls) == 2 and len(result["rules"]) == 1
     assert len(result["findings"]) == 2
@@ -198,7 +198,7 @@ def test_multiple_fp_locations_share_one_cumulative_rule(setup):
 
 def test_conflicting_replacements_are_blocked_instead_of_reintroducing_other_fps(setup):
     repo, output, calls = setup
-    markdown = report() + report().replace("FP-001", "FP-002").replace(
+    markdown = report() + report().replace("FR-001", "FR-002").replace(
         "pattern: unsafe($X)", "pattern: other($X)"
     )
     result = review.tune_report(markdown, repo, output)
@@ -232,7 +232,7 @@ def test_runner_records_blocked_tuning_and_returns_incomplete(setup, monkeypatch
     )
     text, complete = review.finish_review(report(), repo, output)
     assert complete is False
-    assert "| FP-001 | BLOCKED | TP fixture was lost |" in text
+    assert "| FR-001 | BLOCKED | TP fixture was lost |" in text
     assert (
         "**Disposition**: FALSE POSITIVE" in text
     )  # Tuning failure does not rewrite a proved verdict.

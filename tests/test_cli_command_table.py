@@ -44,6 +44,7 @@ INTEGRATION_HANDLED = {
     "detect-xshell",
     "detect-2shell",
     "detect-4shell",
+    "bom",
 }
 
 

@@ -48,7 +48,7 @@ from .finding_review import FindingReviewError, normalize_report
 from .run_context import _build_run_message
 
 
-_RULE_GUIDANCE = (
+_VERDICT_GUIDANCE = (
     "Use only TRUE POSITIVE or FALSE POSITIVE. A FALSE POSITIVE requires inspected evidence "
     "that disproves the specific rule claim beyond reasonable doubt; include Evidence and Verified Safe Behavior. "
     "Being internal, authenticated, constant-looking, or in tests does not establish safety. "
@@ -60,6 +60,8 @@ _RULE_GUIDANCE = (
     "Only when neither conclusion can be established after investigation, retain TRUE POSITIVE with "
     "Decision basis CONSERVATIVE DEFAULT and identify the exact unavailable evidence. "
     "Preserve the actual confidence and validation limits; do not claim exploit execution without evidence. "
+)
+_TUNING_GUIDANCE = (
     "For a SAST or Secrets FALSE POSITIVE, include a complete tuned Semgrep rule "
     "based on the supplied live or original rule, preserving all existing exclusions. "
     "Use the original rule id plus `.tuned`. Put one fenced YAML block immediately "
@@ -72,6 +74,13 @@ _RULE_GUIDANCE = (
     "In a taint rule, preserve the source and sink structure and scope any change to the proved safe case. "
     "Use a Semgrep metavariable for a sensitive value in a pattern, preserve the surrounding "
     "expression, and use synthetic literals in the fixtures. If no rule source is available, say so in the report."
+)
+_RULE_GUIDANCE = _VERDICT_GUIDANCE + _TUNING_GUIDANCE
+# SCA findings name a vulnerable package, not code a Semgrep rule can exclude, so their reviews never tune a rule.
+_SCA_GUIDANCE = _VERDICT_GUIDANCE + (
+    "This is an SCA (Semgrep Supply Chain) finding. Threatlint never tunes rules for SCA findings: "
+    "do not write a **Tuned rule** or **Tuned rule fixtures**. Decide whether the vulnerable package and "
+    "its affected function are actually reachable from this repository's code."
 )
 
 
@@ -268,10 +277,10 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
     if target.get("renamed_to"):
         prompt += f"\nThe repository is now named {target['renamed_to']}; the AVIT retains its original repository name.\n"
     prompt += (
-        f"\nUse finding ID FP-001 and write its Original finding line exactly as: "
+        f"\nUse finding ID FR-001 and write its Original finding line exactly as: "
         f"**Original finding**: {avit}; <rule or vulnerability>; <scanner>; <path:line>. "
         "Never reproduce a secret, key, token, password, or connection-string value; "
-        "use [REDACTED] in excerpts. " + _RULE_GUIDANCE
+        "use [REDACTED] in excerpts. " + (_SCA_GUIDANCE if kind == "sca" else _RULE_GUIDANCE)
     )
     prepare_fix = not getattr(args, "no_fix_pr", False) and target.get("scm") in (
         "azure-devops",
@@ -280,7 +289,14 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
         "bitbucket-server",
         "gitlab",
     )
-    if prepare_fix:
+    if kind == "secrets":
+        # A Secrets fix is rotation: asking for fix code would invite the reviewer to quote the credential.
+        from .avit_pr import SECRETS_EVIDENCE, SECRETS_REMEDIATION  # noqa: PLC0415 - loaded on use
+
+        if prepare_fix:
+            prompt += "\n" + SECRETS_EVIDENCE
+        prompt += "\n" + SECRETS_REMEDIATION
+    elif prepare_fix:
         prompt += (
             "\nFor a supported true positive, include quoted Evidence with checkout file:line references "
             "and a source-to-sink or exposure assessment. If the evidence is inconclusive, name the exact "
@@ -303,6 +319,8 @@ def _prepare(args, item: dict, instance: str, work: str) -> ReviewPlan:
         file_path=file_path,
         evidence_target={
             **target,
+            # The web runner's checkout target carries the kind too; assess_review skips the patch for Secrets.
+            "kind": kind,
             "file_path": file_path,
             "line": item["context"].get("line", ""),
         },
@@ -431,7 +449,12 @@ def _write_back(
     triage_reason = ""
     scanner_error = ""
     try:
-        completed = avit_resolve.cmd_resolve(resolve_args) == 0
+        # A close skipped because another writer changed the AVIT left it open without this report: not completed.
+        # One skipped because the AVIT was already closed completed: the AVIT stands closed.
+        completed = (
+            avit_resolve.cmd_resolve(resolve_args) == 0
+            and getattr(resolve_args, "write_skipped", "") != "changed"
+        )
     except RuleNotTuned as exc:
         completed, state.tuning_reason, triage_reason = (
             True,
@@ -456,10 +479,13 @@ def _write_back(
 def _fix_pr(
     plan: ReviewPlan, state: ReviewState, wb: WriteBack, args, instance: str
 ) -> tuple[bool, dict | None]:
-    """Open a draft fix PR for a written-back TRUE POSITIVE: (completed, pull request or None).
+    """Open a fix PR for a written-back TRUE POSITIVE: (completed, pull request or None).
 
-    It runs only after write-back completed and only when prepare_fix holds; a blocked fix without unverified
-    evidence, or a failed one, clears completion although the report stays attached.
+    It runs only after write-back completed and only when prepare_fix holds. Completion is kept, because the
+    report is attached and the AVIT left open, for a fix blocked pending unverified evidence, a skipped one (such as
+    a Secrets finding, which rotation remediates) and one whose validated evidence got no valid patch after the
+    follow-ups (a warning). It is cleared when the evidence itself still fails validation, because the attached
+    report then cites unvalidated evidence, and when the fix PR fails.
     """
     completed = wb.resolved
     pull_request = None
@@ -476,7 +502,9 @@ def _fix_pr(
                         flush=True,
                     )
                 else:
-                    completed = False
+                    # A patch-phase block is a warning: the evidence passed and ServiceNow already holds the report
+                    # and the open AVIT. An evidence-phase block is an error: the attached report failed validation.
+                    completed = state.readiness.get("phase") == "patch"
                     print(
                         f"  ! Report attached, but evidence investigation could not produce a validated fix: {reason}",
                         flush=True,

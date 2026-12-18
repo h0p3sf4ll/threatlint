@@ -29,6 +29,9 @@ function routeBaseUrl(route, credential, message, validateBaseUrl) {
   else if (route.origin === 'lmstudio') baseUrl = validateBaseUrl(message.lmstudioUrl);
   else if (typeof route.origin === 'string' && route.origin.startsWith('https://'))
     baseUrl = route.origin;
+  // A credential that names what is missing (a Microsoft Foundry resource) is the user's to fix in Settings.
+  if ((typeof baseUrl !== 'string' || !baseUrl) && credential?.missingAddress)
+    throw new HttpError(credential.missingAddress);
   if (typeof baseUrl !== 'string' || !baseUrl) throw new HttpError(NO_ADDRESS, 500);
   return baseUrl;
 }
@@ -45,13 +48,21 @@ function resolveModelRoute(
   const provider = route.id;
   const keyed = route.sessionKeyField !== null;
   const credential = keyed
-    ? configuredKey(provider, message[route.sessionKeyField], { region: message.bedrockRegion })
+    ? configuredKey(provider, message[route.sessionKeyField], {
+        region: message.bedrockRegion,
+        // The Microsoft Foundry resource names the host; Bedrock Mantle's path depends on the model.
+        resource: message.foundryResource,
+        model: message.model,
+      })
     : { key: null };
   const key = credential.key;
   // Daybreak is also available through the user's signed-in Codex account. API keys stay authoritative; without
   // one, Codex authenticates its own request, and neither a key nor a base URL is passed on.
   const codexDaybreak = provider === 'daybreak' && !key;
-  if (keyed && !key && !codexDaybreak) throw new HttpError(route.missingKey);
+  // Claude Code takes a token from `claude setup-token` when one is given (the web version's only way to sign it
+  // in); without one, the CLI uses its own login, and a missing login is reported by the run.
+  const claudeCodeLogin = provider === 'claude-code' && !key;
+  if (keyed && !key && !codexDaybreak && !claudeCodeLogin) throw new HttpError(route.missingKey);
   const model = modelRule
     ? modelRule(message, { purpose, defaultModel })
     : checkModel(message.model);
@@ -61,7 +72,7 @@ function resolveModelRoute(
   const baseUrl = codexDaybreak ? null : routeBaseUrl(route, credential, message, validateBaseUrl);
   return {
     provider,
-    key: codexDaybreak ? null : key,
+    key: codexDaybreak || claudeCodeLogin ? null : key,
     bearer: !!credential.bearer,
     model: model.trim(),
     ...(effort ? { effort } : {}),

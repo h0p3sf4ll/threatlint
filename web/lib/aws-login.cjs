@@ -3,14 +3,41 @@
 /**
  * Local-only AWS SSO sign-in in a private browser window, so that a connect form can read its
  * Parameter Store reference (secret-source.cjs) after the user's AWS session expired. This module
- * saves nothing and reads no parameter: a secret is read only when a connect form names it, and it
- * never enters this process's environment, so the sign-in child inherits none.
+ * reads no parameter by itself: a secret is read only when a connect form names it, and it never
+ * enters this process's environment, so the sign-in child inherits none.
+ *
+ * When an administrator's company setup names the IAM Identity Center portal (org.json, a setup
+ * code or the installer's bundled org.json), sign-in is native (aws-sso.cjs): no AWS CLI, and the
+ * access token and role credentials stay in this process's memory. readParameters then reads a
+ * connect form's reference with that session; otherwise it reads with the AWS CLI profile. The only
+ * thing saved is a setup code's validated, secret-free settings (org-config.cjs).
  */
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { HttpError, handle } = require('./http.cjs');
-const { orgValue } = require('./org-config.cjs');
+const { orgValue, parseSetupCode, saveOrgSettings } = require('./org-config.cjs');
 const { superviseChild } = require('./child-lifecycle.cjs');
+
+// The Parameter Store bindings a company setup code may name (the keys the removed Parameter Store
+// page loaded). A setup code naming others is refused; the bindings are saved to org.json as given.
+const SETUP_PARAMETER_KEYS = Object.freeze([
+  'THREATLINT_SNOW_INSTANCE',
+  'THREATLINT_SNOW_CLIENT_ID',
+  'THREATLINT_SNOW_CLIENT_SECRET',
+  'SEMGREP_APP_TOKEN',
+  'THREATLINT_SEMGREP_DEPLOYMENT',
+  'THREATLINT_ADO_PAT',
+  'THREATLINT_GITHUB_APP_ID',
+  'THREATLINT_GITHUB_APP_INSTALLATION_ID',
+  'THREATLINT_GITHUB_APP_PRIVATE_KEY',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'GEMINI_API_KEY',
+  'AWS_BEARER_TOKEN_BEDROCK',
+  'COPILOT_GITHUB_TOKEN',
+  'THREATLINT_DOJO_TOKEN',
+  'THREATLINT_SONAR_TOKEN',
+]);
 
 function verificationUrl(value) {
   try {
@@ -30,12 +57,40 @@ function verificationUrl(value) {
   }
 }
 
-function createAwsLogin({ env = process.env, cli, spawnImpl = spawn, python, pythonPath } = {}) {
+function createAwsLogin({
+  env = process.env,
+  cli,
+  spawnImpl = spawn,
+  python,
+  pythonPath,
+  readParameters,
+  sso,
+  openUrl,
+} = {}) {
+  sso ||= new Proxy({}, { get: (_, name) => require('./aws-sso.cjs')[name] });
   const workflow = () => require('./python-cli.cjs');
   cli ||= (...args) => workflow().runCli(...args);
+  // parameter-store.cjs runs the AWS CLI, so it loads on the first CLI read, not at start-up.
+  readParameters ||= (...args) => require('./parameter-store.cjs').readParameters(...args);
   let state = { state: 'idle', message: 'Sign in to AWS to read Parameter Store references.' },
     controller,
     closed = false;
+  // Native sign-in session. Held in memory only: the access token, the chosen role and its credentials.
+  let session = null;
+  /** The company sign-in portal, when an administrator's setup supplies it. Null means use the AWS CLI. */
+  function nativeConfig() {
+    const startUrl = orgValue('awsStartUrl'),
+      ssoRegion = orgValue('awsSsoRegion');
+    return startUrl && ssoRegion
+      ? {
+          startUrl,
+          ssoRegion,
+          accountId: orgValue('awsAccountId'),
+          role: orgValue('awsRole'),
+        }
+      : null;
+  }
+  const signedIn = () => Boolean(session && session.expiresAt > Date.now());
   const disabled = () => env.THREATLINT_PROFILE_WORKER === '1';
   function local() {
     if (disabled())
@@ -49,11 +104,28 @@ function createAwsLogin({ env = process.env, cli, spawnImpl = spawn, python, pyt
   function view() {
     return disabled()
       ? { available: false }
-      : { available: true, profile: defaultProfile(), ...state };
+      : {
+          available: true,
+          profile: defaultProfile(),
+          managed: Boolean(nativeConfig()),
+          signedIn: signedIn(),
+          ...state,
+        };
   }
   /** The AWS profiles and private-window browsers the sign-in can use (`threatlint aws status`). */
   async function profiles() {
     if (disabled()) return { available: false };
+    // A company sign-in needs no AWS CLI, profile or installed browser list.
+    if (nativeConfig())
+      return {
+        available: true,
+        profile: defaultProfile(),
+        managed: true,
+        signedIn: signedIn(),
+        cliAvailable: true,
+        profiles: [],
+        browsers: [],
+      };
     let discovery = { cliAvailable: false, profiles: [], browsers: [] };
     try {
       const result = await cli(['aws', 'status', '--json']);
@@ -69,11 +141,76 @@ function createAwsLogin({ env = process.env, cli, spawnImpl = spawn, python, pyt
       browsers: Array.isArray(discovery.browsers) ? discovery.browsers : [],
     };
   }
+  function loginNative(config) {
+    const { signal } = controller;
+    const timer = setTimeout(() => controller?.abort(), 10 * 60_000);
+    state = { state: 'starting', message: 'Opening your company sign-in…' };
+    sso
+      .signIn(config, {
+        signal,
+        onVerification: ({ url }) => {
+          const link = verificationUrl(url);
+          state = {
+            state: 'awaiting_sign_in',
+            message: 'Approve the sign-in in your browser, then return here.',
+            verificationUrl: link,
+          };
+          if (link && openUrl)
+            Promise.resolve(openUrl(link))
+              .then(opened => {
+                if (opened === null && state.state === 'awaiting_sign_in')
+                  state = {
+                    ...state,
+                    message:
+                      'No private browser window could open. Copy the sign-in link into a private window, then approve it.',
+                  };
+                else if (opened?.browser && state.state === 'awaiting_sign_in')
+                  state = {
+                    ...state,
+                    browser: opened.browser,
+                    message: `Approve the sign-in in the private ${opened.browser} window, then return here.`,
+                  };
+              })
+              .catch(() => {});
+        },
+      })
+      .then(async token => {
+        const target = { ...config, ...(await sso.chooseRole(config, token.accessToken)) };
+        if (signal.aborted || closed) throw new Error('cancelled');
+        session = { ...token, target, credentials: null };
+        state = {
+          state: 'ready',
+          message:
+            'Signed in with your company. Connect again to read the Parameter Store reference.',
+        };
+      })
+      .catch(error => {
+        if (['failed', 'cancelled'].includes(state.state)) return;
+        state = {
+          state: 'failed',
+          message:
+            error instanceof HttpError && error.status === 412
+              ? error.message
+              : 'Sign-in did not complete. Try again, or ask your administrator to check your Threatlint access.',
+        };
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        controller = null;
+      });
+    return view();
+  }
   function login(input = {}) {
     local();
     if (controller) throw new HttpError('An AWS operation is already in progress.', 409);
     if (!input || typeof input !== 'object' || Array.isArray(input))
       throw new HttpError('Invalid AWS SSO profile settings.');
+    // A company setup signs in natively, unless the person set up a new SSO profile of their own.
+    const config = input.startUrl ? null : nativeConfig();
+    if (config) {
+      controller = new AbortController();
+      return loginNative(config);
+    }
     // The reference patterns the CLI shares; parameter-store.cjs loads on the first sign-in.
     const { PROFILE_NAME, REGION_NAME } = require('./parameter-store.cjs');
     const profile = input.profile || defaultProfile(),
@@ -210,6 +347,35 @@ function createAwsLogin({ env = process.env, cli, spawnImpl = spawn, python, pyt
       });
     return view();
   }
+  /** Saves an administrator's setup code (validated and secret-free) and ends any company session. */
+  function setup(code) {
+    local();
+    if (controller) throw new HttpError('An AWS operation is already in progress.', 409);
+    let settings;
+    try {
+      settings = parseSetupCode(code, SETUP_PARAMETER_KEYS);
+    } catch (error) {
+      throw new HttpError(error.message);
+    }
+    saveOrgSettings(settings);
+    session = null;
+    state = { state: 'idle', message: 'Company setup saved. Sign in to read your references.' };
+    return view();
+  }
+  /**
+   * Decrypted values by name, for secret-source.cjs only: with the company session when the company
+   * setup signs in natively and the reference names no profile of its own, else with the AWS CLI.
+   */
+  async function read(names, options = {}) {
+    if (!nativeConfig() || options.profile) return readParameters(names, options);
+    if (!signedIn()) throw new HttpError('Sign in with your company account first.', 401);
+    if (!session.credentials || session.credentials.expiration - Date.now() < 60_000)
+      session.credentials = await sso.roleCredentials(session.target, session.accessToken);
+    return sso.readParameters(names, {
+      credentials: session.credentials,
+      region: options.region || require('./parameter-store.cjs').awsRegion(),
+    });
+  }
   function cancel() {
     controller?.abort();
     state = { state: 'cancelled', message: 'AWS sign-in cancelled.' };
@@ -218,8 +384,9 @@ function createAwsLogin({ env = process.env, cli, spawnImpl = spawn, python, pyt
   function close() {
     closed = true;
     controller?.abort();
+    session = null;
   }
-  return { profiles, view, login, cancel, close };
+  return { profiles, view, login, setup, readParameters: read, cancel, close };
 }
 
 function registerAwsLoginRoutes(app, options = {}) {
@@ -240,6 +407,10 @@ function registerAwsLoginRoutes(app, options = {}) {
     '/api/aws/login',
     handle(() => manager.cancel()),
   );
+  app.post(
+    '/api/aws/setup',
+    handle(req => manager.setup(req.body?.code)),
+  );
   return manager;
 }
-module.exports = { createAwsLogin, registerAwsLoginRoutes, verificationUrl };
+module.exports = { createAwsLogin, registerAwsLoginRoutes, verificationUrl, SETUP_PARAMETER_KEYS };

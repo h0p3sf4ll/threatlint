@@ -139,7 +139,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
     const calls = await recordWrites(t, file, () =>
-      policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1'),
+      policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FR-1'),
     );
     assertOneTemporaryWrite(calls, file, { mode: 0o600, flag: 'wx' }, 'scanner policies');
     const raw = fs.readFileSync(file, 'utf8');
@@ -150,11 +150,11 @@ describe('Feature: route-level settings are replaced through a temporary file', 
   it('Scenario: Given a saved scanner policy when a later rename fails then the same error surfaces, the policies stay as they were and no temporary file remains', async t => {
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
-    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
+    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FR-1');
     const before = fs.readFileSync(file);
     await failRenames(t, file, failure =>
       assert.throws(
-        () => policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FP-2'),
+        () => policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FR-2'),
         error => error === failure,
       ),
     );
@@ -179,7 +179,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
       {
         name: 'scanner policies',
         file: policyFile,
-        save: async () => policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1'),
+        save: async () => policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FR-1'),
       },
     ];
     for (const writer of writers) {
@@ -219,12 +219,12 @@ describe('Feature: route-level settings are replaced through a temporary file', 
   it('Scenario: Given a saved scanner policy when chmod fails with EIO on the next save then the error surfaces, the open policies keep their old entries and the policy file is unchanged', async t => {
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
-    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
+    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FR-1');
     const before = fs.readFileSync(file, 'utf8');
     await withChmod(t, file, chmodFailure, () =>
       onPlatform('linux', async () =>
         assert.throws(
-          () => policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FP-2'),
+          () => policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FR-2'),
           /injected chmod failure/,
         ),
       ),
@@ -259,10 +259,10 @@ describe('Feature: route-level settings are replaced through a temporary file', 
   it('Scenario: Given a saved scanner policy on a POSIX platform when the volume refuses chmod on the next save then the save succeeds and the open policies and the policy file hold both entries', async t => {
     const { state, session, target, file } = policyFixture(t);
     const policies = createScannerPolicies(state);
-    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FP-1');
+    policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FR-1');
     const calls = await withChmod(t, file, chmodRefusal, () =>
       onPlatform('linux', async () =>
-        policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FP-2'),
+        policies.save(session, target('yarn.lock'), FOREVER, 'r', 'FR-2'),
       ),
     );
     assertTemporaryChmod(calls, file, 'scanner policies');

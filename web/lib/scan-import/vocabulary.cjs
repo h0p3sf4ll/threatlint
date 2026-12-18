@@ -3,7 +3,8 @@
 /**
  * The names more than one part of the scan-report import uses: its error type and refusal, the catalog
  * lookup that refuses an unknown source, text clipping and normalising, the severity scale, the shared
- * limits, and the loader that brings a stage in on first use. It requires only the HTTP error type and
+ * limits, the ServiceNow records an import uploads to, whether its failed upload can be retried or its
+ * partial upload completed, and the loader that brings a stage in on first use. It requires only the HTTP error type and
  * the scan-source catalog, so the start-up modules that need a limit or a refusal load nothing else.
  */
 
@@ -57,6 +58,103 @@ function dateOf(value) {
 
 const SEVERITY_RANK = Object.fromEntries(SEVERITIES.map((severity, index) => [severity, index]));
 
+/**
+ * The most records one upload attaches the report to. A larger finding-id=AVIT mapping (only the API
+ * and MCP clients send mappings) is not uploaded automatically: it is posted through the API.
+ */
+const MAX_UPLOAD_RECORDS = 25;
+
+/**
+ * The ServiceNow records an import's report goes to: its ISST or SCTASK number, else its AVIT, else the
+ * distinct AVITs of its finding-id=AVIT mapping, in mapping order.
+ */
+function uploadRecords(job) {
+  if (typeof job?.number === 'string' && job.number) return [job.number];
+  if (typeof job?.avit === 'string' && job.avit) return [job.avit];
+  if (job?.avit && typeof job.avit === 'object')
+    return [
+      ...new Set(Object.values(job.avit).filter(value => typeof value === 'string' && value)),
+    ];
+  return [];
+}
+
+/**
+ * The records of `upload` that did not get everything: those that failed (or never finished), and
+ * those whose report was attached but a later step was not (state succeeded with a warning).
+ */
+function unfinishedRecords(upload) {
+  return (Array.isArray(upload?.records) ? upload.records : []).filter(
+    record =>
+      record &&
+      typeof record === 'object' &&
+      (record.state !== 'succeeded' ||
+        (typeof record.warning === 'string' && record.warning.trim() !== '')),
+  );
+}
+
+/**
+ * Whether a retry (POST /api/scan-import/:id/upload, which attaches the report and its one-page
+ * summary to the import's own records and changes nothing else) redoes what `upload` did not finish.
+ * It does not for a confirmed verdict post (a retry would only attach the report, so the verdict is
+ * posted again from Post to ServiceNow…), for an import that names no record or more than one upload
+ * takes, or when a record that did not get everything is not one of the import's own (a dialog post
+ * to another record). A failed upload with no such record (stopped after its last record, or before
+ * any record ran) is redone whole.
+ */
+function retryRedoes(job, upload = job?.upload) {
+  if (!upload || upload.verdict) return false;
+  const own = uploadRecords(job);
+  if (!own.length || own.length > MAX_UPLOAD_RECORDS) return false;
+  const unfinished = unfinishedRecords(upload);
+  if (unfinished.length) return unfinished.every(record => own.includes(record.number));
+  return (
+    upload.state === 'failed' &&
+    (Array.isArray(upload.records) ? upload.records : []).every(record =>
+      own.includes(record?.number),
+    )
+  );
+}
+
+/**
+ * How a post that Retry upload cannot redo is made again, as a sentence: a finding-id=AVIT mapping
+ * (upload.mapping) through the API or MCP client that posted it, since Post to ServiceNow… posts to one
+ * record and one of the mapping's AVITs there would regroup every finding under it; anything else from
+ * that dialog.
+ */
+function repostAdvice(upload) {
+  return upload?.mapping
+    ? 'Post the finding-id=AVIT mapping again through the API or MCP client that posted it.'
+    : 'Post it again with Post to ServiceNow…';
+}
+
+/**
+ * job.upload.retryable: whether the UI offers Retry upload for a finished import whose report is still
+ * saved and whose upload failed: it does when a retry redoes what failed (retryRedoes). Any other
+ * failure (a verdict post, a post to another record, a mapping larger than one upload takes) is posted
+ * again the way it was posted. An upload that succeeded is never retryable (see completableUpload).
+ */
+function retryableUpload(job, reportSaved) {
+  return Boolean(
+    job?.status === 'done' && reportSaved && job.upload?.state === 'failed' && retryRedoes(job),
+  );
+}
+
+/**
+ * job.upload.completable: whether the UI offers Retry upload for an upload that succeeded with a
+ * warning: the report is on the import's own records but a later step (its one-page summary) was not,
+ * and a retry attaches both again (retryRedoes). Never for a verdict post, whose verdict a retry does
+ * not apply.
+ */
+function completableUpload(job, reportSaved) {
+  return Boolean(
+    job?.status === 'done' &&
+    reportSaved &&
+    job.upload?.state === 'succeeded' &&
+    unfinishedRecords(job.upload).length > 0 &&
+    retryRedoes(job),
+  );
+}
+
 /** What a request, a job and scan-imports.json say when a scan-import module cannot be loaded. */
 const STAGE_UNAVAILABLE =
   'The scan import could not be loaded. Restart the Workbench; if it persists, reinstall Threatlint.';
@@ -85,5 +183,12 @@ module.exports = {
   cweOf,
   dateOf,
   SEVERITY_RANK,
+  MAX_UPLOAD_RECORDS,
+  uploadRecords,
+  unfinishedRecords,
+  retryRedoes,
+  repostAdvice,
+  retryableUpload,
+  completableUpload,
   onFirstUse,
 };

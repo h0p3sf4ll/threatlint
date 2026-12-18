@@ -75,12 +75,29 @@ prompt:
   | ```
   |
   |
-  | You are performing a AGGRESSIVE DEEP-DIVE threat model of this repository. Produce a two-tier Markdown
-  | threat model: TIER 1 with Risk Posture, Finding Summary table (Severity/Count/CONFIRMED/
-  | PLAUSIBLE/THEORETICAL), Top Immediate Actions for Critical/High findings; TIER 2 with
-  | Scope, System Model, per-finding [TM-NNN] blocks (Severity, Confidence, STRIDE, OWASP,
-  | CWE, Preconditions, Attack Steps, Evidence file:line, Remediation with before/after
-  | code snippets, Validation step), Remediation Roadmap, Residual Risk.
+  | You are performing a AGGRESSIVE DEEP-DIVE threat model of this repository. Produce a three-tier Markdown
+  | threat model in the Finding Review layout. Begin with `# Threat Model: <Repository>` and the
+  | fields **Date**, **Reviewed by** (appsec-threat-modeler), **Scope**, **Revision**,
+  | **Design inputs** and **Threats reviewed**. Write each tier as a `## TIER N — NAME` heading
+  | and each label in bold followed by a colon.
+  | TIER 1 — EXECUTIVE SUMMARY: **Overall risk** (the highest severity among CONFIRMED and
+  | PLAUSIBLE findings, or LOW when there are none), **Risk and decision**, a **Finding Summary**
+  | table (Severity/Count/CONFIRMED/PLAUSIBLE/THEORETICAL) and a **Priority Actions** table of
+  | CONFIRMED and PLAUSIBLE findings.
+  | TIER 2 — DETAILED FINDINGS: a short System Model (scope and numbered assumptions,
+  | **Crown jewels** on one line, actors and entry points, trust boundaries, a Mermaid data flow
+  | diagram) and a Threat Register of #### [TM-NNN] — Title findings with **Severity**,
+  | **Confidence**, **Location** (path:line), **Classification** (STRIDE; CWE; OWASP),
+  | **Persona**, **Owner**, **Effort**, **Finding and impact**, **Evidence**, **Attack path**
+  | and **Assessment and alternative interpretation**. Every CONFIRMED or PLAUSIBLE finding adds
+  | a **Proposed Fix** (PROPOSED — NOT APPLIED), **Regression Tests** (NOT RUN) and
+  | **Acceptance Criteria**; a THEORETICAL finding gives the runtime evidence that would confirm
+  | or retire it instead of a fix.
+  | TIER 3 — ENGINEERING ACTION PLAN: **Control Bypass Analysis**, **Chained Attack Scenarios**
+  | (rated above their components only when every link is CONFIRMED or PLAUSIBLE),
+  | **Systemic Root Causes**, **Remediation Roadmap**, **Acceptance Matrix**,
+  | **Limitations and Open Questions** (with a Runtime Blindspot for each security decision
+  | deferred to runtime configuration) and **Suggested Focused Follow-Ups**.
   | Do not modify any repository source files.
 report:
   | FAKE REPORT

@@ -344,21 +344,23 @@ def _add_install_parser(sub) -> None:
 
 def _add_model_arguments(parser) -> None:
     """The model-provider flags `run` and `code-scan` share, in this order: --model, --provider, --daybreak-blue,
-    --api-key, --bedrock-region and --base-url (run_context._resolve_provider reads them)."""
+    --api-key, --bedrock-region, --foundry-resource and --base-url (run_context._resolve_provider reads them)."""
     parser.add_argument(
         "--model",
         metavar="MODEL",
         help="Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; "
-        f"{_models.SCAN_MODEL} for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; "
-        "gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
+        f"grok-4.7 for grok; {_models.SCAN_MODEL} for claude, or THREATLINT_SCAN_MODEL; "
+        "exact Bedrock ID, required, for bedrock and bedrock-models; deployment name, required, for foundry and "
+        "foundry-claude; gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
     )
     parser.add_argument(
         "--provider",
         metavar="PROVIDER",
         default="lmstudio",
         choices=list(_RUN_PROVIDERS),
-        help="LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), "
-        "daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
+        help="LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), grok (xAI API key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), "
+        "bedrock-models (Bedrock's other models), foundry-claude (Claude in Microsoft Foundry), "
+        "foundry (other Microsoft Foundry models), daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
     )
     parser.add_argument(
         "--daybreak-blue",
@@ -369,12 +371,19 @@ def _add_model_arguments(parser) -> None:
         "--api-key",
         metavar="KEY",
         dest="api_key",
-        help="API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)",
+        help="API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / XAI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY / "
+        "AZURE_FOUNDRY_API_KEY; foundry-claude also reads ANTHROPIC_FOUNDRY_API_KEY)",
     )
     parser.add_argument(
         "--bedrock-region",
         metavar="REGION",
         help="Bedrock AWS region (default: AWS_REGION / AWS_DEFAULT_REGION, then ~/.claude/settings.json env, then us-east-1)",
+    )
+    parser.add_argument(
+        "--foundry-resource",
+        metavar="RESOURCE",
+        help="Microsoft Foundry resource name for foundry and foundry-claude, such as my-foundry "
+        "(default: AZURE_FOUNDRY_RESOURCE, then ANTHROPIC_FOUNDRY_RESOURCE)",
     )
     parser.add_argument(
         "--base-url",
@@ -477,13 +486,26 @@ def _add_run_parser(sub) -> None:
 def _add_one_pager_parser(sub) -> None:
     """`threatlint one-pager REPORT OUT`."""
     p_one = sub.add_parser(
-        "one-pager", help="Write the one-page PDF summary of a Finding Review report"
+        "one-pager",
+        help="Write the one-page PDF summary of a Finding Review, Threat Model, Architecture Review "
+        "or specialist security review",
     )
-    p_one.add_argument("report", help="Finding Review Markdown report")
+    p_one.add_argument(
+        "report",
+        help="Finding Review, Threat Model, Architecture Review or specialist review Markdown report",
+    )
     p_one.add_argument("out", help="PDF to write")
     p_one.add_argument("--avit", default="", help="Summarize the finding that names this AVIT")
-    p_one.add_argument(
-        "--finding", default="", help="Summarize this finding ID (for example FP-001)"
+    choice = p_one.add_mutually_exclusive_group()
+    choice.add_argument(
+        "--finding", default="", help="Summarize this finding ID (for example FR-001)"
+    )
+    # The kinds review_one_pager.KINDS names (tests/test_review_one_pager.py keeps them equal).
+    choice.add_argument(
+        "--review",
+        choices=("threat-model", "architecture-review", "security-review"),
+        default="",
+        help="Summarize the whole report as this kind of review, whatever its header says",
     )
 
 
@@ -634,6 +656,12 @@ def _add_detect_xshell_parser(sub) -> None:
     add_detect_xshell_parser(sub)
 
 
+def _add_bom_parser(sub) -> None:
+    from threatlint.bom.cli import add_bom_parser  # noqa: PLC0415
+
+    add_bom_parser(sub)
+
+
 @dataclass(frozen=True)
 class _Command:
     """One row of the command table.
@@ -681,6 +709,7 @@ _COMMANDS: tuple[_Command, ...] = (
     _Command((("security-scanner",),), "_add_security_scanner_parser"),
     _Command((("code-scan",),), "_add_code_scan_parser", "_cmd_code_scan"),
     _Command((("detect-xshell", "detect-2shell", "detect-4shell"),), "_add_detect_xshell_parser"),
+    _Command((("bom",),), "_add_bom_parser"),
 )
 # The top-level help line of each fast row, keyed by its first name: a literal copy of the help= its
 # registration function passes, so top-level help lists these commands without importing their modules.
@@ -690,7 +719,8 @@ _COMMANDS: tuple[_Command, ...] = (
 _TOP_LEVEL_HELP: dict[str, str] = {
     "install": "Install agents and workflows for Claude Code, Codex, Copilot, or LM Studio",
     "run": "Run an AppSec analysis with a local model or selected cloud provider",
-    "one-pager": "Write the one-page PDF summary of a Finding Review report",
+    "one-pager": "Write the one-page PDF summary of a Finding Review, Threat Model, Architecture Review "
+    "or specialist security review",
     "list": "List bundled agents and commands",
     "uninstall": "Remove installed agents and commands",
     "guard": "Fast local secure-coding checks for IDE, AI-assistant hooks, and pre-commit",
@@ -714,6 +744,7 @@ _TOP_LEVEL_HELP: dict[str, str] = {
     "security-scanner": "Scan SAST, dependency hygiene, secrets, and infrastructure",
     "code-scan": "Scan code with a model: non-deterministic findings that add to your existing scanners",
     "detect-xshell": "Find *-2Shell (React2Shell, Next.js) and *-4Shell (Log4Shell, Spring4Shell, Text4Shell) exposure in one repo or across every connected SCM",
+    "bom": "Collect a software (SBOM) or AI (AIBOM) bill of materials and store it anywhere on disk",
 }
 # Built-in names a plugin may never claim, whether registered before or after the integration commands.
 # dojo and sonar are the registry's own built-in commands, so they are not reserved against it.
@@ -817,9 +848,14 @@ def _cmd_sidekick(args: argparse.Namespace) -> int:
 
 
 def _cmd_one_pager(args: argparse.Namespace) -> int:
-    from threatlint.one_pager import main as one_pager  # noqa: PLC0415
+    from threatlint.review_one_pager import main as one_pager  # noqa: PLC0415
 
-    return one_pager([args.report, args.out, "--avit", args.avit, "--finding", args.finding])
+    argv = [args.report, args.out, "--avit", args.avit]
+    # Only the options given: argparse counts an empty --finding as given beside --review.
+    for flag, value in (("--finding", args.finding), ("--review", args.review)):
+        if value:
+            argv += [flag, value]
+    return one_pager(argv)
 
 
 def _cmd_sctask(args: argparse.Namespace) -> int:

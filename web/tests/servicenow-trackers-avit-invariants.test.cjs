@@ -54,7 +54,7 @@ const NOTED = '  ✓ Attached report.pdf\n  ✓ Work note added; AVIT left open\
 
 function review(id, disposition = 'TRUE POSITIVE', extra = '') {
   return (
-    '# FP Review\n\n#### [FP-001] — finding\n' +
+    '# FP Review\n\n#### [FR-001] — finding\n' +
     `**Original finding**: ${id}; rule.x.y; Semgrep Code; app.js:3\n` +
     `**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n` +
     `**Evidence**: app.js:3 validates the value.\n${extra}` +
@@ -287,6 +287,49 @@ describe('Feature: Python workflow processes receive secrets through env and std
   );
 
   it(
+    'Scenario: Given Python cannot be started, when runCli is asked to run it, then the ' +
+      'error says the command never ran (notStarted), and an error after it started does not',
+    async t => {
+      t.mock.method(pythonCli, 'python', () => 'stub-python');
+      // spawn refuses before creating a process (an invalid argument such as a NUL byte).
+      const refused = await pythonCli
+        .runCli(['avit'], {
+          spawnImpl: () => {
+            throw Object.assign(new TypeError('argument contains a null byte'), {
+              code: 'ERR_INVALID_ARG_VALUE',
+            });
+          },
+        })
+        .then(
+          () => assert.fail('spawn refused'),
+          error => error,
+        );
+      assert.equal(refused.notStarted, true);
+      // spawn failed before creating its pipes (EMFILE): no pid, no stdio, then an 'error' event.
+      const pipeless = new EventEmitter();
+      pipeless.kill = () => true;
+      const failing = pythonCli.runCli(['avit'], { spawnImpl: () => pipeless });
+      pipeless.emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' }));
+      const unstarted = await failing.then(
+        () => assert.fail('spawn failed'),
+        error => error,
+      );
+      assert.equal(unstarted.notStarted, true);
+      assert.match(unstarted.message, /^Python could not start \(stub-python\)/);
+      // Started, then failed: the command may have done its work.
+      const running = fakeChild();
+      const started = pythonCli.runCli(['avit'], { spawnImpl: () => running });
+      running.emit('error', new Error('pipe broke'));
+      running.emit('close', null);
+      const failed = await started.then(
+        () => assert.fail('failed after start'),
+        error => error,
+      );
+      assert.equal(failed.notStarted, undefined);
+    },
+  );
+
+  it(
     'Scenario: Given runCli with a secret input, when the child starts, then the stubbed ' +
       'interpreter runs and the secret goes to stdin and env, never to argv',
     async t => {
@@ -316,6 +359,8 @@ describe('Feature: Python workflow processes receive secrets through env and std
       assert.equal(stdin, 'fixture-pat-0001\n');
       assert.equal(spawned.options.env.THREATLINT_SNOW_CLIENT_SECRET, RUN_SECRET);
       assert.equal(spawned.options.env.PYTHONIOENCODING, 'utf-8');
+      // Each printed line reaches the Workbench even when the command is killed (avit resolve's outcome lines).
+      assert.equal(spawned.options.env.PYTHONUNBUFFERED, '1');
       assert.equal(spawned.options.env.PYTHONPATH.split(path.delimiter)[0], pythonCli.pythonPath());
       assert.equal(spawned.options.windowsHide, true);
       assert.equal(JSON.stringify(spawned.args).includes('fixture-pat-0001'), false);
@@ -355,7 +400,7 @@ describe('Feature: the replayable run log never records the start message or cre
       });
       await complete;
       await runs.close();
-      const replay = runs.attach(() => {});
+      const replay = runs.attach();
       const serialized = JSON.stringify(replay.events);
       for (const secret of [RUN_SECRET, RUN_CLIENT, PROVIDER_KEY]) {
         assert.equal(serialized.includes(secret), false, secret);
@@ -366,12 +411,16 @@ describe('Feature: the replayable run log never records the start message or cre
         'avits',
         'execution',
         'issts',
+        'label',
         'model',
+        'origin',
         'runId',
         'sctasks',
+        'seq',
         'type',
       ]);
       assert.equal(start.model, 'Fixture');
+      assert.deepEqual([start.seq, start.label, start.origin], [1, null, 'page']);
       assert.ok(replay.events.some(event => event.type === 'avit_batch_complete'));
     },
   );
@@ -717,7 +766,7 @@ describe('Feature: Sidekick jobs cancel through a polled file, never by signal o
 
 describe('Feature: scanner-tuning files are named from trusted ids beside the report', () => {
   const REPORT_ID = 'rpt-fixture-0001';
-  const TRIVY_FILE = `${REPORT_ID}-FP-001.trivyignore.yaml`;
+  const TRIVY_FILE = `${REPORT_ID}-FR-001.trivyignore.yaml`;
   function triageFixture(t, findingLines) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-triage-tuning-'));
     t.after(() => rm(dir));
@@ -763,8 +812,8 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
         rule: 'CVE-2026-0001',
         path: '../../outside/evil.txt',
       };
-      const f = triageFixture(t, finding('FP-001', 'trivy', target));
-      const response = await f.tune({ findingId: 'FP-001', confirm: true });
+      const f = triageFixture(t, finding('FR-001', 'trivy', target));
+      const response = await f.tune({ findingId: 'FR-001', confirm: true });
       assert.equal(response.statusCode, 200);
       assert.equal(response.body.filename, '.trivyignore.yaml');
       assert.equal(response.body.appliedLocally, false);
@@ -783,8 +832,8 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
         return;
       }
       const target = { kind: 'vulnerabilities', rule: 'CVE-2026-0001', path: 'src/app.js' };
-      const f = triageFixture(t, finding('FP-001', 'trivy', target));
-      await f.tune({ findingId: 'FP-001', confirm: true });
+      const f = triageFixture(t, finding('FR-001', 'trivy', target));
+      await f.tune({ findingId: 'FR-001', confirm: true });
       // Exact: the route creates this new file with the open mode 0o600, which umask cannot widen.
       assert.equal(fs.statSync(path.join(f.dir, TRIVY_FILE)).mode & 0o777, 0o600);
     },
@@ -794,25 +843,25 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
     [
       'owasp-abap',
       { rule: 'CheckSqlInjection', path: 'src/zcl.abap' },
-      'threatlint-abap-tuning-FP-002.json',
+      'threatlint-abap-tuning-FR-002.json',
     ],
     [
       'codesonar',
       { rule: 'NULL.DEREF', path: 'src/app.c', line: 7 },
-      'codesonar-false-positive-FP-002.json',
+      'codesonar-false-positive-FR-002.json',
     ],
     [
       'datadog-saist',
       { rule: 'js-sqli', path: 'src/app.js' },
-      'datadog-saist-false-positive-FP-002.json',
+      'datadog-saist-false-positive-FR-002.json',
     ],
   ]) {
     it(
       `Scenario: Given a confirmed ${origin} false positive, when tuning runs, ` +
         'then exactly one file named from the report id and finding id is written',
       async t => {
-        const f = triageFixture(t, finding('FP-002', origin, target));
-        const response = await f.tune({ findingId: 'FP-002', confirm: true });
+        const f = triageFixture(t, finding('FR-002', origin, target));
+        const response = await f.tune({ findingId: 'FR-002', confirm: true });
         assert.equal(response.statusCode, 200);
         assert.deepEqual(fs.readdirSync(f.dir).sort(), [`${REPORT_ID}-${file}`, `${REPORT_ID}.md`]);
       },
@@ -826,14 +875,14 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
       const wildcard = { kind: 'vulnerabilities', rule: 'CVE-2026-0001', path: 'src/{a,b}.js' };
       const outside = { kind: 'secrets', rule: 'r', path: 'a.txt' };
       const f = triageFixture(t, [
-        ...finding('FP-001', 'trivy', wildcard),
+        ...finding('FR-001', 'trivy', wildcard),
         '',
         ...finding('../EVIL-1', 'trivy', outside),
       ]);
-      const unconfirmed = await f.tune({ findingId: 'FP-001' });
+      const unconfirmed = await f.tune({ findingId: 'FR-001' });
       assert.equal(unconfirmed.statusCode, 400);
       assert.equal(unconfirmed.body.error, 'Confirm scanner tuning first');
-      const unscoped = await f.tune({ findingId: 'FP-001', confirm: true });
+      const unscoped = await f.tune({ findingId: 'FR-001', confirm: true });
       assert.equal(unscoped.statusCode, 409);
       assert.match(unscoped.body.error, /exact target path/);
       const traversal = await f.tune({ findingId: '../EVIL-1', confirm: true });
@@ -855,8 +904,8 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
           'then the wildcard is refused and nothing is written',
         async t => {
           const target = { kind: 'vulnerabilities', rule, path: wildcard };
-          const f = triageFixture(t, finding('FP-001', origin, target));
-          const response = await f.tune({ findingId: 'FP-001', confirm: true });
+          const f = triageFixture(t, finding('FR-001', origin, target));
+          const response = await f.tune({ findingId: 'FR-001', confirm: true });
           assert.equal(response.statusCode, 409);
           assert.match(response.body.error, error);
           assert.deepEqual(fs.readdirSync(f.dir), [`${REPORT_ID}.md`]);
@@ -875,19 +924,19 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
     [
       'owasp-abap',
       'CheckSqlInjection',
-      `${REPORT_ID}-threatlint-abap-tuning-FP-001.json`,
+      `${REPORT_ID}-threatlint-abap-tuning-FR-001.json`,
       written => [written.suppressions[0].check, written.suppressions[0].path],
     ],
     [
       'codesonar',
       'NULL_DEREF',
-      `${REPORT_ID}-codesonar-false-positive-FP-001.json`,
+      `${REPORT_ID}-codesonar-false-positive-FR-001.json`,
       written => [written.threatlintExceptions[0].rule, written.threatlintExceptions[0].path],
     ],
     [
       'datadog-saist',
       'js_sqli',
-      `${REPORT_ID}-datadog-saist-false-positive-FP-001.json`,
+      `${REPORT_ID}-datadog-saist-false-positive-FR-001.json`,
       written => [written.threatlintExceptions[0].rule, written.threatlintExceptions[0].path],
     ],
   ]) {
@@ -896,8 +945,8 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
         'then the exact rule and path are saved',
       async t => {
         const target = { kind: 'vulnerabilities', rule, path: 'src/my_file__v2.py' };
-        const f = triageFixture(t, finding('FP-001', origin, target));
-        const response = await f.tune({ findingId: 'FP-001', confirm: true });
+        const f = triageFixture(t, finding('FR-001', origin, target));
+        const response = await f.tune({ findingId: 'FR-001', confirm: true });
         assert.equal(response.statusCode, 200);
         assert.deepEqual(saved(f.readJson(file)), [rule, 'src/my_file__v2.py']);
       },
@@ -909,8 +958,8 @@ describe('Feature: scanner-tuning files are named from trusted ids beside the re
       'then the reply names the exact rule and path',
     async t => {
       const target = { rule: 'android_logging', path: 'src/my_file__v2.java' };
-      const f = triageFixture(t, finding('FP-001', 'mobsf', target));
-      const response = await f.tune({ findingId: 'FP-001', confirm: true });
+      const f = triageFixture(t, finding('FR-001', 'mobsf', target));
+      const response = await f.tune({ findingId: 'FR-001', confirm: true });
       assert.equal(response.statusCode, 200);
       assert.ok(
         response.body.detail.includes('// mobsf-ignore: android_logging'),

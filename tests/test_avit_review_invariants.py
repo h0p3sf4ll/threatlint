@@ -30,7 +30,7 @@ PR_URL = "https://git.example.test/contoso/repo/pull/7"
 
 def _report(disposition: str, marker: str, extra: str = "") -> str:
     return (
-        f"#### [FP-001] — Finding\n**Original finding**: {AVIT}; js.rule; Semgrep; src/flagged.js:2\n"
+        f"#### [FR-001] — Finding\n**Original finding**: {AVIT}; js.rule; Semgrep; src/flagged.js:2\n"
         f"**Disposition**: {disposition}\n**Confidence**: CONFIRMED\n"
         f"**Evidence**: `src/flagged.js:2` uses a literal. Draft marker: {marker}.\n"
         "**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
@@ -487,38 +487,43 @@ def test_given_follow_ups_before_tuning_and_after_an_overturn_when_reviewed_then
         "  Investigating the finding evidence (follow-up 1/2)",
         "  Investigating the finding evidence (follow-up 2/2)",
     ]
+    # Evidence that still fails validation leaves an unvalidated report attached, so completion is cleared.
     assert outcome["pull_request"]["status"] == "blocked" and outcome["completed"] is False
 
 
 # Fix-PR messages, outcome keys and the order of effects
 
 
+_NOT_VALIDATED = (
+    "  ! Report attached, but evidence investigation could not produce a validated fix: "
+    "Provide caller evidence"
+)
+
+
 @pytest.mark.parametrize(
-    ("readiness", "publish", "line"),
+    ("readiness", "publish", "line", "completed"),
     [
         (
             {**REFINE, "unverified": True},
             None,
             "  INFO: Report attached. Fix PR blocked pending evidence: Provide caller evidence",
+            True,
         ),
-        (
-            REFINE,
-            None,
-            "  ! Report attached, but evidence investigation could not produce a validated fix: "
-            "Provide caller evidence",
-        ),
-        (SKIPPED, None, "  INFO: Fix PR: No applicable proposed fix"),
-        (READY, None, f"  INFO: Fix PR: {PR_URL}"),
+        (REFINE, None, _NOT_VALIDATED, False),
+        ({**REFINE, "phase": "patch"}, None, _NOT_VALIDATED, True),
+        (SKIPPED, None, "  INFO: Fix PR: No applicable proposed fix", True),
+        (READY, None, f"  INFO: Fix PR: {PR_URL}", True),
         (
             READY,
             lambda: (_ for _ in ()).throw(avit_headless.ResolveError("Synthetic provider refusal")),
             "  ! Report attached, but the fix PR failed: Synthetic provider refusal",
+            False,
         ),
     ],
-    ids=["blocked-unverified", "blocked", "skipped", "created", "error"],
+    ids=["blocked-unverified", "blocked-evidence", "blocked-patch", "skipped", "created", "error"],
 )
 def test_given_a_fix_pr_readiness_when_the_true_positive_is_written_back_then_the_fix_pr_message_is_printed(
-    monkeypatch, capsys, readiness, publish, line
+    monkeypatch, capsys, readiness, publish, line, completed
 ):
     review = _Review(
         monkeypatch,
@@ -528,9 +533,73 @@ def test_given_a_fix_pr_readiness_when_the_true_positive_is_written_back_then_th
         publish=publish,
     )
 
-    review.one()
+    outcome = review.one()
 
     assert capsys.readouterr().out.splitlines()[-1] == line
+    # ServiceNow already holds the report and the open AVIT. Completion is cleared only when the attached report's
+    # evidence still fails validation or the fix PR fails; validated evidence without a valid patch is a warning.
+    assert outcome["completed"] is completed
+    assert "status" not in outcome
+
+
+def test_given_a_confirmed_true_positive_whose_patch_stays_unvalidated_when_batched_then_it_completes_with_a_warning_and_exits_zero(
+    monkeypatch, capsys
+):
+    review = _Review(
+        monkeypatch,
+        [_report("TRUE POSITIVE", "T0")],
+        prepare_fix=True,
+        assess=lambda *_: {**REFINE, "phase": "patch"},
+    )
+
+    assert review.batch() == 0
+
+    out = capsys.readouterr().out
+    assert "AVIT reviews: 1 completed, 0 blocked, 0 failed" in out
+    assert (
+        "  ! Report attached, but evidence investigation could not produce a validated fix: "
+        "Provide caller evidence"
+    ) in out.splitlines()
+    assert review.events == ["model", "model", "model", "render", "resolve"]
+
+
+def test_given_a_fix_pr_publication_error_when_batched_then_it_still_counts_as_failed(
+    monkeypatch, capsys
+):
+    review = _Review(
+        monkeypatch,
+        [_report("TRUE POSITIVE", "T0")],
+        prepare_fix=True,
+        publish=lambda: (_ for _ in ()).throw(
+            avit_headless.ResolveError("Synthetic provider refusal")
+        ),
+    )
+
+    assert review.batch() == 1
+
+    assert "AVIT reviews: 0 completed, 0 blocked, 1 failed" in capsys.readouterr().out
+
+
+def test_given_a_secrets_review_when_its_readiness_is_assessed_then_the_target_names_the_secrets_kind(
+    monkeypatch,
+):
+    seen = []
+
+    def assess(_avit, _report, _checkout, target):
+        seen.append(target)
+        return READY
+
+    review = _Review(
+        monkeypatch,
+        [_report("TRUE POSITIVE", "T0")],
+        kind="secrets",
+        prepare_fix=True,
+        assess=assess,
+    )
+
+    review.one()
+
+    assert seen and all(target["kind"] == "secrets" for target in seen)
 
 
 def test_given_a_true_positive_with_a_fix_pr_when_reviewed_then_stdout_follows_the_golden_order(
@@ -672,7 +741,7 @@ def test_given_a_renamed_repository_on_a_deleted_branch_when_the_prompt_is_built
         "\nThe AVIT branch develop no longer exists. The checkout uses the repository default branch; "
         "treat this revision difference as a review limitation.\n",
         "\nThe repository is now named renamed-repo; the AVIT retains its original repository name.\n",
-        "\nUse finding ID FP-001 and write its Original finding line exactly as: "
+        "\nUse finding ID FR-001 and write its Original finding line exactly as: "
         f"**Original finding**: {AVIT}; <rule or vulnerability>; <scanner>; <path:line>. ",
         avit_headless._RULE_GUIDANCE,
         "\nFor a supported true positive, include quoted Evidence with checkout file:line references",

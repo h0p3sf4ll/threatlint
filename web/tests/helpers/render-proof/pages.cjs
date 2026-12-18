@@ -80,7 +80,6 @@ const TONE_SPECIMENS = Object.freeze([
   ],
   ['p', 'scanimport-status scanimport-status-error', 'Import failed'],
   ['span', 'scanimport-pill scanimport-pill-error', 'error'],
-  ['span', 'scanimport-disposition scanimport-disposition-ambiguous', 'ambiguous'],
   [
     'div',
     'avit-card',
@@ -92,6 +91,7 @@ const TONE_SPECIMENS = Object.freeze([
       ['span', 'avit-stage stage-skipped', 'skipped'],
       ['span', 'avit-stage stage-rule-not-tuned', 'rule not tuned'],
       ['span', 'avit-stage stage-triage-not-applied', 'triage not applied'],
+      ['span', 'avit-stage stage-fix-not-prepared', 'fix not prepared'],
     ],
   ],
   [
@@ -143,7 +143,6 @@ const TONE_SPECIMEN_SELECTORS = Object.freeze(
     '.scanimport-steps li:not(.error)',
     '.scanimport-status.scanimport-status-error',
     '.scanimport-pill-error',
-    '.scanimport-disposition-ambiguous',
     '.avit-card .stage-error',
     '.avit-card .stage-cancelled',
     '.avit-card .stage-out-of-scope',
@@ -151,6 +150,7 @@ const TONE_SPECIMEN_SELECTORS = Object.freeze(
     '.avit-card .avit-stage.stage-skipped',
     '.avit-card .avit-stage.stage-rule-not-tuned',
     '.avit-card .avit-stage.stage-triage-not-applied',
+    '.avit-card .avit-stage.stage-fix-not-prepared',
     '.fp-run .stage-error',
     '.fp-run .stage-cancelled',
     '.fp-history-entry.error .fp-history-stage',

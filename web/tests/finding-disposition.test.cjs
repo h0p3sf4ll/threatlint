@@ -15,7 +15,7 @@ test('legacy ambiguity becomes an unverified true positive without asserting con
     unverified: true,
   });
   const source =
-    '# False Positive Review: demo\n\n#### [FP-001] — Missing runtime evidence\n**Disposition**: AMBIGUOUS\n**Confidence**: THEORETICAL\n**Blocking Evidence**: Production edge configuration is unavailable.\n';
+    '# False Positive Review: demo\n\n#### [FR-001] — Missing runtime evidence\n**Disposition**: AMBIGUOUS\n**Confidence**: THEORETICAL\n**Blocking Evidence**: Production edge configuration is unavailable.\n';
   const normalized = normalizeReviewMarkdown(source);
   assert.match(normalized, /^# Finding Review: demo/);
   assert.match(normalized, /\*\*Disposition\*\*: TRUE POSITIVE/);
@@ -27,6 +27,21 @@ test('legacy ambiguity becomes an unverified true positive without asserting con
   assert.equal(finding.unverified, true);
 });
 
+test('reports written before the FR-NNN numbering keep their FP-NNN finding ids', () => {
+  const source =
+    '# Finding Review: demo\n\n#### [FP-001] — Unsafe query\n**Disposition**: TRUE POSITIVE\n**Confidence**: CONFIRMED\n**Evidence**: src/query.py:12 reaches execute.\n\n' +
+    '#### [FP-002] — Bound parameter\n**Disposition**: FALSE POSITIVE\n**Confidence**: CONFIRMED\n**Evidence**: src/query.py:30 binds the value.\n';
+  const findings = parseReport(normalizeReviewMarkdown(source), 'appsec-fp-reviewer').findings;
+  assert.deepEqual(
+    findings.map(finding => [finding.id, finding.title]),
+    [
+      ['FP-001', 'Unsafe query'],
+      ['FP-002', 'Bound parameter'],
+    ],
+  );
+  assert.equal(findings[0].disposition, 'TRUE POSITIVE');
+});
+
 test('report normalization preserves examples inside code fences and is idempotent', () => {
   const source =
     '# Finding Review: demo\n\n```md\n# False Positive Review: example\n**Disposition**: AMBIGUOUS\n```\n';
@@ -36,7 +51,7 @@ test('report normalization preserves examples inside code fences and is idempote
 
 test('a claimed FP without proof remains open as unverified TP', () => {
   const source =
-    '# Finding Review\n\n#### [FP-001] — Unproven\n**Disposition**: FALSE POSITIVE\n**Confidence**: PLAUSIBLE\n**Evidence**: src/query.py:12 reaches execute.\n';
+    '# Finding Review\n\n#### [FR-001] — Unproven\n**Disposition**: FALSE POSITIVE\n**Confidence**: PLAUSIBLE\n**Evidence**: src/query.py:12 reaches execute.\n';
   const parsed = parseReport(source, 'appsec-fp-reviewer');
   assert.equal(parsed.findings[0].disposition, 'TRUE POSITIVE');
   assert.equal(parsed.findings[0].unverified, true);
@@ -45,8 +60,8 @@ test('a claimed FP without proof remains open as unverified TP', () => {
 
 test('one finding cannot borrow another findings FP proof', () => {
   const source =
-    '# Finding Review\n\n#### [FP-001] — Unproven\n**Disposition**: FALSE POSITIVE\n' +
-    '\n#### [FP-002] — Proven\n**Disposition**: FALSE POSITIVE\n**Evidence**: src/query.py:12 binds the value.\n**Verified Safe Behavior**: Parameter binding covers the same value on every execution path.\n';
+    '# Finding Review\n\n#### [FR-001] — Unproven\n**Disposition**: FALSE POSITIVE\n' +
+    '\n#### [FR-002] — Proven\n**Disposition**: FALSE POSITIVE\n**Evidence**: src/query.py:12 binds the value.\n**Verified Safe Behavior**: Parameter binding covers the same value on every execution path.\n';
   const parsed = parseReport(source, 'appsec-fp-reviewer');
   assert.equal(parsed.findings[0].disposition, 'TRUE POSITIVE');
   assert.equal(parsed.findings[0].unverified, true);
@@ -55,7 +70,7 @@ test('one finding cannot borrow another findings FP proof', () => {
 });
 
 test('fenced proof headings cannot authorize an FP while real evidence can quote code', () => {
-  const head = '# Finding Review\n\n#### [FP-001] — Query\n**Disposition**: FALSE POSITIVE\n';
+  const head = '# Finding Review\n\n#### [FR-001] — Query\n**Disposition**: FALSE POSITIVE\n';
   const proof =
     '**Evidence**: src/query.py:12 binds input.\n**Verified Safe Behavior**: Parameters are data.\n';
   assert.equal(
@@ -71,7 +86,7 @@ test('fenced proof headings cannot authorize an FP while real evidence can quote
 });
 
 test('duplicate headings do not let an unproven finding borrow proof', () => {
-  const heading = '#### [FP-001] — Query\n**Disposition**: FALSE POSITIVE\n';
+  const heading = '#### [FR-001] — Query\n**Disposition**: FALSE POSITIVE\n';
   const proof =
     '**Evidence**: src/query.py:12 binds input.\n**Verified Safe Behavior**: Parameters are data.\n';
   const result = parseReport(
@@ -85,7 +100,7 @@ test('duplicate headings do not let an unproven finding borrow proof', () => {
 
 test('canonical bulleted safe behavior preserves a confirmed FP with an evidence table', () => {
   const source =
-    '# Finding Review\n\n#### [FP-001] — Mock request assertion\n' +
+    '# Finding Review\n\n#### [FR-001] — Mock request assertion\n' +
     '**Disposition**: FALSE POSITIVE\n**Severity**: INFO\n**Confidence**: CONFIRMED\n' +
     '##### Evidence\n\n| Location | Inspected behavior |\n| --- | --- |\n' +
     '| `tests/request.test.js:14` | The header value is a synthetic constant asserted against a mocked request. |\n\n' +
@@ -101,7 +116,7 @@ test('canonical bulleted safe behavior preserves a confirmed FP with an evidence
 
 test('a standalone bold Evidence label and colon-inside-bold safe behavior preserve a confirmed FP', () => {
   const source =
-    '# Finding Review\n\n#### [FP-001] — Synthetic request assertion\n' +
+    '# Finding Review\n\n#### [FR-001] — Synthetic request assertion\n' +
     '**Disposition**: FALSE POSITIVE\n**Severity**: INFO\n**Confidence**: CONFIRMED\n\n' +
     '**Evidence**\n\n| Location | Inspected behavior |\n| --- | --- |\n' +
     '| `tests/request.test.js:14` | The test compares a literal sample header with a mocked request. |\n\n' +
@@ -130,7 +145,7 @@ test('proof sections support bold labels, bullet labels, and headings with eithe
       `${label('Evidence')} src/query.py:12 binds input.\n` +
       `${label('Verified Safe Behavior')} Parameters are always bound as data.\n`;
     const source =
-      '# Finding Review\n\n#### [FP-001] — Query\n**Disposition:** FALSE POSITIVE\n' + proof;
+      '# Finding Review\n\n#### [FR-001] — Query\n**Disposition:** FALSE POSITIVE\n' + proof;
     assert.equal(hasFpEvidence(proof), true, proof);
     const result = parseReport(source, 'appsec-fp-reviewer');
     assert.equal(result.markdown, source);
@@ -186,7 +201,7 @@ test('proof requires complete labels and blank standalone sections do not borrow
 test('unproven bullet and colon-inside-bold dispositions stay conservative', () => {
   for (const label of ['**Disposition:**', '- **Disposition**:', '* **Verdict:**']) {
     const source =
-      `# Finding Review\n\n#### [FP-001] — Query\n${label} FALSE POSITIVE\n` +
+      `# Finding Review\n\n#### [FR-001] — Query\n${label} FALSE POSITIVE\n` +
       '**Evidence:** src/query.py:12 reaches execute.\n';
     const result = parseReport(source, 'appsec-fp-reviewer');
     assert.equal(result.findings[0].disposition, 'TRUE POSITIVE');
@@ -197,7 +212,7 @@ test('unproven bullet and colon-inside-bold dispositions stay conservative', () 
 
 test('fenced disposition and conservative examples do not override the actual finding fields', () => {
   const source =
-    '# Finding Review\n\n#### [FP-001] — Confirmed issue\n' +
+    '# Finding Review\n\n#### [FR-001] — Confirmed issue\n' +
     '```md\n**Disposition:** AMBIGUOUS\n**Decision basis:** CONSERVATIVE DEFAULT\n' +
     '**Validation status:** UNVERIFIED\n**Confidence:** THEORETICAL\n```\n' +
     '- **Disposition:** TRUE POSITIVE\n- **Confidence:** CONFIRMED\n' +
@@ -224,7 +239,7 @@ test('indented code examples cannot supply proof or override actual finding meta
         .join('\n') + '\n';
     assert.equal(hasFpEvidence(examples), false);
     const source =
-      '# Finding Review\n\n#### [FP-001] — Confirmed issue\n' +
+      '# Finding Review\n\n#### [FR-001] — Confirmed issue\n' +
       examples +
       '\n**Disposition:** TRUE POSITIVE\n**Confidence:** CONFIRMED\n';
     const result = parseReport(source, 'appsec-fp-reviewer');
@@ -238,7 +253,7 @@ test('indented code examples cannot supply proof or override actual finding meta
 test('up to three leading spaces still allow actual bullet proof and metadata', () => {
   for (const indent of ['', ' ', '  ', '   ']) {
     const source =
-      '# Finding Review\n\n#### [FP-001] — Bound value\n' +
+      '# Finding Review\n\n#### [FR-001] — Bound value\n' +
       [
         '- **Disposition:** FALSE POSITIVE',
         '- **Confidence:** CONFIRMED',

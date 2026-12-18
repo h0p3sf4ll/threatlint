@@ -20,6 +20,7 @@ const {
   avitRecordUrl,
 } = require('../lib/avit-batch.cjs');
 const { convertToPdf } = require('./helpers/pdf.cjs');
+const { SECRETS_REMEDIATION } = require('../lib/avit-review-policy.cjs');
 
 const FP = 'AVIT000000000000001',
   TP = 'AVIT000000000000002',
@@ -38,7 +39,7 @@ const holdSlowFetch = () => {
 let storage;
 const SECRET = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const report = (avit, disposition) =>
-  `# FP Review\n\n#### [FP-001] — finding\n**Original finding**: ${avit}; rule.x.y; Semgrep Code; app.yaml:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: app.yaml:2 — value ${SECRET}\n**Verified Safe Behavior**: This synthetic fixture value is never used as a provider credential on any deployment path.\nBlast radius: one rule. Acceptance criteria: x. Proposed fix: y.\n`;
+  `# FP Review\n\n#### [FR-001] — finding\n**Original finding**: ${avit}; rule.x.y; Semgrep Code; app.yaml:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: app.yaml:2 — value ${SECRET}\n**Verified Safe Behavior**: This synthetic fixture value is never used as a provider credential on any deployment path.\nBlast radius: one rule. Acceptance criteria: x. Proposed fix: y.\n`;
 
 it('reports the resolve failure instead of a successful checkout cleanup line', () => {
   const cleanup = '  ✓ Deleted the local checkout /tmp/threatlint-avit-example/repo\n';
@@ -191,6 +192,7 @@ describe('False positive review batch', () => {
     modelHook = null,
     checkoutOverride = {};
   const preparedReports = [],
+    preparedTargets = [],
     tuningDrafts = [],
     resolvedReports = [];
   const taskAvits = {};
@@ -245,7 +247,7 @@ describe('False positive review batch', () => {
         fs.writeFileSync(path.join(dir, 'app.yaml'), `name: svc\nAPI_KEY: "${SECRET}"\n`);
         return {
           code: 0,
-          stdout: `✓ Checked out\n${JSON.stringify({ kind: 'secrets', name: 'svc', branch: 'main', file_path: 'app.yaml', ...(prScm ? { scm: prScm, organization: 'contoso', project: 'project' } : {}), ...checkoutOverride })}\n`,
+          stdout: `✓ Checked out\n${JSON.stringify({ kind: 'sast', name: 'svc', branch: 'main', file_path: 'app.yaml', ...(prScm ? { scm: prScm, organization: 'contoso', project: 'project' } : {}), ...checkoutOverride })}\n`,
           stderr: '',
         };
       }
@@ -270,6 +272,9 @@ describe('False positive review batch', () => {
           avit,
         );
         preparedReports.push(md);
+        preparedTargets.push(
+          JSON.parse(fs.readFileSync(args[args.indexOf('--target') + 1], 'utf8')),
+        );
         const result = preparationResults.shift() || { status: 'ready', issues: [], prompt: '' };
         return Object.hasOwn(result, 'code')
           ? result
@@ -635,6 +640,7 @@ describe('False positive review batch', () => {
   const setupRefinement = (t, scm = 'github') => {
     calls.length = 0;
     preparedReports.length = 0;
+    preparedTargets.length = 0;
     tuningDrafts.length = 0;
     resolvedReports.length = 0;
     prScm = scm;
@@ -656,6 +662,7 @@ describe('False positive review batch', () => {
       checkoutOverride = {};
       calls.length = 0;
       preparedReports.length = 0;
+      preparedTargets.length = 0;
       tuningDrafts.length = 0;
       resolvedReports.length = 0;
     });
@@ -800,7 +807,7 @@ describe('False positive review batch', () => {
     assert.equal(calls.find(args => args[1] === 'resolve').includes('--keep-checkout'), false);
   });
 
-  it('keeps an invalid fix for a confirmed true positive as an error after the patch attempts', async t => {
+  it('ends a confirmed true positive whose fix stays invalid after the patch attempts with the fix-not-prepared warning', async t => {
     setupRefinement(t);
     const firstModel = modelCalls.length;
     const blocked = preparePatch('Patch does not apply');
@@ -808,9 +815,11 @@ describe('False positive review batch', () => {
     const events = await runBatch(TP);
     const final = events.find(event => event.avit === TP && event.done);
     assert.equal(modelCalls.length - firstModel, 3);
-    assert.equal(final.stage, 'error');
-    assert.equal(final.result, 'error');
+    // ServiceNow already holds the report and the open AVIT, so only the automatic fix is missing: a warning.
+    assert.equal(final.stage, 'fix-not-prepared');
+    assert.equal(final.result, 'noted');
     assert.equal(final.outcome.attached, true);
+    assert.equal(final.outcome.leftOpen, true);
     assert.deepEqual(final.outcome.pullRequest, {
       status: 'blocked',
       reason: 'Patch does not apply',
@@ -819,6 +828,63 @@ describe('False positive review batch', () => {
       calls.some(args => args[1] === 'fix-pr'),
       false,
     );
+  });
+
+  it('passes the Secrets kind to prepare-fix and ends a skipped Secrets fix as done with a note, never an error', async t => {
+    setupRefinement(t, 'azure-devops');
+    checkoutOverride = { kind: 'secrets' };
+    const firstModel = modelCalls.length;
+    // A skipped preparation shaped like the one assess_review returns for a Secrets true positive: no patch phase.
+    const reason =
+      'A confirmed Secrets finding is remediated by revoking and rotating the credential; no automatic fix PR is prepared';
+    preparationResults = [{ status: 'skipped', issues: [reason], prompt: '' }];
+    const events = await runBatch(TP);
+    const final = events.find(event => event.avit === TP && event.done);
+    assert.equal(preparedTargets.length, 1);
+    assert.equal(preparedTargets[0].kind, 'secrets');
+    assert.equal(modelCalls.length - firstModel, 1, 'no patch follow-ups');
+    assert.equal(
+      events.some(event => event.avit === TP && event.phase === 'patch'),
+      false,
+    );
+    assert.equal(final.stage, 'done');
+    assert.equal(final.result, 'noted');
+    assert.deepEqual(final.outcome.pullRequest, { status: 'skipped', reason });
+    assert.equal(
+      calls.some(args => args[1] === 'fix-pr'),
+      false,
+    );
+    assert.equal(calls.find(args => args[1] === 'resolve').includes('--keep-checkout'), false);
+  });
+
+  it('asks a Secrets review for rotation, never fix code, and redacts a credential quoted only in the AVIT evidence', async t => {
+    setupRefinement(t, 'azure-devops');
+    checkoutOverride = { kind: 'secrets' };
+    // Synthetic, assembled at run time: the scanner snippet in the AVIT is the only file that names it.
+    const evidenceOnly = ['Fake-', 'ev1dence-', 'secret'].join('');
+    avitMarkdown = `## ${TP}\n\nScanner snippet: client_secret: ${evidenceOnly}\n`;
+    t.after(() => {
+      avitMarkdown = null;
+    });
+    preparationResults = [{ status: 'skipped', issues: ['Rotation remediates it'], prompt: '' }];
+    modelReports = [
+      report(TP, 'TRUE POSITIVE') +
+        `**Proposed Fix**: stop committing client_secret: ${evidenceOnly}\n`,
+    ];
+    const firstModel = modelCalls.length;
+    await runBatch(TP);
+    const { userMessage } = modelCalls[firstModel];
+    assert.ok(userMessage.includes(SECRETS_REMEDIATION), 'the Secrets guidance asks for rotation');
+    assert.doesNotMatch(
+      userMessage,
+      /Wait for Threatlint to explicitly request a unified diff|fenced before\/after code blocks/,
+    );
+    assert.equal(preparedReports.length, 1);
+    assert.equal(resolvedReports.length, 1);
+    for (const draft of [...preparedReports, ...resolvedReports]) {
+      assert.ok(!draft.includes(evidenceOnly), 'the evidence-only credential is redacted');
+      assert.ok(draft.includes('client_secret: [REDACTED]'));
+    }
   });
 
   it('allows evidence investigation to prove a false positive and follows the normal closure and tuning path', async t => {
@@ -1171,7 +1237,7 @@ describe('False positive review batch', () => {
         const firstModel = modelCalls.length;
         const disproved =
           `# Finding Review: synthetic fixture\n\nThe reported value is a FALSE POSITIVE; no source-fix patch is warranted.\n\n` +
-          `#### [FP-001] — Synthetic expected value\n**Original finding**: ${TP}; fixture.rule; scanner; app.yaml:2\n` +
+          `#### [FR-001] — Synthetic expected value\n**Original finding**: ${TP}; fixture.rule; scanner; app.yaml:2\n` +
           `**Disposition**: FALSE POSITIVE\n**Confidence**: CONFIRMED\n##### Evidence\n\n` +
           `| Stage | Inspected evidence |\n|---|---|\n| Test setup | app.yaml:2 — synthetic fixture data used only by a mocked client. |\n\n` +
           `${label} The expected value is fixture data in a mocked assertion and never reaches a real client.\n` +
@@ -1360,11 +1426,23 @@ describe('False positive review batch', () => {
       'the AVIT shared with an earlier task is reported as reviewed once',
     );
     assert.ok(
-      events.every(event => typeof event.at === 'string' && !Number.isNaN(Date.parse(event.at))),
-      'every event is timestamped',
+      events
+        .filter(event => event.type !== 'avit_run_created')
+        .every(event => typeof event.at === 'string' && !Number.isNaN(Date.parse(event.at))),
+      'every run event is timestamped (the start acknowledgement is a reply, not a run event)',
+    );
+    assert.ok(
+      events.every(event => event.runId === events[0].runId),
+      'every event names its review set',
     );
     const fp = events
-      .filter(event => event.avit === FP && !event.tool)
+      // Waiting for the shared update lane depends on timing, so it is not part of the pinned sequence.
+      .filter(
+        event =>
+          event.avit === FP &&
+          !event.tool &&
+          !event.detail?.startsWith('Waiting for another service update'),
+      )
       .map(event => event.action || event.stage);
     assert.deepEqual(
       fp,
@@ -1503,34 +1581,46 @@ describe('False positive review batch', () => {
     second.close();
   });
 
-  it('allows one active run, and any page can stop it', async () => {
+  it('runs review sets side by side, and any page stops one by its id without touching the other', async () => {
     holdSlowFetch();
     const a = await open(),
       b = await open();
-    a.send(
-      JSON.stringify({
-        action: 'run_avit_batch',
-        avits: `${SLOW} ${FP}`,
-        provider: 'lmstudio',
-        model: 'fixture',
-        execution: { maxConcurrency: 1 },
-      }),
-    );
+    const start = (socket, avits, requestId, extra = {}) =>
+      socket.send(
+        JSON.stringify({
+          action: 'run_avit_batch',
+          avits,
+          requestId,
+          provider: 'lmstudio',
+          model: 'fixture',
+          ...extra,
+        }),
+      );
+    start(a, `${SLOW} ${FP}`, 'first-set', { execution: { maxConcurrency: 1 } });
+    const first = await waitFor(a, event => event.type === 'avit_run_created');
+    assert.equal(first.requestId, 'first-set');
     await waitFor(a, event => event.avit === SLOW && event.stage === 'fetching');
-    b.send(
-      JSON.stringify({
-        action: 'run_avit_batch',
-        avits: TP,
-        provider: 'lmstudio',
-        model: 'fixture',
-      }),
-    );
-    const busy = await waitFor(b, event => event.type === 'avit_batch_error');
-    assert.equal(busy.code, 'run_active');
+    start(b, TP, 'second-set');
+    const second = await waitFor(b, event => event.type === 'avit_run_created');
+    assert.equal(second.requestId, 'second-set');
+    assert.notEqual(second.runId, first.runId);
     b.send(JSON.stringify({ action: 'avit_batch_cancel' }));
-    assert.equal(
-      (await waitFor(b, event => event.type === 'avit_batch_cancel_ack')).accepted,
-      true,
+    assert.deepEqual(
+      await waitFor(b, event => event.type === 'avit_batch_cancel_ack'),
+      { type: 'avit_batch_cancel_ack', runId: null, accepted: false },
+      'a Stop that names no set never guesses between two running sets',
+    );
+    const secondDone = await waitFor(b, event => event.type === 'avit_batch_complete');
+    assert.equal(secondDone.cancelled, false, 'the second set finishes while the first runs');
+    assert.equal(secondDone.runId, second.runId);
+    assert.ok(
+      b.seen.every(event => !event.avit || event.runId === second.runId),
+      'a page that started one set follows only that set',
+    );
+    b.send(JSON.stringify({ action: 'avit_batch_cancel', runId: first.runId }));
+    assert.deepEqual(
+      await waitFor(b, event => event.type === 'avit_batch_cancel_ack' && event.runId),
+      { type: 'avit_batch_cancel_ack', runId: first.runId, accepted: true },
     );
     gate.release();
     const complete = await waitFor(a, event => event.type === 'avit_batch_complete');
@@ -1539,8 +1629,32 @@ describe('False positive review batch', () => {
       a.seen.some(event => event.avit === FP && event.stage === 'cancelled'),
       'the remaining AVITs are reported cancelled',
     );
+    b.send(JSON.stringify({ action: 'avit_run_dismiss', runId: first.runId }));
+    assert.deepEqual(await waitFor(b, event => event.type === 'avit_run_dismiss_ack'), {
+      type: 'avit_run_dismiss_ack',
+      runId: first.runId,
+      accepted: true,
+    });
+    b.send(JSON.stringify({ action: 'avit_batch_attach', runId: first.runId }));
+    assert.deepEqual(await waitFor(b, event => event.type === 'avit_batch_replay'), {
+      type: 'avit_batch_replay',
+      runId: first.runId,
+      active: false,
+      events: [],
+      missing: true,
+    });
     a.close();
     b.close();
+  });
+  it('takes in 15,000 unique references and rejects more, naming the maximum', () => {
+    const list = count =>
+      Array.from({ length: count }, (_, i) => `AVIT${String(i + 1).padStart(15, '0')}`);
+    assert.equal(parseBatchInput(list(15000).join('\n')).avits.length, 15000);
+    assert.equal(parseBatchInput([...list(15000), ...list(15000)].join(' ')).avits.length, 15000);
+    assert.throws(
+      () => parseBatchInput(list(15001).join(',')),
+      /Too many records: 15,001 unique numbers.*at most 15,000 can be taken in at once/,
+    );
   });
   it('parses mixed AVIT/SCTASK/ISST lists and plans a deduplicated batch', () => {
     const parsed = parseBatchInput(
@@ -1558,9 +1672,16 @@ describe('False positive review batch', () => {
     ]);
     assert.throws(
       () => parseBatchInput('AVIT0000001, INC0001234'),
-      /Not an AVIT, SCTASK, or ISST number: INC0001234/,
+      /Not an AVIT, SCTASK, ISST, or RITM number: INC0001234/,
     );
     assert.throws(() => parseBatchInput(' ,; '), /at least one/);
+    const withRitm = parseBatchInput('ritm0012345 AVIT0000001 RITM0012345 RITM0054321');
+    assert.deepEqual(withRitm.ritms, ['RITM0012345', 'RITM0054321']);
+    assert.deepEqual(withRitm.order, ['RITM0012345', 'AVIT0000001', 'RITM0054321']);
+    assert.throws(
+      () => parseBatchInput('RITM12345'),
+      /Not an AVIT, SCTASK, ISST, or RITM number: RITM12345/,
+    );
     // An ISST expands like a task: its AVITs join the plan in place and deduplicate against the rest.
     const withIsst = planBatch(
       ['ISST0012345', 'AVIT0000001'],
@@ -1583,6 +1704,14 @@ describe('False positive review batch', () => {
     assert.deepEqual(plan.skipped, ['AVIT0000008']);
     assert.equal(terminalResult('done', { outcome: { closed: true } }), 'closed');
     assert.equal(terminalResult('done', { outcome: { leftOpen: true } }), 'noted');
+    // The fix-PR warning counts with its ServiceNow outcome (left open), never as an error.
+    assert.equal(
+      terminalResult('fix-not-prepared', {
+        disposition: 'TRUE POSITIVE',
+        outcome: { attached: true, leftOpen: true, closed: false },
+      }),
+      'noted',
+    );
     assert.equal(terminalResult('out-of-scope'), 'skipped');
     assert.equal(terminalResult('error'), 'error');
     assert.deepEqual(

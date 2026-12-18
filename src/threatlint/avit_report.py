@@ -84,7 +84,7 @@ def verdict_for(report: str, avit: str) -> dict[str, str]:
         title = re.sub(r"^\[?[A-Z][A-Z0-9]*-\d+\]?\s*[—–:-]?\s*", "", header).strip()
         matches.append(_verdict(body, identifier.group(1) if identifier else "", title))
     if not matches:
-        # A plain single-finding heading has no FP identifier; its original-finding line decides.
+        # A plain single-finding heading has no finding identifier; its original-finding line decides.
         all_originals = list(_field_pattern("Original finding").finditer(structural))
         originals = [match for match in all_originals if _mentions_avit(match.group(2), avit)]
         if len(originals) == 1 and len(all_originals) == 1:

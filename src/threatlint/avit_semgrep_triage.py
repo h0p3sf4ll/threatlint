@@ -3,11 +3,14 @@
 `ignore` marks Semgrep findings as ignored / false_positive only inside one repository, branch, and rule:
 
   1. the request is checked (supported product, explicit positive IDs, exact scope);
-  2. an audit record is written to ~/.threatlint/triage/<uuid>.json *before* anything changes;
-  3. the findings are re-read in that scope; every requested ID must exist there and be open or already ignored;
-  4. check for cross-ref effects using match fingerprints for Code and Supply Chain, and same-rule peers for Secrets;
-  5. only the still-open IDs are submitted, and Semgrep's affected IDs and count must equal what was submitted;
-  6. the scope is read back and every requested ID must now be ignored.
+  2. each requested finding's advisory lock is taken (threatlint.kernel.record_lock), so no other Threatlint
+     process on this machine triages the same finding until this one has verified its write;
+  3. an audit record is written to ~/.threatlint/triage/<uuid>.json *before* anything changes;
+  4. the findings are re-read in that scope; every requested ID must exist there. One already ignored, or moved by
+     another writer to a state other than open (fixed, reviewing, ...), is skipped with a line saying so;
+  5. check for cross-ref effects using match fingerprints for Code and Supply Chain, and same-rule peers for Secrets;
+  6. only the still-open IDs are submitted, and Semgrep's affected IDs and count must equal what was submitted;
+  7. the scope is read back and every requested ID that was not skipped for another state must now be ignored.
 
 Each step updates the audit record. A scope_blocked record identifies the peer findings that
 prevented a write. A write_attempt, response_received, or unverified write needs reconciliation.
@@ -25,11 +28,13 @@ from pathlib import Path
 
 from threatlint.avit_report import ResolveError
 from threatlint.avit_semgrep import TriageScopeBlocked, scoped_findings
+from threatlint.kernel import record_lock
 
 PRODUCTS = ("sast", "sca", "secrets")
 TRIAGE_STATES = ("open", "ignored")
 _NOTE_LIMIT = 3000
 _UNRESOLVED_WRITE_STATES = ("write_attempt", "response_received", "unverified")
+_STATUS_LIMIT = 40  # Semgrep's status text is quoted in a skip line; it is data, kept short.
 
 
 def _is_id(value: object) -> bool:
@@ -194,6 +199,64 @@ def ignore(
     requested = _check_request(
         kind, ids, repository=repository, ref=ref, rule=rule, deployment_id=deployment_id
     )
+    with record_lock.hold_all(
+        "semgrep-finding",
+        [finding_lock_key(slug, kind, identifier) for identifier in requested],
+        label=lambda key: f"Semgrep finding #{key.rsplit('/', 1)[1]} ({slug})",
+        error_type=ResolveError,
+    ):
+        return _ignore_locked(
+            token,
+            slug,
+            kind,
+            requested,
+            note,
+            repository=repository,
+            ref=ref,
+            rule=rule,
+            query=query,
+            deployment_id=deployment_id,
+        )
+
+
+def finding_lock_key(slug: str, kind: str, identifier: int) -> str:
+    """The advisory-lock key for one Semgrep finding: its deployment, product, and ID."""
+    return f"{slug}/{kind}/{identifier}"
+
+
+def _skip_lines(before: dict[int, dict], requested: list[int]) -> tuple[list[int], dict[int, str]]:
+    """Print why each requested finding needs no write; return (already ignored IDs, {changed ID: its status})."""
+    already = [identifier for identifier in requested if before[identifier]["status"] == "ignored"]
+    changed = {
+        identifier: str(before[identifier]["status"] or "")[:_STATUS_LIMIT]
+        for identifier in requested
+        if before[identifier]["status"] not in TRIAGE_STATES
+    }
+    if already:
+        listed = ", ".join(f"#{identifier}" for identifier in already)
+        print(f"  ✓ Semgrep {listed} already ignored; no triage write needed for it")
+    for identifier, status in changed.items():
+        print(
+            f"  ! Semgrep #{identifier} is {status or 'without a status'}, not open: another writer changed it "
+            "after it was matched, so Threatlint skipped it and sent no triage write for it"
+        )
+    return already, changed
+
+
+def _ignore_locked(
+    token: str,
+    slug: str,
+    kind: str,
+    requested: list[int],
+    note: str,
+    *,
+    repository: str,
+    ref: str,
+    rule: str,
+    query: Callable,
+    deployment_id=None,
+) -> int:
+    """ignore() with every requested finding's lock held: the re-read below is the state the write acts on."""
     prior = _prior_write(slug, kind, requested)
     if prior:
         audit_path, affected = prior
@@ -226,15 +289,22 @@ def ignore(
                 peers.append(_peer(row))
             elif row["id"] in requested:
                 before[row["id"]] = row
-        if set(before) != set(requested) or any(
-            row["status"] not in TRIAGE_STATES for row in before.values()
-        ):
+        if set(before) != set(requested):
             raise ResolveError(
                 "Requested findings are not open/ignored in the exact repository, branch, and rule"
             )
+        already, changed = _skip_lines(before, requested)
+        skipped = (
+            {"changed": [{"id": key, "status": value} for key, value in changed.items()]}
+            if changed
+            else {}
+        )
         pending = [identifier for identifier in requested if before[identifier]["status"] == "open"]
         if not pending:
-            audit.record("already_ignored", verified_ids=requested)
+            if changed:
+                audit.record("skipped_changed", verified_ids=already, **skipped)
+            else:
+                audit.record("already_ignored", verified_ids=requested)
             print(f"  Triage audit: {audit}")
             return 0
         if kind == "secrets":
@@ -267,12 +337,13 @@ def ignore(
         response = query(f"/deployments/{urllib.parse.quote(slug)}/triage", token, body=body)
         audit.record("response_received", response=response)
         _check_affected(response, pending)
-        after = {row["id"]: row for row in findings(ref) if row["id"] in requested}
+        expected = [identifier for identifier in requested if identifier not in changed]
+        after = {row["id"]: row for row in findings(ref) if row["id"] in expected}
         if any(row["status"] != "ignored" for row in after.values()):
             raise ResolveError("Semgrep did not persist ignored status for every requested finding")
-        if set(after) != set(requested):
+        if set(after) != set(expected):
             raise ResolveError("Semgrep read-back could not verify every requested finding")
-        audit.record("verified", verified_ids=sorted(after))
+        audit.record("verified", verified_ids=sorted(after), **skipped)
     except TriageScopeBlocked:
         raise
     except ResolveError as exc:

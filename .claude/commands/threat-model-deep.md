@@ -47,15 +47,15 @@ If a category has no findings, document explicitly: "No findings — [specific r
 - Do not downgrade a finding because it "requires internals knowledge" or "is hard to discover."
 
 ### 6. Runtime Blindspot Inventory
-For every critical security decision deferred to runtime (environment variables, config files, cloud IAM policies, secrets managers), produce an explicit **Runtime Blindspot** entry in Residual Risk that names what would need to be verified out-of-band and what a misconfiguration would enable.
+For every critical security decision deferred to runtime (environment variables, config files, cloud IAM policies, secrets managers), produce an explicit **Runtime Blindspot** entry in Limitations and Open Questions that names what would need to be verified out-of-band and what a misconfiguration would enable.
 
 ## Required Output
 
-Same two-tier format as `/threat-model` (including the document header with repo name, date, and scope), plus:
-- A **Control Bypass Analysis** subsection in Tier 2 documenting every control examined and its bypass status.
-- A **Chained Attack Scenarios** subsection in Tier 2 presenting multi-step kill chains.
-- A **Coverage Audit** line at the end of Tier 2 confirming which categories were evaluated and which (if any) were excluded with justification.
-- Every finding must include a **Remediation Guidance** block with numbered, codebase-specific steps and before/after code snippets where applicable, followed by a **Validation** step.
+Same three-tier format as `/threat-model`: the complete report required by the agent's Report Format (including the document header with repo name, date, and scope), with:
+- A **Control Bypass Analysis** section in Tier 3 documenting every control examined and its bypass status.
+- A **Chained Attack Scenarios** section in Tier 3 presenting multi-step kill chains.
+- A **Coverage Audit** section in Tier 3 confirming which categories were evaluated and which (if any) were excluded with justification.
+- Every CONFIRMED or PLAUSIBLE finding must include a **Proposed Fix** (PROPOSED — NOT APPLIED) with codebase-specific before/after code, **Regression Tests** (NOT RUN) and **Acceptance Criteria**. A THEORETICAL finding gives the runtime evidence that would confirm or retire it instead of a fix.
 - **Suggested Focused Follow-Ups** as the final section.
 
 Do not modify the workspace.

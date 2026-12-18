@@ -3,7 +3,8 @@
 The Python grammar decides which attachments a new report deletes (report_family) and which names
 `threatlint avit resolve --attachment-name` accepts. The Workbench keeps its own copies: reportFamily in
 web/lib/servicenow-records.cjs decides what the Workbench deletes, and reviewAttachmentName in
-web/lib/avit-review.cjs produces the timestamped name it passes to `avit resolve`. This read-only test
+web/lib/avit-review.cjs produces the timestamped name it passes to `avit resolve`, and stampedReviewName in
+web/lib/pending-writebacks.cjs decides which names a kept review may be retried under. This read-only test
 compares the JavaScript pattern with the Python one as written, evaluates it in Python over one shared
 table of names, and names the file that disagrees. The table escapes with the Workbench's own
 escapeRegExp, rebuilt from its source, so a weaker escaper changes what the rebuilt pattern matches.
@@ -25,6 +26,7 @@ from threatlint import isst, one_pager, servicenow_report_names
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = "web/lib/servicenow-records.cjs"
 REVIEW = "web/lib/avit-review.cjs"
+PENDING = "web/lib/pending-writebacks.cjs"
 AVIT = "AVIT0000001"
 STAMPED = f"{AVIT}-threatlint-fp-review-20261104T190000123456Z"
 NAMES = (
@@ -172,4 +174,31 @@ def test_given_a_workbench_review_name_when_python_reads_it_then_it_is_an_accept
     assert match and match.group(1) == AVIT, f"{REVIEW} produces {name!r}, which isst refuses"
     assert ar.report_family(AVIT).fullmatch(name), (
         f"{REVIEW} produces {name!r} outside report_family"
+    )
+
+
+def _js_kept_review_name(avit: str) -> re.Pattern[str]:
+    """stampedReviewName's pattern from web/lib/pending-writebacks.cjs, rebuilt in Python from its source text."""
+    body = _one(
+        r"\nfunction stampedReviewName\(avit, name\) \{\n(.*?)\n\}\n",
+        _source(PENDING),
+        PENDING,
+        "stampedReviewName",
+    )
+    template = _one(r"new RegExp\(`([^`]*)`\)", body, PENDING, "stampedReviewName's RegExp")
+    # The template literal's escaped backslashes; avit is a checked AVIT number, so it needs no escaping.
+    return re.compile(template.replace("\\\\", "\\").replace("${avit}", avit))
+
+
+@pytest.mark.parametrize(
+    "name",
+    NAMES + tuple(_workbench_review_name(AVIT, micros) for micros in (1_793_818_800_123_456, 0)),
+)
+def test_given_a_report_name_when_the_kept_review_store_reads_it_then_it_agrees_with_python(name):
+    # A kept review is retried with --unless-newer-report, which needs a stamped PDF name; the store refuses others.
+    accepted = servicenow_report_names.fp_review_pattern(AVIT).fullmatch(name)
+    python = bool(accepted and accepted["stamp"] and name.endswith(".pdf"))
+    assert bool(_js_kept_review_name(AVIT).search(name)) is python, (
+        f"{PENDING} stampedReviewName and the Python stamped review name disagree about {name!r}; "
+        "a review it refuses is not kept, and one it accepts must be accepted by avit resolve"
     )

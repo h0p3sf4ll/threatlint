@@ -3,16 +3,31 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { writeFileAtomic } = require('./atomic-file.cjs');
 const { companyMetadata } = require('./companies.cjs');
+const { documentsOption } = require('./data/documents.cjs');
 const COOKIE_NAME = 'threatlint_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const HEX_32 = /^[0-9a-f]{64}$/;
-const HUMAN_SUBJECT =
-  /^(?:google-oauth2|apple|github|waad|ad|adfs|samlp|oidc|oauth2)\|[^\x00-\x1f\x7f]+$/;
+const HUMAN_SUBJECT = /^(?:apple|github|waad|ad|adfs|samlp|oidc|oauth2)\|[^\x00-\x1f\x7f]+$/;
+// Google sign-in was removed. Saved Google users still load and can be revoked, but never hold a session.
+const RETIRED_SUBJECT = /^google-oauth2\|[^\x00-\x1f\x7f]+$/;
+// Anonymous workspaces: the gateway itself vouches for them, under an issuer no Auth0 tenant can have,
+// so an Auth0 token can never name one. They are personal only and end with their session.
+const ANONYMOUS_ISSUER = 'https://anonymous.threatlint.invalid/';
+const ANONYMOUS_SUBJECT =
+  /^anonymous\|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ANONYMOUS_TTL_MS = 24 * 60 * 60 * 1000;
+const ANONYMOUS_LIMIT = 100;
 
+function anonymousIdentity(user) {
+  return (
+    user?.issuer === ANONYMOUS_ISSUER &&
+    typeof user.subject === 'string' &&
+    ANONYMOUS_SUBJECT.test(user.subject)
+  );
+}
 function failure() {
   return Object.assign(new Error('A verified federated identity is required'), { status: 401 });
 }
@@ -33,11 +48,11 @@ function validIssuer(value) {
     return false;
   }
 }
-function validSubject(value) {
+function validSubject(value, { recorded = false } = {}) {
   return (
     typeof value === 'string' &&
     value.length <= 1024 &&
-    HUMAN_SUBJECT.test(value) &&
+    (HUMAN_SUBJECT.test(value) || (recorded && RETIRED_SUBJECT.test(value))) &&
     !value.toLowerCase().endsWith('@clients')
   );
 }
@@ -67,6 +82,7 @@ function publicUser(user) {
     email: user.email,
     displayName: user.displayName,
     ...(user.company ? { company: { ...user.company } } : {}),
+    ...(anonymousIdentity(user) ? { anonymous: true } : {}),
   };
 }
 function tokenHash(token) {
@@ -114,8 +130,12 @@ function validateState(value) {
     if (
       !user ||
       !UUID.test(user.id) ||
-      !validIssuer(user.issuer) ||
-      !validSubject(user.subject) ||
+      !(
+        (anonymousIdentity(user) && !company) ||
+        (validIssuer(user.issuer) &&
+          user.issuer !== ANONYMOUS_ISSUER &&
+          validSubject(user.subject, { recorded: true }))
+      ) ||
       emailValue(user.email) !== user.email ||
       typeof user.displayName !== 'string' ||
       !user.displayName ||
@@ -154,8 +174,14 @@ function validateState(value) {
  * Identities are keyed by the exact issuer, subject and organization ID, never by email or company slug.
  * The gateway validates company membership from a verified JWT before passing registry metadata here.
  * A company slug or org_id received directly from a client grants no access. Legacy accounts.json is ignored.
+ * identities.json is read and written through `documents` (the file adapter unless one is given).
  */
-function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now } = {}) {
+function createAuth({
+  directory,
+  sessionTtlMs = SESSION_TTL_MS,
+  now = Date.now,
+  documents: documentsAdapter,
+} = {}) {
   if (typeof directory !== 'string' || !directory)
     throw new TypeError('An identity storage directory is required');
   if (
@@ -164,19 +190,19 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
     sessionTtlMs > 30 * 24 * 60 * 60 * 1000
   )
     throw new TypeError('Invalid session lifetime');
+  const documents = documentsOption(documentsAdapter);
   const file = path.join(directory, 'identities.json');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   let state = { version: 3, users: [], sessions: [] };
-  if (fs.existsSync(file)) {
-    try {
-      state = validateState(JSON.parse(fs.readFileSync(file, 'utf8')));
-    } catch {
-      throw new Error('The identity store could not be read; original data was preserved');
-    }
+  try {
+    const saved = documents.read(file);
+    if (saved !== null) state = validateState(JSON.parse(saved));
+  } catch {
+    throw new Error('The identity store could not be read; original data was preserved');
   }
 
   function persist(next) {
-    writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+    documents.write(file, `${JSON.stringify(next, null, 2)}\n`);
     state = next;
   }
   function issue(user, identityExpiry, nextUsers) {
@@ -203,6 +229,7 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
       typeof input !== 'object' ||
       Array.isArray(input) ||
       !validIssuer(input.issuer) ||
+      input.issuer === ANONYMOUS_ISSUER ||
       !validSubject(input.subject) ||
       !Number.isSafeInteger(input.expiresAt) ||
       input.expiresAt <= now()
@@ -236,6 +263,31 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
       : [...state.users, user];
     return issue(user, input.expiresAt, users);
   }
+  /**
+   * A new anonymous personal workspace and its session, for at most ttlMs. An anonymous workspace
+   * whose sessions have all ended can never be reached again, so its record is dropped here (its
+   * profile data stays on disk). At most limit anonymous workspaces are live at once.
+   */
+  function establishAnonymous({ ttlMs = ANONYMOUS_TTL_MS, limit = ANONYMOUS_LIMIT } = {}) {
+    const current = now();
+    const live = new Set(
+      state.sessions.filter(item => item.expiresAt > current).map(item => item.userId),
+    );
+    const users = state.users.filter(user => !anonymousIdentity(user) || live.has(user.id));
+    if (users.filter(anonymousIdentity).length >= limit)
+      throw Object.assign(
+        new Error('Anonymous access is at capacity. Sign in with an account, or try again later.'),
+        { status: 503, code: 'anonymous_capacity' },
+      );
+    const user = {
+      id: crypto.randomUUID(),
+      issuer: ANONYMOUS_ISSUER,
+      subject: `anonymous|${crypto.randomUUID()}`,
+      displayName: 'Anonymous user',
+      email: '',
+    };
+    return issue(user, current + ttlMs, [...users, user]);
+  }
   function authenticate(req) {
     const token = requestToken(req);
     if (!token) return null;
@@ -243,7 +295,9 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
     const session = state.sessions.find(item => item.tokenHash === hash);
     if (!session || session.expiresAt <= now()) return null;
     const user = state.users.find(item => item.id === session.userId);
-    return user ? { user: publicUser(user), tokenHash: hash, expiresAt: session.expiresAt } : null;
+    // A session saved before its sign-in provider was removed ends here.
+    if (!user || !(validSubject(user.subject) || anonymousIdentity(user))) return null;
+    return { user: publicUser(user), tokenHash: hash, expiresAt: session.expiresAt };
   }
   function logout(req) {
     const token = requestToken(req);
@@ -270,7 +324,7 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
   function revoke({ issuer, subject, organizationId }) {
     if (
       !validIssuer(issuer) ||
-      !validSubject(subject) ||
+      !validSubject(subject, { recorded: true }) ||
       !/^org_[A-Za-z0-9]{1,128}$/.test(organizationId || '')
     )
       throw failure();
@@ -287,7 +341,7 @@ function createAuth({ directory, sessionTtlMs = SESSION_TTL_MS, now = Date.now }
     const sessions = state.sessions.filter(session => !ids.has(session.userId));
     if (sessions.length !== state.sessions.length) persist({ ...state, sessions });
   }
-  return { establish, authenticate, logout, identity, profile, revoke };
+  return { establish, establishAnonymous, authenticate, logout, identity, profile, revoke };
 }
 
-module.exports = { createAuth, sessionCookie, clearCookie, COOKIE_NAME };
+module.exports = { createAuth, sessionCookie, clearCookie, COOKIE_NAME, ANONYMOUS_ISSUER };

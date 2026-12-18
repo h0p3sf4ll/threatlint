@@ -35,6 +35,11 @@ const { registerInsightRoutes } = require('./lib/routes/insights.cjs');
 const { prepareProcess } = require('./lib/system-env.cjs');
 const { createAvitBatch } = require('./lib/avit-batch.cjs');
 const { createAvitRuns } = require('./lib/avit-runs.cjs');
+const { createReviewSlots, createUpdateLane } = require('./lib/concurrency.cjs');
+const { createClaims } = require('./lib/review-claims.cjs');
+const { createManualWrites } = require('./lib/manual-writes.cjs');
+const { createReviewSetRegistry } = require('./lib/review-set-registry.cjs');
+const { createScannerRuns } = require('./lib/scanner-runs.cjs');
 const { registerTriageRoutes } = require('./lib/routes/triage.cjs');
 const { registerSidekickRoutes } = require('./lib/routes/sidekick.cjs');
 const { registerScanImportRoutes, scanImportBodyParsers } = require('./lib/routes/scan-import.cjs');
@@ -55,6 +60,13 @@ const {
   ingestionFromScan,
 } = require('./lib/finding-intelligence.cjs');
 const { registerFindingIntelligenceRoutes } = require('./lib/routes/finding-intelligence.cjs');
+const { createLocalReportLibrary } = require('./lib/report-library.cjs');
+const {
+  registerLibraryRoutes,
+  registerInternalLibraryRoutes,
+} = require('./lib/routes/library.cjs');
+const { sharedLibraryConfig } = require('./lib/shared-library/config.cjs');
+const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
 
 const BODY_LIMIT = '7mb';
 const DEFAULT_PORT = 3000;
@@ -76,6 +88,7 @@ function buildInfo() {
 
 /**
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
+ * claims and updateLane (test seams: the record claims and update lane every set and every manual write share),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
  * integrations ({ semgrepVersion, fetchImpl, readParameters, semgrepToken, threatlintCli, convertToPdf } for external I/O).
  */
@@ -127,26 +140,73 @@ function createWorkbench(options = {}) {
     runtime,
     override: options.runProvider,
   });
+  // Every review set, whatever its kind, and every MCP scanner job take one pool of review slots and one set of
+  // record claims: the Workbench never runs more reviews than its slots, and a record is reviewed once. Every
+  // ServiceNow, Semgrep, fix-PR, DefectDojo and SonarQube write, from a set or from a person, takes one update lane;
+  // a person's write (manualWrites) is also refused while a set holds its record.
+  const reviewSlots = createReviewSlots();
+  const claims = options.claims || createClaims();
+  const updateLane = options.updateLane || createUpdateLane();
+  const manualWrites = createManualWrites({ claims, lane: updateLane });
   const scanImports = createScanImports({
     store,
     reports,
     override: options.runProvider,
     integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() },
+    manualWrites,
   });
+  // Every saved report in this store, for the Findings page and Report library (the web gateway
+  // serves those paths itself and pulls each profile's reports through /internal/library/*).
+  const library = createLocalReportLibrary({ store, reports, scanImports });
+  // The team's shared report library in a Supabase project (lib/shared-library), only when one is
+  // configured: signed in, this Workbench publishes the member's reports there and /api/library/*
+  // answers from it. It starts once the server listens (the default Workbench never does).
+  const sharedConfig = sharedLibraryConfig();
+  const shared =
+    sharedConfig && !sharedConfig.error
+      ? require('./lib/shared-library/index.cjs').createSharedLibrary({
+          storageDir: store.directory,
+          localLibrary: library,
+          scanImports,
+          integrations: options.integrations,
+          config: sharedConfig,
+        })
+      : null;
+  if (shared) {
+    // Every saved, changed or deleted report goes through store.save: publish it (debounced).
+    const save = store.save;
+    store.save = (...args) => {
+      const result = save(...args);
+      shared.changed();
+      return result;
+    };
+    server.once('listening', () => {
+      void shared.start().catch(() => {});
+    });
+  }
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
   const scannerBatch = createScannerBatch({
     store,
     reports,
     override: options.runProvider,
     integrations: options.integrations,
+    reviewSlots,
+    claims,
+    updateLane,
   });
   const avitBatch = createAvitBatch({
     store,
     reports,
     override: options.runProvider,
     integrations: options.integrations,
+    reviewSlots,
+    claims,
+    updateLane,
   });
-  const avitRuns = createAvitRuns(avitBatch);
+  // One registry: the set limit, set names and retention count ServiceNow, DefectDojo and SonarQube sets together.
+  const sets = createReviewSetRegistry({ slots: reviewSlots.limit });
+  const avitRuns = createAvitRuns(avitBatch, { registry: sets });
+  const scannerRuns = createScannerRuns(scannerBatch, { registry: sets });
   const reviews = require('./lib/mcp-reviews.cjs').createMcpReviews({
     pipeline,
     store,
@@ -157,8 +217,9 @@ function createWorkbench(options = {}) {
     store,
     integrations: options.integrations,
   });
-  // A disconnected socket can leave an aborting provider operation in flight. Keep the worker busy
-  // until those promises settle, in addition to background jobs that intentionally outlive a page.
+  // A disconnected socket can leave an aborting provider operation in flight, and MCP jobs run reviews
+  // and scanner reviews in the background. Keep the worker busy until those promises settle, in
+  // addition to review sets and other background jobs that intentionally outlive a page.
   let socketOperations = 0;
   for (const [service, method] of [
     [pipeline, 'run'],
@@ -190,17 +251,22 @@ function createWorkbench(options = {}) {
   );
   app.use(express.static(path.join(__dirname, 'public')));
 
-  registerWorkspaceRoutes(app, {
-    store,
-    reports,
-    build: buildInfo(),
-    integrations: options.integrations,
-  });
-  // AWS SSO sign-in for connect forms that read a Parameter Store reference (secret-source.cjs).
+  // AWS SSO sign-in for connect forms that read a Parameter Store reference (secret-source.cjs). A
+  // company sign-in's session reads them; otherwise the AWS CLI profile does.
   const awsLogin = require('./lib/aws-login.cjs').registerAwsLoginRoutes(
     app,
     options.integrations?.awsLogin || {},
   );
+  const secretIntegrations = {
+    ...options.integrations,
+    readParameters: options.integrations?.readParameters || awsLogin.readParameters,
+  };
+  registerWorkspaceRoutes(app, {
+    store,
+    reports,
+    build: buildInfo(),
+    integrations: secretIntegrations,
+  });
   registerModelPreferenceRoutes(app, { store });
   registerUiPreferenceRoutes(app, { store });
   const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
@@ -223,8 +289,16 @@ function createWorkbench(options = {}) {
     integrations: options.integrations,
     trackerConnections,
   });
-  registerTriageRoutes(app, { reports, scannerPolicies, integrations: options.integrations });
-  const sidekick = registerSidekickRoutes(app, { integrations: options.integrations });
+  registerTriageRoutes(app, {
+    reports,
+    scannerPolicies,
+    integrations: options.integrations,
+    manualWrites,
+  });
+  const sidekick = registerSidekickRoutes(app, {
+    integrations: options.integrations,
+    manualWrites,
+  });
   registerScanImportRoutes(app, { scanImports });
   issueTrackers.registerIssueTrackerRoutes(app, {
     scanImports,
@@ -232,7 +306,7 @@ function createWorkbench(options = {}) {
     connections: trackerConnections,
   });
   registerDesignInputRoutes(app, { designInputs });
-  registerScannerRoutes(app, { scannerBatch, integrations: options.integrations });
+  registerScannerRoutes(app, { scannerBatch, scannerRuns, integrations: secretIntegrations });
   registerSecurityScannerRoutes(app, { securityScanner });
   const twoShellFleet = require('./lib/two-shell-fleet.cjs').createTwoShellFleet({
     sources,
@@ -242,6 +316,8 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store });
+  registerLibraryRoutes(app, { library: shared?.library || library });
+  registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
     store,
@@ -286,7 +362,7 @@ function createWorkbench(options = {}) {
   management = registerManagementRoutes(app, {
     directory: store.directory,
     reports,
-    integrations: options.integrations,
+    integrations: secretIntegrations,
     activateSource: (_req, connection) => activateSavedSource(connection),
   });
 
@@ -299,6 +375,10 @@ function createWorkbench(options = {}) {
     if (!located) return res.status(404).json({ error: 'Report not found' });
     res.json({ report: reports.metadata(located.report), parsed: reports.read(located.report) });
   });
+  // The gateway publishes this profile's reports to the company library through these: the
+  // manifest of { id, version }, each published report with artifact hashes, the raw artifact
+  // bytes, and deleting the local copy when the owner deletes the shared one.
+  registerInternalLibraryRoutes(app, { library });
   app.post('/internal/management/source', async (req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')
       return res.status(404).json({ error: 'Not found' });
@@ -362,7 +442,8 @@ function createWorkbench(options = {}) {
         activeRequestCount() > 0 ||
         mcpActivity.active > 0 ||
         socketOperations > 0 ||
-        avitRuns.active ||
+        sets.active ||
+        avitRuns.retrying !== null ||
         scanImports.active ||
         twoShellFleet.active ||
         [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
@@ -391,7 +472,7 @@ function createWorkbench(options = {}) {
   server.once('listening', () => {
     void avitBatch.retryCleanup();
   });
-  const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerBatch });
+  const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns });
   // Scan-import progress goes to every open Workbench connection; polling GET /api/scan-import/:id works too.
   const unsubscribe = scanImports.subscribe(event => {
     for (const socket of wss.clients)
@@ -401,10 +482,12 @@ function createWorkbench(options = {}) {
   async function close() {
     awsLogin.close();
     pipeline.abortAll();
-    const avitClosing = avitRuns.close();
+    // Every set of every kind, and a kept review's ServiceNow update retry (avit-runs.cjs).
+    const setsClosing = Promise.all([sets.close(), avitRuns.closeRetries()]);
     unsubscribe();
     await Promise.all([
-      avitClosing,
+      setsClosing,
+      shared?.close(),
       reviews.close(),
       pipeline.close(),
       scanImports.close(),
@@ -425,6 +508,14 @@ function createWorkbench(options = {}) {
     scanImports,
     securityScanner,
     intelligence,
+    // Read-only view of every review set (ServiceNow, DefectDojo, SonarQube), e.g. for a desktop prompt before
+    // quitting with sets running.
+    reviewSets: Object.freeze({
+      list: () => sets.list(),
+      get activeCount() {
+        return sets.activeCount;
+      },
+    }),
     generateReport: reports.save,
     createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies),
   };

@@ -46,6 +46,7 @@ REDACTION_RULE = (
 LOCAL_COMMAND_MODES = {
     "ai-security-review-local": "ai-security-review",
     "api-security-review-local": "api-security",
+    "architecture-review-local": "architecture-review",
     "attack-tree-local": "attack-tree",
     "auth-review-local": "auth-review",
     "business-logic-review-local": "business-logic-review",
@@ -72,6 +73,7 @@ LOCAL_COMMAND_MODES = {
 LOCAL_NO_SERVICE_COMMANDS = frozenset(
     {
         "ai-security-review-local",
+        "architecture-review-local",
         "business-logic-review-local",
         "chain-findings-local",
         "client-security-review-local",
@@ -88,6 +90,7 @@ LOCAL_NO_SERVICE_COMMANDS = frozenset(
 CLOUD_COMMAND_AGENTS = {
     "ai-security-review": {"appsec-ai-security-reviewer"},
     "api-security-review": {"appsec-api-security-reviewer"},
+    "architecture-review": {"appsec-architecture-reviewer"},
     "attack-tree": {"appsec-attack-tree"},
     "auth-review": {"appsec-auth-reviewer"},
     "business-logic-review": {"appsec-business-logic-reviewer"},
@@ -118,6 +121,7 @@ HOST_OWNED_CLOUD_COMMANDS = frozenset(
     {
         "ai-security-review",
         "api-security-review",
+        "architecture-review",
         "attack-tree",
         "auth-review",
         "business-logic-review",
@@ -790,7 +794,7 @@ def test_given_the_verify_fix_command_when_read_then_every_agent_finding_prefix_
         for path in (DATA / "agents").glob("*.md")
         for prefix in re.findall(r"\b([A-Z][A-Z0-9]*)-NNN\b", path.read_text(encoding="utf-8"))
     }
-    assert {"TM", "CR", "CC", "DELTA", "FP", "TS"} <= prefixes
+    assert {"TM", "CR", "CC", "DELTA", "FR", "TS"} <= prefixes
     ids = [*examples, *(f"{prefix}-001" for prefix in sorted(prefixes))]
     assert [value for value in ids if not re.fullmatch(FINDING_ID, value)] == []
 
@@ -881,7 +885,7 @@ def test_given_the_command_files_when_hashed_then_each_matches_the_command_golde
 def test_given_the_command_folder_when_listed_then_it_holds_only_markdown_command_files():
     entries = list(COMMANDS.iterdir())
     assert [entry.name for entry in entries if not entry.is_file() or entry.suffix != ".md"] == []
-    assert len(entries) == len(CLOUD_COMMAND_AGENTS) + len(LOCAL_COMMAND_MODES) == 46
+    assert len(entries) == len(CLOUD_COMMAND_AGENTS) + len(LOCAL_COMMAND_MODES) == 48
 
 
 # The one cloud command whose name is not its CLI mode.

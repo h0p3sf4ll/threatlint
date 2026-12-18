@@ -4,7 +4,8 @@
  * DefectDojo and SonarQube from the Workbench:
  *   GET/POST /api/scanners/:tool/settings   saved URL + token (shared with `threatlint dojo|sonar login`); the token is
  *                                           typed or read from Parameter Store (tokenParameter); GET never returns it
- *   POST     /api/scanners/:tool/resolve    post one reviewed finding's verdict, only with {confirm: true}
+ *   POST     /api/scanners/:tool/resolve    post one reviewed finding's verdict, only with {confirm: true}; with the
+ *                                           runId of the review set it was posted from, the set's log records it
  * :tool is "dojo" (DefectDojo) or "sonar" (SonarQube).
  */
 
@@ -12,7 +13,7 @@ const { handle, HttpError } = require('../http.cjs');
 const scanners = require('../scanners.cjs');
 const { secretFromBody } = require('../secret-source.cjs');
 
-function registerScannerRoutes(app, { scannerBatch, integrations = {} }) {
+function registerScannerRoutes(app, { scannerBatch, scannerRuns, integrations = {} }) {
   const fetchImpl = integrations.fetchImpl || fetch;
   // A hosted profile worker refuses Parameter Store references (secret-source.cjs).
   const secrets = { readParameters: integrations.readParameters };
@@ -60,7 +61,22 @@ function registerScannerRoutes(app, { scannerBatch, integrations = {} }) {
   );
   app.post(
     '/api/scanners/:tool/resolve',
-    handle(req => scannerBatch.resolve(scanners.tool(req.params.tool).id, req.body || {})),
+    handle(async req => {
+      const tool = scanners.tool(req.params.tool).id,
+        body = req.body || {};
+      const result = await scannerBatch.resolve(tool, body);
+      // Posted from a review set's view: the set's log says so, so every page showing the set, and every replay of
+      // it, shows the finding posted and offers Post no more. `recorded` is false when the set is gone.
+      const recorded =
+        body.runId !== undefined &&
+        scannerRuns.posted(body.runId, {
+          tool,
+          reference: result.reference,
+          reportId: body.reportId,
+          lines: result.lines,
+        });
+      return { ...result, recorded };
+    }),
   );
 }
 

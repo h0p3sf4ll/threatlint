@@ -10,7 +10,7 @@ function createManagementFixture() {
   const options = {
     clientId: 'fixture-management-client',
     clientSecret: 'fixture-management-secret',
-    connectionIds: ['con_Google'],
+    connectionIds: ['con_Apple'],
   };
   function user(subject, email = 'member@example.test', name = subject) {
     users.set(subject, { user_id: subject, email, name });
@@ -22,7 +22,7 @@ function createManagementFixture() {
       display_name: name,
       enabled_connections: [
         {
-          connection_id: 'con_Google',
+          connection_id: 'con_Apple',
           assign_membership_on_login: false,
           is_signup_enabled: false,
         },

@@ -28,11 +28,16 @@ async function fixture(t) {
   const wss = new WebSocket.Server({ server: upstream });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const workerPort = upstream.address().port;
+  const stopped = [];
   const workers = {
     acquire: async () => ({
       worker: { port: workerPort, workerPort, token: 'internal-worker-token' },
       release() {},
     }),
+    async stopProfile(id) {
+      stopped.push(id);
+      return true;
+    },
     close: async () => {},
   };
   const reserve = http.createServer();
@@ -106,6 +111,7 @@ async function fixture(t) {
     call,
     login,
     received,
+    stopped,
     origin,
     restart: async () => {
       await web.close();
@@ -343,6 +349,39 @@ it('keeps personal sign-in as owner and closes an existing socket after viewer d
     200,
   );
   await closed;
+});
+
+it('stops a member’s Workbench, with the review sets running in it, only when a role change takes review away', async t => {
+  const app = await fixture(t),
+    admin = await app.login('github|bootstrap'),
+    member = await app.login('github|member');
+  const userId = member.body.user.id;
+  const role = async value =>
+    (
+      await app.call('/api/access/members', {
+        cookie: admin.cookie,
+        method: 'POST',
+        json: { userId, role: value },
+      })
+    ).status;
+  assert.equal(await role('administrator'), 200);
+  assert.deepEqual(app.stopped, [], 'an analyst made administrator keeps reviewing');
+  assert.equal(await role('viewer'), 200);
+  assert.deepEqual(app.stopped, [userId], 'a viewer keeps no review work running');
+  assert.equal(await role('viewer'), 200);
+  assert.equal(await role('analyst'), 200);
+  assert.deepEqual(app.stopped, [userId], 'only the change that took review away stops it');
+  assert.equal(
+    (
+      await app.call('/api/access/members', {
+        cookie: member.cookie,
+        method: 'POST',
+        json: { userId: admin.body.user.id, role: 'viewer' },
+      })
+    ).status,
+    403,
+  );
+  assert.deepEqual(app.stopped, [userId], 'a refused change stops nothing');
 });
 
 describe('Feature: the gate grants every GET under /api/access/ read', () => {

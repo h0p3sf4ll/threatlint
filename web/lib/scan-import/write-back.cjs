@@ -6,8 +6,13 @@
  * that hands a Semgrep AVIT to the Python CLI's shared Finding Review), the pure planners
  * planServiceNowPost and sonarReportLocation, and createPosting, which builds the post and postScanner
  * that createScanImports exposes. The posts to ServiceNow, DefectDojo and SonarQube run only when post
- * or postScanner is called with confirm: true. reviewSemgrepAvit runs only when resolveAvit hands it a
- * code-scanner false positive: from post, or from POST /api/servicenow/close-false-positive.
+ * or postScanner is called with confirm: true; a ServiceNow post records its outcome, success or
+ * failure, in job.upload (trigger 'manual', see record-upload.cjs) as well as job.servicenow.
+ * reviewSemgrepAvit runs only when resolveAvit hands it a code-scanner false positive: from post, or
+ * from POST /api/servicenow/close-false-positive.
+ *
+ * A post is a write outside review sets (manual-writes.cjs). While a set holds any record it would update, the whole
+ * post is refused with 409 and nothing is posted; otherwise all of it takes one turn of the Workbench's update lane.
  */
 
 const fs = require('node:fs');
@@ -15,6 +20,7 @@ const path = require('node:path');
 const { providerRequest } = require('../pipeline.cjs');
 const { HttpError } = require('../http.cjs');
 const servicenow = require('../servicenow.cjs');
+const { summaryRenderFailure } = require('../servicenow-client.cjs');
 const onePager = require('../one-pager.cjs');
 const scanners = require('../scanners.cjs');
 const { sourceEntry } = require('../scan-sources.cjs');
@@ -23,6 +29,8 @@ const { dispositionState } = require('../finding-disposition.cjs');
 const { runCli, errorOf } = require('../python-cli.cjs');
 const { resolveOutcome } = require('../avit-review-policy.cjs');
 const { fail } = require('./vocabulary.cjs');
+const { trackUpload, isLiveUpload, uploadRecords, listOf } = require('./record-upload.cjs');
+const { createManualWrites, serviceNowRecord, scannerRecord } = require('../manual-writes.cjs');
 
 // ── AVIT mapping ─────────────────────────────────────────────────────────────
 
@@ -60,7 +68,7 @@ function parseAvitMapping(value) {
       const numbers = servicenow.parseAvitNumbers(text);
       if (numbers.length > 1)
         fail(
-          'Several AVITs need a mapping: give finding-id=AVIT pairs (e.g. FP-001=AVIT0042599), or one AVIT for the whole upload',
+          'Several AVITs need a mapping: give finding-id=AVIT pairs (e.g. FR-001=AVIT0042599), or one AVIT for the whole upload',
         );
       return numbers[0];
     }
@@ -88,7 +96,7 @@ function avitTargets(mapping, findings) {
   }));
 }
 
-/** Scanner reference (DOJO-…, SONAR-…) for the whole upload, or finding id/original id -> reference ("FP-001=DOJO-12" lines or JSON). */
+/** Scanner reference (DOJO-…, SONAR-…) for the whole upload, or finding id/original id -> reference ("FR-001=DOJO-12" lines or JSON). */
 function parseReferenceMapping(toolId, value) {
   if (
     value == null ||
@@ -122,7 +130,7 @@ function parseReferenceMapping(toolId, value) {
       const references = scanners.parseReferences(toolId, text);
       if (references.length > 1)
         fail(
-          `Several references need a mapping: give finding-id=reference pairs (e.g. FP-001=${scanners.tool(toolId).example}), or one reference for the whole upload`,
+          `Several references need a mapping: give finding-id=reference pairs (e.g. FR-001=${scanners.tool(toolId).example}), or one reference for the whole upload`,
         );
       return references[0];
     }
@@ -156,7 +164,7 @@ function groupTargets(mapping, findings) {
         finding => finding.id === key.toUpperCase() || finding.originalId === key,
       );
       if (!matched.length)
-        fail(`No finding ${key} in this upload (use an FP-NNN id or the scanner's original id)`);
+        fail(`No finding ${key} in this upload (use an FR-NNN id or the scanner's original id)`);
       for (const finding of matched) add(avit, finding);
     }
   }
@@ -180,6 +188,8 @@ function groupTargets(mapping, findings) {
 const FP_KEY_VARIABLES = Object.freeze(
   Object.assign(Object.create(null), {
     claude: 'ANTHROPIC_API_KEY',
+    // A `claude setup-token` token typed for the session; the Python runner passes it on to the claude CLI.
+    'claude-code': 'CLAUDE_CODE_OAUTH_TOKEN',
     copilot: 'COPILOT_GITHUB_TOKEN',
   }),
 );
@@ -309,6 +319,20 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
   const followUp =
     actual.status === 'semgrep_followup' && typeof actual.reason === 'string' ? actual.reason : '';
   if (followUp) details.push(`Semgrep follow-up logged for repair later: ${followUp}`);
+  // A true positive's fix PR is optional once its report is attached: a skipped one (a Secrets finding) is a note,
+  // and one blocked without unverified evidence (no validated patch after the follow-ups) is a warning.
+  const fix =
+    !fp && typeof actual.pull_request?.reason === 'string' && actual.pull_request.reason.trim()
+      ? actual.pull_request
+      : null;
+  const fixWarning = fix?.status === 'blocked' && !actual.unverified;
+  if (fix?.status === 'blocked')
+    details.push(
+      actual.unverified
+        ? `Fix PR blocked pending evidence: ${fix.reason}`
+        : `Fix PR not prepared: ${fix.reason}`,
+    );
+  else if (fix?.status === 'skipped') details.push(`Fix PR: ${fix.reason}`);
   return {
     avit,
     disposition: actual.disposition,
@@ -320,6 +344,7 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
     detail: details.join(' '),
     tuned: outcome.tuned,
     scannerWarning: Boolean(triage || followUp || (fp && actual.kind !== 'sca' && !outcome.tuned)),
+    ...(fixWarning ? { fixPrWarning: true } : {}),
   };
 }
 
@@ -382,53 +407,123 @@ function sonarReportLocation(reportUrl, title, document) {
  * The explicit, confirmed posts of a finished import to ServiceNow, DefectDojo or SonarQube.
  * createScanImports builds them once, with the first post: jobFor(id) returns the job or refuses with
  * 404, update(job, changes) persists the job and tells its listeners, reports finds the saved report,
- * and integrations.fetchImpl is the tracker transport.
+ * integrations.fetchImpl is the tracker transport, and manualWrites (manual-writes.cjs) is the Workbench's; without
+ * it the posts get a lane and claims of their own.
  */
-function createPosting({ jobFor, update, reports, integrations }) {
-  /** Attach the report after confirmation. AVITs retain the reviewed verdict workflow. */
+function createPosting({
+  jobFor,
+  update,
+  reports,
+  integrations,
+  manualWrites = createManualWrites(),
+}) {
+  /**
+   * Attach the report after confirmation. AVITs retain the reviewed verdict workflow. Once the body is
+   * planned and its mapping checked, job.upload records the attempt, and its outcome per record (an
+   * error included) before the answer or the error goes back.
+   */
   async function post(id, body = {}) {
     const job = jobFor(id);
     const { number, attachmentOnly, mapping } = planServiceNowPost(job, body);
-    const located = job.reportId && reports.find(job.reportId);
-    if (!located) fail('The triage report is no longer available', 404);
-    const { report } = located;
+    if (isLiveUpload(job.upload))
+      fail(
+        `The report is still being uploaded to ${listOf(uploadRecords(job))}; post once that upload finishes`,
+        409,
+      );
     const attachmentNumber = attachmentOnly
       ? number
       : !job.findings.length && typeof mapping === 'string'
         ? mapping
         : null;
-    const document = reportDocument(report);
-    if (!attachmentNumber && !document) fail(DOCUMENT_UNAVAILABLE, 409);
-    const credentials = servicenow.validateCredentials(body.servicenow);
-    if (attachmentNumber) {
-      const action = await servicenow.attachReview(credentials, attachmentNumber, report, {
-        fetchImpl: integrations.fetchImpl,
+    const targets = attachmentNumber ? null : avitTargets(mapping, job.findings);
+    const numbers = attachmentNumber ? [attachmentNumber] : targets.map(target => target.avit);
+    // A verdict post (AVIT targets) is marked: a retry only attaches, so it is posted again from here,
+    // and one of a finding-id=AVIT mapping as well: it is posted again the way it was (the API or an
+    // MCP client), since the dialog posts one AVIT and would regroup every finding under it.
+    const tracker = trackUpload(job, update, {
+      trigger: 'manual',
+      numbers,
+      verdict: !!targets,
+      mapping: Boolean(mapping) && typeof mapping === 'object',
+    });
+    try {
+      const located = job.reportId && reports.find(job.reportId);
+      if (!located) fail('The triage report is no longer available', 404);
+      const { report } = located;
+      const document = reportDocument(report);
+      if (!attachmentNumber && !document) fail(DOCUMENT_UNAVAILABLE, 409);
+      const credentials = servicenow.validateCredentials(body.servicenow, {
+        record: listOf(numbers),
       });
-      update(job, {
-        number: attachmentNumber,
-        servicenow: { postedAt: Date.now(), ok: true, actions: [action] },
+      // A refusal (a review set holds one of the records) fails every record of the post in the catch below.
+      const records = numbers.map(item => serviceNowRecord(credentials.instance, item));
+      if (attachmentNumber) {
+        const action = await manualWrites.run(records, () => {
+          tracker.uploading(attachmentNumber);
+          return servicenow.attachReview(credentials, attachmentNumber, report, {
+            fetchImpl: integrations.fetchImpl,
+            source: job.source,
+          });
+        });
+        tracker.succeeded(attachmentNumber, action);
+        tracker.finish({
+          number: attachmentNumber,
+          servicenow: { postedAt: Date.now(), ok: true, actions: [action] },
+        });
+        return { ok: true, actions: [action] };
+      }
+      const content = fs.readFileSync(document.path);
+      const actions = await manualWrites.run(records, () =>
+        postAvits(targets, { job, body, report, document, content, credentials, tracker }),
+      );
+      const ok = actions.every(
+        action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
+      );
+      tracker.finish({
+        avit: mapping,
+        number: null,
+        servicenow: {
+          postedAt: Date.now(),
+          ok,
+          actions: actions.map(({ sysId, ...action }) => action),
+        },
       });
-      return { ok: true, actions: [action] };
+      return { ok, actions };
+    } catch (error) {
+      tracker.failRemaining(error);
+      tracker.finish();
+      throw error;
     }
-    const targets = avitTargets(mapping, job.findings);
-    const content = fs.readFileSync(document.path);
+  }
+
+  /** Each AVIT target in turn: its report and one-page summary attached, then its verdict applied. */
+  async function postAvits(
+    targets,
+    { job, body, report, document, content, credentials, tracker },
+  ) {
     const actions = [];
     for (const target of targets) {
       const name = `${target.avit}-threatlint-fp-review.${document.ext}`;
+      tracker.uploading(target.avit);
       try {
-        const files = [
-          { name, content, type: document.type },
-          await onePager.attachment(report.mdPath, name, {
+        let summary;
+        try {
+          summary = await onePager.attachment(report.mdPath, name, {
             avit: target.avit,
             findingId: target.findings[0],
-          }),
-        ];
+          });
+        } catch (error) {
+          // The remedy follows the cause: Python, a missing Markdown file, no structured finding, or the renderer's reason.
+          throw summaryRenderFailure(error, target.avit, onePager.failureKind(error));
+        }
+        const files = [{ name, content, type: document.type }, summary];
         const result = await servicenow.resolveAvit(
           credentials,
           target.avit,
           { disposition: target.disposition, unverified: target.unverified, files },
           {
             fetchImpl: integrations.fetchImpl,
+            source: job.source,
             reviewSemgrep: avit =>
               reviewSemgrepAvit(avit, { job, body, credentials, integrations }),
           },
@@ -444,7 +539,20 @@ function createPosting({ jobFor, update, reports, integrations }) {
               ? `Attached ${attached}; ${target.disposition} work note added; left open`
               : `Attached ${attached}; ServiceNow kept state ${result.state ?? 'unknown'} / ${result.substate ?? 'unknown'} (pending approval?)`);
         actions.push({ ...result, number: target.avit, detail, findings: target.findings });
+        // A false positive ServiceNow did not close: the report is on the AVIT, but the post did not
+        // do what it was confirmed for, so its outcome warns instead of reading as a full success.
+        const unclosed = result.action === 'close not applied';
+        tracker.succeeded(target.avit, {
+          ...result,
+          detail,
+          ...(unclosed
+            ? {
+                warning: `the false-positive closure was not applied: ServiceNow kept state ${result.state ?? 'unknown'} / ${result.substate ?? 'unknown'} (pending approval?). Check the AVIT in ServiceNow, then post again if it is still open.`,
+              }
+            : {}),
+        });
       } catch (error) {
+        tracker.failed(target.avit, error);
         // One AVIT: its error is the response. Several: each outcome is reported, so a partial post is never hidden.
         if (targets.length === 1) throw error;
         actions.push({
@@ -459,19 +567,7 @@ function createPosting({ jobFor, update, reports, integrations }) {
         });
       }
     }
-    const ok = actions.every(
-      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
-    );
-    update(job, {
-      avit: mapping,
-      number: null,
-      servicenow: {
-        postedAt: Date.now(),
-        ok,
-        actions: actions.map(({ sysId, ...action }) => action),
-      },
-    });
-    return { ok, actions };
+    return actions;
   }
 
   /**
@@ -508,6 +604,32 @@ function createPosting({ jobFor, update, reports, integrations }) {
     const targets = groupTargets(mapping, job.findings);
     const connection = scanners.connection(spec.id);
     const content = spec.attachments ? fs.readFileSync(document.path) : null;
+    const records = targets.map(target => scannerRecord(spec.id, connection.url, target.reference));
+    const actions = await manualWrites.run(records, () =>
+      postFindings(spec, targets, { job, report, document, content, connection, where }),
+    );
+    const ok = actions.every(
+      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
+    );
+    update(job, {
+      scanners: {
+        ...(job.scanners || {}),
+        [spec.id]: {
+          postedAt: Date.now(),
+          ok,
+          actions: actions.map(({ note, ...action }) => action),
+        },
+      },
+    });
+    return { ok, tool: spec.id, actions };
+  }
+
+  /** Each DefectDojo or SonarQube target in turn, with the report attached or located, then its verdict. */
+  async function postFindings(
+    spec,
+    targets,
+    { job, report, document, content, connection, where },
+  ) {
     const actions = [];
     for (const target of targets) {
       try {
@@ -580,20 +702,7 @@ function createPosting({ jobFor, update, reports, integrations }) {
         });
       }
     }
-    const ok = actions.every(
-      action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
-    );
-    update(job, {
-      scanners: {
-        ...(job.scanners || {}),
-        [spec.id]: {
-          postedAt: Date.now(),
-          ok,
-          actions: actions.map(({ note, ...action }) => action),
-        },
-      },
-    });
-    return { ok, tool: spec.id, actions };
+    return actions;
   }
 
   return { post, postScanner };

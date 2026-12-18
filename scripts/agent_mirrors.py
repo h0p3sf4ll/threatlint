@@ -110,6 +110,7 @@ UNGENERATED_ALLOWED: dict[str, str] = {
 COPILOT_GENERATED = frozenset(
     {
         "appsec-ai-security-reviewer",
+        "appsec-architecture-reviewer",
         "appsec-business-logic-reviewer",
         "appsec-chain-analyst",
         "appsec-client-security-reviewer",

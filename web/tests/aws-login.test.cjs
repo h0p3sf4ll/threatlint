@@ -150,6 +150,7 @@ describe('Feature: AWS sign-in lets a connect form read its Parameter Store refe
     for (const verb of ['GET', 'POST', 'DELETE'])
       assert.equal(requiredPermission(verb, '/api/aws/login'), 'manageSettings');
     assert.equal(requiredPermission('GET', '/api/aws/profiles'), 'manageSettings');
+    assert.equal(requiredPermission('POST', '/api/aws/setup'), 'manageSettings');
   });
 
   it('Scenario: Given the AWS CLI status, when profiles are asked for, then the profiles and browsers are listed', async t => {
@@ -178,7 +179,7 @@ describe('Feature: AWS sign-in lets a connect form read its Parameter Store refe
 });
 
 describe('Feature: the standalone Parameter Store page is gone from the local runner', () => {
-  it('Scenario: Given the local runner, when the old settings and load routes are called, then they are unknown, and sign-in and profiles still answer', async t => {
+  it('Scenario: Given the local runner, when the old settings and load routes are called, then they are unknown, and sign-in, profiles and the company setup code still answer', async t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-aws-login-'));
     const { createWorkbench } = require('../server.js');
     const wb = createWorkbench({
@@ -216,6 +217,12 @@ describe('Feature: the standalone Parameter Store page is gone from the local ru
     assert.equal(profiles.browsers[0].id, 'edge');
     const view = await fetch(base + '/api/aws/login').then(r => r.json());
     assert.equal(view.state, 'idle');
+    const setup = await fetch(base + '/api/aws/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'not a setup code' }),
+    });
+    assert.equal(setup.status, 400);
     assert.equal(fs.existsSync(path.join(directory, 'aws-parameters.json')), false);
   });
 });

@@ -75,6 +75,7 @@ const EXPORTS = {
     ['scanImports', 'object'],
     ['securityScanner', 'object'],
     ['intelligence', 'object'],
+    ['reviewSets', 'object'],
     ['generateReport', 'function'],
     ['createMcpServer', 'function'],
     ['createWorkbench', 'function'],
@@ -105,6 +106,7 @@ const EXPORTS = {
     ['validateAttachment', 'function'],
     ['buildUserMessage', 'function'],
     ['redact', 'function'],
+    ['redactSecrets', 'function'],
   ],
   './lib/servicenow.cjs': [
     ['access', 'function'],
@@ -638,9 +640,16 @@ describe('Feature: a ServiceNow module that cannot be loaded answers a fixed 500
       for (const failure of seen.failures)
         refusedWith(failure, REPORT_ATTACHMENT_UNAVAILABLE, seen.cwd);
       assert.deepEqual(seen.requests, []);
+      // Past the load, the one-pager's own error answers, as the summary-render step of that record.
+      // Its cause is not Python (one-pager.cjs failureKind), so the remedy names no Python.
       assert.deepEqual(seen.repaired, {
         status: 418,
-        text: JSON.stringify({ error: 'fixture: past the load' }),
+        text: JSON.stringify({
+          error:
+            'Could not upload the report to AVIT0000001: the one-page summary could not be rendered, so nothing was uploaded (fixture: past the load). Check the saved report, then retry.',
+          step: 'summary-render',
+          record: 'AVIT0000001',
+        }),
       });
     });
 });
@@ -1103,6 +1112,7 @@ const SCAN_IMPORT_STAGES = [
   'lib/scan-import/model-triage.cjs',
   'lib/scan-import/parse-code-findings.cjs',
   'lib/scan-import/parse-dast-mobile.cjs',
+  'lib/scan-import/record-upload.cjs',
   'lib/scan-import/report-markdown.cjs',
   'lib/scan-import/write-back.cjs',
 ];
@@ -1169,6 +1179,35 @@ describe('Feature: the scan-import stages load on first use', () => {
       'lib/scan-import/redaction.cjs',
       'lib/scan-import/vocabulary.cjs',
     ]);
+  });
+
+  it('Scenario: Given scan-imports.json holds a ServiceNow upload that was still running, when the job store is created, then the upload is failed as interrupted and no stage has loaded', t => {
+    const { seen } = runChild(
+      t,
+      `${SCAN_IMPORT_CHILD}
+        const root = process.env.THREATLINT_STATE_DIR + '-imports';
+        fs.mkdirSync(root, { recursive: true });
+        fs.writeFileSync(path.join(root, 'scan-imports.json'), JSON.stringify([{
+          id: 'import-1', status: 'done', number: 'ISST0012345', createdAt: 1,
+          upload: { trigger: 'auto', state: 'uploading', records: [{ number: 'ISST0012345', state: 'uploading' }],
+            message: '', attempts: 1, startedAt: 1, finishedAt: null },
+        }]));
+        const { imports } = runner();
+        const upload = imports.get('import-1').upload;
+        console.log(JSON.stringify({ state: upload.state, message: upload.message, modules: scanModules() }));
+        process.exit(0);
+      `,
+      onDisk,
+    );
+    assert.equal(seen.state, 'failed');
+    assert.equal(
+      seen.message,
+      'Interrupted: the Workbench restarted before the upload finished. Retry the upload.',
+    );
+    assert.deepEqual(
+      SCAN_IMPORT_STAGES.filter(file => seen.modules.includes(file)),
+      [],
+    );
   });
 
   it('Scenario: Given the job store, when an unrecognised upload is refused, then intake and both parser modules have loaded and write-back, triage and the report have not', t => {
@@ -1400,7 +1439,7 @@ describe('Feature: a write-back that cannot be loaded refuses every post with th
       '',
       '## TIER 2 — DETAILED FINDINGS',
       '',
-      '#### [FP-001] — Escaped template output flagged as XSS',
+      '#### [FR-001] — Escaped template output flagged as XSS',
       '**Original finding**: AVIT000000000010001; xss.direct-response-write; src/routes/view.js:42',
       '**Disposition**: FALSE POSITIVE',
       '**Severity**: LOW',
@@ -1418,7 +1457,7 @@ describe('Feature: a write-back that cannot be loaded refuses every post with th
           const saved = await instance.generateReport('appsec-fp-reviewer', ${JSON.stringify(report)}, sessionId);
           const answer = await post('/api/servicenow/close-false-positive', {
             reportId: saved.id,
-            findingId: 'FP-001',
+            findingId: 'FR-001',
             servicenow: credentials,
           });
           console.log(JSON.stringify({ answer, requests, cwd: process.cwd() }));
@@ -1535,7 +1574,10 @@ describe('Feature: the single-AVIT review loads with the first AVIT run', () => 
       inMemory,
     );
     assert.equal(seen.failure.status, 400);
-    assert.match(seen.failure.message, /^Not an AVIT, SCTASK, or ISST number: BAD \(expected /);
+    assert.match(
+      seen.failure.message,
+      /^Not an AVIT, SCTASK, ISST, or RITM number: BAD \(expected /,
+    );
     assert.deepEqual(seen.calls, []);
     assert.equal(seen.items, 0);
     assert.equal(seen.loaded, false);

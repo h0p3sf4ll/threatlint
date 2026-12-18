@@ -45,6 +45,7 @@ async function listConfiguredModels(input = {}, integrations = {}, { refreshCli 
     if (value.transport) result.transport = value.transport;
     if (value.manual !== undefined) result.manual = value.manual;
     if (value.region) result.region = value.region;
+    if (value.resource) result.resource = value.resource;
     result.models = (Array.isArray(value.models) ? value.models : [])
       .slice(0, 2000)
       .flatMap(model => {
@@ -81,15 +82,26 @@ async function listConfiguredModels(input = {}, integrations = {}, { refreshCli 
       });
     }
     if (provider === 'claude-code') {
-      const status = await (integrations.claudeCodeStatus || require('./claude-code.cjs').status)();
+      // A token typed for this session (`claude setup-token`) signs the CLI in; the web version has no terminal
+      // where a user could run `claude` to sign in, so there it is the only way.
+      const token = catalog.configuredKey(provider, input.key).key;
+      secrets.push(token);
+      const status = await (integrations.claudeCodeStatus || require('./claude-code.cjs').status)(
+        token ? { token } : undefined,
+      );
+      const web = (integrations.env || process.env).THREATLINT_PROFILE_WORKER === '1';
       if (!status.installed)
         throw new HttpError(
-          'Claude Code is not installed. Install it, run `claude` once to sign in, then reload.',
+          web
+            ? 'Claude Code is not installed in your profile runtime. Ask your administrator to rebuild it from the Threatlint web image.'
+            : 'Claude Code is not installed. Install it, run `claude` once to sign in, then reload.',
           401,
         );
       if (!status.loggedIn)
         throw new HttpError(
-          'Claude Code is not signed in. Run `claude` in a terminal and sign in, then reload.',
+          web
+            ? 'Claude Code is not signed in. Run `claude setup-token` on your own computer, paste the token it prints into the Claude Code token field, then press Load models again.'
+            : 'Claude Code is not signed in. Run `claude` in a terminal and sign in, or paste the token `claude setup-token` prints, then reload.',
           401,
         );
       return publicResult({
@@ -114,6 +126,9 @@ async function listConfiguredModels(input = {}, integrations = {}, { refreshCli 
     // Load models for Copilot reads the GitHub CLI sign-in again, so a changed gh account is picked up.
     const credential = await (integrations.resolveKey || catalog.resolveKey)(provider, input.key, {
       region: input.bedrockRegion,
+      ...(provider === 'foundry' || provider === 'foundry-claude'
+        ? { resource: input.foundryResource }
+        : {}),
       ...(provider === 'copilot' && refreshCli === true ? { refreshCli: true } : {}),
     });
     secrets.push(credential.key);
@@ -138,8 +153,12 @@ async function listConfiguredModels(input = {}, integrations = {}, { refreshCli 
     return publicResult({
       source: credential.source,
       models: await catalog.listModels(provider, credential, { fetchImpl: integrations.fetchImpl }),
-      ...(['bedrock', 'daybreak-bedrock'].includes(provider)
+      ...(['bedrock', 'bedrock-models', 'daybreak-bedrock'].includes(provider)
         ? { manual: provider === 'bedrock', region: credential.region }
+        : {}),
+      // Foundry deployments are typed by name: there is no deployment list for a resource key.
+      ...(['foundry', 'foundry-claude'].includes(provider)
+        ? { manual: true, resource: credential.resource }
         : {}),
     });
   } catch (error) {

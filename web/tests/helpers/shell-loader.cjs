@@ -37,6 +37,7 @@ const WORKBENCH_NAMESPACES = Object.freeze([
   'ThreatlintWorkbenchFalsePositives',
   'ThreatlintWorkbenchIntegrationSettings',
   'ThreatlintWorkbenchReports',
+  'ThreatlintWorkbenchReviewSets',
 ]);
 
 function loadShell(globals, { helpers = [], exports = false, onShell, without = [] } = {}) {

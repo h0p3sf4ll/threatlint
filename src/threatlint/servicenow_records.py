@@ -63,6 +63,28 @@ def flatten(
     return {name: value for name, value in fields.items() if value}
 
 
+# What a writer compares between its first read of an AVIT and the read it repeats, under the record lock,
+# just before closing it: a difference means another writer changed the record in between.
+FRESHNESS_FIELDS = ("state", "substate", "sys_updated_on")
+
+
+def is_closed_state(state: str, closed_value: str = "3") -> bool:
+    """Whether a stored AVIT state, as its value or its display value, means closed."""
+    text = str(state or "").strip()
+    return text == str(closed_value) or text.lower().startswith("closed")
+
+
+def record_changes(
+    before: dict[str, str], after: dict[str, str], fields: tuple[str, ...] = FRESHNESS_FIELDS
+) -> list[tuple[str, str, str]]:
+    """(field, earlier value, current value) for each freshness field that differs between two reads."""
+    return [
+        (name, before.get(name, ""), after.get(name, ""))
+        for name in fields
+        if before.get(name, "") != after.get(name, "")
+    ]
+
+
 def in_code_security_view(item: dict) -> bool:
     """Prefer the evaluated view rule; fall back to the SCM fields only when unknown."""
     if item.get("in_view") is not None:
@@ -71,10 +93,26 @@ def in_code_security_view(item: dict) -> bool:
     return bool(context.get("scm_tool") and context.get("repository"))
 
 
+_SCA_SOURCE = re.compile(r"\bsca\b|supply\s*chain|dependenc|open\s*source", re.I)
+# Semgrep Supply Chain rule IDs: ssc-<uuid>. They identify an SCA finding even when its source is blank.
+_SCA_RULE = re.compile(r"ssc-[0-9a-f][0-9a-f-]*", re.I)
+
+
+def supply_chain_rule(rule: str) -> bool:
+    """A Semgrep Supply Chain (SCA) rule ID. SCA findings have no code rule, so they are never tuned."""
+    return bool(_SCA_RULE.fullmatch(str(rule or "").strip()))
+
+
+def supply_chain(source: str, rule: str = "") -> bool:
+    """An SCA finding, by its recorded source or its Supply Chain rule ID."""
+    return bool(_SCA_SOURCE.search(str(source or ""))) or supply_chain_rule(rule)
+
+
 def finding_kind(item: dict) -> str:
-    """The Semgrep product selected by the Security Finding Source."""
-    source = item.get("context", {}).get("finding_source", "").lower()
-    if re.search(r"\bsca\b|supply\s*chain|dependenc|open\s*source", source):
+    """The Semgrep product selected by the Security Finding Source (or a Supply Chain rule ID)."""
+    context = item.get("context", {})
+    source = context.get("finding_source", "").lower()
+    if supply_chain(source, context.get("rule", "")):
         return "sca"
     if re.search(r"\bsecrets?\b", source):
         return "secrets"

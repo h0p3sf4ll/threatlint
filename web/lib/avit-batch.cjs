@@ -10,7 +10,24 @@
  *                                   leave a true positive open with a work note; deletes the checkout
  * ServiceNow, Git, and Semgrep work goes through the Python CLI so the Workbench and `/fp-review` behave
  * identically. Each AVIT gets its own report and its own closure; one AVIT failing does not stop the rest.
- * The report is not kept locally: it is attached to the AVIT, then its files and history entry are deleted.
+ * The report is not kept locally: it is attached to the AVIT, then its files and history entry are deleted. When
+ * ServiceNow does not complete that update, a copy of the finished report is kept (pending-writebacks.cjs) so
+ * retryWriteback can update the AVIT later without reviewing again, on the instance it was reviewed for; the
+ * checkout is never kept. One review is kept per AVIT, and a newer review of it replaces the kept one.
+ *
+ * Several review sets (avit-runs.cjs) run at once through one createAvitBatch. What every kind of set shares is
+ * created once per Workbench (server.js) and passed in, so DefectDojo and SonarQube sets (scanner-batch.cjs) use it
+ * too:
+ * - review slots (THREATLINT_REVIEW_SLOTS) cap reviews in progress across all sets, FIFO; each set's own
+ *   execution.maxConcurrency still bounds that set;
+ * - record claims (review-claims.cjs): the first set to claim an AVIT, SCTASK or ISST reviews and updates it and
+ *   other sets show its result. A set waiting on a claim holds no slot and no lane (claim, then slot, then lane),
+ *   so sets can never wait on each other in a cycle.
+ * - the external-update lane: every ServiceNow, fix-PR and Semgrep write from any set, and every write a person
+ *   makes outside the sets (manual-writes.cjs), runs one at a time, so Semgrep tuning never races and an AVIT is
+ *   never updated by two writers at once.
+ * A kept review's retry (retryWriteback) takes its AVIT's claim and the lane too, so it runs beside the sets: a set
+ * that reaches the AVIT meanwhile shows the retry's result, and a retry waits for no set that holds the AVIT.
  *
  * Production code imports only createAvitBatch (server.js) and parseBatchInput and avitExecution
  * (avit-runs.cjs) from here. The re-exports redactSecrets (checkout-redaction.cjs), resolveOutcome,
@@ -24,7 +41,22 @@ const servicenow = require('./servicenow.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
 const { orgValue } = require('./org-config.cjs');
 const { HttpError } = require('./http.cjs');
-const { mapBounded, batchExecution, checkAbort, createLimiter } = require('./concurrency.cjs');
+const {
+  mapBounded,
+  batchExecution,
+  checkAbort,
+  createReviewSlots,
+  createUpdateLane,
+} = require('./concurrency.cjs');
+const {
+  createClaims,
+  claimKey,
+  decided,
+  reviewRecord,
+  stoppedBy,
+  STOPPED,
+  CANCELLED_BEFORE_STARTING,
+} = require('./review-claims.cjs');
 const { pythonPath, python, runCli, lastLine, errorOf, setupStatus } = require('./python-cli.cjs');
 const { redactSecrets } = require('./checkout-redaction.cjs');
 const {
@@ -58,31 +90,41 @@ function avitExecution(value) {
 }
 
 const TOKEN_SPLIT = /[\s,;]+/;
+// The most unique AVIT, SCTASK, and ISST numbers one pasted list may name. Shown to the user when exceeded.
+const MAX_BATCH_REFERENCES = 15_000;
 const SCTASK_PATTERN = /^SCTASK\d{7,10}$/;
 const ISST_PATTERN = /^ISST\d{7,15}$/;
+const RITM_PATTERN = /^RITM\d{7,10}$/;
+const RITM_UNSUPPORTED =
+  'RITM numbers are recognized but cannot be expanded into AVITs yet; remove them or enter their AVIT, SCTASK, or ISST numbers instead.';
 /**
- * A pasted list of AVIT, SCTASK, and ISST numbers in any mix, separated by commas, spaces, semicolons, or new
+ * A pasted list of AVIT, SCTASK, ISST, and RITM numbers in any mix, separated by commas, spaces, semicolons, or new
  * lines. Returns each kind deduplicated, plus `order` (all kinds, input order) so tasks and ISSTs expand in place.
  */
 function parseBatchInput(value) {
   const text = Array.isArray(value) ? value.join(' ') : String(value ?? '');
-  if (text.length > 64 * 1024) throw new HttpError('The AVIT list is too long');
   const tokens = [...new Set(text.toUpperCase().split(TOKEN_SPLIT).filter(Boolean))];
+  if (tokens.length > MAX_BATCH_REFERENCES)
+    throw new HttpError(
+      `Too many records: ${tokens.length.toLocaleString('en-US')} unique numbers were entered, but at most ${MAX_BATCH_REFERENCES.toLocaleString('en-US')} can be taken in at once. Remove ${(tokens.length - MAX_BATCH_REFERENCES).toLocaleString('en-US')} and start them in another review set.`,
+    );
   const invalid = tokens.filter(
     token =>
       !servicenow.AVIT_PATTERN.test(token) &&
       !SCTASK_PATTERN.test(token) &&
-      !ISST_PATTERN.test(token),
+      !ISST_PATTERN.test(token) &&
+      !RITM_PATTERN.test(token),
   );
   if (invalid.length)
     throw new HttpError(
-      `Not an AVIT, SCTASK, or ISST number: ${invalid.slice(0, 5).join(', ')} (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; or ISST plus 7 to 15 digits, e.g. ISST0012345)`,
+      `Not an AVIT, SCTASK, ISST, or RITM number: ${invalid.slice(0, 5).join(', ')} (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; ISST plus 7 to 15 digits, e.g. ISST0012345; or RITM plus 7 to 10 digits, e.g. RITM0012345)`,
     );
-  if (!tokens.length) throw new HttpError('Enter at least one AVIT, SCTASK, or ISST number');
+  if (!tokens.length) throw new HttpError('Enter at least one AVIT, SCTASK, ISST, or RITM number');
   return {
     avits: tokens.filter(token => token.startsWith('AVIT')),
     sctasks: tokens.filter(token => SCTASK_PATTERN.test(token)),
     issts: tokens.filter(token => ISST_PATTERN.test(token)),
+    ritms: tokens.filter(token => RITM_PATTERN.test(token)),
     order: tokens,
   };
 }
@@ -93,24 +135,70 @@ function parseBatchInput(value) {
  * queued. There is no batch limit by default; a `max` returns the remainder as `skipped` (reported, never dropped).
  */
 function planBatch(order, fromTasks, max = Infinity) {
-  const all = [],
+  const queued = new Set(),
     shared = {};
   for (const token of order) {
     const isGroup = !token.startsWith('AVIT');
     const avits = isGroup ? fromTasks[token] || [] : [token];
     for (const avit of avits) {
-      if (!all.includes(avit)) all.push(avit);
+      if (!queued.has(avit)) queued.add(avit);
       else if (isGroup) (shared[token] ||= []).push(avit);
     }
   }
+  const all = [...queued];
   return { all, shared, kept: all.slice(0, max), skipped: all.slice(max) };
 }
 
-function createAvitBatch({ store, reports, override, integrations = {} }) {
+const WAITING_FOR_LANE =
+  'Waiting for another service update to finish (updates run one at a time across the Workbench)';
+// Who holds an AVIT's claim during a kept review's retry when no listed set kept the review.
+const RETRY_OWNER = 'a ServiceNow update retry';
+
+/** `--aws-profile NAME` for the CLI, from the page's AWS profile when it is a valid name. */
+function awsProfileArgs(message) {
+  return typeof message.awsProfile === 'string' && /^[\w.@+-]{1,128}$/.test(message.awsProfile)
+    ? ['--aws-profile', message.awsProfile]
+    : [];
+}
+
+/** The origin of an instance URL, or '' when there is none or it cannot be read. */
+function originOf(instance) {
+  try {
+    return instance ? new URL(instance).origin : '';
+  } catch {
+    return '';
+  }
+}
+// What a set copies from another set's final AVIT event when it shows that result.
+const MIRRORED_FIELDS = ['stage', 'detail', 'disposition', 'outcome', 'url', 'result'];
+// What an AVIT's final event adds when it fails or is cancelled before its review.
+const ENDINGS = { error: { result: 'error' }, cancelled: { result: 'skipped' } };
+
+/**
+ * `reviewSlots` (concurrency.cjs createReviewSlots) and `claims` (review-claims.cjs createClaims) are the
+ * Workbench's, shared with every other kind of set; `updateLane` (concurrency.cjs createUpdateLane) is the
+ * Workbench's too, shared with the writes a person makes outside the sets (manual-writes.cjs). Without them (tests,
+ * older callers) the runner makes its own: `slots` review slots (default THREATLINT_REVIEW_SLOTS), claims among its
+ * own sets and a lane of its own.
+ */
+function createAvitBatch({
+  store,
+  reports,
+  override,
+  integrations = {},
+  slots,
+  reviewSlots = createReviewSlots(slots),
+  claims = createClaims(),
+  updateLane: writeback = createUpdateLane(),
+}) {
   const cli = integrations.threatlintCli || runCli;
   const cleanup = require('./temp-cleanup.cjs').createTempCleanup({
     directory: store.directory,
     remove: integrations.removeAvitTemporaryDirectory,
+  });
+  // Finished reviews whose ServiceNow update did not complete, kept for a write-back retry (no checkout, no secrets).
+  const pending = require('./pending-writebacks.cjs').createPendingWritebacks({
+    directory: integrations.pendingWritebacksDirectory ?? store.directory,
   });
   // ServiceNow values typed on the page this session count as configured.
   const missingSetup = async env =>
@@ -119,9 +207,10 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         !item.configured && !(item.name.startsWith('ServiceNow') && env.THREATLINT_SNOW_CLIENT_ID),
     );
   const semgrepVersion = integrations.semgrepVersion || servicenow.semgrepVersion;
-  // The single-AVIT review loads with the first run, not with the Workbench. Each batch builds its own reviewer over
-  // its own store, reports, override and cleanup. A failed load carries paths and a require stack, so the run fails
-  // with REVIEW_UNAVAILABLE instead, and the next run tries again.
+  // The single-AVIT review loads with the first run, not with the Workbench. One reviewer is built over this
+  // Workbench's store, reports, override and cleanup and shared by every set; it keeps no state between reviews.
+  // A failed load carries paths and a require stack, so the run fails with REVIEW_UNAVAILABLE instead, and the next
+  // run tries again.
   let reviewer;
   function loadReviewer() {
     if (reviewer) return reviewer;
@@ -131,7 +220,7 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
     } catch {
       throw new HttpError(REVIEW_UNAVAILABLE, 500);
     }
-    reviewer = createAvitReview({ cli, store, reports, override, cleanup });
+    reviewer = createAvitReview({ cli, store, reports, override, cleanup, pending });
     return reviewer;
   }
 
@@ -139,7 +228,8 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
     // SCTASK and ISST numbers are expanded server-side (SCTASK from its description, ISST by repository + branch).
     if (message.createFixPr !== undefined && typeof message.createFixPr !== 'boolean')
       throw new HttpError('createFixPr must be true or false');
-    const { avits: numbers, sctasks, issts, order } = parseBatchInput(message.avits);
+    const { avits: numbers, sctasks, issts, ritms, order } = parseBatchInput(message.avits);
+    if (ritms.length) throw new HttpError(RITM_UNSUPPORTED);
     return {
       numbers,
       sctasks,
@@ -168,32 +258,55 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
     return env;
   }
 
-  // A queue can run for hours: keep the Mac from idle-sleeping until it finishes, succeeds or fails.
-  async function run(message, rawSend, controller) {
+  /** The ServiceNow instance the CLI writes to with `env` (it inherits the process environment), or ''. */
+  function snowInstance(env) {
+    return (
+      env.THREATLINT_SNOW_INSTANCE ||
+      process.env.THREATLINT_SNOW_INSTANCE ||
+      readServiceNow().instance ||
+      orgValue('snowInstance') ||
+      ''
+    );
+  }
+
+  /**
+   * Runs one review set. A queue can run for hours: keep the Mac from idle-sleeping until it finishes, succeeds or
+   * fails. `context` ({ runId, name }) is how other sets name this one when they share a record with it.
+   */
+  async function run(message, rawSend, controller, context = {}) {
     const release = (integrations.keepAwake || require('./keep-awake.cjs').keepAwake)();
+    const member = claims.join(context);
     try {
-      return await runQueue(message, rawSend, controller);
+      return await runQueue(message, rawSend, controller, member);
     } finally {
+      // However the set ended, whatever it still holds is released, so a set waiting on it takes over.
+      member.leave();
       release();
     }
   }
 
-  async function runQueue(message, rawSend, controller) {
+  async function runQueue(message, rawSend, controller, member) {
+    // The last final event of each AVIT in this set: what its claim settles with, and proof that none is left
+    // without one. Group claims settle on their own final event, however the group ends.
+    const finals = new Map(),
+      groupClaims = new Map();
     // Every event carries the time it happened, so the page can keep a timestamped history per card and per run.
-    const send = event => rawSend({ at: new Date().toISOString(), ...event });
+    const send = event => {
+      const stamped = { at: new Date().toISOString(), ...event };
+      rawSend(stamped);
+      if (!stamped.done) return;
+      if (stamped.type === 'avit_item') finals.set(stamped.avit, stamped);
+      else if (stamped.type === 'sctask_item')
+        groupClaims.get(stamped.sctask)?.release(decided(stamped));
+    };
     const { numbers, sctasks, issts, order, settings, execution } = validate(message);
     checkAbort(controller.signal);
     const { reviewOne } = loadReviewer();
-    await cleanup.retry();
+    await retryCleanup();
     checkAbort(controller.signal);
-    const writeback = createLimiter(1);
     const semgrep = await semgrepVersion();
     const env = cliEnv(message);
-    const instance =
-      env.THREATLINT_SNOW_INSTANCE ||
-      process.env.THREATLINT_SNOW_INSTANCE ||
-      readServiceNow().instance ||
-      orgValue('snowInstance');
+    const instance = snowInstance(env);
     const setup = await missingSetup(env);
     const missingSemgrepToken = setup.some(item => item.name === 'Semgrep API token');
     const missing = setup.filter(item => item.name !== 'Semgrep API token');
@@ -205,10 +318,7 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         ),
         { code: 'setup_incomplete' },
       );
-    const profile =
-      typeof message.awsProfile === 'string' && /^[\w.@+-]{1,128}$/.test(message.awsProfile)
-        ? ['--aws-profile', message.awsProfile]
-        : [];
+    const profile = awsProfileArgs(message);
     // SCTASKs name their AVITs in the description; ISSTs identify theirs by repository and branch. Both expand to
     // AVITs, are reviewed the same way, and are finalized by their own CLI verb (sctask close vs isst summarize).
     const groupKind = {};
@@ -216,7 +326,56 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
     for (const number of issts) groupKind[number] = 'isst';
     const groups = [...sctasks, ...issts];
     const groupNoun = kind => (kind === 'isst' ? 'ISST' : 'task');
-    for (const number of groups)
+    // Settles when the set is stopped, so waiting on another set's claim never outlives a Stop.
+    const stopped = stoppedBy(controller.signal);
+    /**
+     * A task or ISST another set is already updating is neither expanded nor finalized here: this set shows that
+     * set's final result. If that set stops first, the group is left for a new set (its AVITs are not known here).
+     */
+    const mirrorGroup = async (number, { owner, settled, wait }) => {
+      const item = { type: 'sctask_item', sctask: number, kind: groupKind[number] };
+      if (!settled)
+        send({
+          ...item,
+          stage: 'queued',
+          detail: `Being updated by ${owner.name}; this set will show that result`,
+          waitingOn: owner,
+        });
+      const outcome = await Promise.race([wait, stopped]);
+      if (outcome === STOPPED)
+        send({
+          ...item,
+          stage: 'cancelled',
+          detail: `Cancelled while waiting for ${owner.name}, which shows the result`,
+          done: true,
+          result: 'skipped',
+        });
+      else if (outcome)
+        send({
+          ...item,
+          stage: outcome.stage,
+          result: outcome.result,
+          detail: [outcome.detail, `updated by ${owner.name}`].filter(Boolean).join(' · '),
+          done: true,
+          sharedFrom: owner,
+        });
+      else
+        send({
+          ...item,
+          stage: 'cancelled',
+          detail: `${owner.name} stopped before updating it; start it again in a new set to finish it`,
+          done: true,
+          result: 'skipped',
+        });
+    };
+    const mirrors = [];
+    for (const number of groups) {
+      const claim = member.claim(claimKey(instance, number));
+      if (!claim.owned) {
+        mirrors.push(mirrorGroup(number, claim));
+        continue;
+      }
+      groupClaims.set(number, claim);
       send({
         type: 'sctask_item',
         sctask: number,
@@ -227,18 +386,23 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
             ? 'Waiting to find the ISST’s AVITs'
             : 'Waiting to read the task description',
       });
+    }
     const fromTasks = {};
-    for (const number of groups) {
+    // Undecided, so a set showing the group says this set stopped before updating it.
+    const cancelledBeforeRead = (number, kind) =>
+      send({
+        type: 'sctask_item',
+        sctask: number,
+        kind,
+        stage: 'cancelled',
+        detail: `Cancelled before the ${groupNoun(kind)} was read`,
+        done: true,
+        result: 'skipped',
+      });
+    for (const number of groups.filter(number => groupClaims.has(number))) {
       const kind = groupKind[number];
       if (controller.signal.aborted) {
-        send({
-          type: 'sctask_item',
-          sctask: number,
-          kind,
-          stage: 'cancelled',
-          detail: `Cancelled before the ${groupNoun(kind)} was read`,
-          done: true,
-        });
+        cancelledBeforeRead(number, kind);
         continue;
       }
       send({
@@ -271,6 +435,12 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         ),
       ];
       if (listed.code !== 0 || !avits.length) {
+        // A Stop during the read fails it ("Run cancelled"); that is the set stopping, not the group's error, which
+        // its claim would settle as decided and every set showing the group would mirror as "updated by" this one.
+        if (controller.signal.aborted) {
+          cancelledBeforeRead(number, kind);
+          continue;
+        }
         send({
           type: 'sctask_item',
           sctask: number,
@@ -299,7 +469,7 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
       });
     }
     if (!all.length && !groups.length)
-      throw new HttpError('Enter at least one AVIT, SCTASK, or ISST number');
+      throw new HttpError('Enter at least one AVIT, SCTASK, ISST, or RITM number');
     send({
       type: 'avit_batch_start',
       avits: all,
@@ -362,7 +532,7 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         });
       }
     };
-    // A group is finalized as soon as its own AVITs are reviewed, without waiting for the rest of the batch.
+    // A group is finalized as soon as its own AVITs are reviewed, without waiting for the rest of the set.
     const pending = new Set(Object.keys(fromTasks));
     let groupTail = Promise.resolve();
     const finalizeReady = () => {
@@ -390,13 +560,36 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
         });
       }
     };
-    const started = new Set();
-    try {
-      await mapBounded(
-        all,
-        async avit => {
-          started.add(avit);
-          await reviewOne(avit, {
+    // Records another set holds are reviewed last: this set does its own work first, and by the time it reaches
+    // those they are usually decided, so it shows that result without waiting.
+    const held = new Set(all.filter(avit => member.holder(claimKey(instance, avit))));
+    const queue = [...all.filter(avit => !held.has(avit)), ...held];
+    // The AVITs whose update (resolve, close-removed, fix PR, Semgrep tuning) has begun in this set. An error before
+    // that changed nothing in ServiceNow and may come from this set's own settings, so a waiting set may review the
+    // AVIT itself; an error after it may have half-updated the AVIT, so it stays this AVIT's result for every set.
+    const updating = new Set();
+    // Updates from every set share one lane; an update waiting for it says so instead of looking stuck.
+    const laneFor = avit => (work, options) => {
+      if (writeback.active)
+        send({ type: 'avit_item', avit, stage: 'resolving', detail: WAITING_FOR_LANE });
+      return writeback(() => {
+        updating.add(avit);
+        return work();
+      }, options);
+    };
+    const reviewInSet = async avit => {
+      await reviewRecord(member, claimKey(instance, avit), {
+        item: { type: 'avit_item', avit },
+        mirrored: MIRRORED_FIELDS,
+        endings: ENDINGS,
+        slots: reviewSlots,
+        signal: controller.signal,
+        stopped,
+        send,
+        final: () => finals.get(avit),
+        retryable: ending => ending.stage === 'error' && !updating.has(avit),
+        review: () =>
+          reviewOne(avit, {
             settings,
             message,
             semgrep,
@@ -406,39 +599,44 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
             profile,
             signal: controller.signal,
             send,
-            writeback,
+            writeback: laneFor(avit),
+          }),
+      });
+      finished.add(avit);
+      for (const number of pending) {
+        const avits = fromTasks[number];
+        if (avits.includes(avit))
+          send({
+            type: 'sctask_item',
+            sctask: number,
+            kind: groupKind[number],
+            stage: 'reviewing',
+            progress: {
+              reviewed: avits.filter(item => finished.has(item)).length,
+              total: avits.length,
+            },
+            detail: `${avit} reviewed · ${avits.filter(item => finished.has(item)).length} of ${avits.length} AVITs done`,
           });
-          finished.add(avit);
-          for (const number of pending) {
-            const avits = fromTasks[number];
-            if (avits.includes(avit))
-              send({
-                type: 'sctask_item',
-                sctask: number,
-                kind: groupKind[number],
-                stage: 'reviewing',
-                progress: {
-                  reviewed: avits.filter(item => finished.has(item)).length,
-                  total: avits.length,
-                },
-                detail: `${avit} reviewed · ${avits.filter(item => finished.has(item)).length} of ${avits.length} AVITs done`,
-              });
-          }
-          finalizeReady();
-        },
-        { concurrency: execution.maxConcurrency, signal: controller.signal },
-      );
+      }
+      finalizeReady();
+    };
+    try {
+      await mapBounded(queue, reviewInSet, {
+        concurrency: execution.maxConcurrency,
+        signal: controller.signal,
+      });
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {
       await groupTail;
+      await Promise.all(mirrors);
     }
-    for (const avit of all.filter(avit => !started.has(avit)))
+    for (const avit of all.filter(avit => !finals.has(avit)))
       send({
         type: 'avit_item',
         avit,
         stage: 'cancelled',
-        detail: 'Cancelled before starting',
+        detail: CANCELLED_BEFORE_STARTING,
         done: true,
         result: 'skipped',
       });
@@ -455,7 +653,217 @@ function createAvitBatch({ store, reports, override, integrations = {} }) {
     send({ type: 'avit_batch_complete', cancelled: controller.signal.aborted });
   }
 
-  return { run, retryCleanup: cleanup.retry };
+  /** A kept review by id (pending-writebacks.cjs), or a 404 when it was retried, discarded, expired or never kept. */
+  function keptReview(id) {
+    const entry = pending.get(id);
+    if (!entry)
+      throw Object.assign(
+        new HttpError(
+          'This kept review is no longer available: it was already updated, discarded, or expired.',
+          404,
+        ),
+        { code: 'writeback_missing' },
+      );
+    return entry;
+  }
+
+  /**
+   * Checks, before anything runs, that a kept review can be retried with the page's session-only ServiceNow values
+   * (or the saved config) and AWS profile, as a set uses them: it must still be kept (404 writeback_missing), and
+   * ServiceNow must be set to the instance it was reviewed for (409 instance_mismatch), because resolve finds the
+   * AVIT by number on whichever instance it is given. A review whose update is already on the AVIT is never retried
+   * (409 already_updated: discard it), and one whose earlier PATCH may have been applied only when the page says the
+   * user confirmed it (409 outcome_unknown without `confirmed: true`), whatever list the page last drew.
+   *
+   * Then it takes the AVIT's record claim for `owner` ({ runId, name }: how sets and a person's writes name the
+   * retry while it holds the AVIT), so no set reviews or updates the AVIT while it is retried. While a set holds the
+   * AVIT it refuses with 409 record_in_review_set instead of waiting: that set's newer review replaces the kept one
+   * once it reaches ServiceNow. Returns what retryWriteback takes; release(prepared) gives the claim back unused.
+   */
+  function prepareRetry(message, owner = {}) {
+    const entry = keptReview(message?.id);
+    const described = pending.describe(entry); // the entry this retry would run, not a second read
+    if (described.alreadyUpdated)
+      throw Object.assign(
+        new HttpError(
+          `ServiceNow already has this review's update for ${entry.avit}. Discard it: a retry would add the work note or closure again.`,
+          409,
+        ),
+        { code: 'already_updated' },
+      );
+    const env = cliEnv(message);
+    const current = originOf(snowInstance(env));
+    if (current !== entry.instance) {
+      const kept = new URL(entry.instance).host;
+      const now = current ? new URL(current).host : 'no instance';
+      throw Object.assign(
+        new HttpError(
+          `This review was kept for ${kept}, but ServiceNow is now set to ${now}. Set ServiceNow back to ${kept} to retry it, or discard it.`,
+          409,
+        ),
+        { code: 'instance_mismatch' },
+      );
+    }
+    if (described.outcomeUnknown && message?.confirmed !== true)
+      throw Object.assign(
+        new HttpError(
+          `ServiceNow may already have applied part of this update to ${entry.avit}. Check the AVIT, then confirm the retry.`,
+          409,
+        ),
+        { code: 'outcome_unknown' },
+      );
+    const member = claims.join({ runId: owner.runId ?? null, name: owner.name || RETRY_OWNER });
+    const claim = member.claim(claimKey(entry.instance, entry.avit));
+    if (!claim.owned) {
+      member.leave();
+      throw Object.assign(
+        new HttpError(
+          `${entry.avit} is being reviewed in ${claim.owner.name}. Retry this update once that set has finished with it; a newer review that reaches ServiceNow replaces the kept one.`,
+          409,
+        ),
+        { code: 'record_in_review_set' },
+      );
+    }
+    return { entry, env, profile: awsProfileArgs(message), member, claim };
+  }
+
+  /** Gives back a prepared retry's claim without running it. */
+  function releaseRetry(prepared) {
+    prepared.claim.release(null);
+    prepared.member.leave();
+  }
+
+  /**
+   * Retries the ServiceNow update of one kept review prepared by prepareRetry, in the update lane every set and every
+   * person's write share; `signal` takes it out of the lane while it still waits there (the Workbench is closing),
+   * and an update that has started always finishes. The review is held for the whole retry, so no prune, expiry or
+   * newer keep removes it, and is removed only when its update is on the AVIT (avit-review.cjs wasUpdated /
+   * writtenToServiceNow); otherwise it stays kept with the attempt recorded. When it cannot be removed then, its error
+   * says not to retry it. Events go to `rawSend` as avit_item steps marked writebackRetry, ending with one final step.
+   *
+   * The AVIT's claim settles with that final step once the update began, so a set that waited for the retry shows
+   * its result and does not update the AVIT again; a retry taken out of the lane before it began settles undecided.
+   * Returns { id, avit, kept, updated, stage, result, detail, outcomeUnknown } (outcomeUnknown: the review still kept
+   * may already be on the AVIT, from any attempt).
+   */
+  async function retryWriteback({ entry, env, profile, member, claim }, rawSend, { signal } = {}) {
+    let final = null,
+      admitted = false;
+    const send = event => {
+      const stamped = { at: new Date().toISOString(), ...event };
+      if (stamped.done) final = stamped;
+      rawSend(stamped);
+    };
+    const step = (stage, detail, extra = {}) =>
+      send({
+        type: 'avit_item',
+        avit: entry.avit,
+        stage,
+        detail,
+        ...(entry.url ? { url: entry.url } : {}),
+        writebackRetry: entry.id,
+        ...extra,
+      });
+    pending.hold(entry.id);
+    try {
+      const { retryWriteback: retry } = loadReviewer();
+      if (writeback.active) step('resolving', WAITING_FOR_LANE);
+      let outcome;
+      try {
+        outcome = await writeback(
+          () => {
+            admitted = true;
+            return retry(entry, { env, profile, send });
+          },
+          { signal },
+        );
+      } catch (error) {
+        if (admitted || final) throw error;
+        // Out of the lane before it began (the Workbench is closing, or the lane is full): nothing was written, and
+        // the review stays kept as it was.
+        const kept = pending.describe(entry.id);
+        const reason = signal?.aborted
+          ? 'The Workbench closed before this ServiceNow update was retried; nothing was written.'
+          : `The ServiceNow update was not retried: ${error.message}`;
+        step(
+          'error',
+          kept
+            ? `${/[.!?]$/.test(reason) ? reason : `${reason}.`} The finished review is still kept.`
+            : reason,
+          {
+            disposition: entry.disposition,
+            ...(kept ? { writeback: { id: kept.id, expiresAt: kept.expiresAt } } : {}),
+            done: true,
+            result: 'error',
+          },
+        );
+        return {
+          id: entry.id,
+          avit: entry.avit,
+          kept: !!kept,
+          updated: false,
+          stage: 'error',
+          result: 'error',
+          detail: final.detail,
+          outcomeUnknown: kept?.outcomeUnknown === true,
+        };
+      }
+      if (outcome.updated) {
+        try {
+          pending.remove(entry.id);
+        } catch (error) {
+          // Left in the list, it must never be retried: that would write the work note or closure again. markUpdated
+          // makes prepareRetry refuse it (in this process even when the mark cannot be written) and never throws.
+          const marked = pending.markUpdated(
+            entry.id,
+            `ServiceNow was already updated with this review, but it could not be removed here (${error.message}). Discard it; do not retry it.`,
+          );
+          return {
+            id: entry.id,
+            avit: entry.avit,
+            ...outcome,
+            kept: marked !== null || !!pending.get(entry.id),
+            outcomeUnknown: false,
+          };
+        }
+      }
+      // Whether the review still kept may already be on the AVIT: from any attempt, not only this one.
+      const outcomeUnknown = !!outcome.kept && pending.describe(entry.id)?.outcomeUnknown === true;
+      return { id: entry.id, avit: entry.avit, ...outcome, outcomeUnknown };
+    } finally {
+      pending.release(entry.id);
+      claim.release(admitted ? decided(final) : null);
+      member.leave();
+    }
+  }
+
+  /** Deletes a kept review without updating ServiceNow. */
+  function discardWriteback(id) {
+    keptReview(id);
+    pending.remove(id);
+  }
+
+  // Expired kept reviews go with the leftover checkouts: at each set and when the Workbench starts.
+  async function retryCleanup() {
+    try {
+      pending.prune();
+    } catch {
+      /* Pruned again on the next listing. */
+    }
+    return cleanup.retry();
+  }
+
+  return {
+    run,
+    retryCleanup,
+    slots: reviewSlots.limit,
+    keptReviews: () => pending.list(),
+    keptReview,
+    prepareRetry,
+    releaseRetry,
+    retryWriteback,
+    discardWriteback,
+  };
 }
 
 module.exports = {

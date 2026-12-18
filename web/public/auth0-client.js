@@ -137,7 +137,7 @@
       );
     if (
       provider !== 'sso' &&
-      (!['google', 'apple', 'github'].includes(provider) || !config.connections?.[provider])
+      (!['github', 'apple'].includes(provider) || !config.connections?.[provider])
     )
       throw new Error(
         'That sign-in option is unavailable. Use your organization’s single sign-on.',
@@ -218,6 +218,24 @@
       history.replaceState({}, document.title, config.redirectUri);
     }
   }
+  /** Opens a temporary anonymous personal workspace on the gateway; no identity provider is involved. */
+  async function loginAnonymous() {
+    const { config } = await initialize();
+    if (config.company || !config.enabledProviders?.includes('anonymous'))
+      throw new Error('Anonymous access is not available here. Sign in with an account.');
+    clearPendingCompany();
+    const response = await fetch('/auth/anonymous', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok)
+      throw new Error(result.error || 'Anonymous access could not start. Please try again.');
+    return result;
+  }
   async function logout() {
     const { client, config } = await initialize();
     clearPendingCompany();
@@ -226,6 +244,7 @@
   window.ThreatlintAuth = {
     initialize,
     login,
+    loginAnonymous,
     loginOrganization,
     completeRedirect,
     callbackPresent,

@@ -31,6 +31,7 @@ const tuning = (status, disposition, extra = {}) => ok({ status, disposition, ..
 const FOLLOW_UP =
   '  ! Semgrep follow-up needed (logged for repair later): rule publish timed out\n';
 const CLEAN = { works: true, sessions: 0, reports: 0 };
+const { KEPT_NOTE } = require('../lib/avit-review.cjs');
 
 function terminal(f, id = ID) {
   const done = f.final(id);
@@ -519,7 +520,20 @@ describe('Feature: every way out of a review removes its checkout, session and r
       'resolve throws',
       { cli: { resolve: new Error('write-back crashed') } },
       'error',
-      'write-back crashed',
+      // The finished review is kept as a copy for a write-back retry; the originals are still removed.
+      `The ServiceNow update did not complete: write-back crashed. ServiceNow may or may not have applied this PATCH; check the record before retrying. ${KEPT_NOTE}`,
+    ],
+    [
+      'resolve is killed by a signal',
+      { cli: { resolve: { code: null, stdout: '', stderr: 'KeyboardInterrupt\n' } } },
+      'error',
+      `The ServiceNow update was interrupted before it finished: KeyboardInterrupt. ServiceNow may or may not have applied this PATCH; check the record before retrying. ${KEPT_NOTE}`,
+    ],
+    [
+      'resolve crashes without an ERROR line',
+      { cli: { resolve: { code: 1, stdout: '', stderr: 'Traceback\nKeyError: 1\n' } } },
+      'error',
+      `The ServiceNow update stopped unexpectedly: KeyError: 1. ${KEPT_NOTE}`,
     ],
     [
       'fix-pr throws',
@@ -703,11 +717,13 @@ describe('Feature: evidence and patch follow-ups keep their limits and messages'
     );
   });
 
-  for (const [phase, action] of [
-    ['evidence', 'Investigating the finding evidence'],
-    ['patch', 'Preparing the proposed fix'],
+  // Evidence that still fails validation leaves an unvalidated report attached: an error. Validated evidence without
+  // a valid patch only lacks the automatic fix: the fix-not-prepared warning, counted with its open AVIT.
+  for (const [phase, action, stage, result] of [
+    ['evidence', 'Investigating the finding evidence', 'error', 'error'],
+    ['patch', 'Preparing the proposed fix', 'fix-not-prepared', 'noted'],
   ])
-    it(`Scenario: Given ${phase} refinement every time, when follow-ups run, then two run, the third refine falls through and the fix PR is blocked`, async t => {
+    it(`Scenario: Given ${phase} refinement every time, when follow-ups run, then two run, the third refine falls through and the fix PR ends as ${stage}`, async t => {
       const f = fixture(t, { ...fixable, cli: { 'prepare-fix': () => refine({ phase }) } });
       await f.run();
       const followups = f.items().filter(event => event.phase === phase);
@@ -723,7 +739,8 @@ describe('Feature: evidence and patch follow-ups keep their limits and messages'
       assert.equal(f.command('prepare-fix').length, 3);
       assert.equal(f.command('fix-pr').length, 0);
       const done = terminal(f);
-      assert.equal(done.stage, 'error');
+      assert.equal(done.stage, stage);
+      assert.equal(done.result, result);
       assert.equal(
         done.detail,
         'Report attached, but evidence investigation could not produce a validated fix: Caller unchecked • Sink unclear',
@@ -886,8 +903,13 @@ describe('Feature: resolve receives exactly today’s arguments', () => {
       cli: {
         resolve: (args, _options, context) => {
           const id = args[2];
+          // Waiting for the shared update lane (when the other review holds it) is not the resolving step.
           const resolving = context.events.filter(
-            event => event.avit === id && event.stage === 'resolving' && !event.action,
+            event =>
+              event.avit === id &&
+              event.stage === 'resolving' &&
+              !event.action &&
+              !event.detail.startsWith('Waiting for another service update'),
           );
           assert.equal(resolving.length, 1, 'the resolving step comes before resolve');
           const name = option(args, '--attachment-name');
@@ -922,7 +944,7 @@ describe('Feature: resolve receives exactly today’s arguments', () => {
       assert.equal(error.status, 400);
       assert.equal(
         error.message,
-        'Not an AVIT, SCTASK, or ISST number: BAD (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; or ISST plus 7 to 15 digits, e.g. ISST0012345)',
+        'Not an AVIT, SCTASK, ISST, or RITM number: BAD (expected AVIT plus 7 to 15 digits, e.g. AVIT000000095938462; SCTASK plus 7 to 10 digits, e.g. SCTASK14120565; ISST plus 7 to 15 digits, e.g. ISST0012345; or RITM plus 7 to 10 digits, e.g. RITM0012345)',
       );
       return true;
     });

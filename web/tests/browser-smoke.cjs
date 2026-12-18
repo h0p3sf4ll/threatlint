@@ -281,7 +281,7 @@ async function trackerMetrics(page) {
 
 /**
  * Triage a scan report against stubbed /api/scan-import endpoints. The finished import points at the report the
- * smoke run already saved, so Open report and the downloads use the real Findings routes.
+ * smoke run already saved, so View findings and the report reader use the real Findings routes.
  */
 async function scanImport(page) {
   const [session] = await page.evaluate(() =>
@@ -295,9 +295,20 @@ async function scanImport(page) {
     )
   ).find(item => item.agentId === 'appsec-fp-reviewer');
   const hostile = '<img src=x onerror="window.__scanImportXss=1">Reflected XSS in search';
+  const recordUrl = 'https://snow.example.test/nav_to.do?uri=x_avit.do%3Fsys_id%3D0123456789';
   const done = {
     id: 'imp-1',
     status: 'done',
+    avit: 'AVIT0042599',
+    upload: {
+      trigger: 'auto',
+      state: 'succeeded',
+      records: [{ number: 'AVIT0042599', state: 'succeeded', url: recordUrl }],
+      message: 'Uploaded to AVIT0042599.',
+      attempts: 1,
+      startedAt: 1,
+      finishedAt: 2,
+    },
     source: 'generic',
     format: 'pdf',
     title: 'PDF scan · staging.example.test · 3 findings',
@@ -388,6 +399,7 @@ async function scanImport(page) {
               status,
               counts: { total: 0, tp: 0, fp: 0, ambiguous: 0 },
               reportId: undefined,
+              upload: null,
               findings: [],
             }
           : done,
@@ -574,30 +586,40 @@ async function scanImport(page) {
     await page.locator('#scanimport-count-unverified-label').innerText(),
     'Unverified true positives',
   );
-  assert.equal(await page.locator('#scanimport-findings tr').count(), 3);
   assert.equal(
-    await page.locator('#scanimport-findings tr').first().locator('td').nth(1).innerText(),
-    hostile,
-    'Report values render as text',
+    await page.locator('#scanimport-findings').count(),
+    0,
+    'The findings are listed on the Findings page, not on the triage page',
   );
-  assert.equal(await page.locator('#scanimport-findings img').count(), 0);
   assert.equal(await page.evaluate(() => window.__scanImportXss), undefined);
-  await page.waitForFunction(() =>
-    document.getElementById('scanimport-download-md').getAttribute('href'),
+  assert.equal(
+    await page.locator('#scanimport-upload-message').innerText(),
+    'Uploaded to AVIT0042599.',
   );
-  assert.equal(await page.locator('#scanimport-download-md').getAttribute('href'), saved.mdUrl);
+  assert.equal(await page.locator('#scanimport-upload-records a').getAttribute('href'), recordUrl);
   assert.equal((await page.request.get(base(page) + saved.mdUrl)).status(), 200);
   await page.locator('#scanimport-history .report-card').first().waitFor();
   assert.equal(await page.locator('#scanimport-history .report-card').count(), 2);
   assert.match(await page.locator('#scanimport-history').innerText(), /Not a MobSF report/);
 
-  await page.locator('#scanimport-open-report').click();
-  await page.locator('#report-dialog[open]').waitFor();
+  await page.locator('#scanimport-view-findings').click();
+  await page.locator('#view-reports:not([hidden])').waitFor();
   assert.equal(
     await page.locator('#view-reports').isVisible(),
     true,
-    'Open report shows it in Findings',
+    'View findings shows the import in Findings',
   );
+  // The reader opens the saved report from the Findings page, as its Report library does.
+  await page.evaluate(
+    report =>
+      document.dispatchEvent(
+        new CustomEvent('threatlint:open-report', {
+          detail: { sessionId: report.sessionId, previewUrl: report.previewUrl },
+        }),
+      ),
+    saved,
+  );
+  await page.locator('#report-dialog[open]').waitFor();
   assert.equal(await page.locator('#download-md').getAttribute('href'), saved.mdUrl);
   await page.locator('#report-attach-review').click();
   await page.locator('#scanimport-snow-avit').fill('isst0012345');
@@ -650,7 +672,7 @@ async function scanImport(page) {
   await page.unroute(/\/api\/servicenow\/attach-review$/);
   await page.unroute(/\/api\/scan-import(\/.*)?$/);
 }
-/** DefectDojo / SonarQube: settings, review page against a stubbed batch, confirmed post, and the import's Post to DefectDojo. */
+/** DefectDojo / SonarQube: settings, a review set against a stubbed Workbench, and the confirmed post from the set's view. */
 async function scannerFlows(page) {
   const [session] = await page.evaluate(() =>
     fetch('/api/sessions').then(response => response.json()),
@@ -727,12 +749,13 @@ async function scannerFlows(page) {
   assert.equal(await page.locator('#dojo-form').isVisible(), false);
   await page.locator('#integration-connect-dialog .close-dialog').click();
 
-  // The runner socket is stubbed in the page: the review emits a reported finding, then the post is confirmed.
+  // The runner socket is stubbed in the page: the Workbench's answer creates a review set, whose
+  // events report a finding; the set's view then posts it through the confirmed dialog.
   await page.locator('[data-view="fpreview"]').click();
   await page.locator('#triage-source').selectOption('dojo');
   await page.locator('#dojoreview-start').click();
   assert.match(await page.locator('#dojoreview-error').innerText(), /Enter finding ids/);
-  await page.locator('#dojoreview-references').fill('1201');
+  await page.locator('#dojoreview-references').fill('DOJO-1201');
   const sent = await page.evaluate(
     () =>
       new Promise(resolve => {
@@ -755,42 +778,60 @@ async function scannerFlows(page) {
       }),
   );
   assert.equal(sent.error, undefined, `the review did not start: ${sent.error}`);
-  assert.deepEqual([sent.tool, sent.references, !!sent.model], ['dojo', '1201', true]);
-  // The runner is not asked to review; the page receives the events a review would send.
-  await page.evaluate(report => {
-    for (const event of [
-      { type: 'scanner_batch_start', tool: 'dojo', references: ['DOJO-1201'] },
-      {
-        type: 'scanner_item',
-        tool: 'dojo',
-        reference: 'DOJO-1201',
-        stage: 'triage',
-        detail: 'web · main · src/app/search.py',
-      },
-      {
-        type: 'scanner_item',
-        tool: 'dojo',
-        reference: 'DOJO-1201',
-        stage: 'triage',
-        agentTool: 'read_file',
-      },
-      {
-        type: 'scanner_item',
-        tool: 'dojo',
-        reference: 'DOJO-1201',
-        stage: 'reported',
-        detail: 'Report saved to Findings. Nothing was posted to DefectDojo.',
-        disposition: 'FALSE POSITIVE',
-        report,
-        done: true,
-      },
-      { type: 'scanner_batch_complete', tool: 'dojo', cancelled: false },
-    ])
-      window.__scannerSocket.dispatchEvent(
-        new MessageEvent('message', { data: JSON.stringify(event) }),
-      );
-  }, saved);
-  await page.locator('#scanner-dojo-DOJO-1201 .avit-stage', { hasText: 'Reported' }).waitFor();
+  assert.deepEqual(
+    [sent.tool, sent.references, !!sent.model, !!sent.modelLabel, typeof sent.requestId],
+    ['dojo', 'DOJO-1201', true, true, 'string'],
+  );
+  // The runner is not asked to review; the page receives what the Workbench would send: the new
+  // set for this page's request, then that set's events, each stamped with its runId.
+  await page.evaluate(
+    ({ report, requestId }) => {
+      const runId = 'smoke-dojo-set';
+      const finding = { type: 'scanner_item', runId, tool: 'dojo', reference: 'DOJO-1201' };
+      for (const event of [
+        { type: 'scanner_run_created', requestId, runId, tool: 'dojo' },
+        {
+          type: 'scanner_run_start',
+          runId,
+          seq: 1,
+          label: '',
+          origin: 'page',
+          tool: 'dojo',
+          references: ['DOJO-1201'],
+          filter: false,
+          model: 'smoke-model',
+          execution: { maxConcurrency: 1 },
+        },
+        { type: 'scanner_batch_start', runId, tool: 'dojo', references: ['DOJO-1201'] },
+        { ...finding, stage: 'triage', detail: 'web · main · src/app/search.py' },
+        { ...finding, stage: 'triage', agentTool: 'read_file' },
+        {
+          ...finding,
+          stage: 'reported',
+          detail: 'Report saved to Findings. Nothing was posted to DefectDojo.',
+          disposition: 'FALSE POSITIVE',
+          report,
+          done: true,
+        },
+        { type: 'scanner_batch_complete', runId, tool: 'dojo', cancelled: false },
+      ])
+        window.__scannerSocket.dispatchEvent(
+          new MessageEvent('message', { data: JSON.stringify(event) }),
+        );
+    },
+    { report: saved, requestId: sent.requestId },
+  );
+  // The new set is selected: its view replaces the form, and the form is free for another set.
+  await page.locator('#scanner-dojo-DOJO-1201 .avit-stage', { hasText: 'Report saved' }).waitFor();
+  assert.equal(await page.locator('#review-set-new').isVisible(), false);
+  assert.equal(
+    await page
+      .locator('#review-sets-finished .review-set-row[data-kind="dojo"] .review-set-counts')
+      .innerText(),
+    '1 / 1 · 1 false positive · 0 true positive',
+  );
+  assert.equal(await page.locator('#dojoreview-start').isDisabled(), false);
+  assert.equal(await page.locator('#dojoreview-references').inputValue(), '');
   assert.equal(calls.resolve.length, 0, 'nothing is posted during the review');
   await page.locator('#scanner-dojo-DOJO-1201 [data-post]').click();
   await page.locator('#scanner-post-dialog[open]').waitFor();
@@ -803,10 +844,20 @@ async function scannerFlows(page) {
   await page.locator('#scanner-dojo-DOJO-1201 [data-post]').click();
   await page.locator('#scanner-post-confirm').click();
   await page.locator('#scanner-post-result', { hasText: 'Posted to DefectDojo' }).waitFor();
+  // The post names its set, so the Workbench records it in that set's log.
   assert.deepEqual(calls.resolve, [
-    { tool: 'dojo', reportId: saved.id, reference: 'DOJO-1201', confirm: true },
+    {
+      tool: 'dojo',
+      reportId: saved.id,
+      reference: 'DOJO-1201',
+      confirm: true,
+      runId: 'smoke-dojo-set',
+    },
   ]);
   await page.locator('#scanner-post-cancel').click();
+  // The set's view records the post: the finding shows what was done and offers Post no more.
+  await page.locator('#scanner-dojo-DOJO-1201 .avit-outcome', { hasText: 'Note added' }).waitFor();
+  assert.equal(await page.locator('#scanner-dojo-DOJO-1201 [data-post]').count(), 0);
   await page.unroute(/\/api\/scanners\/(dojo|sonar)\/(settings|resolve)$/);
 }
 /** Settings → GitHub against a stubbed /api/github/settings: only "set" flags come back, the typed values are cleared. */
@@ -1011,7 +1062,7 @@ async function fprProvider(args) {
     [FPR.A2]: 'TRUE POSITIVE',
     [FPR.A3]: 'TRUE POSITIVE',
   }[avit];
-  return `# FP Review\n\n#### [FP-001] — finding\n**Original finding**: ${avit}; rule.x; Semgrep Supply Chain; package.json:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: package.json:2\nProposed fix: y. Acceptance criteria: x.\n`;
+  return `# FP Review\n\n#### [FR-001] — finding\n**Original finding**: ${avit}; rule.x; Semgrep Supply Chain; package.json:2\n**Disposition**: ${disposition}\n**Severity**: INFO\n**Confidence**: CONFIRMED\n**Evidence**: package.json:2\nProposed fix: y. Acceptance criteria: x.\n`;
 }
 async function fpReviewRun(page) {
   const shots = process.env.THREATLINT_SCREENSHOT_DIR;
@@ -1062,6 +1113,9 @@ async function fpReviewRun(page) {
   await page.reload();
   await page.locator('#connection-status.online').waitFor();
   await page.locator('#view-fpreview:not([hidden])').waitFor();
+  // A set selected earlier in this browser session stays selected after a reload: start a new one.
+  await page.locator('#review-sets-new').click();
+  await page.locator('#review-set-new:not([hidden])').waitFor();
   // The mid-run snapshot below expects A4 to stay queued while A3 waits.
   await page.locator('#fpreview-concurrency').fill('1');
   assert.match(
@@ -1072,7 +1126,7 @@ async function fpReviewRun(page) {
   await page.locator('#fpreview-start').click();
   assert.match(
     await page.locator('#fpreview-error').innerText(),
-    /Not an AVIT, SCTASK, or ISST number: INC0012345/,
+    /Not an AVIT, SCTASK, ISST, or RITM number: INC0012345/,
   );
   await page
     .locator('#fpreview-avits')
@@ -1247,7 +1301,11 @@ async function fpReviewRun(page) {
   // The history survives a reload for this browser session.
   // Persistence is debounced; the completed DOM can precede the sessionStorage write.
   await page.waitForFunction(() => {
-    const events = JSON.parse(sessionStorage.getItem('threatlint.fpreview.run.v1') || '[]');
+    // Each review set keeps its own log, listed in this session's index of sets.
+    const [set] = JSON.parse(sessionStorage.getItem('threatlint.fpreview.runs.v2') || '[]');
+    const events = JSON.parse(
+      sessionStorage.getItem(`threatlint.fpreview.run.v2.${set?.runId}`) || '[]',
+    );
     return (
       events.at(-1)?.type === 'avit_batch_complete' &&
       new Set(
@@ -1276,7 +1334,10 @@ async function fpReviewRun(page) {
   assert.equal(await page.locator('#fpreview-run-log .fp-history-entry').count(), runLog);
   assert.deepEqual((await history(`avit-${FPR.A1}`)).length, 11);
 
-  // A reload mid-run: the run belongs to the Workbench, so it keeps going and the reloaded page follows it.
+  // A reload mid-run: the set belongs to the Workbench, so it keeps going and the reloaded page
+  // follows it. The finished set stays selected after the reload; + New review set shows the form.
+  assert.equal(await page.locator('#review-set-new').isVisible(), false);
+  await page.locator('#review-sets-new').click();
   fprArmGate();
   await page.locator('#fpreview-avits').fill(FPR.A3);
   await page.locator('#fpreview-start').click();
@@ -1292,10 +1353,15 @@ async function fpReviewRun(page) {
   );
   assert.equal(await page.locator('#fpreview-run .fp-run-header .fp-spinner').isVisible(), true);
   assert.equal(
-    await page.locator('#fpreview-start').isDisabled(),
+    await page.locator('#fpreview-run .fp-run-stop').isVisible(),
     true,
-    'the reloaded page knows a run is active',
+    'the reloaded page knows the set is running, and offers its Stop',
   );
+  // ServiceNow sets only: the full run's earlier DefectDojo set is still listed in this tab.
+  const finishedServiceNow = '#review-sets-finished .review-set-row[data-kind="servicenow"]';
+  assert.equal(await page.locator('#review-sets-running .review-set-row').count(), 1);
+  assert.equal(await page.locator(finishedServiceNow).count(), 1);
+  assert.equal(await page.locator('#fpreview-nav-count').innerText(), '1');
   // Navigating to another page and back keeps it as well.
   await page.locator('[data-view="metrics"]').click();
   await page.locator('#view-metrics:not([hidden])').waitFor();
@@ -1304,10 +1370,14 @@ async function fpReviewRun(page) {
   fprGate.release();
   await page.locator('#fpreview-run-status', { hasText: 'Complete' }).waitFor();
   assert.equal(await page.locator('#fpreview-results .fp-spinner:visible').count(), 0);
+  assert.equal(await page.locator('#fpreview-run .fp-run-stop').isVisible(), false);
+  assert.equal(await page.locator(finishedServiceNow).count(), 2);
+  assert.equal(await page.locator('#fpreview-nav-count').isVisible(), false);
+  await page.locator('#review-sets-new').click();
   assert.equal(
     await page.locator('#fpreview-start').isDisabled(),
     false,
-    'a new run can start once it finishes',
+    'the form never waits for running sets',
   );
   await page.unroute(/\/api\/servicenow\/settings$/);
 }
@@ -1396,13 +1466,22 @@ async function fpReviewRun(page) {
     // Completion arrives on the socket before the asynchronous report-history refresh finishes.
     await page.waitForFunction(() => document.getElementById('stat-reports').textContent === '1');
     assert.equal(await page.locator('#stat-reports').innerText(), '1');
+    // The badge counts library findings, fetched after the report list, so wait for it too.
+    await page.waitForFunction(
+      () => document.getElementById('report-nav-count').textContent === '2',
+    );
     assert.equal(
       await page.locator('#report-nav-count').innerText(),
       '2',
       'Findings badge counts the two individual findings, not one report',
     );
     await page.locator('[data-view="reports"]').click();
-    await page.getByRole('button', { name: 'Read report ↗' }).click();
+    // A library card's Read report is named after its report ("Read report: <title>").
+    await page
+      .locator('#report-list .report-card')
+      .first()
+      .getByRole('button', { name: /^Read report/ })
+      .click();
     await page.locator('#report-tab-findings').click();
     assert.equal(await page.locator('.finding-card').count(), 2);
     await page.locator('#disposition-filter').selectOption('TRUE POSITIVE');

@@ -8,7 +8,7 @@
 
 ## TIER 2 — FINDINGS
 
-#### [FP-001] — SQL injection in LedgerController.Index and ValidationLedger.Export: request region and validated flags are formatted into SQL text through static fields shared across every user's requests
+#### [FR-001] — SQL injection in LedgerController.Index and ValidationLedger.Export: request region and validated flags are formatted into SQL text through static fields shared across every user's requests
 **Original finding**: AVIT000000000000001; csharp.dotnet-core.security.audit.sqli.systemdata-taint-with-static-field-propagation.systemdata-taint; Semgrep Code; webApp/CONTOSO_LEDGER_WEBAPPLICATION_LATEST_PRODUCTION_RELEASE/Controllers/Finance/LedgerController.cs:96
 **Disposition**: TRUE POSITIVE
 **Confidence**: CONFIRMED.

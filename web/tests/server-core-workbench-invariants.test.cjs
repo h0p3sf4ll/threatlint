@@ -241,6 +241,10 @@ describe('Feature: worker-only /internal routes stay hidden outside profile work
     ['GET', '/internal/management/servicenow/source'],
     ['POST', '/internal/management/servicenow/page'],
     ['GET', '/internal/activity'],
+    ['GET', '/internal/library/manifest'],
+    ['GET', '/internal/library/report/00000000-0000-4000-8000-000000000000'],
+    ['GET', '/internal/library/report/00000000-0000-4000-8000-000000000000/md'],
+    ['DELETE', '/internal/library/report/00000000-0000-4000-8000-000000000000'],
   ];
   const source = { provider: 'github', token: 'synthetic' };
 

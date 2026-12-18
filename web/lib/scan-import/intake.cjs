@@ -3,7 +3,7 @@
 /**
  * Intake of an uploaded scan report: the size limit, detection by content (never by file name) of text,
  * XLSX and PDF uploads in a fixed order, the source hint check, and the full parse into redacted
- * findings with stable FP-NNN ids. PARSERS is the only list of supported source:format pairs.
+ * findings with stable FR-NNN ids. PARSERS is the only list of supported source:format pairs.
  * Uploads are untrusted: XML is parsed without DTDs or entities and ZIP archives through the bounded
  * reader.
  */
@@ -261,7 +261,7 @@ const PARSERS = {
   'generic:pdf': genericFromPdf,
 };
 
-/** Full parse of a detected report into redacted findings with stable FP-NNN ids (highest severity first). Every finding
+/** Full parse of a detected report into redacted findings with stable FR-NNN ids (highest severity first). Every finding
  *  is reviewed: there is no count limit, and the model sees them in batches of BATCH_SIZE. */
 function extract(detected) {
   const parse = PARSERS[`${detected.source}:${detected.format}`];
@@ -277,7 +277,7 @@ function extract(detected) {
     const { order, ...rest } = finding;
     return {
       ...rest,
-      id: `FP-${String(index + 1).padStart(3, '0')}`,
+      id: `FR-${String(index + 1).padStart(3, '0')}`,
       originalId: rest.originalId || `${detected.source}-${order + 1}`,
     };
   });

@@ -178,7 +178,7 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
 
   tool(
     'export_report',
-    'Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary of a finding), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.',
+    'Export a saved report as base64 byte chunks: md, json, report-pdf (the full PDF report), pdf (the one-page summary: of the named findingId, or with none of the whole review for a Threat Model, Architecture Review or specialist security review, else of the top finding; a Threat Model or Architecture Review takes no findingId), or docx (reports saved before PDF export). Decode and concatenate chunks locally; no HTTP/UI or server path is needed.',
     {
       sessionId: id,
       reportId: id,
@@ -207,20 +207,26 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
       };
       let buffer;
       if (format === 'pdf') {
+        const onePager = require('./one-pager.cjs');
+        // A Threat Model or Architecture Review has one page for the whole review, and none per finding.
+        const review = onePager.reviewKind(report.agentId);
+        if (review && findingId) throw new Error(onePager.WHOLE_REVIEW_ONLY);
         const cacheKey = JSON.stringify([sessionId, reportId, findingId || null]);
         let pending = artifacts.get(cacheKey);
         if (!pending) {
           if (offset > 0) throw new Error('One-page summary export expired; restart from offset 0');
           pending = (async () => {
+            // With no finding named, a specialist security review also gets the whole-review page.
+            const summary = findingId ? '' : onePager.summaryKind(report.agentId);
+            if (summary)
+              return Buffer.from(await onePager.render(report.mdPath, { review: summary }));
             const { primaryFinding } = require('./report-one-page.cjs');
             const parsed = reports.read(report);
             const finding = findingId
               ? parsed.findings.find(item => item.id === findingId)
               : primaryFinding(parsed.findings);
             if (!finding) throw new Error('Finding not found in this report');
-            return Buffer.from(
-              await require('./one-pager.cjs').render(report.mdPath, { findingId: finding.id }),
-            );
+            return Buffer.from(await onePager.render(report.mdPath, { findingId: finding.id }));
           })();
           artifacts.set(cacheKey, pending);
           while (artifacts.size > 8) artifacts.delete(artifacts.keys().next().value);

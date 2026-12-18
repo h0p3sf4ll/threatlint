@@ -97,6 +97,23 @@
       deployment: $('fp-semgrep-deployment').value.trim() || undefined,
     };
   }
+  // The Semgrep project the dialog last suggested, so a later report can replace it.
+  let suggestedProject = '';
+  /**
+   * The workspace the open report was saved in: the Findings page opens reports from every
+   * workspace, so the open one is used only for a report that names none. null when the report's
+   * workspace is not listed.
+   */
+  function reportWorkspace() {
+    const sessionId = state.report?.sessionId;
+    if (!sessionId || sessionId === state.session?.id) return state.session || null;
+    return (state.sessions || []).find(item => item.id === sessionId) || null;
+  }
+  /** The Semgrep project of a workspace: its repository, else its folder's name; '' for none. */
+  function semgrepProject(workspace) {
+    if (!workspace?.repoPath) return '';
+    return workspace.provenance?.repository || repoName(workspace.repoPath);
+  }
   function openFalsePositiveActions(finding) {
     const target = falsePositiveTarget(finding);
     state.fpAction = { finding, avit: target.avit, matches: [], deployment: null };
@@ -120,9 +137,11 @@
     $('fp-semgrep-rule').value = target.rule;
     $('fp-semgrep-path').value = target.path;
     $('fp-semgrep-line').value = target.line;
-    if (!$('fp-semgrep-repo').value && state.session?.repoPath)
-      $('fp-semgrep-repo').value =
-        state.session.provenance?.repository || repoName(state.session.repoPath);
+    // A project the reader typed stays; one this dialog suggested follows the report.
+    const typed = $('fp-semgrep-repo').value;
+    const suggestion = semgrepProject(reportWorkspace());
+    if (!typed || typed === suggestedProject) $('fp-semgrep-repo').value = suggestion;
+    suggestedProject = suggestion;
     $('fp-semgrep-matches').replaceChildren();
     fpStatus('fp-semgrep-status', '');
     $('fp-action-error').textContent = '';
@@ -162,7 +181,7 @@
         fpStatus(
           'fp-snow-status',
           result.detail,
-          result.error || result.scannerWarning ? 'warn' : 'ok',
+          result.error || result.scannerWarning || result.fixPrWarning ? 'warn' : 'ok',
         );
       else if (result.closed)
         fpStatus(

@@ -26,7 +26,7 @@
             <p class="nav-panel-head" id="nav-evaluate-head">SIZE IT UP BEFORE YOU INSTALL ANYTHING</p>
             <ul class="nav-items" aria-labelledby="nav-evaluate-head">
               <li><a class="nav-item" href="/why/"><span class="cap-icon" aria-hidden="true">?</span><span><strong>Why ThreatLint</strong><small>437 findings in, one decision out. The case for evidence over volume.</small></span></a></li>
-              <li><a class="nav-item" href="/capabilities/"><span class="cap-icon" aria-hidden="true">⟡</span><span><strong>Capabilities</strong><small>Every scanner under one roof, 24 specialists on the evidence, fixes tuned at the source.</small></span></a></li>
+              <li><a class="nav-item" href="/capabilities/"><span class="cap-icon" aria-hidden="true">⟡</span><span><strong>Capabilities</strong><small>Every scanner under one roof, 25 specialists on the evidence, fixes tuned at the source.</small></span></a></li>
               <li><a class="nav-item" href="/faq/"><span class="cap-icon" aria-hidden="true">Q</span><span><strong>FAQ</strong><small>Where your code goes, what it never touches, and other straight answers.</small></span></a></li>
               <li><a class="nav-item" href="/contact/"><span class="cap-icon" aria-hidden="true">@</span><span><strong>Contact</strong><small>Questions, support or a security report. Reach the maintainer directly.</small></span></a></li>
             </ul>
@@ -59,11 +59,11 @@
         <legend>Type</legend>
         <div class="blog-chips">
           <input class="sr-only" type="radio" name="post-type" id="type-all" checked>
-          <label for="type-all">All <span class="blog-filter-count">4</span></label>
+          <label for="type-all">All <span class="blog-filter-count">7</span></label>
           <input class="sr-only" type="radio" name="post-type" id="type-security-briefing">
-          <label for="type-security-briefing">Security briefing <span class="blog-filter-count">3</span></label>
+          <label for="type-security-briefing">Security briefing <span class="blog-filter-count">5</span></label>
           <input class="sr-only" type="radio" name="post-type" id="type-product-tour">
-          <label for="type-product-tour">Product tour <span class="blog-filter-count">1</span></label>
+          <label for="type-product-tour">Product tour <span class="blog-filter-count">2</span></label>
         </div>
       </fieldset>
       <div class="blog-filter-month">
@@ -71,15 +71,42 @@
         <span class="blog-select"><select id="blog-month">
           <option value="all" selected>All months</option>
           <optgroup label="2026">
-            <option value="2026-12">December 2026 (1)</option>
+            <option value="2026-12">December 2026 (4)</option>
             <option value="2026-11">November 2026 (3)</option>
           </optgroup>
         </select></span>
       </div>
     </div>
     <div class="blog-archive">
-      <section class="month-group has-security-briefing" id="month-2026-12" aria-labelledby="month-2026-12-title">
-        <h2 class="month-heading" id="month-2026-12-title"><span>December 2026</span><small>1 post</small></h2>
+      <section class="month-group has-product-tour has-security-briefing" id="month-2026-12" aria-labelledby="month-2026-12-title">
+        <h2 class="month-heading" id="month-2026-12-title"><span>December 2026</span><small>4 posts</small></h2>
+        <a class="post-card type-product-tour" href="/blog/product-tour/">
+          <img src="/assets/blog/product-tour-map.svg" width="960" height="360" alt="">
+          <div>
+            <div class="section-kicker">PRODUCT TOUR · <time datetime="2026-12-15">DEC 15, 2026</time></div>
+            <h3>A guided tour of ThreatLint: six stops from your first scan to a verified fix</h3>
+            <p>Scanning, triage, specialist reviews, fixes and reporting, on the web, the desktop, your editor, CI and MCP. A high-level map of what ThreatLint does, how teams use it, and which page of the docs to open next.</p>
+            <span class="post-card-meta"><img src="/assets/authors/amelio-wright.jpg" width="28" height="28" alt="">Amelio Wright, MBA · 9 min read</span>
+          </div>
+        </a>
+        <a class="post-card type-security-briefing" href="/blog/board-ready-security-metrics/">
+          <img src="/assets/blog/board-metrics-count-to-consequence.svg" width="960" height="360" alt="">
+          <div>
+            <div class="section-kicker">SECURITY BRIEFING · <time datetime="2026-12-14">DEC 14, 2026</time></div>
+            <h3>Ten security metrics your board will actually read, ranked by impact</h3>
+            <p>Boards govern liabilities, not findings. Ten metrics on a security balance sheet, ranked by how directly each moves breach likelihood, with the data source, formula and target for each.</p>
+            <span class="post-card-meta"><img src="/assets/authors/amelio-wright.jpg" width="28" height="28" alt="">Amelio Wright, MBA · 6 min read</span>
+          </div>
+        </a>
+        <a class="post-card type-security-briefing" href="/blog/agent-excess-access/">
+          <img src="/assets/blog/agent-excess-access.svg" width="960" height="360" alt="">
+          <div>
+            <div class="section-kicker">SECURITY BRIEFING · <time datetime="2026-12-14">DEC 14, 2026</time></div>
+            <h3>Your AI agent doesn't need the keys. Make sure it can't find them.</h3>
+            <p>A goal-driven agent with an ambient credential will use it. A small simulation shows how an agent ends up with more access than its task needs, and the rule that closes it: a credential granted when an approved action starts and destroyed when it completes.</p>
+            <span class="post-card-meta"><img src="/assets/authors/amelio-wright.jpg" width="28" height="28" alt="">Amelio Wright, MBA · 5 min read</span>
+          </div>
+        </a>
         <a class="post-card type-security-briefing" href="/blog/artex-agentic-attacks/">
           <img src="/assets/blog/artex-job-posting.svg?v=2" width="960" height="360" alt="">
           <div>
@@ -121,7 +148,7 @@
         </a>
       </section>
       <p class="blog-empty">No posts match these filters. Choose another type or month.</p>
-      <p class="blog-results">Showing <span class="blog-results-shown"></span> of 4 posts</p>
+      <p class="blog-results">Showing <span class="blog-results-shown"></span> of 7 posts</p>
     </div>
     <!-- blog-archive:end -->
   </main>

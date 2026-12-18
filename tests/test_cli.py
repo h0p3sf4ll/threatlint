@@ -53,6 +53,7 @@ EXPECTED_MODES = {
     "privacy-review": "appsec-privacy-reviewer",
     "detect-xshell": "appsec-xshell-detector",
     "chain-findings": "appsec-chain-analyst",
+    "architecture-review": "appsec-architecture-reviewer",
 }
 
 

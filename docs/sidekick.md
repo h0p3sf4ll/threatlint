@@ -75,6 +75,11 @@ Reporting is not the same as resolution:
 - **History retention** controls available records; do not purge evidence needed
   to explain or reverse an action.
 
+In the Workbench, AVIT closure, reversal, and bulk triage wait for review sets: they
+run one at a time with the sets' ServiceNow and Semgrep updates, and a closure or
+reversal is refused, naming the set, while a set holds an AVIT it could reach. See
+[Writes outside review sets](review-orchestration.md#writes-outside-review-sets).
+
 Review the selected scope and reason before confirming. The CLI asks for
 confirmation or requires `--yes` in non-interactive use. Do not treat
 false-positive analysis as blanket authorization for bulk suppression.

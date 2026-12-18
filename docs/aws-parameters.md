@@ -11,7 +11,43 @@ description: Name an AWS Parameter Store parameter as the source of an integrati
 
 Each secret in a connect sub-card of **Settings → Integrations** can come from AWS Parameter Store. Threatlint reads the parameter you name on your machine, tests the integration with it and saves the reference. The browser never receives the decrypted value. Teams can also use the CLI setup wizard to import shared configuration.
 
-## Before you start
+## Company sign-in (easiest)
+
+If your administrator gave you a **setup code**, or your installer already includes your company's settings, you need no AWS CLI, Python or profile.
+
+1. Open Threatlint Desktop. A banner offers **Sign in**; you can also use **Settings → Integrations**.
+2. If asked, click the `threatlint://setup?c=…` link your administrator sent. Threatlint shows the sign-in portal and asks you to confirm before it saves anything. This is needed once.
+3. Choose **Sign in with your company**. A private window of your default browser (Incognito, InPrivate, Private Window) opens the company sign-in page; approve it, including MFA. If no private window can open, Threatlint shows a link to paste into one. It never uses a normal window.
+4. Return to Threatlint. In a connect sub-card, choose **AWS Parameter Store** as the secret's source and name the parameter: Threatlint reads it with your company session when you choose **Connect**. A reference that names an AWS CLI profile of its own is read with that profile instead.
+
+The app talks to AWS IAM Identity Center and Parameter Store directly. The sign-in token and role credentials stay in memory only, and nothing is written to `~/.aws`. Nothing is loaded at sign-in: a parameter is read only when a connect form names it. If your sign-in has several AWS accounts or roles, the setup code must name the one to use.
+
+### For administrators
+
+Give people one of these. Neither contains a secret.
+
+- **A setup link or code.** Base64url-encode this JSON. Share `threatlint://setup?c=<result>` as a link, or the bare result as a code that users paste once. The installed app registers the `threatlint://` scheme with the operating system:
+
+  ```json
+  {
+    "awsStartUrl": "https://your-team.awsapps.com/start",
+    "awsSsoRegion": "us-east-1",
+    "awsAccountId": "123456789012",
+    "awsRole": "ThreatlintReadOnly",
+    "awsRegion": "us-west-2",
+    "awsParameterPrefix": "/your-team/threatlint"
+  }
+  ```
+
+  Threatlint no longer loads every key at sign-in, so `awsParameterPrefix` and a `"parameters"` list are accepted and saved but not read: tell people the parameter names to enter in each connect sub-card, for example `/your-team/threatlint/THREATLINT_DOJO_TOKEN`.
+
+- **A company installer.** Put the same JSON in `web/build-assets/org.json` before running `npm --prefix web run desktop:dist`. It is packaged as `resources/org.json`, and users see **Sign in** on first launch with nothing to paste. Settings in a user's own `~/.threatlint/org.json` take precedence.
+
+Grant the role `ssm:GetParameters` on the prefix and `kms:Decrypt` for SecureStrings.
+
+## Before you start (AWS CLI path)
+
+This section and the ones below describe the manual AWS CLI path, which still works for people who already use AWS profiles.
 
 You need:
 

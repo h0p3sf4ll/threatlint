@@ -77,8 +77,8 @@ can be closed; it does not change the ISST state. A partial review or any true
 positive keeps that closure suggestion out of the comment.
 
 Or open **Finding triage** in the Workbench, select **ServiceNow** as the finding
-source, enter an AVIT, SCTASK, or ISST, and choose **Review AVITs** with the configured
-model. Desktop use does not require a Threatlint account; the selected model and
+source, enter an AVIT, SCTASK, or ISST, and choose **Start review set** with the
+configured model. Desktop use does not require a Threatlint account; the selected model and
 connected services still need their own configured access. **These workflows can write to
 ServiceNow and Semgrep**; use records and credentials you are authorized to change.
 
@@ -111,13 +111,26 @@ when credentials come from a named AWS profile. Fetch also accepts repeated
 Threatlint records attachment, closure, finding triage, and rule deployment separately.
 After verified FP attachment and closure, `avit resolve` exits `3` when the Semgrep
 triage scope cannot be isolated and `4` when rule tuning could not complete.
-A combined scope and tuning refusal returns `4` with both reasons. Operational
-failures, including uncertain writes, return `1`.
+A combined scope and tuning refusal returns `4` with both reasons. When ServiceNow
+does not complete the write-back (it cannot be reached, refuses or fails a request, or
+does not confirm a write), or the ServiceNow session cannot start (credentials, the
+instance address, the TLS trust store), `avit resolve` exits `6`: fix the cause and
+resolve again with the same report. Other operational failures return `1`. See [Exit codes](ci-templates.md#exit-codes). A close skipped because another
+writer already closed or changed the AVIT returns `0` with a `SKIPPED:` line, and
+a step that waited out another Threatlint process's lock returns `1`; see
+[Concurrent writers](#concurrent-writers).
 
 The headless runner emits a `finding_review_result` JSON summary. A closed FP with
 `status: "rule_not_tuned"` or `"triage_blocked"` counts as a completed AVIT.
 An operational scanner failure after closure sets `closed: true`,
-`status: "semgrep_error"` and makes the batch exit nonzero.
+`status: "semgrep_error"` and makes the batch exit nonzero. A TRUE POSITIVE
+counts as completed once its report is attached, including when its fix PR is
+skipped, blocked pending evidence (`pull_request.status: "blocked"` with
+`unverified: true`), or not prepared because its validated evidence got no valid
+patch (`"blocked"` with `unverified: false`; the runner prints a `!` warning).
+The confirmed (not unverified) evidence still failing validation after the
+follow-ups, or a fix PR publication error, clears completion and makes the
+batch exit nonzero.
 
 ## One-time setup
 
@@ -224,6 +237,8 @@ step.
 CodeSecurity classification prefers ServiceNow's evaluated `sysrule_view` rule;
 when unavailable, it falls back to SCM Tool and Repository fields. Security
 Finding Source selects SAST, SCA, or Secrets; it does not decide review scope.
+A Semgrep Supply Chain rule ID (`ssc-…`) marks a finding as SCA even when its
+Finding Source is blank.
 
 Checkout uses form labels resolved through `sys_documentation`: SCM Tool,
 Organization Name, Project Name, Repository, Project Branch, and File Path.
@@ -252,6 +267,15 @@ For SAST, trace the source to the sink. For SCA, establish the resolved version 
 whether the vulnerable feature is reachable. For Secrets, assess credential
 plausibility without printing the value: cite path, line, and key name instead.
 
+A Secrets true positive is remediated by rotation, not by a code change, so its
+**Proposed Fix** never shows before/after code: such code would have to repeat the
+credential. The headless review prompt, the Workbench review guidance, and the
+evidence follow-ups ask a Secrets review for these steps instead: revoke and rotate
+the credential with its issuer, load the replacement at runtime from a secret store
+or a CI/CD secret variable, and remove the value from source and Git history. Any
+code shown names the variable or secret and uses a placeholder for the value.
+Other findings still get concrete before/after fix code.
+
 ### Write-back
 
 Threatlint attaches one PDF report and its one-page PDF summary to the AVIT.
@@ -260,6 +284,16 @@ A manual `avit resolve` uses `<AVIT>-threatlint-fp-review.pdf` and
 reviews add a UTC timestamp suffix to both names to identify the review. The
 summary leads with the verdict and a one-sentence bottom line on a single US
 Letter page; the PDF report keeps the full evidence.
+
+`--attachment-name NAME` sets the report name. With `--unless-newer-report`, the
+name must carry the timestamp (`<AVIT>-threatlint-fp-review-<YYYYMMDDTHHMMSSffffffZ>.pdf`),
+and `resolve` changes nothing and exits `1` when the AVIT already has a Threatlint
+report with a later timestamp. A report with the same timestamp is this review's own
+earlier upload and is replaced as usual. Only stamped reports count: a manual
+`resolve`'s unstamped `<AVIT>-threatlint-fp-review.pdf` is never treated as newer, and
+is replaced like any earlier Threatlint report. Use it when resolving a finished
+review again after an exit `6`, so an older review never replaces a newer one. A
+Workbench retry of a kept review passes this flag.
 
 ServiceNow cannot overwrite an attachment, so every Threatlint write replaces
 earlier reports by deleting them first. Before uploading a report for an AVIT,
@@ -297,6 +331,97 @@ retains them. Existing unmarked user repositories and report files are preserved
 If storage disappears or cleanup is blocked, Threatlint reports the remaining cleanup
 work without changing a completed triage result. See [Repository storage](setup.md#where-scanned-repositories-are-cloned).
 
+### Concurrent writers
+
+Several Threatlint processes can write to the same records at once: two
+Workbenches, a Workbench beside a terminal `threatlint avit resolve`, or a
+headless `run fp-review`. So every write holds an advisory lock for its record.
+The locks are files under `~/.threatlint/locks/` (`THREATLINT_HOME` relocates
+them), shared by every Threatlint process on the machine. They cover writes made
+through the Python CLI; writes the Workbench server sends to ServiceNow itself, such
+as **Close FP & tune Semgrep…** in the report reader, do not take them (see
+[Records in more than one set](#records-in-more-than-one-set)):
+
+| Record | Locked while | Lock folder |
+| --- | --- | --- |
+| AVIT | `avit resolve` re-reads it, replaces its report and updates it; `avit note`; `avit close-removed` | `locks/avit/` |
+| ServiceNow record's reports | Any report replacement (deletion, then upload), including ISST and SCTASK records | `locks/servicenow-record/` |
+| Semgrep finding | Triage from its re-read through the write and the read-back (`avit resolve`, `avit semgrep`) | `locks/semgrep-finding/` |
+| Semgrep rule | Tuning from reading the live tuned rule through proof, publication and policy activation | `locks/semgrep-rule/` |
+
+A writer that finds its record locked waits up to `THREATLINT_LOCK_TIMEOUT`
+seconds (default 30; `0` tries once; at most 3600), then stops before sending
+anything for that step:
+
+```text
+ERROR: Another Threatlint process (pid 4242, since 2026-12-12 10:05:00 UTC) is updating AVIT000000095938462; this step waited 30 s and sent no write. Retry once that process finishes (THREATLINT_LOCK_TIMEOUT sets how long to wait).
+```
+
+That stop exits `1`. After the AVIT has closed, a Semgrep finding or rule that
+stays locked is handled like any other Semgrep problem: it is logged for repair
+later and `avit resolve` exits `5` (triage) or `4` (rule not tuned). The operating
+system releases a lock when its process exits, however it exits, so a crashed run
+leaves no stale lock; the lock file itself stays and is reused. The lock orders
+Threatlint processes that share one `THREATLINT_HOME`. It does not stop a person,
+or a run on another machine, from changing the record, which is why writers also
+re-read the record under the lock before they change it:
+
+- **Closing an AVIT** (`resolve` with a false-positive verdict, `close-removed`).
+  When the AVIT is already closed, by an earlier run, another process or a person,
+  Threatlint attaches nothing, does not close it again and leaves Semgrep
+  unchanged. It prints `SKIPPED: <AVIT> is already closed in ServiceNow (...)` and
+  exits `0`. When the closure is Threatlint's own false-positive closure, the line
+  names `threatlint avit semgrep <AVIT>` for a Semgrep step that still needs doing.
+  When its state, substate or `sys_updated_on` differ from what the run read first,
+  it prints `SKIPPED: <AVIT> changed in ServiceNow after this run read it (...)`,
+  lists the changes, and exits `0` without attaching or closing. Review the current
+  record, then resolve again.
+- **Adding a note** (a true-positive `resolve`, `avit note`). Notes change no
+  state, so they only take the lock; a true positive on a closed AVIT keeps its
+  informational result.
+- **Ignoring a Semgrep finding.** Triage re-reads each requested finding under its
+  lock. One already ignored is reported as
+  `✓ Semgrep #<id> already ignored; no triage write needed for it`. One another
+  writer moved out of open (fixed, reviewing, provisionally ignored) is reported as
+  `! Semgrep #<id> is <state>, not open: another writer changed it ...` and gets no
+  write. The triage audit lists the skipped findings (`skipped_changed` when nothing
+  was left to write). A requested finding missing from the exact scope still stops
+  triage, as before.
+- **Tuning a rule.** A second process tuning the same rule waits, then starts from
+  the tuned rule the first one left live.
+
+The headless runner counts a close skipped because the AVIT was already closed as
+completed (`closed: true`). A close skipped because the AVIT changed is not
+completed: the AVIT stays open without this report, and the batch reports it.
+
+### Credential redaction
+
+The reviewer is told never to print a credential; redaction enforces it. Before a
+draft reaches a follow-up prompt, the PDF report, its one-page summary, ServiceNow,
+or a fix PR, Threatlint replaces every credential-like value it finds in the
+flagged file, the other files in its directory, and the AVIT evidence with
+`[REDACTED]`. The headless runner (`src/threatlint/avit_redaction.py`) and the
+Workbench (`web/lib/checkout-redaction.cjs`) apply the same rules and are tested
+against the same cases (`web/tests/fixtures/checkout-redaction-cases.json`):
+
+- Provider token shapes anywhere: OpenAI, GitHub and AWS keys, Okta API tokens,
+  and JWTs such as Okta OAuth access tokens.
+- The credential after an `Authorization` scheme: `Bearer`, `Basic`, or `SSWS`.
+- The value of a credential-named key (password, secret, token, API key, access
+  or private key, credential, authorization) in YAML, JSON, `.properties`, `.env`,
+  query strings, connection strings, and XML attributes. Short values count: six
+  or more characters with a letter and a digit or symbol, such as a short password.
+- XML: the text of a credential-named element (`<password>`,
+  `<stringProp name="password">`), the `value` of an element whose `name` or `key`
+  names a credential (`<add key="ClientSecret" value="…"/>`), JMeter header and
+  argument values whose name is a credential (an `Authorization` header, a
+  `client_secret` argument), and any long letter-and-digit value in a data file.
+
+References such as `${OKTA_TOKEN}`, `{{ token }}`, or `$TOKEN`, and unquoted
+variable names in source code, are kept so the report stays readable. The
+evidence follow-up masks the same values in the source excerpts it sends back to
+the reviewer. Redaction is a heuristic: review sensitive content before sharing.
+
 ### Semgrep tuning
 
 Threatlint correlates a single Semgrep finding by project, branch, file, rule,
@@ -322,6 +447,8 @@ status. An unverified write stops further Semgrep updates.
 [Semgrep triage behavior](https://semgrep.dev/docs/for-developers/resolve-findings-through-app#triage-behavior-across-refs-and-branches)
 
 SCA receives triage only because it has no Code or Secrets rule to replace.
+Threatlint never attempts rule tuning for SCA: the review prompt asks for no
+tuned rule, local `tune-report` skips `ssc-` rules, and `tune_rule` refuses one.
 SAST and Secrets rule tuning uses the flagged file and a proposed rule with
 fixtures:
 
@@ -451,35 +578,145 @@ include that table and its attachments.
 ## Workbench: Finding triage
 
 The Workbench reviews AVITs concurrently, including AVITs expanded from SCTASKs
-and ISSTs (an ISST may name any number). **Parallel reviews** defaults to **3** and
-accepts **1–8**; select **1** to review one finding at a time. There is no total AVIT
-limit. Each review uses its own checkout and report, so a slow finding does not block
-the next available review slot. Within a batch, updates to ServiceNow, Semgrep, and
-fix PRs run one at a time. The run belongs to the Workbench,
-not the page: leaving Finding triage, reloading, closing the tab, or a dropped connection
-does not stop it. Returning, from any tab, replays the run's history and continues with
-live progress. One run is active at a time; **Stop** works from any tab, and quitting the
-Workbench ends the run. The headless CLI (`threatlint avit headless`) has no AVIT limit
+and ISSTs (an ISST may name any number). Each list you start is a **review set**, and
+several sets can run at once, beside DefectDojo and SonarQube sets and scan report and
+ticket imports. **Parallel reviews** caps how many of one set's AVITs are in review at
+once: it defaults to **3** and accepts **1–8**, and **1** reviews that set one finding at
+a time. There is no total AVIT limit. Each review uses its own checkout and report, so a
+slow finding does not block the next available review slot. The slots are shared by
+every ServiceNow, DefectDojo, and SonarQube set in the Workbench
+(`THREATLINT_REVIEW_SLOTS`, default **8**, or **4** in the web app), and up to
+`THREATLINT_REVIEW_SETS` of those sets run at once, counted together (default **4**, or
+**2** in the web app); a start beyond that is refused until a set finishes or is
+stopped. Updates to ServiceNow, Semgrep, and fix PRs, and SCTASK and ISST finalization,
+run one at a time across every set and the Workbench's manual writes, so two writers
+never update records or tune rules concurrently.
+
+Sets belong to the Workbench, not the page: leaving Finding triage, reloading, closing
+the tab, or a dropped connection does not stop them. Returning, from any tab, lists every
+set, replays each running set's history, and continues with live progress. **Stop** on
+a set's row or header stops that set only, from any tab, and quitting the Workbench ends
+every set. The headless CLI (`threatlint avit headless`) has no AVIT limit
 either; long lists are fetched from ServiceNow in batches. Each card shows fetch, checkout, model review, report, and
 write-back. One failure does not stop the remaining AVITs. Missing repositories
 trigger an ADO removal check before a no-report closure is attempted. A SCTASK is
 closed once its AVITs have non-conservative decisions and reports; an ISST gets its true-positive reports attached
 and a comment and is left open (Threatlint never closes an ISST).
 
-**Stop is not rollback.** Stop prevents queued reviews and updates from starting
-and cancels active review/fetch stages. An external update that has already started
-finishes before the run stops. Network or API failures can still leave partial
-external updates.
+**Stop is not rollback.** Stop prevents the set's queued reviews and updates from
+starting and cancels its active review/fetch stages. An external update that has
+already started finishes before the set stops. Network or API failures can still
+leave partial external updates.
 
-The batch attempts to remove local reports, history entries, and working files even
-when a review or external update fails. A failed attachment does not leave a retained
-local review report. Check each result for a successful attachment before relying on
-ServiceNow as the retained copy, and address any reported cleanup warning.
-Credential-like values in the flagged file and neighboring files are heuristically
-redacted from the generated report; still review sensitive content before sharing.
+Each set attempts to remove local reports, history entries, and working files even
+when a review or external update fails. When the update succeeds, nothing is kept
+locally. A copy of the finished redacted report and its PDF is kept when `avit resolve`
+exits 6, when it cannot start or reaches its time limit, when it is interrupted or
+crashes (it ends without an exit code, or exits 1 without an `ERROR:` line and with a
+Python traceback or no `!` outcome line of its own), or when the set is stopped before
+the update starts; see [ServiceNow updates to retry](#servicenow-updates-to-retry).
+Other failures are not kept, and neither is a review whose update `resolve` already
+confirmed (the report attached and the false positive closed or its state kept by
+ServiceNow, or the true positive's work note added) before it failed or stopped: a retry
+would only add the work note or closure again. Check each result for a successful
+attachment before relying on ServiceNow as the retained copy, and address any reported
+cleanup warning.
+Credential-like values in the flagged file, neighboring files, and the AVIT evidence
+are heuristically redacted from the generated report (see
+[Credential redaction](#credential-redaction)); still review sensitive content before sharing.
 
 The desktop app bundles Python source under `Resources/python`. It chooses an
 interpreter favoring `keyring` (PDF export needs only the standard library); set `THREATLINT_PYTHON` if needed.
+
+### Records in more than one set
+
+Within one set, a record named more than once is reviewed once. Across sets, one set
+works on a record at a time: the first set to claim an AVIT, SCTASK, or ISST reviews
+and updates it, and every other running set that names it waits and then shows that
+result, marked with the set it came from, without a second review or a second
+ServiceNow update. A set started after the record was decided reviews it again, as any
+rerun does; sets that were already running when it was decided keep using that result.
+A waiting record holds no review slot, and each set works through its own
+records first. If the set holding an AVIT stops before deciding it, or fails before its
+ServiceNow update began, the next waiting set takes the AVIT over and reviews it with its
+own model, credentials, and AWS profile. An error once the update began is shown in every
+set, so a partly updated AVIT is not updated again. A SCTASK or ISST is different: when its
+holder stops before finalizing it, the waiting set does not finish it, and the card asks you
+to start that record again in a new set.
+
+This coordination covers one Workbench process. Separate web app users, a stdio MCP
+server, and CLI or CI runs (`/fp-review`, `threatlint run fp-review`,
+`threatlint avit headless`) are not coordinated with the Workbench or with each other,
+so two of them can review the same record. Their write-backs through the Threatlint
+CLI, including the Workbench's own `avit resolve` step, hold per-record locks on the
+same machine and re-read the AVIT before closing it, so a later writer skips a close
+that another one already made (see [Concurrent writers](#concurrent-writers)). Manual
+writes in the same Workbench, such as **Close FP & tune Semgrep…** in the report reader,
+Sidekick AVIT closures, and posting an uploaded report to ServiceNow, are refused with a
+message naming the set while a set holds the record, and otherwise run one at a time with
+the sets' updates; see [Writes outside review sets](review-orchestration.md#writes-outside-review-sets).
+They update ServiceNow from the Workbench server outside the per-record locks, so another
+Workbench or a terminal run does not wait for them. Do not point those at the same
+records at the same time.
+
+### ServiceNow updates to retry
+
+A kept review stays in the Workbench state directory (`pending-writebacks/`, readable
+only by the Workbench user) for up to 14 days, at most 200 at a time, with the
+ServiceNow instance it was reviewed for. The checkout is never kept. At most one review
+of an AVIT is kept for each instance: when a newer review of the same AVIT on the same
+instance starts its update, in any set, it replaces the kept one, and that set's log
+says so.
+
+Retry or discard a kept review under **ServiceNow updates to retry**, above the review
+sets on the Finding triage page; each item shows the instance it was kept for. A retry
+runs `avit resolve` again with the kept report, the attachment name chosen when it was
+kept, `--unless-newer-report`, and no checkout (Semgrep steps for a false positive clone
+the AVIT branch themselves). It never opens a fix PR. A retry runs beside the review
+sets, so sets can start while it runs and it can start while they run, but one retry
+runs at a time in the Workbench. It claims the AVIT as a set does (see
+[Records in more than one set](#records-in-more-than-one-set)):
+
+- While a set is reviewing or updating that AVIT, the retry is refused with a message
+  naming the set; retry once that set has decided it. When that set's update reaches
+  ServiceNow, its newer review replaces the kept one.
+- A set that names the AVIT while the retry holds it waits, then shows the retry's
+  result, marked as coming from **the ServiceNow update retry of Set N** (the set that
+  kept the review), without a second review or update. If the retry ends before its
+  update started, the waiting set reviews the AVIT itself.
+- Its update takes its turn in the update lane with every set's updates and the
+  Workbench's manual writes, and its item says when it is waiting for that turn.
+  Quitting the Workbench takes a waiting retry out of the lane, writes nothing, and keeps
+  the review; a retry already updating ServiceNow finishes first.
+
+Every open Workbench page shows the retry's progress on its item. While the Workbench
+still lists the set that kept the review, the retry's steps are added to that set's log,
+so its card and counts show the retry's result after a reload too. A retry is refused,
+and ServiceNow is not changed, when ServiceNow is now set to a different instance than
+the one the review was kept for (set it back, or discard the review), or when a newer
+Threatlint report is already on the AVIT. When an earlier error said ServiceNow may or
+may not have applied a PATCH, the Workbench asks before this and every later retry of
+that review, and refuses a retry the page did not confirm: check the AVIT first, because
+a retry can add a second work note or closure. Errors say so when ServiceNow's reply to
+a write was lost, a gateway or ServiceNow returned HTTP 500, 502 or 504 to it, `resolve`
+reached its time limit or was stopped by a signal, or it crashed after attaching the
+report. A kept review is removed when its retry's update is on the AVIT: a false
+positive is attached and closed (or ServiceNow kept its state), or a true positive is
+attached and noted, even if `resolve` then failed. After any other outcome it stays kept
+with its latest error until you discard it or it expires. If it cannot be removed after
+its update reached ServiceNow, it is listed with Discard only, and the Workbench refuses
+to retry it; when even that mark cannot be saved, the refusal lasts only until the
+Workbench restarts, so discard it. A retry does not finalize a SCTASK or ISST from the
+same set again; re-run that task in a new set afterwards.
+
+ServiceNow requests in the CLI get up to three attempts on transient failures: a
+failed connection is retried for every request; a lost reply, or HTTP 502 or 504, only
+for reads, deletes, and the OAuth token request, since another POST or PATCH may
+already have been applied; HTTP 429 and 503 for every request, honoring `Retry-After`
+up to 60 s. Other HTTP errors are not retried. When a write's reply is lost or it gets
+HTTP 500, 502 or 504, the error says ServiceNow may or may not have applied it; check
+the AVIT before resolving again. A TLS certificate failure, or a local TLS configuration
+error, is never retried.
 
 ## Workbench: report reader
 
@@ -552,7 +789,8 @@ two evidence follow-ups on the same checkout. The reviewer receives the original
 AVIT and scanner context, bounded source excerpts, the exact gaps, and the prior
 draft as untrusted evidence. Threatlint requests a unified diff only after the
 true-positive review passes the evidence checks, with up to two follow-ups to
-prepare or repair the patch.
+prepare or repair the patch. Secrets findings skip this step, and their prompts ask
+for rotation steps instead of fix code.
 
 Preparation requires a non-conservative `CONFIRMED` true positive, substantive
 evidence and exploit/exposure reasoning, source references that exist in the
@@ -608,9 +846,17 @@ use that configured host. See [GitHub App setup](github-app.md).
 If further investigation disproves the claim, the final false-positive report
 follows the closure and rule-tuning flow. For a true positive that remains
 unverified, successful attachment completes the review, and Threatlint shows the
-fix PR as blocked with its remaining evidence gaps. If Threatlint confirms a
-finding and patch validation or publication fails, it reports the fix error
-alongside the completed ServiceNow work. Unsupported SCM providers or
+fix PR as blocked with its remaining evidence gaps. A Secrets finding whose
+evidence passes the checks never gets a fix PR: the remediation is revoking and
+rotating the credential and removing it from source and Git history, and a
+patch would have to reproduce the credential, so Threatlint shows the fix PR as
+skipped with that reason. If another finding's evidence passes but the patch
+follow-ups cannot produce a validated patch, the report stays attached, the
+AVIT stays open, and the item ends with the warning **Fix PR not prepared**
+(counted as noted in the Workbench; a `!` warning line in headless runs). If the evidence of a confirmed finding still fails
+validation after its follow-ups, or fix PR publication fails, Threatlint
+reports the error alongside the completed ServiceNow work. Unsupported SCM
+providers or
 checkouts without the exact reviewed Git branch produce an explicit skip. The
 workflow never merges a PR.
 
@@ -648,7 +894,7 @@ not treated as citations.
 | OAuth client | Saved config or AWS Parameter Store → ServiceNow token endpoint |
 | AVIT evidence | ServiceNow → Markdown → reviewer; treat record content as untrusted data |
 | Source | ADO/GitHub → checkout → reviewer/model tools; not just a local-only operation when using a hosted model |
-| Report | Reviewer → temporary Markdown/PDF → ServiceNow PDF attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench batches attempt cleanup even after failure |
+| Report | Reviewer → temporary Markdown/PDF → ServiceNow PDF attachment when upload succeeds; manual CLI stages retain their reports, while headless AVIT workflows and Workbench review sets attempt cleanup even after failure. When a set does not complete the ServiceNow update, the Workbench keeps the redacted report and PDF in `pending-writebacks/` (owner-only) for up to 14 days, at most 200 at a time, until a retry updates ServiceNow or the review is discarded |
 | Semgrep token | Credential source → Semgrep API and rule publishing |
 | ADO service-account PAT | Configured AWS parameter → runtime memory → Azure DevOps; no local PAT copy |
 | Proposed fix | Reviewed diff → isolated applicability check → separate Azure DevOps or GitHub branch and PR with reviewers notified |
@@ -662,7 +908,10 @@ not treated as citations.
 | Wrong/missing repository or branch | Check AVIT form fields, per-organization credentials, rename/default-branch messages, and actual checkout scope. |
 | Semgrep unchanged / no match | Check deployment, original project name, file, rule, and flagged line. Do not broaden suppression to make it match. |
 | Rule not tuned | Check the validator's diagnostic and include a matching and a nonmatching fixture for the exact tuned rule. |
+| Fix PR not prepared | The report is attached and the AVIT left open. Fix the issues named in the detail by hand, or rerun the AVIT after the checkout changes. |
 | ServiceNow succeeded, Semgrep failed | Review the recorded tracker outcome and reconcile the affected finding IDs in Semgrep before making further changes. |
 | Need a work note only | `threatlint avit note <AVIT> --message "Reason" --yes` leaves state unchanged. |
+| `Another Threatlint process (pid …) is updating …` | Another Workbench or terminal run holds that AVIT, finding or rule. The step sent nothing. Let it finish and retry, or raise `THREATLINT_LOCK_TIMEOUT` to wait longer. See [Concurrent writers](#concurrent-writers). |
+| `SKIPPED: … already closed` or `… changed in ServiceNow` | Another writer acted first. Read the current AVIT. For a Threatlint false-positive closure that still needs Semgrep triage, run `threatlint avit semgrep <AVIT>`; after a change, resolve again once the record is reviewed. |
 | ADO repository appears deleted | `threatlint avit close-removed <AVIT> --yes` checks the credential-visible repository list before closing with “Closed by Threatlint, repo removed.” No report is attached. Access/network failures are not proof of deletion; restricted visibility remains a review concern. |
 | Corporate DNS blocks `semgrep.app` | The default API host is `https://semgrep.dev`; `THREATLINT_SEMGREP_API` overrides it. |

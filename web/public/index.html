@@ -22,9 +22,11 @@
     <!-- 2. Vendor: Markdown and the sanitizer every Markdown view goes through. -->
     <script src="/vendor/marked.js" defer></script>
     <script src="/vendor/purify.js" defer></script>
-    <!-- 3. Shared helpers that app.js and the feature modules below use: the kernel first, then the false-positive run view, the activity log, polling and paging, and the review-builder controls. -->
+    <!-- 3. Shared helpers that app.js and the feature modules below use: the kernel first, then the review-set run views (ServiceNow and its panel of kept reviews to retry, then DefectDojo and SonarQube), the activity log, polling and paging, and the review-builder controls. -->
     <script src="/ui-kernel.js" defer></script>
     <script src="/fpreview-run.js" defer></script>
+    <script src="/fpreview-pending.js" defer></script>
+    <script src="/scanner-run.js" defer></script>
     <script src="/activity-log.js" defer></script>
     <script src="/poller-pager.js" defer></script>
     <script src="/platform-controls.js" defer></script>
@@ -32,6 +34,7 @@
     <script src="/workbench-integration-settings.js" defer></script>
     <script src="/workbench-false-positives.js" defer></script>
     <script src="/workbench-reports.js" defer></script>
+    <script src="/workbench-review-sets.js" defer></script>
     <script src="/app.js" defer></script>
     <!-- 5. Feature modules, each after the shell and the helpers it uses. -->
     <script src="/operations-shared.js" defer></script>
@@ -45,6 +48,7 @@
     <script src="/management-integrations.js" defer></script>
     <script src="/management-tickets.js" defer></script>
     <script src="/management.js" defer></script>
+    <script src="/shared-library.js" defer></script>
     <script src="/scan-import.js" defer></script>
     <script src="/charts.js" defer></script>
     <script src="/insights.js" defer></script>
@@ -94,7 +98,12 @@
           >
         </button>
         <button class="nav-item" data-view="fpreview" aria-controls="view-fpreview">
-          <span class="nav-icon" aria-hidden="true">✓</span>Finding triage
+          <span class="nav-icon" aria-hidden="true">✓</span>Finding triage<span
+            class="nav-count"
+            id="fpreview-nav-count"
+            hidden
+            >0</span
+          >
         </button>
         <div class="sidebar-label">2 · FIX</div>
         <button class="nav-item" data-view="reports" aria-controls="view-reports">
@@ -208,6 +217,28 @@
       </header>
 
       <main id="main" tabindex="-1">
+        <div class="aws-banner" id="aws-banner" role="status" hidden>
+          <span id="aws-banner-text"
+            >Sign in with your company to load your keys and connections.</span
+          >
+          <button class="button primary" id="aws-banner-sign-in" type="button">Sign in</button>
+          <button class="button secondary" id="aws-banner-dismiss" type="button">Not now</button>
+        </div>
+        <div
+          class="aws-banner shared-library-banner"
+          id="shared-library-banner"
+          role="status"
+          hidden
+        >
+          <span id="shared-library-banner-text"
+            >Sign in to share findings and reports with your team.</span
+          >
+          <button class="button primary" id="shared-library-banner-sign-in" type="button">
+            Sign in</button
+          ><button class="button secondary" id="shared-library-banner-dismiss" type="button">
+            Continue without signing in
+          </button>
+        </div>
         <section
           class="view specialist-workspace"
           id="view-designreviews"
@@ -219,7 +250,8 @@
               <div class="eyebrow"><span class="tiny-line"></span>FOCUSED SECURITY EXPERTISE</div>
               <h1 id="designreviews-title">Design &amp; threats</h1>
               <p class="page-description">
-                Map the system, examine attack paths, and prepare realistic adversarial scenarios.
+                Map the system, check where security controls are enforced, examine attack paths,
+                and prepare realistic adversarial scenarios.
               </p>
             </div>
           </div>
@@ -672,6 +704,22 @@
                 aria-label="Agent activity"
                 aria-live="off"
               ></div>
+              <section
+                id="run-results"
+                class="run-results hidden"
+                aria-labelledby="run-results-title"
+              >
+                <div class="run-results-header">
+                  <h3 id="run-results-title">
+                    Reports from this run <span id="run-results-count" class="count-pill">0</span>
+                  </h3>
+                  <p class="micro subtle">
+                    Each reviewer's detailed PDF, one-page summary and Markdown, downloaded on its
+                    own.
+                  </p>
+                </div>
+                <div id="run-results-list" class="run-results-list"></div>
+              </section>
               <div class="activity-footer">
                 <span class="small subtle" id="activity-detail"
                   >Source inspection and tool activity appear here.</span
@@ -1196,18 +1244,159 @@
               <div class="eyebrow">FROM FINDING TO FIX</div>
               <h1 id="reports-title">Your findings, ready to fix.</h1>
               <p class="page-description">
-                Individual findings, evidence, dispositions, proposed fixes, and validation plans.
-                Compare repository risk and trends in Metrics.
+                Every finding from every saved report, with its evidence, disposition, and proposed
+                fix. Download the reports themselves from the Report library below. Compare
+                repository risk and trends in Metrics.
               </p>
             </div>
             <button class="button secondary" id="reports-example">View sample report ↗</button>
           </div>
           <div class="report-workspace-label">
             <span class="status-dot"></span
-            ><span id="reports-workspace">Open a repository to see its reports.</span
-            ><button class="text-button" id="refresh-reports">↻ Refresh</button>
+            ><span id="reports-workspace">Findings and reports from every saved review.</span
+            ><button class="text-button" id="refresh-reports" type="button">↻ Refresh</button>
           </div>
-          <div id="report-list" class="report-list"></div>
+          <section class="library-section" id="findings-section" aria-labelledby="findings-heading">
+            <div class="library-section-heading">
+              <h2 id="findings-heading" tabindex="-1">Findings</h2>
+              <div class="library-section-status">
+                <p class="small subtle" id="findings-status" role="status" aria-live="polite"></p>
+                <button class="text-button" id="findings-refresh" type="button" hidden>
+                  ↻ Refresh findings
+                </button>
+              </div>
+            </div>
+            <form
+              class="library-toolbar findings-toolbar"
+              id="findings-filters"
+              role="search"
+              aria-label="Filter findings"
+            >
+              <label class="search-field"
+                ><span aria-hidden="true">⌕</span
+                ><input
+                  id="findings-search"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Search ID, title, rule, location or report…"
+                  aria-label="Search findings" /></label
+              ><select id="findings-severity" aria-label="Filter findings by severity">
+                <option value="">All severities</option>
+                <option value="CRITICAL">Critical</option>
+                <option value="HIGH">High</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="LOW">Low</option>
+                <option value="INFO">Info</option>
+                <option value="UNSPECIFIED">Unspecified</option></select
+              ><select id="findings-disposition" aria-label="Filter findings by disposition">
+                <option value="">All dispositions</option>
+                <option value="TRUE POSITIVE">True positive</option>
+                <option value="UNVERIFIED">Unverified true positive</option>
+                <option value="FALSE POSITIVE">False positive</option>
+                <option value="AMBIGUOUS">Ambiguous</option>
+                <option value="REMEDIATED">Remediated</option>
+                <option value="PARTIALLY FIXED">Partially fixed</option>
+                <option value="STILL PRESENT">Still present</option>
+                <option value="REGRESSED">Regressed</option>
+                <option value="RESOLVED">Resolved</option>
+                <option value="NEW">New</option>
+                <option value="CANT ASSESS">Cannot assess</option>
+                <option value="WONT FIX">Will not fix</option>
+                <option value="NONE">No disposition</option></select
+              ><select id="findings-source" aria-label="Filter findings by source">
+                <option value="">All sources</option>
+                <option value="agent-review">Specialist reviews</option>
+                <option value="scan-import">Scan report uploads</option>
+                <option value="scanner-review">Scanner reviews</option>
+                <option value="mcp-client-review">MCP client reviews</option>
+                <option value="other">Other</option></select
+              ><label class="checkbox-label" id="findings-mine-filter" hidden
+                ><input id="findings-mine" type="checkbox" /><span>Only mine</span></label
+              >
+            </form>
+            <p class="library-notice" id="findings-notice" role="status" hidden></p>
+            <p class="library-scope" id="findings-report-scope" hidden>
+              <span id="findings-report-name"></span
+              ><button class="text-button" id="findings-report-clear" type="button">
+                Show findings from every report
+              </button>
+            </p>
+            <div class="sk-table-wrap">
+              <table class="sk-table library-table" id="findings-table" hidden>
+                <caption class="operations-sr-only">
+                  Findings from every saved report. Choose a finding to read it in its report.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Finding</th>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Disposition</th>
+                    <th scope="col">Source</th>
+                    <th scope="col">Report</th>
+                    <th scope="col" id="findings-owner-heading" hidden>Owner</th>
+                    <th scope="col">Date</th>
+                  </tr>
+                </thead>
+                <tbody id="findings-rows"></tbody>
+              </table>
+            </div>
+            <div class="empty-state library-empty" id="findings-empty" hidden></div>
+            <div class="library-more">
+              <button class="button secondary small-button" id="findings-more" type="button" hidden>
+                Load more findings
+              </button>
+            </div>
+          </section>
+          <section class="library-section" id="report-library" aria-labelledby="library-heading">
+            <div class="library-section-heading">
+              <h2 id="library-heading" tabindex="-1">Report library</h2>
+              <div class="library-section-status">
+                <p class="small subtle" id="library-status" role="status" aria-live="polite"></p>
+                <button class="text-button" id="library-refresh" type="button" hidden>
+                  ↻ Refresh reports
+                </button>
+              </div>
+            </div>
+            <form
+              class="library-toolbar findings-toolbar"
+              id="library-filters"
+              role="search"
+              aria-label="Filter reports"
+            >
+              <label class="search-field"
+                ><span aria-hidden="true">⌕</span
+                ><input
+                  id="library-search"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Search title, source or workspace…"
+                  aria-label="Search reports" /></label
+              ><select id="library-source" aria-label="Filter reports by source">
+                <option value="">All sources</option>
+                <option value="agent-review">Specialist reviews</option>
+                <option value="scan-import">Scan report uploads</option>
+                <option value="scanner-review">Scanner reviews</option>
+                <option value="mcp-client-review">MCP client reviews</option>
+                <option value="other">Other</option></select
+              ><label class="checkbox-label" id="library-mine-filter" hidden
+                ><input id="library-mine" type="checkbox" /><span>Only mine</span></label
+              >
+            </form>
+            <p class="library-notice" id="library-notice" role="status" hidden></p>
+            <ul
+              class="library-unpublished"
+              id="library-unpublished"
+              aria-label="Your reports the shared library has not published or updated"
+              hidden
+            ></ul>
+            <div id="report-list" class="report-list"></div>
+            <div class="library-more">
+              <button class="button secondary small-button" id="library-more" type="button" hidden>
+                Load more reports
+              </button>
+            </div>
+          </section>
         </section>
 
         <section class="view" id="view-skills" aria-labelledby="skills-title" hidden>
@@ -2753,93 +2942,179 @@
               </p>
             </div>
           </div>
-          <div id="unified-triage"></div>
-          <form id="fpreview-form" class="settings-card fpreview-form">
-            <label for="fpreview-avits"
-              >AVIT, SCTASK, and ISST numbers<span data-tip="fpreview-input"></span
-            ></label>
-            <textarea
-              id="fpreview-avits"
-              rows="4"
-              spellcheck="false"
-              aria-describedby="fpreview-avits-note"
-              placeholder="ISST0012345&#10;SCTASK14120565, SCTASK14120571&#10;AVIT000000092808580; AVIT000000095995078&#10;AVIT000000041277488 SCTASK14120590"
-            ></textarea>
-            <p class="field-note small subtle" id="fpreview-avits-note">
-              Any number of AVITs (AVIT plus 7 to 15 digits, e.g. AVIT000000095938462 or
-              AVIT0042599), catalog tasks (SCTASK plus 7 to 10 digits, e.g. SCTASK14120565), and
-              ISSTs (ISST plus 7 to 15 digits, e.g. ISST0012345), in any mix, separated by commas,
-              spaces, semicolons, or new lines; a pasted list works. Each SCTASK is expanded into
-              the AVITs in its description; each ISST is expanded into the AVITs on its exact
-              repository and branch; an AVIT named more than once is reviewed once. There is no
-              limit on how many AVITs a run reviews. Findings are reviewed concurrently up to the
-              limit below, and each result appears as soon as it is ready. The run keeps going if
-              you leave this page, reload it, or lose the connection: come back to see it exactly
-              where it is. Quitting the Workbench stops it. A SCTASK gets every AVIT report attached
-              and is closed once all its AVITs are decided; an ISST gets only its true-positive
-              reports attached and a comment, and is left open for remediation (Threatlint never
-              closes an ISST). One record failing does not stop the others.
-            </p>
-            <label for="fpreview-concurrency">Parallel reviews</label
-            ><input
-              id="fpreview-concurrency"
-              class="fpreview-concurrency"
-              type="number"
-              min="1"
-              max="8"
-              step="1"
-              value="3"
-              required
-              inputmode="numeric"
-              aria-describedby="fpreview-concurrency-note"
-            />
-            <p class="field-note small subtle" id="fpreview-concurrency-note">
-              Review up to 8 findings at once. Choose 1 for sequential reviews, or lower the limit
-              for local models and provider rate limits. Shared service updates are applied one at a
-              time. Stopping cancels queued and active reviews; updates already underway may finish.
-            </p>
-            <div class="fpreview-outcomes small subtle">
-              <div>
-                <strong>False positive</strong> · PDF report attached to the AVIT only, which is
-                closed (state 3 / substate 3) with “Closed by Threatlint as a false positive, see
-                attached report.”, the Semgrep finding ignored, and for SAST/Secrets the rule tuned
-                once.
-              </div>
-              <div>
-                <strong>True positive</strong> · PDF report attached to the AVIT — and to the ISST
-                when the AVIT came from one — left open with “True positive, see attached report.”
-              </div>
-              <div>
-                <strong>Ambiguous</strong> · PDF report attached, left open with “Ambiguous, see
-                attached report.”
-              </div>
-            </div>
-            <div id="fpreview-setup" class="field-note small" aria-live="polite"></div>
-            <label class="check-row"
-              ><input id="fpreview-fix-pr" type="checkbox" checked /> Open PRs for proposed
-              fixes</label
-            >
-            <p class="field-note small subtle">
-              Uses the Azure DevOps service account from Settings → Integrations. True-positive
-              findings with a concrete fix get a pull request against the reviewed branch.
-              Branch-policy reviewers, code owners and the developers who last changed the code are
-              notified.
-            </p>
-            <p class="form-error" id="fpreview-error" role="alert"></p>
-            <div class="settings-actions">
-              <span class="small subtle" id="fpreview-model"
-                >Uses the model chosen in Settings.</span
-              >
-              <div class="input-row">
-                <button class="button secondary hidden" id="fpreview-cancel" type="button">
-                  Stop batch</button
-                ><button class="button primary" id="fpreview-start" type="submit">
-                  Review AVITs
+          <section id="fpreview-pending" class="fp-pending" hidden></section>
+          <div class="triage-workspace">
+            <aside class="review-sets" id="review-sets" aria-labelledby="review-sets-title">
+              <div class="review-sets-header">
+                <h2 id="review-sets-title">Review sets</h2>
+                <button
+                  class="button primary small-button"
+                  id="review-sets-new"
+                  type="button"
+                  aria-controls="triage-pane"
+                  aria-current="true"
+                >
+                  <span aria-hidden="true">+</span> New review set
                 </button>
               </div>
+              <p
+                class="review-sets-status small"
+                id="review-sets-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <section
+                class="review-sets-group"
+                id="review-sets-running-group"
+                aria-labelledby="review-sets-running-title"
+                hidden
+              >
+                <h3 class="review-sets-group-title" id="review-sets-running-title">
+                  Running · <span id="review-sets-running-count">0</span>
+                </h3>
+                <ul class="review-sets-list" id="review-sets-running"></ul>
+              </section>
+              <section
+                class="review-sets-group"
+                id="review-sets-finished-group"
+                aria-labelledby="review-sets-finished-title"
+                hidden
+              >
+                <div class="review-sets-group-header">
+                  <h3 class="review-sets-group-title" id="review-sets-finished-title">
+                    Finished · <span id="review-sets-finished-count">0</span>
+                  </h3>
+                  <button
+                    class="text-button small"
+                    id="review-sets-clear"
+                    type="button"
+                    aria-label="Clear finished review sets"
+                  >
+                    Clear finished
+                  </button>
+                </div>
+                <ul class="review-sets-list" id="review-sets-finished"></ul>
+              </section>
+              <p class="review-sets-empty small subtle" id="review-sets-empty">
+                No review sets yet. Each list you start, DefectDojo or SonarQube review, scan report
+                you upload and ticket triage becomes a set here, and several can run at once.
+              </p>
+              <p class="review-sets-limits small subtle" id="review-sets-limits"></p>
+            </aside>
+            <div class="triage-pane" id="triage-pane">
+              <div class="review-set-new" id="review-set-new">
+                <div id="unified-triage"></div>
+                <form id="fpreview-form" class="settings-card fpreview-form">
+                  <label for="fpreview-avits"
+                    >AVIT, SCTASK, and ISST numbers<span data-tip="fpreview-input"></span
+                  ></label>
+                  <textarea
+                    id="fpreview-avits"
+                    rows="4"
+                    spellcheck="false"
+                    aria-describedby="fpreview-avits-note"
+                    placeholder="ISST0012345&#10;SCTASK14120565, SCTASK14120571&#10;AVIT000000092808580; AVIT000000095995078&#10;AVIT000000041277488 SCTASK14120590"
+                  ></textarea>
+                  <p class="field-note small subtle" id="fpreview-avits-note">
+                    Any number of AVITs (AVIT plus 7 to 15 digits, e.g. AVIT000000095938462 or
+                    AVIT0042599), catalog tasks (SCTASK plus 7 to 10 digits, e.g. SCTASK14120565),
+                    and ISSTs (ISST plus 7 to 15 digits, e.g. ISST0012345), in any mix, separated by
+                    commas, spaces, semicolons, or new lines; a pasted list works. Each SCTASK is
+                    expanded into the AVITs in its description; each ISST is expanded into the AVITs
+                    on its exact repository and branch; an AVIT named more than once is reviewed
+                    once. There is no limit on how many AVITs a set reviews. Findings are reviewed
+                    concurrently up to the limit below, and each result appears as soon as it is
+                    ready. Each list becomes its own review set, and you can start another while
+                    sets run. A set keeps going if you leave this page, reload it, or lose the
+                    connection: come back to see it exactly where it is. Quitting the Workbench
+                    stops every set. A SCTASK gets every AVIT report attached and is closed once all
+                    its AVITs are decided; an ISST gets only its true-positive reports attached and
+                    a comment, and is left open for remediation (Threatlint never closes an ISST).
+                    One record failing does not stop the others.
+                  </p>
+                  <label for="fpreview-label">Set name (optional)</label
+                  ><input
+                    id="fpreview-label"
+                    type="text"
+                    maxlength="80"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="e.g. Payments sprint findings"
+                    aria-describedby="fpreview-label-note"
+                  />
+                  <p class="field-note small subtle" id="fpreview-label-note">
+                    Names the set in Review sets. Without a name, sets are numbered: Set 1, Set 2,
+                    and so on.
+                  </p>
+                  <label for="fpreview-concurrency">Parallel reviews</label
+                  ><input
+                    id="fpreview-concurrency"
+                    class="fpreview-concurrency"
+                    type="number"
+                    min="1"
+                    max="8"
+                    step="1"
+                    value="3"
+                    required
+                    inputmode="numeric"
+                    aria-describedby="fpreview-concurrency-note"
+                  />
+                  <p class="field-note small subtle" id="fpreview-concurrency-note">
+                    Reviews at once in this set, from 1 to 8; choose 1 for sequential reviews, or
+                    fewer for local models and provider rate limits. All running sets share the
+                    Workbench's review slots, so a set may wait for a free one, and service updates
+                    run one at a time across all sets. Stopping a set cancels its queued and active
+                    reviews; updates already underway may finish.
+                  </p>
+                  <div class="fpreview-outcomes small subtle">
+                    <div>
+                      <strong>False positive</strong> · PDF report attached to the AVIT only, which
+                      is closed (state 3 / substate 3) with “Closed by Threatlint as a false
+                      positive, see attached report.”, the Semgrep finding ignored, and for
+                      SAST/Secrets the rule tuned once.
+                    </div>
+                    <div>
+                      <strong>True positive</strong> · PDF report attached to the AVIT — and to the
+                      ISST when the AVIT came from one — left open with “True positive, see attached
+                      report.”
+                    </div>
+                    <div>
+                      <strong>Ambiguous</strong> · PDF report attached, left open with “Ambiguous,
+                      see attached report.”
+                    </div>
+                  </div>
+                  <div id="fpreview-setup" class="field-note small" aria-live="polite"></div>
+                  <label class="check-row"
+                    ><input id="fpreview-fix-pr" type="checkbox" checked /> Open PRs for proposed
+                    fixes</label
+                  >
+                  <p class="field-note small subtle">
+                    Uses the Azure DevOps service account from Settings → Integrations.
+                    True-positive findings with a concrete fix get a pull request against the
+                    reviewed branch. Branch-policy reviewers, code owners and the developers who
+                    last changed the code are notified.
+                  </p>
+                  <p class="form-error" id="fpreview-error" role="alert"></p>
+                  <p
+                    class="field-note small fpreview-overlap"
+                    id="fpreview-overlap"
+                    role="status"
+                  ></p>
+                  <div class="settings-actions">
+                    <span class="small subtle" id="fpreview-model"
+                      >Uses the model chosen in Settings.</span
+                    >
+                    <div class="input-row">
+                      <button class="button primary" id="fpreview-start" type="submit">
+                        Start review set
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+              <div id="fpreview-results" class="fpreview-results" hidden></div>
             </div>
-          </form>
-          <div id="fpreview-results" class="fpreview-results"></div>
+          </div>
         </section>
         <section class="view" id="view-dojoreview" aria-labelledby="dojoreview-title" hidden>
           <div class="page-heading compact">
@@ -2998,7 +3273,8 @@
                   aria-describedby="scanimport-avit-note scanimport-avit-error"
                 />
                 <p class="field-note small subtle" id="scanimport-avit-note">
-                  You can also enter the ticket number after triage.
+                  When triage finishes, the report is attached to this record automatically. If the
+                  upload fails, the result says why and offers a retry.
                 </p>
                 <p class="form-error" id="scanimport-avit-error" role="alert"></p>
               </div>
@@ -3028,14 +3304,22 @@
                 <strong>Triage</strong> · review the evidence with your model and the matching
                 workspace, if selected.
               </div>
-              <div><strong>Report</strong> · save a Finding Review as Markdown and PDF.</div>
+              <div>
+                <strong>Report</strong> · save a Finding Review as Markdown and PDF, list its
+                findings in Findings and keep it in the Report library.
+              </div>
+              <div>
+                <strong>Upload</strong> · attach the report to the ServiceNow record, if you entered
+                one.
+              </div>
             </div>
             <div class="privacy-notice">
               <span aria-hidden="true">◇</span>
               <p id="scanimport-privacy">
                 Threatlint reads the report locally. Model review shares extracted findings,
                 supporting evidence, and any source inspected in the selected workspace with your
-                model provider. Posting results to a tracker requires confirmation.
+                model provider. A ServiceNow record you enter receives the saved report when triage
+                finishes; any other post to a tracker requires confirmation.
               </p>
             </div>
             <div class="settings-actions">
@@ -3082,6 +3366,42 @@
               aria-atomic="true"
               >Waiting for the runner…</output
             >
+            <p
+              class="operations-sr-only"
+              id="scanimport-upload-live"
+              aria-live="polite"
+              aria-atomic="true"
+            ></p>
+            <div
+              class="scanimport-upload"
+              id="scanimport-upload"
+              role="group"
+              aria-labelledby="scanimport-upload-title"
+              hidden
+            >
+              <div class="scanimport-upload-heading">
+                <span class="eyebrow" id="scanimport-upload-title">SERVICENOW UPLOAD</span
+                ><span class="operations-pill" id="scanimport-upload-state">UPLOAD</span>
+              </div>
+              <p class="scanimport-upload-message" id="scanimport-upload-message" tabindex="-1"></p>
+              <div class="scanimport-upload-actions">
+                <span class="scanimport-upload-records" id="scanimport-upload-records"></span
+                ><button
+                  class="button secondary small-button"
+                  type="button"
+                  id="scanimport-upload-retry"
+                  hidden
+                >
+                  Retry upload
+                </button>
+              </div>
+              <p
+                class="field-note small scanimport-upload-hint"
+                id="scanimport-upload-hint"
+                hidden
+              ></p>
+              <p class="form-error" id="scanimport-upload-error" role="alert"></p>
+            </div>
             <div id="scanimport-result" class="scanimport-result" hidden>
               <div class="stat-grid scanimport-stats" aria-label="Triage counts">
                 <div class="stat-card">
@@ -3119,21 +3439,15 @@
                 <button
                   class="button primary small-button"
                   type="button"
-                  id="scanimport-open-report"
+                  id="scanimport-view-findings"
                 >
-                  Open report ↗</button
-                ><a
+                  View findings →</button
+                ><button
                   class="button secondary small-button"
-                  id="scanimport-download-md"
-                  aria-disabled="true"
-                  download
-                  >↓ Markdown</a
-                ><a
-                  class="button secondary small-button"
-                  id="scanimport-download-pdf"
-                  aria-disabled="true"
-                  download
-                  >↓ PDF</a
+                  type="button"
+                  id="scanimport-view-library"
+                >
+                  Report library →</button
                 ><button class="button secondary small-button" type="button" id="scanimport-post">
                   Post to ServiceNow…</button
                 ><span data-tip="scanimport-servicenow"></span
@@ -3152,26 +3466,6 @@
                 >
                   Post to SonarQube…
                 </button>
-              </div>
-              <div class="sk-table-wrap scanimport-table-wrap">
-                <table class="sk-table scanimport-table">
-                  <caption class="operations-sr-only">
-                    Triaged findings
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">ID</th>
-                      <th scope="col">Finding</th>
-                      <th scope="col">Severity</th>
-                      <th scope="col">
-                        Disposition<span data-tip="scanimport-disposition"></span>
-                      </th>
-                      <th scope="col">Confidence</th>
-                      <th scope="col">Location</th>
-                    </tr>
-                  </thead>
-                  <tbody id="scanimport-findings"></tbody>
-                </table>
               </div>
             </div>
           </section>
@@ -3513,6 +3807,12 @@
                         ><strong>Amazon Bedrock</strong><small>Bedrock API key</small></span
                       ></label
                     >
+                    <label
+                      ><input type="radio" name="provider" value="foundry-claude" /><span
+                        ><strong>Microsoft Foundry</strong
+                        ><small>Claude deployment · Foundry key</small></span
+                      ></label
+                    >
                   </div>
                 </fieldset>
                 <fieldset class="provider-group daybreak-group">
@@ -3549,6 +3849,22 @@
                       ></label
                     >
                     <label
+                      ><input type="radio" name="provider" value="grok" /><span
+                        ><strong>Grok</strong><small>xAI Grok models</small></span
+                      ></label
+                    >
+                    <label
+                      ><input type="radio" name="provider" value="bedrock-models" /><span
+                        ><strong>Amazon Bedrock</strong><small>Any other Bedrock model</small></span
+                      ></label
+                    >
+                    <label
+                      ><input type="radio" name="provider" value="foundry" /><span
+                        ><strong>Microsoft Foundry</strong
+                        ><small>Any Foundry deployment</small></span
+                      ></label
+                    >
+                    <label
                       ><input type="radio" name="provider" value="codex" /><span
                         ><strong>Codex</strong><small>Your Codex login · no API key</small></span
                       ></label
@@ -3578,6 +3894,21 @@
                   <p id="bedrock-region-note" class="field-note small subtle">
                     Use the region where your Bedrock key was created. Leave empty to use your
                     configured AWS region, or us-east-1 when none is configured.
+                  </p>
+                </div>
+                <div id="foundry-settings" class="hidden">
+                  <label for="foundry-resource">Foundry resource name</label
+                  ><input
+                    id="foundry-resource"
+                    maxlength="64"
+                    placeholder="my-foundry"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <p id="foundry-resource-note" class="field-note small subtle">
+                    The name of your Microsoft Foundry (Azure AI Foundry) resource, as in
+                    https://my-foundry.services.ai.azure.com. Leave empty to use
+                    AZURE_FOUNDRY_RESOURCE.
                   </p>
                 </div>
                 <div id="model-picker">
@@ -3636,6 +3967,128 @@
                 <div class="settings-actions">
                   <span class="small subtle">No model requests are made until you start.</span
                   ><button class="button primary" type="submit">Save model settings</button>
+                </div>
+              </form>
+              <form
+                id="shared-library-form"
+                data-settings-panel="general"
+                class="settings-card shared-library-settings"
+                aria-labelledby="settings-shared-library-title"
+              >
+                <span id="settings-shared-library" class="settings-anchor"></span>
+                <h2 id="settings-shared-library-title">Team library</h2>
+                <p class="field-note subtle" id="shared-library-lead">
+                  Sign in with your work email to share your findings and reports with every member
+                  of your team’s library, and to see theirs. Without signing in, everything stays on
+                  this computer.
+                </p>
+                <div id="shared-library-setup" hidden>
+                  <p class="form-error" id="shared-library-config-error"></p>
+                  <p class="field-note small subtle">
+                    The library owner gives you a Supabase project URL and publishable key. Add them
+                    to <code>~/.threatlint/org.json</code> as <code>supabaseUrl</code> and
+                    <code>supabasePublishableKey</code>, or set
+                    <code>THREATLINT_SUPABASE_URL</code> and
+                    <code>THREATLINT_SUPABASE_PUBLISHABLE_KEY</code>, then restart Threatlint.
+                  </p>
+                </div>
+                <div id="shared-library-sign-in" hidden>
+                  <label for="shared-library-email">Work email</label
+                  ><input
+                    id="shared-library-email"
+                    type="email"
+                    autocomplete="email"
+                    spellcheck="false"
+                    maxlength="320"
+                    placeholder="you@example.com"
+                  />
+                  <div class="settings-actions">
+                    <button class="button secondary" id="shared-library-send-code" type="button">
+                      Send code
+                    </button>
+                  </div>
+                  <label for="shared-library-code">Code from the email</label
+                  ><input
+                    id="shared-library-code"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    spellcheck="false"
+                    maxlength="10"
+                    pattern="[0-9]{6,10}"
+                    aria-describedby="shared-library-code-note"
+                  />
+                  <p class="field-note small subtle" id="shared-library-code-note">
+                    6 to 10 digits. Each code works once and expires after a few minutes.
+                  </p>
+                  <div class="settings-actions">
+                    <button class="button primary" id="shared-library-verify" type="submit">
+                      Sign in</button
+                    ><button class="button secondary" id="shared-library-skip" type="button">
+                      Continue without signing in
+                    </button>
+                  </div>
+                </div>
+                <fieldset id="shared-library-consent" class="shared-library-consent" hidden>
+                  <legend id="shared-library-consent-question">
+                    Also share your existing reports with the team?
+                  </legend>
+                  <div id="shared-library-consent-choices">
+                    <label class="checkbox-label"
+                      ><input
+                        id="shared-library-share-new"
+                        name="shared-library-share"
+                        type="radio"
+                        value="new"
+                        checked
+                      /><span>Share only new reports</span></label
+                    >
+                    <label class="checkbox-label"
+                      ><input
+                        id="shared-library-share-existing"
+                        name="shared-library-share"
+                        type="radio"
+                        value="existing"
+                      /><span id="shared-library-share-existing-label"
+                        >Also share existing reports</span
+                      ></label
+                    >
+                  </div>
+                  <div class="settings-actions">
+                    <button class="button primary" id="shared-library-consent-save" type="button">
+                      Continue
+                    </button>
+                  </div>
+                </fieldset>
+                <div id="shared-library-member" hidden>
+                  <p class="shared-library-identity" id="shared-library-identity"></p>
+                  <p class="field-note small subtle" id="shared-library-last-sync"></p>
+                  <p class="field-note small" id="shared-library-unpublished" hidden></p>
+                  <div class="settings-actions" id="shared-library-unshared" hidden>
+                    <span class="field-note small" id="shared-library-unshared-text"></span
+                    ><button
+                      class="button secondary"
+                      id="shared-library-share-unshared"
+                      type="button"
+                    >
+                      Share them too
+                    </button>
+                  </div>
+                </div>
+                <p class="field-note" id="shared-library-remedy" tabindex="-1" hidden></p>
+                <p class="field-note small subtle" id="shared-library-privacy" hidden></p>
+                <p
+                  id="shared-library-status"
+                  class="field-note small subtle"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <p id="shared-library-error" class="form-error" role="alert"></p>
+                <div class="settings-actions" id="shared-library-account" hidden>
+                  <button class="button secondary" id="shared-library-sync" type="button" hidden>
+                    Sync now</button
+                  ><button class="button secondary" id="shared-library-sign-out" type="button">
+                    Sign out
+                  </button>
                 </div>
               </form>
             </div>
@@ -4578,7 +5031,7 @@
           ><a
             class="button secondary small-button hidden"
             id="download-onepager"
-            title="One-page PDF summary of the top finding"
+            title="One-page PDF summary"
             download
             >↓ One pager (PDF)</a
           ><button class="icon-button close-dialog" aria-label="Close report">×</button>

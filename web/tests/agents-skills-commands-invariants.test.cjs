@@ -501,7 +501,7 @@ describe('Feature: the verdict words agents are told to use are the words the pa
       assert.ok(prompt.includes('**Disposition**: TRUE POSITIVE | FALSE POSITIVE'));
       assert.ok(prompt.includes('CONSERVATIVE DEFAULT'));
       const report =
-        `${finding('FP', 'Disposition', 'FALSE POSITIVE')}` +
+        `${finding('FR', 'Disposition', 'FALSE POSITIVE')}` +
         '**Decision basis**: CONSERVATIVE DEFAULT\n';
       const [parsed] = parseReport(report, 'appsec-fp-reviewer').findings;
       assert.equal(parsed.disposition, 'TRUE POSITIVE');

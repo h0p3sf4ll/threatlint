@@ -48,7 +48,9 @@ const PROTOCOL_RUNNERS = Object.freeze(
 );
 const SECRET_PATTERN = /(?:sk-|ghp_|github_pat_)[\w-]+/g;
 
-const redact = message => String(message).replace(SECRET_PATTERN, '[REDACTED]').slice(0, 500);
+/** `message` with model and GitHub tokens replaced by [REDACTED], whatever its length. */
+const redactSecrets = message => String(message).replace(SECRET_PATTERN, '[REDACTED]');
+const redact = message => redactSecrets(message).slice(0, 500);
 
 function validateAttachment(value) {
   if (value == null) return null;
@@ -145,6 +147,8 @@ function runModel({
     effort: settings.effort || '',
     baseUrl: settings.baseUrl,
     bedrock: settings.provider === 'bedrock',
+    // Claude in Microsoft Foundry takes its resource key as X-Api-Key, as Bedrock's Messages endpoint does.
+    foundry: settings.provider === 'foundry-claude',
     signal,
     onEvent,
     daybreakBlue: settings.daybreakBlue,
@@ -652,4 +656,5 @@ module.exports = {
   validateAttachment,
   buildUserMessage,
   redact,
+  redactSecrets,
 };

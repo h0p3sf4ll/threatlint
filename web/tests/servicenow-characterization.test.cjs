@@ -223,9 +223,10 @@ describe('Feature: a review ticket is attached to its concrete ServiceNow table'
         await assert.rejects(attach(calls), error => {
           assert.equal(
             error.message,
-            'THREATLINT_SNOW_ISST_TABLE must name the concrete ISST table',
+            `Could not upload the report to ${ISST}: THREATLINT_SNOW_ISST_TABLE does not name a concrete ISST table. Set it to the concrete ISST table name, or remove it, then retry.`,
           );
           assert.equal(error.status, 400);
+          assert.deepEqual([error.step, error.record], ['table', ISST]);
           return true;
         });
         assert.deepEqual(
@@ -251,21 +252,66 @@ describe('Feature: a review ticket is attached to its concrete ServiceNow table'
     await assert.rejects(attach(calls), error => {
       assert.equal(
         error.message,
-        'Several Information Security task tables are available. Set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table.',
+        `Could not upload the report to ${ISST}: several Information Security task tables are available (sn_si_task, u_infosec_task), so the table that holds the record is ambiguous. Set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table, then retry.`,
       );
       assert.equal(error.status, 409);
+      assert.deepEqual([error.step, error.record], ['table', ISST]);
       return true;
     });
   });
 
-  it('Scenario: Given the task and the table list are both forbidden, when a review is attached to an ISST, then the table could not be determined', async () => {
+  it('Scenario: Given the task and the table list are both forbidden, when a review is attached to an ISST, then the table could not be determined and the refused task read is named with its status', async () => {
     const calls = { list: [], routes: { task: forbidden, sys_db_object: forbidden } };
     await assert.rejects(attach(calls), error => {
       assert.equal(
         error.message,
-        `The concrete table for ${ISST} could not be determined. Give the integration account read access to the task or set THREATLINT_SNOW_ISST_TABLE.`,
+        `Could not upload the report to ${ISST}: no single Information Security task table could be found, and ServiceNow refused to read ${ISST} from the task table (HTTP 403). Give the integration account read access to the task table, or set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table, then retry.`,
       );
       assert.equal(error.status, 404);
+      assert.deepEqual([error.step, error.record, error.upstreamStatus], ['table', ISST, 403]);
+      return true;
+    });
+  });
+
+  for (const [label, metadata] of [
+    ['forbidden', forbidden],
+    ['empty', () => reply({ result: [] })],
+  ])
+    it(`Scenario: Given a readable task table without the ISST and a ${label} table list, when a review is attached, then the record is reported missing or hidden, not the table undeterminable`, async () => {
+      const calls = {
+        list: [],
+        routes: { task: () => reply({ result: [] }), sys_db_object: metadata },
+      };
+      await assert.rejects(attach(calls), error => {
+        assert.equal(
+          error.message,
+          `Could not upload the report to ${ISST}: no record ${ISST} exists in the task table, or the integration account cannot see it (the lookup returned no rows). Check the number; if it is right, ask the ServiceNow admin for read access to the record.`,
+        );
+        assert.equal(error.status, 404);
+        assert.equal(error.code, 'review_ticket_unreadable');
+        assert.deepEqual(
+          [error.step, error.record, error.upstreamStatus],
+          ['lookup', ISST, undefined],
+        );
+        return true;
+      });
+      assert.equal(
+        calls.list.some(call => call.pathname.startsWith('/api/now/attachment')),
+        false,
+      );
+    });
+
+  it('Scenario: Given the task record is a plain task and no table is listed, when a review is attached to an ISST, then the remedy is to configure the ISST table', async () => {
+    const calls = {
+      list: [],
+      routes: { task: () => ticketRow(ISST, TASK_ID, 'task'), sys_db_object: forbidden },
+    };
+    await assert.rejects(attach(calls), error => {
+      assert.equal(
+        error.message,
+        `Could not upload the report to ${ISST}: ServiceNow stores ${ISST} as a plain task and lists no single Information Security task table, so its ISST table could not be determined. Set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table, then retry.`,
+      );
+      assert.deepEqual([error.status, error.step], [404, 'table']);
       return true;
     });
   });
@@ -279,8 +325,12 @@ describe('Feature: a review ticket is attached to its concrete ServiceNow table'
       },
     };
     await assert.rejects(attach(calls), error => {
-      assert.equal(error.message, `The task and ISST record identities for ${ISST} do not match`);
+      assert.equal(
+        error.message,
+        `Could not upload the report to ${ISST}: the task and ISST record identities do not match. Check the record in ServiceNow, or set THREATLINT_SNOW_ISST_TABLE to the concrete ISST table, then retry.`,
+      );
       assert.equal(error.status, 502);
+      assert.equal(error.step, 'lookup');
       return true;
     });
     assert.equal(
@@ -315,9 +365,10 @@ describe('Feature: an unreadable attachment list stops the report replacement', 
         error => {
           assert.equal(
             error.message,
-            `ServiceNow did not return a readable attachment list for ${SCTASK}; no new report was uploaded`,
+            `Could not upload the report to ${SCTASK}: ServiceNow did not return a readable attachment list for the record, so no new report was uploaded. Check the record's attachments in ServiceNow, then retry.`,
           );
           assert.equal(error.status, 502);
+          assert.deepEqual([error.step, error.record], ['list', SCTASK]);
           return true;
         },
       );
@@ -338,9 +389,10 @@ describe('Feature: an unreadable attachment list stops the report replacement', 
       error => {
         assert.equal(
           error.message,
-          `ServiceNow did not identify a previous report for ${SCTASK} on this record; no new report was uploaded`,
+          `Could not upload the report to ${SCTASK}: ServiceNow listed a previous Threatlint report that it did not identify as attached to this record, so no new report was uploaded. Check the record's attachments in ServiceNow, then retry.`,
         );
         assert.equal(error.status, 502);
+        assert.equal(error.step, 'list');
         return true;
       },
     );
@@ -362,9 +414,10 @@ describe('Feature: an unreadable attachment list stops the report replacement', 
       error => {
         assert.equal(
           error.message,
-          `The attachment list for ${SCTASK} exceeded the review limit; no new report was uploaded`,
+          `Could not upload the report to ${SCTASK}: the record's attachment list exceeded the review limit of 2,000 files, so no new report was uploaded. Delete old Threatlint reports from the record, then retry.`,
         );
         assert.equal(error.status, 502);
+        assert.equal(error.step, 'list');
         return true;
       },
     );

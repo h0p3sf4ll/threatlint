@@ -1,0 +1,181 @@
+{
+  "about": "Report redaction cases that src/threatlint/avit_redaction.py (redact_secrets) and web/lib/checkout-redaction.cjs (redactSecrets) must handle identically; tests/test_avit_redaction_cases.py and web/tests/checkout-redaction-cases.test.cjs read this file. Every credential is synthetic, contains the word fake (a JWT in its decoded payload), and is assembled from its parts at test time, so no credential-shaped literal is stored here. Each test writes the files with {{NAME}} replaced by the joined parts, builds a report of the redacted and kept strings, one per line, and expects each redacted string to become [REDACTED] (counted once) and each kept string to survive. found lists, per file, every value credential_values / credentialValues must find in it, no more.",
+  "parts": {
+    "OKTA_TOKEN": ["00", "fake_okta_token_for_threatlint_tests_000"],
+    "CLIENT_SECRET": ["FakeClientSecret", "_ForThreatlintTests_0001"],
+    "API_KEY": ["Fake-", "k3y"],
+    "PASSWORD": ["Fake-", "pw1"],
+    "ARGUMENT_PASSWORD": ["Fake", "pass!1"],
+    "QUERY_PASSWORD": ["Fake-", "qs9"],
+    "CONFIG_SECRET": ["Fake-", "cs7"],
+    "EVIDENCE_SECRET": ["Fake-", "ev1dence"],
+    "ACCESS_TOKEN": [
+      "eyJhbGciOiJub25lIn0",
+      ".",
+      "eyJzdWIiOiJmYWtlLXRocmVhdGxpbnQtdGVzdCJ9",
+      ".",
+      "ZmFrZS1zaWduYXR1cmU"
+    ],
+    "PROPERTY_SECRET": ["Fake-", "cs2x"],
+    "CODE_PASSWORD": ["Fake-", "c0de"],
+    "CONNECTION_PASSWORD": ["Fake-", "sh0rt"],
+    "COMPARED_PASSWORD": ["Fake-", "adm1n"]
+  },
+  "cases": [
+    {
+      "name": "a JMeter plan with an Okta bearer token, a client secret, an API key header and short passwords",
+      "flagged": "perf/okta-login.jmx",
+      "found": {
+        "perf/okta-login.jmx": [
+          "{{OKTA_TOKEN}}",
+          "{{CLIENT_SECRET}}",
+          "{{API_KEY}}",
+          "{{PASSWORD}}",
+          "{{ARGUMENT_PASSWORD}}",
+          "{{QUERY_PASSWORD}}"
+        ],
+        "perf/web.config": ["{{CONFIG_SECRET}}"]
+      },
+      "evidence": "Semgrep secrets.services.okta-oauth-token.okta-oauth matched perf/okta-login.jmx; client_secret: {{EVIDENCE_SECRET}}",
+      "files": {
+        "perf/okta-login.jmx": [
+          "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+          "<jmeterTestPlan version=\"1.2\" properties=\"5.0\" jmeter=\"5.6.3\">",
+          "  <hashTree>",
+          "    <HeaderManager guiclass=\"HeaderPanel\" testclass=\"HeaderManager\" testname=\"Okta headers\">",
+          "      <collectionProp name=\"HeaderManager.headers\">",
+          "        <elementProp name=\"\" elementType=\"Header\">",
+          "          <stringProp name=\"Header.name\">Authorization</stringProp>",
+          "          <stringProp name=\"Header.value\">Bearer {{OKTA_TOKEN}}</stringProp>",
+          "        </elementProp>",
+          "        <elementProp name=\"\" elementType=\"Header\">",
+          "          <stringProp name=\"Header.name\">X-Okta-Api-Key</stringProp>",
+          "          <stringProp name=\"Header.value\">{{API_KEY}}</stringProp>",
+          "        </elementProp>",
+          "        <elementProp name=\"\" elementType=\"Header\">",
+          "          <stringProp name=\"Header.name\">X-Session</stringProp>",
+          "          <stringProp name=\"Header.value\">${access_token}</stringProp>",
+          "        </elementProp>",
+          "      </collectionProp>",
+          "    </HeaderManager>",
+          "    <HTTPSamplerProxy guiclass=\"HttpTestSampleGui\" testclass=\"HTTPSamplerProxy\" testname=\"Okta token request\">",
+          "      <elementProp name=\"HTTPsampler.Arguments\" elementType=\"Arguments\">",
+          "        <collectionProp name=\"Arguments.arguments\">",
+          "          <elementProp name=\"grant_type\" elementType=\"HTTPArgument\">",
+          "            <stringProp name=\"Argument.value\">client_credentials</stringProp>",
+          "            <stringProp name=\"Argument.name\">grant_type</stringProp>",
+          "          </elementProp>",
+          "          <elementProp name=\"client_id\" elementType=\"HTTPArgument\">",
+          "            <stringProp name=\"Argument.value\">0oaFakeClient1</stringProp>",
+          "            <stringProp name=\"Argument.name\">client_id</stringProp>",
+          "          </elementProp>",
+          "          <elementProp name=\"client_secret\" elementType=\"HTTPArgument\">",
+          "            <boolProp name=\"HTTPArgument.always_encode\">false</boolProp>",
+          "            <stringProp name=\"Argument.value\">{{CLIENT_SECRET}}</stringProp>",
+          "            <stringProp name=\"Argument.metadata\">=</stringProp>",
+          "            <stringProp name=\"Argument.name\">client_secret</stringProp>",
+          "          </elementProp>",
+          "          <elementProp name=\"password\" elementType=\"HTTPArgument\">",
+          "            <stringProp name=\"Argument.value\">{{ARGUMENT_PASSWORD}}</stringProp>",
+          "            <stringProp name=\"Argument.name\">password</stringProp>",
+          "          </elementProp>",
+          "        </collectionProp>",
+          "      </elementProp>",
+          "      <stringProp name=\"HTTPSampler.domain\">contoso.okta.example</stringProp>",
+          "      <stringProp name=\"HTTPSampler.path\">/oauth2/default/v1/token?grant_type=password&amp;username=perf.user%40example.com&amp;password={{QUERY_PASSWORD}}&amp;scope=openid</stringProp>",
+          "      <stringProp name=\"password\">{{PASSWORD}}</stringProp>",
+          "    </HTTPSamplerProxy>",
+          "  </hashTree>",
+          "</jmeterTestPlan>"
+        ],
+        "perf/web.config": [
+          "<configuration>",
+          "  <appSettings>",
+          "    <add key=\"OktaClientSecret\" value=\"{{CONFIG_SECRET}}\" />",
+          "    <add key=\"OktaDomain\" value=\"contoso.okta.example\" />",
+          "  </appSettings>",
+          "</configuration>"
+        ]
+      },
+      "redacted": [
+        "{{OKTA_TOKEN}}",
+        "{{CLIENT_SECRET}}",
+        "{{API_KEY}}",
+        "{{PASSWORD}}",
+        "{{ARGUMENT_PASSWORD}}",
+        "{{QUERY_PASSWORD}}",
+        "{{CONFIG_SECRET}}",
+        "{{EVIDENCE_SECRET}}"
+      ],
+      "kept": [
+        "The Authorization header sends a Bearer token to contoso.okta.example.",
+        "/oauth2/default/v1/token",
+        "client_credentials",
+        "grant_type",
+        "client_secret",
+        "password",
+        "X-Okta-Api-Key",
+        "0oaFakeClient1",
+        "${access_token}",
+        "HTTPSamplerProxy",
+        "perf.user%40example.com",
+        "5.6.3"
+      ]
+    },
+    {
+      "name": "Okta settings in .properties and YAML files",
+      "flagged": "config/okta.properties",
+      "found": {
+        "config/okta.properties": ["{{PROPERTY_SECRET}}", "{{ACCESS_TOKEN}}"],
+        "config/application.yaml": []
+      },
+      "evidence": "",
+      "files": {
+        "config/okta.properties": [
+          "okta.oauth2.issuer=https://contoso.okta.example/oauth2/default",
+          "okta.oauth2.client-secret={{PROPERTY_SECRET}}",
+          "okta.client.token.ttl=3600",
+          "okta.client.access-token={{ACCESS_TOKEN}}",
+          "okta.client.password=${OKTA_PASSWORD}"
+        ],
+        "config/application.yaml": [
+          "okta:",
+          "  client:",
+          "    token: \"{{ okta_token }}\"",
+          "    secret: !vault |",
+          "    password: changeme"
+        ]
+      },
+      "redacted": ["{{PROPERTY_SECRET}}", "{{ACCESS_TOKEN}}"],
+      "kept": [
+        "https://contoso.okta.example/oauth2/default",
+        "okta.oauth2.client-secret",
+        "3600",
+        "${OKTA_PASSWORD}",
+        "{{ okta_token }}",
+        "!vault",
+        "changeme"
+      ]
+    },
+    {
+      "name": "short credentials in JavaScript source, beside variables that must stay readable",
+      "flagged": "src/login.js",
+      "found": {
+        "src/login.js": ["{{CODE_PASSWORD}}", "{{CONNECTION_PASSWORD}}", "{{COMPARED_PASSWORD}}"]
+      },
+      "evidence": "",
+      "files": {
+        "src/login.js": [
+          "const password = \"{{CODE_PASSWORD}}\";",
+          "const fallback = config.db2Password;",
+          "const password2 = config.db2Password;",
+          "const connection = \"Server=db;Password={{CONNECTION_PASSWORD}};\";",
+          "headers.Authorization = \"Bearer \" + token;",
+          "if (password === \"{{COMPARED_PASSWORD}}\") login();"
+        ]
+      },
+      "redacted": ["{{CODE_PASSWORD}}", "{{CONNECTION_PASSWORD}}", "{{COMPARED_PASSWORD}}"],
+      "kept": ["config.db2Password", "Server=db", "headers.Authorization", "Bearer"]
+    }
+  ]
+}
