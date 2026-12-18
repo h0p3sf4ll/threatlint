@@ -1453,7 +1453,7 @@ describe('Feature: automatic fix authorization is single use and bounded', () =>
 
 // --- DefectDojo and SonarQube confirmed posting
 
-function scannersPage(table = [], settings = { model: 'm' }) {
+function scannersPage(table = [], settings = { model: 'm' }, profile = undefined) {
   const document = createDocument({ ids: IDS });
   const node = id => document.getElementById(id);
   for (const tool of ['dojo', 'sonar']) {
@@ -1471,6 +1471,7 @@ function scannersPage(table = [], settings = { model: 'm' }) {
       batchOptions: () => ({ concurrency: 1 }),
     },
   };
+  if (profile) window.ThreatlintProfile = profile;
   const timers = recordingTimers();
   const page = loadWithKernel('scanner-run.js', {
     document,
@@ -1524,6 +1525,37 @@ function scannersPage(table = [], settings = { model: 'm' }) {
 
 const report = { id: 'rep-1', sessionId: 's1', previewUrl: '/preview/rep-1' };
 const writes = requests => requests.filter(request => request.method === 'POST');
+
+const settingsRequests = requests =>
+  requests.filter(request => request.url.endsWith('/settings')).map(request => request.url);
+
+describe('Feature: DefectDojo and SonarQube settings load once the profile is ready', () => {
+  it(
+    'Scenario: Given a profile that is not ready, when scanners.js starts, then no settings are ' +
+      "requested until it is, and then each tool's once",
+    async () => {
+      const profile = deferred();
+      const page = scannersPage([], undefined, { ready: profile.promise });
+      await settle(3);
+      assert.deepEqual(settingsRequests(page.requests), []);
+      profile.resolve();
+      await settle(3);
+      assert.deepEqual(settingsRequests(page.requests), [
+        '/api/scanners/dojo/settings',
+        '/api/scanners/sonar/settings',
+      ]);
+    },
+  );
+
+  it('Scenario: Given a profile that fails, when scanners.js starts, then no settings are requested', async () => {
+    const profile = deferred();
+    profile.promise.catch(() => {});
+    const page = scannersPage([], undefined, { ready: profile.promise });
+    profile.reject(new Error('profile unavailable'));
+    await settle(3);
+    assert.deepEqual(settingsRequests(page.requests), []);
+  });
+});
 
 describe('Feature: DefectDojo and SonarQube writes are confirmed, one request each', () => {
   it(

@@ -670,7 +670,15 @@
         void loadSettings('sonar');
     });
     document.dispatchEvent(new CustomEvent('threatlint:request-context'));
-    for (const tool of Object.keys(TOOLS)) void loadSettings(tool);
+    // The first load waits for the profile, as app.js and management.js do: a hosted page sends no
+    // credentials before it, and the Integrations rows hear these statuses only once Management
+    // exists, which is after the profile. A profile that fails stops it, as it stops the shell.
+    Promise.resolve(window.ThreatlintProfile?.ready).then(
+      () => {
+        for (const tool of Object.keys(TOOLS)) void loadSettings(tool);
+      },
+      () => {},
+    );
   }
   /**
    * Opens the confirmed post of one reviewed finding, from its card in a DefectDojo or SonarQube
