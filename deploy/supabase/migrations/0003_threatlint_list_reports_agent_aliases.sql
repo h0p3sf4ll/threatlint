@@ -1,4 +1,4 @@
--- Threatlint shared library, migration 2: the report list's agent filter also matches rows stored
+-- Threatlint shared library, migration 3: the report list's agent filter also matches rows stored
 -- under an agent's retired id (deploy/supabase/README.md). Apply it after
 -- 0001_threatlint_shared_library.sql, as the project's postgres role; it can be applied again.
 --

@@ -1,9 +1,10 @@
 """Feature: the GitHub workflows outside the appsec-* reviews keep their trust boundaries.
 
 The trusted-base scanner and fixer, the pull request chat, the desktop release, the marketing
-FTPS deploy and the test matrix each protect something: which code runs, who can start it, what
-is published and in which order. These scenarios read the workflow text (the test job installs
-pytest only, so there is no YAML parser) and run the real shell of selected steps against fakes.
+FTPS deploy and the test matrix with its PostgreSQL job each protect something: which code runs,
+who can start it, what is published and in which order. These scenarios read the workflow text
+(the test job installs pytest only, so there is no YAML parser) and run the real shell of selected
+steps against fakes.
 The shell scenarios are skipped on Windows (the steps target Linux runners), so a local Windows
 run covers only the text scenarios; the Ubuntu and macOS CI jobs run all of them.
 """
@@ -630,3 +631,49 @@ def test_given_the_test_matrix_when_the_mirror_step_runs_then_it_only_checks_and
     mirror = next(step for step in steps(job) if value(step, "name", 8) == "Check agent mirrors")
 
     assert value(mirror, "run", 8) == "python scripts/agent_mirrors.py --check"
+
+
+WEB = ROOT / "web"
+# A Workbench test file needs PostgreSQL when it reads THREATLINT_TEST_DATABASE_URL itself, through
+# helpers/supabase-pg.cjs, or through the STORES of helpers/organization-records.cjs.
+_NEEDS_POSTGRES = re.compile(
+    r"THREATLINT_TEST_DATABASE_URL"
+    r"|require\('\./helpers/supabase-pg\.cjs'\)"
+    r"|\{[^}]*\bSTORES\b[^}]*\}\s*=\s*require\('\./helpers/organization-records\.cjs'\)"
+)
+
+
+def test_given_the_postgres_job_when_read_then_a_pinned_loopback_server_runs_with_read_only_scope():
+    job = jobs(read("tests.yml"))["postgres"]
+    service = value(value(job, "services", 4), "postgres", 0)
+
+    assert value(job, "runs-on", 4) == "ubuntu-latest"
+    assert int(value(job, "timeout-minutes", 4)) <= 30
+    assert mapping(value(job, "permissions", 4)) == {"contents": "read"}
+    # An exact release, as the repository's other images are pinned: never a major alone or latest.
+    image = value(service, "image", 0)
+    assert re.fullmatch(r"postgres:\d+\.\d+(?:@sha256:[0-9a-f]{64})?", image)
+    # Trust authentication is safe only because the port is published on the runner's loopback.
+    assert value(service, "ports", 0).split() == ["-", "127.0.0.1:5432:5432"]
+    for checkout in _checkouts(job):
+        assert value(checkout, "persist-credentials", 10) == "false"
+
+
+def test_given_the_postgres_job_when_it_runs_then_every_postgres_test_file_runs_under_the_guards():
+    step = step_named(read("tests.yml"), "postgres", "PostgreSQL tests")
+    command = flat(value(step, "run", 8)).split()
+    needs = sorted(
+        f"tests/{path.name}"
+        for path in (WEB / "tests").glob("*.test.cjs")
+        if _NEEDS_POSTGRES.search(path.read_text(encoding="utf-8"))
+    )
+    package = json.loads((WEB / "package.json").read_text(encoding="utf-8"))
+    guards = package["scripts"]["test"].split(" --test ")[0].split()
+
+    assert value(step, "working-directory", 8) == "web"
+    assert mapping(value(step, "env", 8)) == {
+        "THREATLINT_TEST_DATABASE_URL": "postgres://postgres@127.0.0.1:5432/postgres"
+    }
+    assert command[: len(guards) + 1] == [*guards, "--test"]
+    assert sorted(command[len(guards) + 1 :]) == needs
+    assert "tests/shared-library-rls.test.cjs" in needs

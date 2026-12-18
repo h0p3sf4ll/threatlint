@@ -115,6 +115,9 @@ spec:
       if [ "$(git -C .threatlint rev-parse HEAD 2>/dev/null)" != "$THREATLINT_REF" ]; then
         echo "threatlint: Threatlint was not fetched at threatlint-ref; skipping the Code Quality report and MR note." >&2
       else
+        # The runner names the reports after the id a retired id maps to (_AGENT_ALIASES in appsec_api.py). The id comes
+        # from the caller, never from a file the agent could write, so a run cannot pick another job's note.
+        case "$TL_AGENT" in appsec-fp-reviewer) TL_AGENT=appsec-findings-reviewer ;; esac
         python3 -E .threatlint/ci/sarif_to_gitlab_codequality.py --sarif "threatlint-reports/threatlint-$TL_AGENT.sarif" \
           --output threatlint-reports/gl-code-quality-report.json --root "$CI_PROJECT_DIR" || true
         if [ "$[[ inputs.comment ]]" = "true" ]; then
