@@ -17,6 +17,8 @@ const { createAccessControl, requiredPermission } = require('./lib/rbac.cjs');
 const { registerGatewayManagement } = require('./lib/management-gateway.cjs');
 const { createAuth0Management } = require('./lib/auth0-management.cjs');
 const { createOrganizationService } = require('./lib/organization-service.cjs');
+const { createMailer } = require('./lib/mailer.cjs');
+const { createInvitationService } = require('./lib/invitation-service.cjs');
 const { createRateLimiter } = require('./lib/gateway/rate-limits.cjs');
 const { createLiveSessions } = require('./lib/gateway/live-sessions.cjs');
 const { registerMemberRoutes } = require('./lib/gateway/member-routes.cjs');
@@ -87,7 +89,7 @@ function createWebApp(options = {}) {
   )
     throw new TypeError('changeSaveMs must be whole milliseconds');
   const release = options.stateLock || acquireStateLock(directory);
-  let auth, workers, access, companies, organizations, librarySync;
+  let auth, workers, access, companies, organizations, invitations, librarySync;
   // The gateway's PostgreSQL database (web/lib/data/database.cjs), when main() or a test gives one.
   const database = options.database || null;
   // The gateway's JSON document stores: files under `directory` unless a documents adapter is given.
@@ -149,6 +151,37 @@ function createWebApp(options = {}) {
       management,
       grantCreator: (identity, company) => access.grantCreator(identity, company),
       documents,
+    });
+    // Invitation email (lib/mailer.cjs): null, so no invitation can be sent, until THREATLINT_MAIL_*
+    // or options.mail configures it. Tests inject the provider's transport, never its checks.
+    const mailer = createMailer({
+      ...(options.mail || {}),
+      transport: options.mailFetch || fetch,
+      signal: authShutdown.signal,
+    });
+    invitations = createInvitationService({
+      directory,
+      issuer: `${tenantOrigin}/`,
+      origin: origin.origin,
+      companies,
+      management,
+      mailer,
+      access,
+      // A new member's role is saved before Auth0 makes them a member, so a restart never loses it,
+      // and an invitation is saved before its email is sent, so a restart never breaks a sent link.
+      saved: notSaved =>
+        saved('').catch(error => {
+          throw Object.assign(
+            new Error(
+              notSaved ||
+                'The member was not added: the database did not confirm their role in time. Try again in a few seconds.',
+              { cause: error },
+            ),
+            { status: 503, code: 'database_unavailable', retryAfter: 5 },
+          );
+        }),
+      documents,
+      ...(options.now ? { now: options.now } : {}),
     });
     workers =
       options.workers ||
@@ -254,6 +287,7 @@ function createWebApp(options = {}) {
     access,
     auth,
     organizations,
+    invitations,
     auth0Router,
     auth0Client,
     admitSignIn,
@@ -323,6 +357,7 @@ function createWebApp(options = {}) {
     access,
     auth,
     organizations,
+    invitations,
     workers,
     limit,
     expireTunnels,
@@ -364,6 +399,9 @@ function createWebApp(options = {}) {
       error.code === 'anonymous_capacity' ||
       error.code === 'organization_management_unavailable' ||
       error.code === 'organization_operation_unavailable' ||
+      // The invitation email provider refused or could not be reached (lib/mailer.cjs).
+      error.code === 'invitation_email_unavailable' ||
+      error.code === 'invitation_capacity' ||
       // The gateway's records could not be saved (lib/data/documents.cjs, saved() above).
       (error.code === 'database_unavailable' && status === 503);
     res.status(status).json({

@@ -7139,24 +7139,29 @@
   font-size: 16px;
   font-weight: 500;
 }
-.management-member {
+/* A pending invitation row is laid out like a member row. */
+.management-member,
+.management-invitation {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 14px 0;
   border-bottom: 1px solid var(--border);
 }
-.management-member > div {
+.management-member > div,
+.management-invitation > div {
   flex: 1;
   min-width: 0;
 }
-.management-member strong {
+.management-member strong,
+.management-invitation strong {
   display: block;
   font-weight: 500;
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.management-member span {
+.management-member span,
+.management-invitation span {
   display: block;
   overflow-wrap: anywhere;
 }
@@ -7265,10 +7270,12 @@
     max-width: 100%;
     flex: 1;
   }
-  .management-member {
+  .management-member,
+  .management-invitation {
     flex-wrap: wrap;
   }
-  .management-member > div {
+  .management-member > div,
+  .management-invitation > div {
     flex-basis: 100%;
   }
   .management-view .panel {
@@ -7319,27 +7326,30 @@
   gap: 10px;
 }
 
-.management-add-member {
+.management-invite-member,
+.management-invitations {
   border-top: 1px solid var(--border);
   margin-top: 24px;
   padding-top: 12px;
   display: grid;
   gap: 12px;
 }
-.management-add-member h3,
-.management-add-member p {
+.management-invite-member h3,
+.management-invite-member p,
+.management-invitations h3,
+.management-invitations p {
   margin: 0;
 }
-.management-add-member label {
+.management-invite-member label {
   display: grid;
   gap: 7px;
   font-size: 14px;
 }
-.management-add-member .management-actions {
+.management-invite-member .management-actions {
   align-items: center;
   flex-wrap: wrap;
 }
-.management-add-member select {
+.management-invite-member select {
   min-width: 130px;
   max-width: 100%;
 }

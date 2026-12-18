@@ -191,6 +191,10 @@ const RESPONSE_CALLS = {
     "if (req.path.endsWith('/login')) return res.redirect(`/c/${company.slug}/`);":
       'redirect: the slug comes from the company registry, Express escapes it',
   },
+  'lib/invitation-service.cjs': {
+    'await mailer.send({':
+      'not a response: the invitation email goes to the mail provider (lib/mailer.cjs), never to a browser',
+  },
   'lib/routes/insights.cjs': {
     "res.setHeader('Content-Type', 'text/csv; charset=utf-8');":
       'own type: text/csv, for the send below',

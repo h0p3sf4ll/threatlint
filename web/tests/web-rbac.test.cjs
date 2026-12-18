@@ -255,6 +255,15 @@ it('lets company administrators assign persistent tenant-scoped roles with last-
     ).status,
     403,
   );
+  // Invitations are administrator-only: the gate refuses the mutation, the handler the list.
+  const invitation = await app.call('/api/access/invitations', {
+    cookie: member.cookie,
+    method: 'POST',
+    json: { email: 'new@example.test', role: 'administrator' },
+  });
+  assert.equal(invitation.status, 403);
+  assert.equal(invitation.body.code, 'role_forbidden');
+  assert.equal((await app.call('/api/access/invitations', { cookie: member.cookie })).status, 403);
   assert.equal(
     (
       await app.call('/api/access/members', {
@@ -388,11 +397,24 @@ describe('Feature: the gate grants every GET under /api/access/ read', () => {
   it('Scenario: Given any path under /api/access/ when a GET, HEAD or OPTIONS is checked then the gate requires only read, so an administrator-only GET must check manageMembers in its handler', () => {
     for (const method of ['GET', 'HEAD', 'OPTIONS'])
       assert.equal(requiredPermission(method, '/api/access/anything'), 'read', method);
-    assert.equal(requiredPermission('get', '/API/Access/Candidates/'), 'read');
+    assert.equal(requiredPermission('get', '/API/Access/Invitations/'), 'read');
+    assert.equal(requiredPermission('GET', '/api/access/invitations'), 'read');
   });
 
   it('Scenario: Given any path under /api/access/ when another method is checked then the gate requires manageMembers', () => {
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'])
       assert.equal(requiredPermission(method, '/api/access/anything'), 'manageMembers', method);
+  });
+
+  it('Scenario: Given the invitation routes when each mutation is checked then the gate requires manageMembers, as their handlers do again', () => {
+    const id = '00000000-0000-4000-8000-000000000000';
+    for (const [method, route] of [
+      ['POST', '/api/access/invitations'],
+      ['POST', `/api/access/invitations/${id}/resend`],
+      ['DELETE', `/api/access/invitations/${id}`],
+      ['POST', `/api/access/invitations/${id}/approve`],
+      ['POST', `/API/Access/Invitations/${id}/Decline/`],
+    ])
+      assert.equal(requiredPermission(method, route), 'manageMembers', `${method} ${route}`);
   });
 });

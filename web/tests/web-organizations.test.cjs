@@ -1,5 +1,5 @@
 'use strict';
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,11 +10,16 @@ const WebSocket = require('ws');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
+const { createMailFixture } = require('./helpers/mailer.cjs');
 
-async function fixture(t, { configured = true, realWorkers = false, beforeUserInfo } = {}) {
+async function fixture(
+  t,
+  { configured = true, realWorkers = false, beforeUserInfo, mailer = true } = {},
+) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-web-organizations-'));
   const provider = createAuth0Fixture(),
-    management = createManagementFixture();
+    management = createManagementFixture(),
+    mail = createMailFixture();
   const upstream = http.createServer((_req, res) => res.end('{"ok":true}')),
     wss = new WebSocket.Server({ server: upstream });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
@@ -50,6 +55,7 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
       },
       auth0Management: configured ? management.options : { clientId: '', clientSecret: '' },
       auth0ManagementFetch: management.fetch,
+      ...(mailer ? { mail: mail.options, mailFetch: mail.fetch } : {}),
       ...(realWorkers ? {} : { workers }),
       adminSubjects: ['github|admin'],
     });
@@ -86,6 +92,7 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
       status: response.status,
       body,
       cookie: response.headers.get('set-cookie')?.split(';')[0],
+      retryAfter: response.headers.get('retry-after'),
     };
   }
   const login = (subject, organizationId, extra = {}) =>
@@ -96,13 +103,38 @@ async function fixture(t, { configured = true, realWorkers = false, beforeUserIn
         ...extra,
       },
     });
+  /** A personal sign-in whose UserInfo answer is userInfo; bearer() issues another token for it. */
+  async function personal(subject, userInfo = {}) {
+    const bearer = () =>
+      `Bearer ${provider.issue({ subject, userInfo: { sub: subject, name: 'Invitee', ...userInfo } })}`;
+    const session = await call('/auth/session', {
+      method: 'POST',
+      headers: { Authorization: bearer() },
+    });
+    assert.equal(session.status, 200);
+    return { ...session, bearer };
+  }
+  /** Posts the invitation token from the personal session's own Bearer token. */
+  const accept = (session, token, extra = {}) =>
+    call('/auth/invitations/accept', {
+      cookie: session.cookie,
+      method: 'POST',
+      headers: { Authorization: session.bearer() },
+      json: { token, ...extra },
+    });
+  const invite = (cookie, json) =>
+    call('/api/access/invitations', { cookie, method: 'POST', json });
   return {
     directory,
     provider,
     management,
+    mail,
     stopped,
     call,
     login,
+    personal,
+    accept,
+    invite,
     origin: () => origin,
     close: () => web.close(),
     restart: async () => {
@@ -200,7 +232,7 @@ it('creates one organization idempotently across restart and makes only its expl
   );
 });
 
-it('lists every actual member including never-logged users, scopes admin lookup, and persists exact identity roles', async t => {
+it('lists every actual member including never-logged users, adds members only by invitation, and persists exact identity roles', async t => {
   const app = await fixture(t);
   app.management.user('github|admin');
   app.management.organization('org_Acme', 'acme', ['github|admin']);
@@ -221,36 +253,40 @@ it('lists every actual member including never-logged users, scopes admin lookup,
     members.body.members.find(value => value.subject === 'github|member104').userId,
     null,
   );
-  for (const cookie of [member.cookie, personal.cookie])
+  for (const cookie of [member.cookie, personal.cookie]) {
+    assert.equal((await app.call('/api/access/invitations', { cookie })).status, 403);
     assert.equal(
-      (await app.call('/api/access/candidates?email=shared%40example.test', { cookie })).status,
+      (await app.invite(cookie, { email: 'shared@example.test', role: 'viewer' })).status,
       403,
     );
+  }
+  // The tenant-wide lookup by email is gone: nobody can probe which addresses have an account.
+  await app.call('/api/access/candidates?email=shared%40example.test', { cookie: admin.cookie });
+  assert.equal(
+    app.management.calls.some(call => call.path === '/api/v2/users-by-email'),
+    false,
+  );
+  // An existing account is never added by its user ID: only an invitation adds a member.
   assert.equal(
     (
-      await app.call('/api/access/candidates?email=shared%40example.test&q=all', {
+      await app.call('/api/access/members', {
         cookie: admin.cookie,
+        method: 'POST',
+        json: { subject: 'github|candidate', role: 'viewer' },
       })
     ).status,
-    400,
+    404,
   );
-  const candidates = await app.call('/api/access/candidates?email=shared%40example.test', {
-    cookie: admin.cookie,
+  assert.equal(app.management.memberships.get('org_Acme').has('github|candidate'), false);
+  const invited = await app.invite(admin.cookie, { email: 'shared@example.test', role: 'viewer' });
+  assert.equal(invited.status, 201);
+  const candidate = await app.personal('github|candidate', {
+    email: 'shared@example.test',
+    email_verified: true,
   });
-  assert.equal(candidates.status, 200);
-  assert.equal(candidates.body.users.length, 2);
-  assert.deepEqual(Object.keys(candidates.body.users[0]).sort(), [
-    'displayName',
-    'email',
-    'provider',
-    'subject',
-  ]);
-  const assigned = await app.call('/api/access/members', {
-    cookie: admin.cookie,
-    method: 'POST',
-    json: { subject: 'github|candidate', role: 'viewer' },
-  });
+  const assigned = await app.accept(candidate, app.mail.token('shared@example.test'));
   assert.equal(assigned.status, 200);
+  assert.equal(assigned.body.status, 'accepted');
   assert.equal((await app.login('github|candidate', 'org_Acme')).body.role, 'viewer');
   assert.equal(
     app.management.memberships.get('org_Acme').has('oauth2|example|candidate'),
@@ -520,33 +556,31 @@ it('rate-limits management by actor and operation without consuming the shared-p
     ).status,
     200,
   );
-  const search = '/api/access/candidates?email=member%40example.test';
-  for (let index = 0; index < 100; index++)
-    assert.equal((await app.call(search, { cookie: admin.cookie })).status, 200);
-  const searchesBefore = app.management.calls.filter(
-    call => call.path === '/api/v2/users-by-email',
-  ).length;
-  const denied = await app.call(search, {
+  // Each invitation request spends the administrator's own budget, refused or not.
+  const invite = cookie => app.invite(cookie, { email: 'not an address' });
+  for (let index = 0; index < 100; index++) assert.equal((await invite(admin.cookie)).status, 400);
+  const listsBefore = app.management.calls.length;
+  const denied = await app.call('/api/access/invitations', {
     cookie: admin.cookie,
+    method: 'POST',
+    json: { email: 'member@example.test' },
     headers: { 'X-Forwarded-For': '203.0.113.51' },
   });
   assert.equal(denied.status, 429);
+  assert.equal(denied.retryAfter, '900');
+  assert.equal(app.management.calls.length, listsBefore, 'a refused request must not call Auth0');
+  assert.equal(app.mail.sent.length, 0);
   assert.equal(
-    app.management.calls.filter(call => call.path === '/api/v2/users-by-email').length,
-    searchesBefore,
-    'a rejected search must not call Auth0',
-  );
-  assert.equal(
-    (await app.call(search, { cookie: other.cookie })).status,
-    200,
-    'another verified actor has an independent search budget',
+    (await invite(other.cookie)).status,
+    400,
+    'another verified actor has an independent invitation budget',
   );
   assert.equal(
     (await app.login('github|fresh-personal')).status,
     200,
-    '100 management lookups must not exhaust sign-in behind the same socket IP',
+    '100 invitation requests must not exhaust sign-in behind the same socket IP',
   );
-  // A business-rule failure still consumes only this actor's creation budget, never the search or sign-in budget.
+  // A business-rule failure still consumes only this actor's creation budget, never the invitation or sign-in budget.
   for (let index = 0; index < 100; index++) {
     const response = await app.call('/auth/organizations', {
       cookie: admin.cookie,
@@ -623,4 +657,371 @@ it('keeps four concurrent sign-in attempts and releases their capacity after com
     assert.equal(result.value.status, 200);
   }
   assert.equal((await app.login('github|after-completion')).status, 200);
+});
+
+describe('Feature: administrators invite members by email and the invitee joins after signing in', () => {
+  const INVALID = 'This invitation is no longer valid. Ask your administrator to send a new one.';
+  /** Acme with the administrator github|admin and the viewer-to-be github|member, both signed in. */
+  async function acme(t, options) {
+    const app = await fixture(t, options);
+    app.management.user('github|admin');
+    app.management.user('github|member');
+    app.management.user('github|invitee');
+    app.management.organization('org_Acme', 'acme', ['github|admin', 'github|member']);
+    const admin = await app.login('github|admin', 'org_Acme'),
+      member = await app.login('github|member', 'org_Acme');
+    return { app, admin, member };
+  }
+
+  it('Scenario: Given an administrator invites an address, when the invitee signs in with that verified email and accepts, then Auth0 makes them a member, the organization sign-in opens with the invited role, and the used link works for nobody else', async t => {
+    const { app, admin } = await acme(t);
+    const invited = await app.invite(admin.cookie, {
+      email: 'Invitee@Example.test',
+      role: 'analyst',
+    });
+    assert.equal(invited.status, 201);
+    assert.equal(invited.body.invitation.email, 'invitee@example.test');
+    assert.equal(invited.body.invitation.status, 'pending');
+    assert.equal(app.mail.sent.length, 1);
+    assert.equal(app.mail.sent[0].from, 'Threatlint <support@threatlint.dev>');
+    assert.equal(app.mail.sent[0].subject, 'Threatlint: Invitation to join acme');
+    assert.equal(
+      app.mail.link('invitee@example.test').startsWith(`${app.origin()}/invite#t=`),
+      true,
+    );
+    const listed = await app.call('/api/access/invitations', { cookie: admin.cookie });
+    assert.deepEqual(
+      listed.body.invitations.map(value => [value.email, value.role, value.status]),
+      [['invitee@example.test', 'analyst', 'pending']],
+    );
+    const page = await app.call('/invite');
+    assert.equal(page.status, 200);
+    assert.match(page.body, /<html/i);
+    const invitee = await app.personal('github|invitee', {
+      email: 'invitee@example.test',
+      email_verified: true,
+    });
+    assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), false);
+    const token = app.mail.token('invitee@example.test');
+    const accepted = await app.accept(invitee, token);
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.status, 'accepted');
+    assert.equal(accepted.body.company.organizationId, 'org_Acme');
+    assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), true);
+    assert.equal(
+      (await app.call('/auth/session', { cookie: invitee.cookie })).body.user.company,
+      undefined,
+      'accepting never switches the profile',
+    );
+    const company = await app.login('github|invitee', 'org_Acme');
+    assert.equal(company.status, 200);
+    assert.equal(company.body.role, 'analyst');
+    assert.equal((await app.accept(invitee, token)).body.status, 'accepted', 'a retry is harmless');
+    const other = await app.personal('github|other', {
+      email: 'invitee@example.test',
+      email_verified: true,
+    });
+    const reused = await app.accept(other, token);
+    assert.equal(reused.status, 410);
+    assert.equal(reused.body.error, INVALID);
+    assert.deepEqual(
+      (await app.call('/api/access/invitations', { cookie: admin.cookie })).body.invitations,
+      [],
+    );
+  });
+
+  it('Scenario: Given an invitee whose account reports another email, when they accept, then nothing is granted until an administrator approves that exact account, and a member who is not an administrator cannot approve it', async t => {
+    const { app, admin, member } = await acme(t);
+    assert.equal(
+      (await app.invite(admin.cookie, { email: 'work@example.test', role: 'viewer' })).status,
+      201,
+    );
+    const invitee = await app.personal('github|invitee', {
+      email: 'personal@example.test',
+      email_verified: true,
+    });
+    const held = await app.accept(invitee, app.mail.token('work@example.test'));
+    assert.equal(held.status, 200);
+    assert.deepEqual(held.body, { status: 'awaiting_approval' });
+    assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), false);
+    assert.equal((await app.login('github|invitee', 'org_Acme')).status, 403);
+    const [waiting] = (await app.call('/api/access/invitations', { cookie: admin.cookie })).body
+      .invitations;
+    assert.equal(waiting.status, 'awaiting_approval');
+    assert.deepEqual(
+      [waiting.claimedBy.subject, waiting.claimedBy.provider, waiting.claimedBy.email],
+      ['github|invitee', 'github', 'personal@example.test'],
+    );
+    const approve = (cookie, subject) =>
+      app.call(`/api/access/invitations/${waiting.id}/approve`, {
+        cookie,
+        method: 'POST',
+        json: { subject },
+      });
+    assert.equal(
+      (await app.call('/api/access/invitations', { cookie: member.cookie })).status,
+      403,
+    );
+    assert.equal((await approve(member.cookie, 'github|invitee')).status, 403);
+    assert.equal((await approve(admin.cookie, 'github|someone-else')).status, 409);
+    const approved = await approve(admin.cookie, 'github|invitee');
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.invitation.status, 'accepted');
+    assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), true);
+    const company = await app.login('github|invitee', 'org_Acme');
+    assert.equal(company.status, 200);
+    assert.equal(company.body.role, 'viewer');
+  });
+
+  it('Scenario: Given an administrator invitation, when the invitee accepts with the invited verified email, then it still waits for approval, and a declined claim grants nothing', async t => {
+    const { app, admin } = await acme(t);
+    assert.equal(
+      (await app.invite(admin.cookie, { email: 'boss@example.test', role: 'administrator' }))
+        .status,
+      201,
+    );
+    const invitee = await app.personal('github|invitee', {
+      email: 'boss@example.test',
+      email_verified: true,
+    });
+    assert.deepEqual((await app.accept(invitee, app.mail.token('boss@example.test'))).body, {
+      status: 'awaiting_approval',
+    });
+    const [waiting] = (await app.call('/api/access/invitations', { cookie: admin.cookie })).body
+      .invitations;
+    const declined = await app.call(`/api/access/invitations/${waiting.id}/decline`, {
+      cookie: admin.cookie,
+      method: 'POST',
+      json: { subject: 'github|invitee' },
+    });
+    assert.equal(declined.status, 200);
+    assert.equal(declined.body.invitation.status, 'declined');
+    assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), false);
+    assert.equal((await app.accept(invitee, app.mail.token('boss@example.test'))).status, 410);
+  });
+
+  it('Scenario: Given invitation links that are unknown, revoked or replaced by a resend, when they are accepted, then each gets the same answer and only the newest link works', async t => {
+    const { app, admin } = await acme(t);
+    const invitee = await app.personal('github|invitee', {
+      email: 'invitee@example.test',
+      email_verified: true,
+    });
+    for (const token of ['A'.repeat(43), 'short', 42]) {
+      const refused = await app.accept(invitee, token);
+      assert.equal(refused.status, 410);
+      assert.equal(refused.body.error, INVALID);
+    }
+    assert.equal((await app.accept(invitee, 'A'.repeat(43), { extra: true })).status, 400);
+    const first = (await app.invite(admin.cookie, { email: 'invitee@example.test' })).body
+      .invitation;
+    assert.equal(first.role, 'viewer');
+    const old = app.mail.token('invitee@example.test');
+    assert.equal(
+      (await app.invite(admin.cookie, { email: 'invitee@example.test' })).status,
+      409,
+      'one open invitation per address',
+    );
+    const resent = await app.call(`/api/access/invitations/${first.id}/resend`, {
+      cookie: admin.cookie,
+      method: 'POST',
+    });
+    assert.equal(resent.status, 200);
+    assert.equal(app.mail.sent.length, 2);
+    const newest = app.mail.token('invitee@example.test');
+    assert.notEqual(newest, old);
+    assert.equal((await app.accept(invitee, old)).body.error, INVALID);
+    const revoked = await app.call(`/api/access/invitations/${first.id}`, {
+      cookie: admin.cookie,
+      method: 'DELETE',
+    });
+    assert.equal(revoked.status, 200);
+    assert.equal(revoked.body.invitation.status, 'revoked');
+    assert.equal((await app.accept(invitee, newest)).body.error, INVALID);
+    assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), false);
+  });
+
+  it("Scenario: Given a link, when it is posted without a sign-in, from another identity's session or from an organization session, then it is refused before UserInfo is asked and nothing changes", async t => {
+    const { app, admin, member } = await acme(t);
+    await app.invite(admin.cookie, { email: 'invitee@example.test' });
+    const token = app.mail.token('invitee@example.test');
+    const invitee = await app.personal('github|invitee', {
+      email: 'invitee@example.test',
+      email_verified: true,
+    });
+    const someone = await app.personal('github|someone');
+    const userInfo = () => app.provider.requests.filter(url => url.endsWith('/userinfo')).length;
+    const before = userInfo();
+    assert.equal((await app.accept({ ...invitee, cookie: undefined }, token)).status, 401);
+    for (const cookie of [someone.cookie, member.cookie])
+      assert.deepEqual((await app.accept({ ...invitee, cookie }, token)).body, {
+        error: 'Sign in again to accept this invitation.',
+        code: 'invitation_sign_in_again',
+      });
+    const changed = await app.call('/auth/invitations/accept', {
+      cookie: invitee.cookie,
+      method: 'POST',
+      headers: {
+        Authorization: invitee.bearer(),
+        'X-Threatlint-Profile': someone.body.user.id,
+      },
+      json: { token },
+    });
+    assert.equal(changed.status, 409);
+    assert.deepEqual(changed.body, {
+      error: 'Your active profile changed. Reload this page.',
+      code: 'profile_changed',
+    });
+    assert.equal(
+      (
+        await app.call('/auth/invitations/accept', {
+          cookie: invitee.cookie,
+          method: 'POST',
+          json: { token },
+        })
+      ).status,
+      401,
+      'the Bearer token is required',
+    );
+    assert.equal(userInfo(), before);
+    assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), false);
+    assert.equal((await app.accept(invitee, token)).body.status, 'accepted');
+  });
+
+  it('Scenario: Given a member removed through Roles & access, when an administrator invites them again, then their own verified acceptance only waits for approval, and approving it restores them', async t => {
+    const { app, admin, member } = await acme(t);
+    const removed = await app.call('/api/access/members/github%7Cmember', {
+      cookie: admin.cookie,
+      method: 'DELETE',
+    });
+    assert.equal(removed.status, 200);
+    assert.equal(app.management.memberships.get('org_Acme').has('github|member'), false);
+    // Not a member any more, so the member route cannot bring them back: only an invitation can.
+    assert.equal(
+      (
+        await app.call('/api/access/members', {
+          cookie: admin.cookie,
+          method: 'POST',
+          json: { subject: 'github|member', role: 'viewer' },
+        })
+      ).status,
+      404,
+    );
+    assert.equal(
+      (await app.invite(admin.cookie, { email: 'member@example.test', role: 'analyst' })).status,
+      201,
+    );
+    const returning = await app.personal('github|member', {
+      email: 'member@example.test',
+      email_verified: true,
+    });
+    assert.deepEqual((await app.accept(returning, app.mail.token('member@example.test'))).body, {
+      status: 'awaiting_approval',
+    });
+    assert.equal(app.management.memberships.get('org_Acme').has('github|member'), false);
+    assert.equal((await app.login('github|member', 'org_Acme')).status, 403);
+    const [waiting] = (await app.call('/api/access/invitations', { cookie: admin.cookie })).body
+      .invitations;
+    assert.equal(waiting.claimedBy.previouslyRemoved, true);
+    const approved = await app.call(`/api/access/invitations/${waiting.id}/approve`, {
+      cookie: admin.cookie,
+      method: 'POST',
+      json: { subject: 'github|member' },
+    });
+    assert.equal(approved.status, 200);
+    assert.equal(app.management.memberships.get('org_Acme').has('github|member'), true);
+    const restored = await app.login('github|member', 'org_Acme');
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.role, 'analyst');
+    assert.equal(restored.body.user.id, member.body.user.id, 'the same company profile returns');
+  });
+
+  it('Scenario: Given a member who is not an administrator, when they resend, revoke or decline an invitation, then each is refused with 403 and the invitations are unchanged', async t => {
+    const { app, admin, member } = await acme(t);
+    await app.invite(admin.cookie, { email: 'invitee@example.test' });
+    await app.invite(admin.cookie, { email: 'work@example.test' });
+    const invitee = await app.personal('github|invitee', {
+      email: 'personal@example.test',
+      email_verified: true,
+    });
+    await app.accept(invitee, app.mail.token('work@example.test'));
+    const list = async () =>
+      (await app.call('/api/access/invitations', { cookie: admin.cookie })).body.invitations;
+    const before = await list();
+    const [held, pending] = before;
+    assert.deepEqual([held.status, pending.status], ['awaiting_approval', 'pending']);
+    for (const [route, method, json] of [
+      [`/api/access/invitations/${pending.id}/resend`, 'POST', undefined],
+      [`/api/access/invitations/${pending.id}`, 'DELETE', undefined],
+      [`/api/access/invitations/${held.id}/decline`, 'POST', { subject: 'github|invitee' }],
+    ]) {
+      const refused = await app.call(route, { cookie: member.cookie, method, json });
+      assert.equal(refused.status, 403, route);
+    }
+    assert.deepEqual(await list(), before);
+    assert.equal(app.mail.sent.length, 2);
+  });
+
+  it('Scenario: Given an administrator who spent 100 invitation-manage requests, when they revoke, approve or decline again, then each answers 429 with Retry-After 900', async t => {
+    const { app, admin } = await acme(t);
+    const unknown = `/api/access/invitations/${crypto.randomUUID()}`;
+    for (let index = 0; index < 100; index++)
+      assert.equal(
+        (await app.call(unknown, { cookie: admin.cookie, method: 'DELETE' })).status,
+        404,
+      );
+    for (const [route, method, json] of [
+      [unknown, 'DELETE', undefined],
+      [`${unknown}/approve`, 'POST', { subject: 'github|invitee' }],
+      [`${unknown}/decline`, 'POST', { subject: 'github|invitee' }],
+    ]) {
+      const refused = await app.call(route, { cookie: admin.cookie, method, json });
+      assert.equal(refused.status, 429, route);
+      assert.equal(refused.retryAfter, '900', route);
+      assert.equal(refused.body.error, 'Too many invitation requests. Try again later.', route);
+    }
+  });
+
+  it('Scenario: Given an organization that sent 20 invitation emails today, when it sends another, then the answer is 429 with the daily-limit message and a Retry-After in seconds', async t => {
+    const { app, admin } = await acme(t);
+    for (let index = 0; index < 20; index++)
+      assert.equal(
+        (await app.invite(admin.cookie, { email: `user${index}@example.test` })).status,
+        201,
+      );
+    const refused = await app.invite(admin.cookie, { email: 'late@example.test' });
+    assert.equal(refused.status, 429);
+    assert.equal(
+      refused.body.error,
+      'This organization sent 20 invitations in the last 24 hours. Try again later.',
+    );
+    assert.match(refused.retryAfter, /^\d+$/);
+    assert.ok(Number(refused.retryAfter) >= 1 && Number(refused.retryAfter) <= 3600);
+    assert.equal(app.mail.sent.length, 20);
+  });
+
+  it('Scenario: Given no mail provider, or one that fails, when an administrator invites, then the answer is 503 "The invitation email could not be sent. Try again later." and no invitation is kept', async t => {
+    const unconfigured = await acme(t, { mailer: false });
+    const refused = await unconfigured.app.invite(unconfigured.admin.cookie, {
+      email: 'invitee@example.test',
+    });
+    assert.equal(refused.status, 503);
+    assert.deepEqual(refused.body, {
+      error: 'The invitation email could not be sent. Try again later.',
+      code: 'invitation_email_unavailable',
+    });
+    const { app, admin } = await acme(t);
+    app.mail.fail();
+    const failed = await app.invite(admin.cookie, { email: 'invitee@example.test' });
+    assert.equal(failed.status, 503);
+    assert.equal(failed.body.code, 'invitation_email_unavailable');
+    assert.deepEqual(
+      (await app.call('/api/access/invitations', { cookie: admin.cookie })).body.invitations,
+      [],
+    );
+    assert.equal(
+      (await app.invite(admin.cookie, { email: 'invitee@example.test' })).status,
+      201,
+      'nothing is left behind that blocks a new attempt',
+    );
+  });
 });

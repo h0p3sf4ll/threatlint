@@ -138,6 +138,33 @@ sudo certbot renew --dry-run
 
 The final vhost forwards HTTP and WebSockets, redirects ordinary HTTP traffic to HTTPS and keeps the ACME webroot available for renewals. Its access log records paths without OAuth callback query strings. The renewal hook checks nginx configuration and reloads renewed certificates. See [nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html) and [Certbot webroot and renewal documentation](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot).
 
+## Configure invitation email
+
+Administrators invite members by email ([invite members](web-app.md#invite-members)). The gateway sends these emails through Resend from `support@threatlint.dev`. Without a key, the app runs but nobody can be invited.
+
+1. In Resend, add the `threatlint.dev` domain. Its **Records** tab lists the DNS records to publish. Copy each one exactly as Resend shows it.
+2. In Spaceship Advanced DNS, first note the records that exist now, then add Resend's records:
+   - **SPF.** Resend's SPF record is a TXT record with `include:` for its sending service, normally on its Return-Path subdomain (`send` by default) with an MX record beside it. A name can have only one SPF record: if a `v=spf1` TXT record already exists at that name, add Resend's `include:` to it instead of publishing a second one.
+   - **DKIM.** Add the TXT record (`resend._domainkey`) with the public key Resend shows.
+   - **DMARC.** If `_dmarc` has no record yet, add a TXT record `_dmarc` with `v=DMARC1; p=none; rua=mailto:<a mailbox you read>`. Start with `p=none` and move to `quarantine` or `reject` only after the reports show that all legitimate mail passes.
+   - **Keep the rest.** Do not change the existing MX records for `threatlint.dev`, which receive mail for support@threatlint.dev, or any apex, `www` or `app` record.
+3. Choose **Verify** in Resend and wait until the domain shows as verified. DNS changes can take time to appear.
+4. Create a Resend API key with sending access only, restricted to `threatlint.dev`.
+5. Add the key to the gateway's environment file and restart it:
+
+```sh
+sudoedit /etc/threatlint-web/web.env
+sudo systemctl restart threatlint-web
+```
+
+```dotenv
+THREATLINT_MAIL_API_KEY=<the Resend sending key>
+# Optional: where replies go. Use a mailbox someone reads.
+THREATLINT_MAIL_REPLY_TO=support@threatlint.dev
+```
+
+The key stays in `web.env`, readable only by root and the service group. Never put it in the repository, the profile image, the browser or a profile worker. A Reply-To or sender set without the key stops the gateway at startup, and `journalctl -u threatlint-web` names the setting. To check, send an invitation to a mailbox you control and confirm it arrives from `Threatlint <support@threatlint.dev>` with the subject "Threatlint: Invitation to join {organization}", and that the message headers show SPF, DKIM and DMARC as passed.
+
 ## Configure Auth0 and verify the deployed app
 
 Set the SPA's allowed callback and logout URL to `https://app.threatlint.dev/`, and its allowed web origin to `https://app.threatlint.dev`. Keep the confirmed custom API audience `https://threatlint.dev/api`. Enable the approved GitHub, Apple and enterprise connections; disable database connections. For company entry points, enable the application's personal/business **Both** behavior and configure organization connections and explicit membership. Full settings are in the [Auth0 deployment guide](web-app.md#configure-auth0).

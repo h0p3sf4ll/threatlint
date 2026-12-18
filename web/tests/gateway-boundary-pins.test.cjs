@@ -459,10 +459,12 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'POST /auth/logout [3]',
       'GET /auth/organizations [3]',
       'POST /auth/organizations [3]',
+      'POST /auth/invitations/accept [3,3,3,3]',
       'USE /auth [2]',
       'GET /vendor/auth0-spa-js.js [2]',
       'GET /login [2]',
       'GET /login.html [2]',
+      'GET /invite [2]',
       'GET /login.js [2]',
       'GET /auth0-client.js [2]',
       'GET /login.css [2]',
@@ -471,7 +473,12 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'GET /c/:slug /c/:slug/ /c/:slug/login [3]',
       'USE * [3]',
       'GET /api/access [3]',
-      'GET /api/access/candidates [3]',
+      'GET /api/access/invitations [3]',
+      'POST /api/access/invitations [3,3]',
+      'POST /api/access/invitations/:id/resend [3]',
+      'DELETE /api/access/invitations/:id [3]',
+      'POST /api/access/invitations/:id/approve [3,3]',
+      'POST /api/access/invitations/:id/decline [3,3]',
       'POST /api/access/members [3,3]',
       'DELETE /api/access/members/:subject [3]',
       'management',
@@ -1055,7 +1062,8 @@ describe('Feature: the gateway shuts down in a fixed order', () => {
     const stalled = deferred(),
       gate = deferred();
     let stalling = false;
-    const target = `/api/v2/users/${encodeURIComponent('github|member')}`;
+    // The member list the role change reads from Auth0 inside organizations.serialize.
+    const target = '/api/v2/organizations/org_Acme/members';
     const gateway = await startGateway(t, {
       managed: true,
       managementGate: url => {

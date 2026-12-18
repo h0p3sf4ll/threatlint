@@ -516,3 +516,27 @@ test('explicit personal workspace choice survives the SDK transaction without gr
     undefined,
   );
 });
+
+test('Scenario: Given a personal sign-in that just completed, when the invitation access token is asked for, then the cached personal token is returned without an organization, and a company page or an empty token is refused', async () => {
+  const personal = setup({ search: '?code=code&state=state' });
+  await personal.auth.completeRedirect();
+  const before = personal.calls.length;
+  assert.equal(await personal.auth.accessToken(), 'api-access-token');
+  assert.deepEqual(
+    personal.calls.slice(before).map(call => [call.kind, call.options]),
+    [['token', undefined]],
+  );
+  assert.equal(
+    personal.calls.filter(call => call.kind === 'login').length,
+    0,
+    'no new sign-in starts',
+  );
+  const company = setup({ pathname: '/c/acme/login' });
+  await assert.rejects(
+    company.auth.accessToken(),
+    /Open the invitation link from your email again/,
+  );
+  assert.equal(company.calls.filter(call => call.kind === 'token').length, 0);
+  const empty = setup({ token: '' });
+  await assert.rejects(empty.auth.accessToken(), /did not return an access token/);
+});
