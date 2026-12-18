@@ -179,7 +179,10 @@ _WINDOWS = os.name == "nt"
 # passes a link whose target holds one, is also walked as it is written, every step counting one
 # (_windows_walk_as_written), and a word whose names a program built on the MSYS2 runtime opens as
 # other names is walked in those names too, a listing counting one and one more for every 64 names
-# it reads (_windows_judged_as_opened, _windows_lists). Each walk makes the lookups it counts and the call it counts for at
+# it reads (_windows_judged_as_opened, _windows_lists); a last name that is not there is asked
+# under the two names such a program tries (_windows_tried_names), a first name outside the root
+# in the names it opens (_windows_outside_as_opened), and the folder of a reserved device name is
+# listed (_windows_holds_device). Each walk makes the lookups it counts and the call it counts for at
 # most as many again, so one command's checks make at most twice the bound's lookups; the names of
 # a call's own path count by its text. The root's own resolve(), which the checks keep for the
 # command, counts one each time it is asked again. A folder the command line runs in is resolved at
@@ -187,7 +190,7 @@ _WINDOWS = os.name == "nt"
 # Text counts too: every 1,024 characters of a word, an attached value or a part after a colon that
 # a check reads, and of a path it looks up, count one more, since reading every tail of a long
 # short-option cluster took seconds before any lookup. The honest commands of the review corpus
-# make at most 155. A command that needs more is refused with _OUTSIDE before the
+# make at most 285. A command that needs more is refused with _OUTSIDE before the
 # lookup that would pass the bound, so no check is cut short and no command runs unchecked. The
 # Workbench's PATH_LOOKUP_LIMIT (web/lib/tools.cjs) is the same.
 _PATH_LOOKUP_LIMIT = 4096

@@ -1203,7 +1203,50 @@ The Grep tool gives its grep the resolved path of its argument, which keeps
 a name Win32 could not look up as written, so the tool walks the names of
 that path below the folder in the same reading before it starts grep
 (`_windows_grep_leaves`). Read and Glob open a path with Win32 calls, which
-reach none of those names, and are not changed. A search word keeps running:
+reach none of those names, and are not changed. Such a program opens another
+thing than Win32 in more ways, each measured with Git for Windows' programs
+and judged by the command line as well. A last name that is not there is
+tried as `<name>.exe` and then as `<name>.lnk`: `cat Fe` opens `Fe.exe` and
+`cat a.txt` opens `a.txt.exe` (`.exe` is added to any last name that does not
+end in `.exe` or `.lnk`, `.lnk` to any, and a `.lnk` name is opened only when
+it is a link; never for a name with a dot or space at its end, never for a
+folder under that name, and only for the last name, of a word or of a link's
+target). So where a walk ends at a last name that is not there, the two names
+are asked there with one lstat each (`_windows_tried_names`) and each one
+that is there is walked as a word of its own, for a word, an attached value,
+a colon part, a blame value and the Grep tool's path: a link out of the
+folder under either name refuses the word, whichever the program would take.
+A reparse point that stands for another place and that Python cannot read as
+a link is followed by such a program and is a plain file to `os.lstat`: a WSL
+symbolic link (tag 0xA000001D, what a checkout made from WSL leaves for every
+link) and an app execution alias (0x8000001B). Every walk, those of Read,
+Grep and Glob too, takes a name whose tag is a name surrogate other than a
+symbolic link's or a junction's, or an app execution alias, for a link that
+leaves the folder (`_windows_unread_link`), so a word through one is refused,
+one that leads into the folder too, and Glob leaves it out. A tag that holds
+a file's own contents (a cloud file, a deduplicated or compressed file) is
+the same for every program and stays a plain name. A Windows shortcut with
+the read-only attribute and a link file with the system attribute, which
+such a program can follow as links too, are no reparse points and are not
+judged: git stores neither attribute, so a clone cannot deliver one. A
+link's target is read name by name in the names such a program opens too:
+when it holds a `..`, a mapped character or a name with a dot or space at
+its end (`_windows_target_unlike`), the word is walked as written and as
+opened, the target's names mapped and none trimmed in the second walk, so a
+word through `T -> CC:x\up\marker.txt` is refused; a drive-relative target
+is refused unwalked. A lone surrogate in a word (the model's JSON escape
+`\ud800`) is kept by Win32 and read as another, ordinary character by such
+a program (U+D800 as U+27B3), which then opens another name: a word of Bash
+and a path of the Grep tool that hold any surrogate are refused with the
+outside refusal. Read and Glob find nothing under that other name and are
+unchanged there, but they judge the path the system will really open: where
+the system cannot follow a link (a target written with `/`, or one with a
+name that has a dot or space at its end and is not there), Python's realpath
+reads the target itself and joins it on the text, so `F1 -> L/marker.txt`
+resolved to `L\marker.txt` in the folder and the open then followed the link
+`L` out of it. Read, Grep and Glob now resolve the answer again until it no
+longer changes, each answer inside the folder (`_windows_settled`), and Glob
+leaves out a match that does not settle there. A search word keeps running:
 `grep 'li:hover' src/a.css`, `grep -n 'x*' src/a.css`,
 `grep 'foo/.*bar' src` and `grep 'done.' src` name nothing that exists in
 that reading. (A pattern that starts with a letter and a colon, `a:hover`,
@@ -1228,12 +1271,10 @@ character MSYS2 maps, its names are followed one by one from the link's
 folder (from its own drive root when the target is absolute), every step
 counted, and a walk that meets a name outside the folder or ends above it
 refuses the word with the Workbench's refusal of a link that escapes. Nothing
-outside the folder is looked up. Here the runtimes differ the other way: the
-command line walks a target name by name only when it holds a `..`, and does
-not write a target's names as an MSYS2 program does, so a word through a link
-whose target is written with a mapped character (`T -> CC:x\up\marker.txt`)
-is refused by the Workbench and not yet judged in that reading by the command
-line: a difference left. The Workbench's Read and Grep tools open what
+outside the folder is looked up. The command line reads a target in both
+readings as well (above), so a word through a link whose target is written
+with a mapped character (`T -> CC:x\up\marker.txt`) is refused by both. The
+Workbench's Read and Grep tools open what
 `realpath` resolved with Node's own calls (Grep hands those files to
 `git grep --no-index`, and git reads a path the Win32 way), Glob lists the
 folder itself and matches its pattern on the text, and none of the three
@@ -1241,10 +1282,16 @@ starts an MSYS2 program on the word, so they need no second reading; the
 command line's Grep tool starts grep, hence its walk above. Two kinds of
 path no lookup can see. A lookup whose last name is a reserved device name
 (`CON`, `NUL`, `COM1`, with an extension or not) opens the device whatever
-folder it is in, so no walk and no resolve makes one: the walks stop looking
-at such a name and judge the rest on the text, resolve is given the names
-before it only (`_windows_resolved`), and a link whose target holds one is
-refused. And where long paths are off, the Windows default, Win32 answers
+folder it is in, so no walk and no resolve makes one: at such a name the
+walks list the folder the name would be in instead (`_windows_holds_device`,
+one lookup and one more for every 64 names; a folder inside the folder that
+the walk has reached), refuse the word when a device name is listed there,
+and with none listed stop looking and judge the rest on the text, as at a
+name that is not there; resolve is given the names before it only
+(`_windows_resolved`), and a link whose target holds one is refused. No Win32
+program can make such a name, so an honest folder lists none and
+`cat src/con/x` runs as before, for one listing. And where long paths are
+off, the Windows default, Win32 answers
 "path not found" for every path of 260 characters or more, while an MSYS2
 program opens such a path and follows a link in it: a lookup of a path that
 long that fails is taken as not seen (`_windows_unseen`), and the word is
@@ -1253,16 +1300,15 @@ folder above was looked at, so long paths work), a name Win32 rejects, or a
 last name longer than the 255 characters a file system holds. Where long
 paths are on, nothing changes; where they are off, a word that makes a path
 of 260 characters or more is refused, a file that deep and a search word of
-that length included. The Workbench differs on both. No Workbench walk looks
-up a path that ends in a reserved device name either, but its share walk
-lists the folder the name would be in instead (`holdsDeviceName`, one lookup):
-with no device name listed it ends there as at a missing name; with one
-listed the path is refused, with the refusal of a link that escapes. So the
-command line never lists a folder for a device name and judges the rest of
-the word on its text, and the Workbench refuses a word only when such a name
-is really there; a link's target is read by the same rule in the Workbench (a
-target whose last name is a device name is refused on its text), where the
-command line refuses every target that holds one. The Workbench's Read and
+that length included. The Workbench shares the first rule and differs on the
+second. No Workbench walk looks up a path that ends in a reserved device name
+either, and its share walk lists the folder the name would be in as the
+command line does (`holdsDeviceName`, one lookup): with no device name listed
+it ends there as at a missing name; with one listed the path is refused, with
+the refusal of a link that escapes. A link's target is read by the same rule
+in the Workbench (a target whose last name is a device name is refused on its
+text), where the command line refuses every target that holds one. The
+Workbench's Read and
 Grep tools refuse a path with a device name anywhere below the folder on its
 text. Paths longer than 260 characters need nothing special in the
 Workbench: Node opens them itself, and a link at the end of one is refused
@@ -1277,7 +1323,17 @@ which follows no link and counts one lookup and that name's text whatever it
 answers (any error but a missing name counts as there, and so does a device
 name, which is not asked); a path is then
 refused on its text with the outside refusal, and a word that is no path
-runs. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
+runs. The command line asks that name in the names an MSYS2 program opens as
+well (`_windows_outside_as_opened`): where a mapped character makes it another
+name (`cat '..\qq:x\f'` opens the folder `qq`, U+F03A, `x`), and, where it is
+the word's last name, as `<name>.exe` and `<name>.lnk`, which such a program
+tries (`cat '..\Fo'` opens `..\Fo.exe`): at most three more lstats, of names
+in that one folder, all asked whatever each answers, and nothing below them
+is looked up. A first outside name with a dot or space at its end cannot be
+asked (Win32 trims it, and no folder outside the folder is listed), so such
+a word is refused unasked: `cat '..\ss.'`, and with it a search word such as
+`grep '\w.' x` or `grep '\bword. ' x`, whose first name on the folder's
+drive ends so. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
 refused where `outside` and `\Program Files` exist, and `grep '\bfoo\b'`,
 `grep '\d+'` and `sort -t '\0'` run, as before. The folder a tool call
 receives may be spelled through a link above it (the temporary folder on
@@ -1321,7 +1377,9 @@ spellings look up the folder only and do not depend on the command, so they
 stay out of its count; the command line resolves each working-folder
 candidate at most once for a command, only for a target spelled through it
 by its text, and outside the count too. The honest commands of the
-review corpus count at most 155 (1,972 commands, both runtimes, both roots;
+review corpus count at most 155 in the Workbench and 285 in the command line
+on Windows, where a `find` with twenty options asks the two tried names for
+each (1,972 commands, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
 over a minute (`cat -n` before a 7,800-character chain of `src/../`, or 64
@@ -1339,21 +1397,27 @@ names more than about 200 files (the Workbench) or 260 (the command line) in
 a root whose path has 8 names, or 150 and 180 in one of 15 names, is refused;
 and an option with an attached value longer than about 1,100 characters
 (`grep -e<pattern>`, whose every tail the Workbench reads) is refused by the
-Workbench, and one longer than about 1,350 by the command line on Windows.
+Workbench, and one longer than about 775 by the command line on Windows.
 There the command line's walk of a word as written adds, in a root of 15
 names, about 4 lookups to a file named with a `..` (27 where it cost 23),
 about 21 to one named through a link and a `..`, and about 23 to one named
 through a relative link whose target holds a `..`; a file named without a
 `..`, through links whose targets hold none, costs what it did. The reading
-of an MSYS2 program adds nothing to a word whose names are the same in it,
-about 1 lookup to a search word that holds one of the mapped characters, 2
+of an MSYS2 program adds nothing to a word whose names are the same in it
+and whose last name is there, about 2 lookups to one whose last name is not
+there (the two names such a program tries for it: a search word, a file that
+is missing, and every tail of an option with an attached value), another
+lookup to a search word that holds one of the mapped characters, 2
 to 3 to a word with a mapped character and a `/` or a name that ends in a
 dot or space, and 16 once for the first such word of a command (the root is
 asked again); a name that ends in a dot or space in a folder of 20,000 names
 costs about 315 lookups, so a command may name 12 of them. The longest attached
-pattern the command line takes on Windows (about 1,330 characters) falls to
-about 985 when it ends in a mapped character and to about 715 when it ends
-in a dot or space.
+pattern the command line takes on Windows is about 775 characters (about
+1,330 before the tried names were asked for each of its tails), about 640
+when it ends in a mapped character, and what it was when it ends in a dot or
+space, which is tried under no other name; a grep may name about 455 search
+words with `-e`, where it could name about 915. A word through a reserved
+device name costs one listing of its folder more.
 The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
 lookups. On Linux and macOS the walks add about 1 to 2 lookups a file in the
 Workbench and 2 to 3 in the command line: in a root of 16 names a command may
@@ -1395,8 +1459,11 @@ JSON escape `\ud800`) cannot be made so: Python 3.12's `Path.exists` answered
 `False` for it, so the Bash tool's checks took it for no path, and starting
 the program raised `UnicodeEncodeError`, which ended the run (Grep, Read and
 Glob answered it there with an error of their own or no match). The Bash tool
-now refuses such a word with the outside refusal before any program starts;
-on Windows a program's command line holds it, as before. A word with an
+now refuses such a word with the outside refusal before any program starts.
+On Windows a program's command line holds it, but the programs do not read
+it alike (an MSYS2 program opens another name for it, above), so there the
+Bash tool refuses a word that holds any surrogate too, and the Grep tool a
+path that holds one; Read and Glob answer as before. A word with an
 embedded NUL ended no run and still does not: the Bash tool refuses it as
 shell syntax, and Grep, Read and Glob answer with an error of their own or no
 match. Read has no time limit, and opening a FIFO for reading waits until a
