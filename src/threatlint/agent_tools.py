@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import glob as _glob_module
-import itertools
 import contextvars
+import importlib.util
+import itertools
 import ntpath
 import os
 import re
@@ -12,7 +12,9 @@ import shlex
 import stat
 import subprocess
 import threading
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from threatlint.kernel.program_search import (
     executable_for,
@@ -2635,6 +2637,100 @@ def _tool_grep(repo_root: str, pattern: str, path: str = ".", flags: str = "-rn"
     return (result.stdout + result.stderr)[:_MAX_TOOL_OUTPUT]
 
 
+# The repository Glob is walking (the root as given and as resolved), for the walk's own lookups.
+_GLOB_ROOTS: contextvars.ContextVar[tuple[str, Path] | None] = contextvars.ContextVar(
+    "threatlint_glob_roots", default=None
+)
+
+
+def _glob_keeps(folder: str, entry: os.DirEntry) -> bool:
+    """Whether Glob's walk may see a name its listing of folder holds: not a link that leaves the
+    root (_glob_match_inside, which on Windows looks up nothing beyond the link:
+    _windows_link_reaches_share), so that the walk neither prints a path through one nor lists or
+    looks up anything below one; and on Windows not a reserved device name, which the walk's next
+    lookup would open as the device, nor a name that ends in a dot or a space, for which that
+    lookup would answer for the trimmed twin and below which a link would be followed unseen
+    (_windows_kept_before_last). Whether a name is a link is read from the listing itself (on
+    Windows the reparse attribute, so a link the system cannot read counts), with no lookup: a
+    folder without links costs what it did."""
+    roots = _GLOB_ROOTS.get()
+    if roots is None:
+        return True
+    path = os.path.join(folder, entry.name)
+    try:
+        if _WINDOWS:
+            if entry.name.endswith((".", " ")) or _windows_device_last(path):
+                return False
+            attributes = entry.stat(follow_symlinks=False).st_file_attributes
+            link = bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        else:
+            link = entry.is_symlink()
+    except OSError:
+        return False
+    return not link or _glob_match_inside(roots[0], roots[1], path)
+
+
+class _GlobListing:
+    """os.scandir's answer for Glob's walk, without the names _glob_keeps leaves out."""
+
+    def __init__(self, folder: str) -> None:
+        self.folder = folder
+        self.listing = os.scandir(folder)
+
+    def __enter__(self) -> Iterator[os.DirEntry]:
+        return (entry for entry in self.listing if _glob_keeps(self.folder, entry))
+
+    def __exit__(self, *error: object) -> None:
+        self.listing.close()
+
+
+class _GlobPath:
+    """os.path for Glob's walk: a name of the pattern without a wildcard is asked with lexists,
+    and one that is a link out of the root is not there for the walk, as in a listing."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os.path, name)
+
+    @staticmethod
+    def lexists(path: str) -> bool:
+        roots = _GLOB_ROOTS.get()
+        if roots is None or not os.path.lexists(path):
+            return os.path.lexists(path) if roots is None else False
+        if not (os.path.islink(path) or os.path.isjunction(path)):
+            return True
+        return _glob_match_inside(roots[0], roots[1], path)
+
+
+class _GlobOs:
+    """os for Glob's walk: the listings and the lookups above, everything else as it is (looked
+    up when it is called, so that what a test puts in os's place is met here too)."""
+
+    path = _GlobPath()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os, name)
+
+    @staticmethod
+    def scandir(folder: str) -> _GlobListing:
+        return _GlobListing(os.fspath(folder))
+
+
+def _glob_walk() -> Any:
+    """The standard library's glob, loaded a second time for Glob alone and given _GlobOs for its
+    os: its walk is unchanged, and what it lists and asks is filtered (_glob_keeps). The process's
+    own glob module is left as it is."""
+    spec = importlib.util.find_spec("glob")
+    if spec is None or spec.loader is None:  # pragma: no cover - the standard library is there
+        raise ImportError("glob")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.os = _GlobOs()
+    return module
+
+
+_glob_module = _glob_walk()
+
+
 def _glob_match_inside(repo_root: str, root: Path, match: str) -> bool:
     """Whether Glob keeps a match: not through a link that leads to a share (on Windows), and
     resolved inside the root, on Windows until the answer no longer changes (_windows_settled);
@@ -2660,15 +2756,22 @@ def _tool_glob(repo_root: str, pattern: str) -> str:
         root = _resolved(Path(repo_root))
     except ValueError as exc:
         return f"Error: {exc}"
+    # The walk meets no link that leaves the root (_glob_keeps), so it prints no path through one
+    # and lists nothing below one; before, it walked below every link, and a match through one
+    # was printed when a link out there led back into the root.
+    walking = _GLOB_ROOTS.set((repo_root, root))
     try:
         matches = _glob_module.glob(os.path.join(repo_root, pattern), recursive=True)
     except RecursionError:
         # glob's walk of "**" recurses once a folder, so a chain of about 1,000 folders raised
         # RecursionError, which ended the run.
         return f"Error: {_OUTSIDE}"
-    # On Windows a match through a link that leads to a share is left out before resolve() could
-    # follow it, as a match outside the root is. The matches are checked in order and only until
-    # the cap is reached, so the cost follows the lines returned, not the number of matches.
+    finally:
+        _GLOB_ROOTS.reset(walking)
+    # A match is still checked: one through a link that leads to a share (on Windows) or outside
+    # the root is left out before resolve() could follow it. The matches are checked in order and
+    # only until the cap is reached, so the cost follows the lines returned, not the number of
+    # matches.
     kept = (
         os.path.relpath(m, repo_root)
         for m in sorted(matches)

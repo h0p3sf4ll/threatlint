@@ -16,6 +16,8 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
   is there in that reading, or under a name such a program tries (_windows_outside_as_opened); a
   name there that ends in a dot or a space is asked of its folder's listing
   (_windows_outside_lists), so that an everyday search word such as '\\bimport ' runs;
+- Glob's walk meets no link that leaves the folder, no reserved device name and no name that
+  ends in a dot or a space (_glob_keeps);
 - Read, Grep and Glob judge the path the system will really open for a link it cannot follow
   (_windows_settled), and look up nothing beyond a link of the folder that leaves it
   (_windows_link_reaches_share);
@@ -1310,6 +1312,109 @@ def test_given_a_link_of_the_folder_whose_target_is_spelled_through_the_folder_t
     finally:
         monkeypatch.undo()
         os.rmdir(named)
+
+
+# Glob's walk lists a folder and asks whether each name is a folder, which follows a link: before,
+# it walked below every link, one that leaves the folder too (finding S8-3 of the eighth
+# correctness review), and for a link to a share that question alone would have been a lookup on
+# the share. Now the walk does not see such a name (_glob_keeps).
+def _entry(name: str, asked: list[str], link: bool = True) -> SimpleNamespace:
+    """A stand-in for a name in a listing, a link when link; a question that follows it (whether
+    it is a folder, or its status) is kept in asked and answers that it is a folder."""
+
+    def status(follow_symlinks: bool = True) -> SimpleNamespace:
+        if follow_symlinks:
+            asked.append(name)
+        return SimpleNamespace(st_file_attributes=0x410 if link else 0x10, st_mode=stat.S_IFDIR)
+
+    def is_dir(follow_symlinks: bool = True) -> bool:
+        asked.append(name)
+        return True
+
+    return SimpleNamespace(name=name, stat=status, is_dir=is_dir, is_symlink=lambda: link)
+
+
+class _Entries:
+    """os.scandir's answer with the stand-in entries after its own."""
+
+    def __init__(self, listing, entries: list[SimpleNamespace]) -> None:
+        self.listing, self.entries = listing, entries
+
+    def __iter__(self):
+        return iter([*self.listing, *self.entries])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.listing.close()
+
+
+def _at_or_below(path, at: Path, names: list[str]) -> bool:
+    """Whether path is, as text, one of the names in the folder at, or a path below one."""
+    text = os.path.normcase(os.fspath(path)) + "\\" if not isinstance(path, int) else ""
+    return text.startswith(tuple(os.path.normcase(f"{at}\\{name}\\") for name in names))
+
+
+def _with_entries(monkeypatch, at: Path, entries: list[SimpleNamespace]) -> list[str]:
+    """From now on the listing of the folder at holds the stand-in entries too. Returned: the
+    paths below one of them that are listed from now on; each is recorded and not listed. The
+    paths are compared as text: Win32 would trim a name that ends in a dot or a space."""
+    scandir = os.scandir
+    listed: list[str] = []
+    names = [entry.name for entry in entries]
+
+    def listing(path=".", *args, **kwargs):
+        if _at_or_below(path, at, names):
+            listed.append(os.fspath(path))
+            raise FileNotFoundError(2, "a stand-in, not listed", os.fspath(path))
+        if _key(path) == _key(at):
+            return _Entries(scandir(path, *args, **kwargs), entries)
+        return scandir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", listing)
+    return listed
+
+
+@pytest.mark.parametrize("pattern", ["**/x.txt", "**", "*/*", "S*/x.txt", "s*/S/x.txt"])
+def test_given_a_link_in_the_folder_to_a_share_when_glob_walks_the_folder_then_the_link_is_never_asked_what_it_leads_to_and_nothing_below_it_is_listed(
+    folder, monkeypatch, pattern
+):
+    asked: list[str] = []
+    at = folder.repo / ("sub" if pattern.startswith("s*") else "") / "S"
+    listed = _with_entries(monkeypatch, at.parent, [_entry("S", asked)])
+    calls = _share_link(monkeypatch, at)
+    answer = agent_tools._tool_glob(str(folder.repo), pattern)
+    assert "S" not in re.split(r"[\\\n]", answer), (pattern, answer)
+    assert (asked, listed, calls) == ([], [], []), (pattern, asked, listed, calls)
+
+
+@pytest.mark.parametrize("name", ["con", "NUL.txt", "ks ", "kd.", "...", ". "])
+@pytest.mark.parametrize("pattern", ["**", "**/x.txt", "src/*", "s*/*/x.txt"])
+def test_given_a_folder_that_lists_a_reserved_device_name_or_a_name_that_ends_in_a_dot_or_a_space_when_glob_walks_it_then_the_name_is_not_listed_and_nothing_is_looked_up_at_or_below_it(
+    folder, monkeypatch, pattern, name
+):
+    asked: list[str] = []
+    listed = _with_entries(monkeypatch, folder.repo / "src", [_entry(name, asked, link=False)])
+    looked: list[str] = []
+
+    def recorded(original):
+        def call(path, *args, **kwargs):
+            if _at_or_below(path, folder.repo / "src", [name]):
+                looked.append(os.fspath(path))
+                raise FileNotFoundError(2, "a stand-in, not looked up", os.fspath(path))
+            return original(path, *args, **kwargs)
+
+        return call
+
+    for module, lookup in LOOKUPS:
+        monkeypatch.setattr(module, lookup, recorded(getattr(module, lookup)))
+    answer = agent_tools._tool_glob(str(folder.repo), pattern)
+    assert name not in re.split(r"[\\\n]", answer), (pattern, answer)
+    assert (asked, listed, looked) == ([], [], []), (pattern, name, asked, listed, looked)
 
 
 # ---------------------------------------------------------------------------------------------

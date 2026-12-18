@@ -753,6 +753,50 @@ def test_given_a_symlink_to_an_outside_file_when_globbed_then_it_is_left_out(rep
 
 
 @pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("**/*.py", ["src/app.py", "stays/app.py"]),
+        ("**", [".", "src", "src/app.py", "stays", "stays/app.py"]),
+        ("*/*", ["src/app.py", "stays/app.py"]),
+        ("*/deep/*.py", []),
+        ("*/inner/*", []),
+        ("*/back/app.py", []),
+    ],
+)
+def test_given_a_link_to_a_folder_outside_the_repository_when_globbed_then_nothing_through_it_is_listed_and_nothing_below_it_is_looked_up(
+    repo, symlink, monkeypatch, pattern, expected
+):
+    # The folder outside holds a file, a folder and a link back into the repository; escape and
+    # src/inner lead to it, and the link "stays" leads to src, in the repository.
+    outside = repo.parent / "elsewhere"
+    (outside / "deep").mkdir(parents=True)
+    (outside / "deep" / "x.py").write_text("x", encoding="utf-8")
+    symlink(repo / "escape", outside, target_is_directory=True)
+    symlink(repo / "src" / "inner", outside, target_is_directory=True)
+    symlink(outside / "back", repo / "src", target_is_directory=True)
+    symlink(repo / "stays", repo / "src", target_is_directory=True)
+    asked = []
+
+    def recorded(name, original):
+        def call(path, *args, **kwargs):
+            # A listing of the link itself is a lookup below it too.
+            end = "/" if name == "scandir" else ""
+            asked.append(os.path.relpath(os.fspath(path), repo).replace("\\", "/") + end)
+            return original(path, *args, **kwargs)
+
+        return call
+
+    for name in ("scandir", "stat", "lstat"):
+        monkeypatch.setattr(os, name, recorded(name, getattr(os, name)))
+    answer = agent_tools._tool_glob(str(repo), pattern)
+    monkeypatch.undo()
+    assert answer.replace("\\", "/").split("\n") == (expected or ["(no matches)"])
+    links = ("escape/", "src/inner/", "stays/inner/", "../elsewhere/")
+    below = [path for path in asked if path.startswith(links)]
+    assert below == [], (pattern, below)
+
+
+@pytest.mark.parametrize(
     ("name", "arguments", "expected"),
     [
         ("Write", {}, "Unknown tool: Write"),
