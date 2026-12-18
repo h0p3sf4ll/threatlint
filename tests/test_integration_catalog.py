@@ -47,7 +47,7 @@ def test_given_the_package_data_when_the_catalog_is_looked_up_then_it_parses_as_
     catalog = _catalog()
     assert catalog["version"] == 1
     assert _ids(catalog) == ["github", "azure-devops", "bitbucket", "bitbucket-server", "gitlab"]
-    assert len(catalog["modelProviders"]) == len(set(catalog["modelProviders"])) == 10
+    assert len(catalog["modelProviders"]) == len(set(catalog["modelProviders"])) == 14
 
 
 def test_given_the_pyproject_package_data_when_matched_then_a_glob_ships_the_catalog():

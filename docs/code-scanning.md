@@ -35,7 +35,7 @@ threatlint code-scan src/api src/auth --provider claude --focus "authorization, 
 threatlint code-scan --provider lmstudio --model YOUR_LOCAL_MODEL --passes 3
 ```
 
-The provider flags are the same as for `threatlint run` (`--provider`, `--model`, `--api-key`, `--base-url`, `--bedrock-region` and `--daybreak-blue`); see [Choose a model provider](model-providers.md). Paths are relative to `--repo` (the current directory by default) and narrow the scan. Without paths the whole repository is scanned.
+The provider flags are the same as for `threatlint run` (`--provider`, `--model`, `--api-key`, `--base-url`, `--bedrock-region`, `--foundry-resource` and `--daybreak-blue`); see [Choose a model provider](model-providers.md). Paths are relative to `--repo` (the current directory by default) and narrow the scan. Without paths the whole repository is scanned.
 
 The model's progress streams to the terminal. The result is written to `threatlint-code-scan.json` in the current directory, or to the file you name with `--output`. Add `--sarif FILE` for SARIF 2.1.0 as well.
 

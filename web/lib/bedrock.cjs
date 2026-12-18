@@ -74,4 +74,36 @@ function daybreakBedrockCredential(
   return { ...credential, baseUrl: 'https://bedrock-mantle.us-east-2.api.aws/openai/v1' };
 }
 
-module.exports = { bedrockCredential, daybreakBedrockCredential, bedrockRegion };
+/**
+ * Bedrock's other models (bedrock-models), through Bedrock Mantle's OpenAI-compatible APIs with the same key and
+ * region. On Mantle the path prefix varies by model (AWS: "Most models are served under /v1 … some are served
+ * under /openai/v1"; the model cards name OpenAI, Gemma and xAI models there), and a wrong prefix is refused, so
+ * the model decides it; with no model (a model list) it is /v1, where GET /models lists every Mantle model.
+ */
+const MANTLE_OPENAI_PATH =
+  /^(?:(?:us|eu|apac|global|jp|au|ca|us-gov)\.)?(?:openai\.|google\.gemma|xai\.)/;
+
+function bedrockModelsCredential(
+  sessionKey,
+  { env = process.env, home = os.homedir(), region, model } = {},
+) {
+  const credential = bedrockCredential(sessionKey, { env, home, region });
+  // No address, rather than a refusal: listing credential sources must not fail for a China-region Claude user.
+  if (credential.region.startsWith('cn-'))
+    return {
+      ...credential,
+      baseUrl: null,
+      missingAddress:
+        'Bedrock (other models) is not offered in the China regions; choose another AWS region',
+    };
+  const path =
+    typeof model === 'string' && MANTLE_OPENAI_PATH.test(model.trim()) ? '/openai/v1' : '/v1';
+  return { ...credential, baseUrl: `https://bedrock-mantle.${credential.region}.api.aws${path}` };
+}
+
+module.exports = {
+  bedrockCredential,
+  daybreakBedrockCredential,
+  bedrockModelsCredential,
+  bedrockRegion,
+};

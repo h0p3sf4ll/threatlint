@@ -422,7 +422,7 @@ describe('Feature: every mutating MCP tool requires confirm and declares its ann
 });
 
 describe('Feature: MCP model provider enums keep the Workbench order', () => {
-  it('Scenario: Given start_review and start_xshell_scan when tools are listed then provider offers the ten model ids in Workbench order', async t => {
+  it('Scenario: Given start_review and start_xshell_scan when tools are listed then provider offers the fourteen model ids in Workbench order', async t => {
     const services = Object.fromEntries(
       ['workspaces', 'reviews', 'twoShellFleet'].map(name => [name, {}]),
     );
@@ -432,10 +432,14 @@ describe('Feature: MCP model provider enums keep the Workbench order', () => {
       'claude',
       'claude-code',
       'bedrock',
+      'foundry-claude',
       'daybreak',
       'daybreak-bedrock',
       'openai',
       'gemini',
+      'grok',
+      'bedrock-models',
+      'foundry',
       'copilot',
       'codex',
       'lmstudio',

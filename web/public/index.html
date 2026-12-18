@@ -3877,6 +3877,12 @@
                         ><strong>Amazon Bedrock</strong><small>Bedrock API key</small></span
                       ></label
                     >
+                    <label
+                      ><input type="radio" name="provider" value="foundry-claude" /><span
+                        ><strong>Microsoft Foundry</strong
+                        ><small>Claude deployment · Foundry key</small></span
+                      ></label
+                    >
                   </div>
                 </fieldset>
                 <fieldset class="provider-group daybreak-group">
@@ -3913,6 +3919,22 @@
                       ></label
                     >
                     <label
+                      ><input type="radio" name="provider" value="grok" /><span
+                        ><strong>Grok</strong><small>xAI Grok models</small></span
+                      ></label
+                    >
+                    <label
+                      ><input type="radio" name="provider" value="bedrock-models" /><span
+                        ><strong>Amazon Bedrock</strong><small>Any other Bedrock model</small></span
+                      ></label
+                    >
+                    <label
+                      ><input type="radio" name="provider" value="foundry" /><span
+                        ><strong>Microsoft Foundry</strong
+                        ><small>Any Foundry deployment</small></span
+                      ></label
+                    >
+                    <label
                       ><input type="radio" name="provider" value="codex" /><span
                         ><strong>Codex</strong><small>Your Codex login · no API key</small></span
                       ></label
@@ -3942,6 +3964,21 @@
                   <p id="bedrock-region-note" class="field-note small subtle">
                     Use the region where your Bedrock key was created. Leave empty to use your
                     configured AWS region, or us-east-1 when none is configured.
+                  </p>
+                </div>
+                <div id="foundry-settings" class="hidden">
+                  <label for="foundry-resource">Foundry resource name</label
+                  ><input
+                    id="foundry-resource"
+                    maxlength="64"
+                    placeholder="my-foundry"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <p id="foundry-resource-note" class="field-note small subtle">
+                    The name of your Microsoft Foundry (Azure AI Foundry) resource, as in
+                    https://my-foundry.services.ai.azure.com. Leave empty to use
+                    AZURE_FOUNDRY_RESOURCE.
                   </p>
                 </div>
                 <div id="model-picker">

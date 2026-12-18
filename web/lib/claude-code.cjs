@@ -59,6 +59,8 @@ const STRIPPED_ENV = [
   'AWS_ENDPOINT_URL_BEDROCK_RUNTIME',
   'AWS_ENDPOINT_URL_BEDROCK_MANTLE',
 ];
+/** The variable the CLI reads a `claude setup-token` token from. */
+const TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
 // Models offered in Settings; Claude Code also accepts any model ID it supports.
 const MODELS = [
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
@@ -100,27 +102,36 @@ function executable({ env = process.env, home = os.homedir() } = {}) {
 // the user's claude.ai login and reports "not signed in". Settings-file overrides are already excluded from runs by
 // --restricted, which ignores user, project, and local settings.
 // On Windows a variable name matches in any case (Anthropic_Api_Key is ANTHROPIC_API_KEY to the CLI).
-function childEnv(env = process.env, platform = process.platform) {
+// token: a Claude Code token typed for this session (`claude setup-token`). It is given to the CLI as
+// CLAUDE_CODE_OAUTH_TOKEN, in place of any inherited one; the web version has no terminal to sign the CLI in.
+function childEnv(env = process.env, platform = process.platform, token = '') {
   const copy = { ...env };
-  const stripped = [...STRIPPED_ENV, 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST'];
-  if (platform !== 'win32') {
-    for (const name of stripped) delete copy[name];
-    return copy;
+  const stripped = [
+    ...STRIPPED_ENV,
+    'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST',
+    ...(token ? [TOKEN_ENV] : []),
+  ];
+  if (platform !== 'win32') for (const name of stripped) delete copy[name];
+  else {
+    const upper = new Set(stripped.map(name => name.toUpperCase()));
+    for (const name of Object.keys(copy)) if (upper.has(name.toUpperCase())) delete copy[name];
   }
-  const upper = new Set(stripped.map(name => name.toUpperCase()));
-  for (const name of Object.keys(copy)) if (upper.has(name.toUpperCase())) delete copy[name];
+  if (token) copy[TOKEN_ENV] = token;
   return copy;
 }
 
-/** { installed, loggedIn, authMethod, source } from `claude auth status`; never throws. */
-function status({ env = process.env, execFileImpl = execFile } = {}) {
+/**
+ * { installed, loggedIn, authMethod, source } from `claude auth status`; never throws. With a session token the
+ * CLI reports itself signed in without checking the token; the first run does.
+ */
+function status({ env = process.env, execFileImpl = execFile, token = '' } = {}) {
   const file = executable({ env });
   if (!file) return Promise.resolve({ installed: false, loggedIn: false, source: null });
   return new Promise(resolve => {
     execFileImpl(
       file,
       ['auth', 'status'],
-      { env: childEnv(env), timeout: STATUS_TIMEOUT_MS },
+      { env: childEnv(env, process.platform, token), timeout: STATUS_TIMEOUT_MS },
       (_error, stdout) => {
         let parsed = {};
         try {
@@ -133,7 +144,11 @@ function status({ env = process.env, execFileImpl = execFile } = {}) {
           installed: true,
           loggedIn,
           authMethod: parsed.authMethod || null,
-          source: loggedIn ? `Claude Code login (${parsed.authMethod || 'signed in'})` : null,
+          source: !loggedIn
+            ? null
+            : token
+              ? 'session'
+              : `Claude Code login (${parsed.authMethod || 'signed in'})`,
         });
       },
     );
@@ -200,6 +215,8 @@ async function runClaudeCode({
   repoPath,
   onEvent = () => {},
   signal,
+  // A Claude Code token typed for this session (the route's key), or null to use the CLI's own login.
+  key = null,
   env = process.env,
   spawnImpl = spawn,
   claudePath = executable({ env }),
@@ -234,7 +251,11 @@ async function runClaudeCode({
       const child = spawnImpl(
         file,
         command(model, promptFile, imagePaths.length ? [imageDir] : [], effort),
-        { cwd: repoPath, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] },
+        {
+          cwd: repoPath,
+          env: childEnv(env, process.platform, typeof key === 'string' ? key : ''),
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
       );
       let buffer = '',
         stderr = '',
