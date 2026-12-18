@@ -93,8 +93,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       node('chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
     };
     const assistantBody = () =>
-      node('chat-messages')
-        .querySelectorAll('.chat-message.assistant')
+      [...node('chat-messages').querySelectorAll('.chat-message.assistant')]
         .at(-1)
         .querySelector('.chat-body');
     // The context and a completed answer start conversation fetches; drain lets them settle.
@@ -162,7 +161,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       assert.notEqual(calls.sanitize[0].config, calls.sanitize[1].config);
       assert.equal(calls.sanitize.at(-1).html, '<p># Answer</p>');
       const anchors = Object.fromEntries(
-        body.querySelectorAll('a').map(anchor => [anchor.textContent, anchor]),
+        [...body.querySelectorAll('a')].map(anchor => [anchor.textContent, anchor]),
       );
       assert.equal(anchors.https.getAttribute('href'), 'https://docs.example.test/fix');
       assert.equal(anchors.https.target, '_blank');
@@ -221,7 +220,7 @@ describe('Feature: chat answers are sanitised and questions carry the shared set
       await page.drain();
       page.node('chat-thread-list').querySelector('.chat-thread-open').click();
       await page.drain();
-      const items = page.node('chat-messages').querySelectorAll('.chat-message');
+      const items = [...page.node('chat-messages').querySelectorAll('.chat-message')];
       const classes = Object.fromEntries(
         items.map(item => [
           roles[Number(/message (\d+)/.exec(item.textContent)[1])],

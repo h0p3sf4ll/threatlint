@@ -305,12 +305,9 @@ describe('Feature: Retry upload is offered only when the server says it redoes t
     const page = scanImportPage({ '/api/scan-import': response(items) });
     await settle(8);
     assert.deepEqual(
-      page.node('scanimport-history').children.map(row =>
-        row
-          .querySelectorAll('p')
-          .map(line => line.textContent)
-          .at(-1),
-      ),
+      page
+        .node('scanimport-history')
+        .children.map(row => [...row.querySelectorAll('p')].map(line => line.textContent).at(-1)),
       [
         `Not uploaded to ${RECORD}. View the result for the reason and to retry.`,
         `Not uploaded to ${OTHER}. View the result for the reason.`,
@@ -410,7 +407,7 @@ describe('Feature: a report attached with a later step failed reads Uploaded, wi
     assert.deepEqual(
       page
         .node('scanimport-history')
-        .children.map(row => row.querySelectorAll('p').at(-1).textContent),
+        .children.map(row => [...row.querySelectorAll('p')].at(-1).textContent),
       [
         `Uploaded to ${RECORD}, but not every step was applied. View the result for what failed.`,
         `Uploaded to ${RECORD}, but not every step was applied. View the result for what failed and to retry.`,

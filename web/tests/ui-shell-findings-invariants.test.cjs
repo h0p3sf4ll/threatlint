@@ -185,7 +185,7 @@ describe('Feature: the findings table lists every finding of the library', () =>
           day(CREATED),
         ],
       ]);
-      const badges = f.node('findings-rows').querySelectorAll('.severity-badge');
+      const badges = [...f.node('findings-rows').querySelectorAll('.severity-badge')];
       assert.deepEqual(
         badges.map(badge => badge.className),
         [

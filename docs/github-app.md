@@ -80,7 +80,7 @@ API URL for GitHub Enterprise (`https://api.your-subdomain.ghe.com` or
 Add one connection per App or installation. The server mints a token before it saves the
 connection, encrypts the key (see [Secrets at rest](workbench.md#secrets-at-rest)) and never
 returns the key or a token to the browser. On a local Workbench where `threatlint github login`
-saved an App, **Import from the CLI** on the row saves that App as a connection;
+saved an App, **Import** on the row saves that App as a connection;
 `github-app.json` stays in place for the CLI. Sources connects as **GitHub App · owner** and
 refreshes tokens. `threatlint setup` also offers App setup.
 

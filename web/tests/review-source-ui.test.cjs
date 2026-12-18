@@ -133,11 +133,11 @@ describe('Feature: the repository picker draws the selection and applies a choic
       document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
     };
     const find = name => root.querySelector(`.review-source-${name}`);
-    const [repositoryList, branchList] = root.querySelectorAll('.review-source-list');
+    const [repositoryList, branchList] = [...root.querySelectorAll('.review-source-list')];
     const use = find('footer').children[0];
     return { root, publish, find, requests, emitted, entries, repositoryList, branchList, use };
   }
-  const labels = list => list.querySelectorAll('strong').map(label => label.textContent);
+  const labels = list => [...list.querySelectorAll('strong')].map(label => label.textContent);
   const sent = (p, method) => p.requests.filter(request => request.method === method);
   const gets = p => sent(p, 'GET').map(request => request.url);
   const posts = p => sent(p, 'POST').map(request => request.body);
@@ -230,7 +230,10 @@ describe('Feature: the repository picker draws the selection and applies a choic
       assert.equal(p.find('picker').hidden, false);
       assert.equal(p.find('toggle').getAttribute('aria-expanded'), 'true');
       const source = p.find('connection');
-      const options = source.querySelectorAll('option').map(item => [item.value, item.textContent]);
+      const options = [...source.querySelectorAll('option')].map(item => [
+        item.value,
+        item.textContent,
+      ]);
       assert.deepEqual(options, [
         ['connection:c1', 'GitHub · acme'],
         ['local', 'Local folder…'],
@@ -244,7 +247,7 @@ describe('Feature: the repository picker draws the selection and applies a choic
       await settle(2);
       assert.equal(p.find('branches').hidden, false);
       assert.deepEqual(labels(p.branchList), ['dev', 'main']);
-      const ticked = () => p.branchList.querySelectorAll('input').map(input => input.checked);
+      const ticked = () => [...p.branchList.querySelectorAll('input')].map(input => input.checked);
       assert.deepEqual(ticked(), [false, true], 'the default branch is preselected');
       assert.equal(p.branchList.querySelector('small').textContent, 'default branch');
       assert.equal(p.use.textContent, 'Check out and add');
@@ -306,7 +309,10 @@ describe('Feature: the repository picker draws the selection and applies a choic
       assert.match(p.find('empty').textContent, /^No repository selected yet/);
       assert.equal(p.find('empty').hidden, false);
       const source = p.find('connection');
-      const options = source.querySelectorAll('option').map(item => [item.value, item.textContent]);
+      const options = [...source.querySelectorAll('option')].map(item => [
+        item.value,
+        item.textContent,
+      ]);
       assert.deepEqual(options, [
         ['', 'No connected account'],
         ['local', 'Local folder…'],

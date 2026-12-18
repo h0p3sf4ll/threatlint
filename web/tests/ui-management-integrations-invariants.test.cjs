@@ -7,6 +7,8 @@
 // the Secret source control beside each secret input. Each runs the real Management scripts in the
 // fake DOM against a profile transport that records every request.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
@@ -19,6 +21,7 @@ const {
 } = require('./helpers/dom.cjs');
 const { loadManagementPage } = require('./helpers/management.cjs');
 
+const DOCS = path.join(__dirname, '..', '..', 'docs');
 const ADMIN = { manageFindings: true, manageSettings: true, review: true, manageMembers: true };
 const ANALYST = { review: true, manageFindings: true, manageSettings: false };
 const CATEGORIES = ['general', 'integrations', 'access'];
@@ -158,9 +161,10 @@ function page({ permissions = ADMIN, web = false, routes = {} } = {}) {
     location: { replace: () => {} },
     FormData: class {
       constructor(form) {
-        this.entries = form
-          .querySelectorAll('input, select')
-          .map(input => [input.name, input.value]);
+        this.entries = [...form.querySelectorAll('input, select')].map(input => [
+          input.name,
+          input.value,
+        ]);
       }
 
       [Symbol.iterator]() {
@@ -179,21 +183,19 @@ function page({ permissions = ADMIN, web = false, routes = {} } = {}) {
   const $ = id => document.getElementById(id);
   const dispatch = (name, detail) => document.dispatchEvent(new DetailEvent(name, { detail }));
   const row = id =>
-    $('management-connections')
-      .querySelectorAll('li')
-      .find(item => item.dataset.integration === id);
+    [...$('management-connections').querySelectorAll('li')].find(
+      item => item.dataset.integration === id,
+    );
   const status = id => [
     row(id).querySelector('.integration-status').textContent,
     row(id).querySelector('.integration-row-actions button').textContent,
   ];
   const shownForms = () =>
-    $('integration-connect-body')
-      .querySelectorAll('form')
+    [...$('integration-connect-body').querySelectorAll('form')]
       .filter(form => !form.hidden)
       .map(form => form.id);
   const panels = () =>
-    document
-      .querySelectorAll('[data-settings-panel]')
+    [...document.querySelectorAll('[data-settings-panel]')]
       .filter(panel => !panel.hidden)
       .map(panel => panel.dataset.settingsPanel);
   const toasts = () => events.filter(event => event.name === 'toast').map(event => event.detail);
@@ -611,16 +613,17 @@ describe('Feature: only enabled connections count as connected', () => {
       const jira = f.$('integration-connections-jira');
       assert.equal(jira.hidden, false);
       assert.deepEqual(
-        jira.querySelectorAll('.management-badge').map(badge => badge.textContent),
+        [...jira.querySelectorAll('.management-badge')].map(badge => badge.textContent),
         ['Disabled'],
       );
       assert.equal(jira.querySelector('.integration-connect-another'), null);
       assert.deepEqual(f.status('github-issues'), ['Connected', 'Manage']);
       assert.deepEqual(
-        f
-          .$('integration-connections-github-issues')
-          .querySelectorAll('.management-connection .management-badge')
-          .map(badge => badge.textContent),
+        [
+          ...f
+            .$('integration-connections-github-issues')
+            .querySelectorAll('.management-connection .management-badge'),
+        ].map(badge => badge.textContent),
         ['Enabled', 'Disabled'],
       );
       f.row('jira').querySelector('.integration-row-actions button').click();
@@ -742,9 +745,10 @@ describe('Feature: the keyboard focus survives the rows being rebuilt', () => {
 });
 
 describe('Feature: settings the CLI saved are imported only when asked, on a local Workbench', () => {
-  for (const [row, source, listed, imported] of [
-    ['azure-devops', 'ado', ['your-organization'], ['your-organization']],
-    ['github-app', 'github-app', [{ name: 'App 12345' }], []],
+  // guide: the user guide that tells people to choose the control, by its visible label.
+  for (const [row, source, listed, imported, guide] of [
+    ['azure-devops', 'ado', ['your-organization'], ['your-organization'], null],
+    ['github-app', 'github-app', [{ name: 'App 12345' }], [], 'github-app.md'],
   ]) {
     it(
       `Scenario: Given ${source} settings the CLI saved, when Integrations loads locally and ` +
@@ -774,6 +778,11 @@ describe('Feature: settings the CLI saved are imported only when asked, on a loc
         const offered = () => f.row(row).querySelector('.integration-import');
         await until(offered);
         assert.equal(offered().textContent, 'Import');
+        if (guide)
+          assert.match(
+            fs.readFileSync(path.join(DOCS, guide), 'utf8'),
+            /\*\*Import\*\* on the row/,
+          );
         const before = f.requests.length;
         offered().click();
         await until(() => f.toasts().length === 1);

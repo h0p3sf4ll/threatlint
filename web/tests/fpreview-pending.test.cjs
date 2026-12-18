@@ -110,8 +110,8 @@ function panel({ instance = INSTANCE, answer = true } = {}) {
     focusFallback: () => fallback.focus(),
   });
   const run = window.ThreatlintFpRun.create(results, { getServiceNowInstance: () => instance });
-  const items = () => root.querySelectorAll('.fp-pending-item');
-  const buttons = node => node.querySelectorAll('button');
+  const items = () => [...root.querySelectorAll('.fp-pending-item')];
+  const buttons = node => [...node.querySelectorAll('button')];
   const control = (node, action) => buttons(node).find(b => b.dataset.action === action);
   const status = () => root.querySelector('.fp-pending-status');
   return {
@@ -181,7 +181,7 @@ describe('Feature: the kept reviews panel lists what the Workbench keeps', () =>
       );
       assert.equal(first.querySelector('.fp-pending-instance'), null);
       assert.deepEqual(
-        first.querySelectorAll('time').map(node => node.dateTime),
+        [...first.querySelectorAll('time')].map(node => node.dateTime),
         [KEPT.createdAt, KEPT.expiresAt],
       );
       assert.equal(
@@ -741,9 +741,9 @@ async function workbench({ configured = true } = {}) {
   socket.open();
   await f.flush();
   const root = f.node('fpreview-pending');
-  const items = () => root.querySelectorAll('.fp-pending-item');
+  const items = () => [...root.querySelectorAll('.fp-pending-item')];
   const control = (item, action) =>
-    item.querySelectorAll('button').find(b => b.dataset.action === action);
+    [...item.querySelectorAll('button')].find(b => b.dataset.action === action);
   const actions = () => socket.sent.map(message => message.action);
   const asks = () => actions().filter(action => action === 'avit_writeback_list').length;
   const receive = event => socket.receive(event);

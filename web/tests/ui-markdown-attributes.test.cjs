@@ -1152,7 +1152,7 @@ describe('Feature: an attribute in untrusted Markdown that names an element by i
         assert.equal(element === null, ['label', 'output'].includes(tag), given);
         assert.equal(container.textContent.trim(), /="[^"]*">([^<]*)</.exec(markup)[1], given);
         const original = /="([^"]*)"/.exec(markup)[1];
-        const carriers = container.querySelectorAll('*');
+        const carriers = [...container.querySelectorAll('*')];
         const kept = carriers.some(item => item.getAttribute(attribute) === original);
         assert.equal(kept, REFERENCE_KEPT[entry], given);
         if (!REFERENCE_KEPT[entry])
@@ -1748,7 +1748,7 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
         '<div class="toast"><a href="https://docs.example.test/fix" class="button">fix</a> ' +
         '<a href="#finding-1">fragment</a></div>';
       const container = render(entry, `${shallow}\n\n${deep}`);
-      const anchors = container.querySelectorAll('a');
+      const anchors = [...container.querySelectorAll('a')];
       assert.deepEqual(
         anchors.map(anchor => anchor.textContent),
         ['fix', 'fragment'],
@@ -1941,7 +1941,7 @@ describe('Feature: a collapsible section in untrusted Markdown is always shown o
         entry,
         '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
       );
-      const sections = container.querySelectorAll('details');
+      const sections = [...container.querySelectorAll('details')];
       assert.equal(sections.length, 1);
       assert.equal(sections[0].getAttribute('open'), '');
       assert.equal(sections[0].attributes.size, 0, 'no other attribute');
@@ -1953,7 +1953,7 @@ describe('Feature: a collapsible section in untrusted Markdown is always shown o
       const { render } = markdownPage();
       for (const [given, markup] of DETAILS_ROWS) {
         const container = render(entry, markup);
-        const sections = container.querySelectorAll('details');
+        const sections = [...container.querySelectorAll('details')];
         assert.ok(sections.length > 0, given);
         for (const section of sections) {
           // The fake DOM keeps open and hidden as properties and the rest in attributes.
@@ -1973,7 +1973,7 @@ describe('Feature: a collapsible section in untrusted Markdown is always shown o
       const text = `${levels.map(word => `<details>${word} `).join('')}${'</details>'.repeat(40)}`;
       const container = render(entry, text);
       assert.equal(depthBelow(container), MARKDOWN_DEPTH);
-      const sections = container.querySelectorAll('details');
+      const sections = [...container.querySelectorAll('details')];
       assert.equal(sections.length, MARKDOWN_DEPTH);
       for (const section of sections) assert.equal(section.getAttribute('open'), '');
       assert.deepEqual(container.textContent.match(/\S+/g), levels);
@@ -1982,7 +1982,9 @@ describe('Feature: a collapsible section in untrusted Markdown is always shown o
     it(`Scenario: Given <p open>x</p> and <dialog open>y</dialog>, when ${entry} renders them, then neither keeps open, the dialog is gone, and x and y stay: only a details is opened`, () => {
       const { render } = markdownPage();
       const container = render(entry, '<p open>x</p>\n\n<dialog open>y</dialog>');
-      assert.ok(!container.querySelectorAll('*').some(element => element.hasAttribute('open')));
+      assert.ok(
+        ![...container.querySelectorAll('*')].some(element => element.hasAttribute('open')),
+      );
       assert.equal(container.querySelector('dialog'), null);
       assert.equal(container.textContent.replace(/\s/g, ''), 'xy');
     });

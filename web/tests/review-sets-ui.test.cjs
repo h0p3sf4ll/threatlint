@@ -292,7 +292,7 @@ describe('Feature: each review set has its own view, and only the selected one i
     assert.equal(f.node('fpreview-results').hidden, false);
     assert.equal(first.querySelector('#fpreview-run-title').textContent, 'Set 1');
     assert.deepEqual(
-      first.querySelectorAll('.avit-card').map(card => card.id),
+      [...first.querySelectorAll('.avit-card')].map(card => card.id),
       ['avit-AVIT0000001', 'avit-AVIT0000002'],
     );
     assert.equal(first.querySelector('#avit-AVIT0000002').dataset.result, 'noted');
@@ -307,7 +307,7 @@ describe('Feature: each review set has its own view, and only the selected one i
     assert.equal(f.node('fpreview-results').children.length, 1, 'one view is mounted at a time');
     assert.equal(second.querySelector('#fpreview-run-title').textContent, 'Set 2 · Payments');
     assert.deepEqual(
-      second.querySelectorAll('.avit-card').map(card => card.id),
+      [...second.querySelectorAll('.avit-card')].map(card => card.id),
       ['avit-AVIT0000003'],
     );
     assert.equal(
@@ -964,7 +964,7 @@ describe('Feature: DefectDojo and SonarQube sets sit beside ServiceNow sets', ()
     const view = f.pane();
     assert.equal(view.querySelector('#scanner-run-title').textContent, 'Set 1');
     assert.deepEqual(
-      view.querySelectorAll('.scanner-card').map(card => card.id),
+      [...view.querySelectorAll('.scanner-card')].map(card => card.id),
       ['scanner-dojo-123', 'scanner-dojo-DOJO-124'],
     );
     assert.equal(

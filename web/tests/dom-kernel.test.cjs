@@ -404,7 +404,7 @@ describe('Feature: fake elements answer selector queries', () => {
     const nav = element('nav', { className: 'settings-nav' }, link);
     const section = element('section', { className: 'settings-sections' }, form);
     const root = element('main', {}, nav, section);
-    const all = selector => root.querySelectorAll(selector);
+    const all = selector => [...root.querySelectorAll(selector)];
     return { root, all, form, label, submit, cancel, openai, codex, link };
   }
 
@@ -482,6 +482,35 @@ describe('Feature: fake elements answer selector queries', () => {
       );
     },
   );
+
+  // A browser's querySelectorAll gives a static NodeList, which has no find, map or filter: a
+  // script that calls one throws there, so it must throw here too.
+  for (const [where, root] of [
+    ['an element', p => p.root],
+    ['the document', () => createDocument({ ids: ['avit-1'] })],
+  ]) {
+    it(
+      `Scenario: Given ${where}, when it is queried for every match, then the result is a ` +
+        'NodeList that is indexed and iterable but has no array methods',
+      () => {
+        const p = page();
+        const list = root(p).querySelectorAll('*');
+        const items = [...list];
+        assert.ok(items.length > 0);
+        assert.equal(list.length, items.length);
+        assert.equal(list[0], items[0]);
+        assert.equal(list.item(0), items[0]);
+        assert.equal(list.item(items.length), null);
+        const visited = [];
+        list.forEach(node => visited.push(node));
+        assert.deepEqual(visited, items);
+        assert.deepEqual([...list.values()], items);
+        assert.equal(Array.isArray(list), false);
+        for (const method of ['find', 'map', 'filter', 'some', 'every', 'at', 'includes'])
+          assert.equal(list[method], undefined, method);
+      },
+    );
+  }
 });
 
 describe('Feature: fake elements deliver events', () => {
@@ -738,7 +767,7 @@ describe('Feature: a fake document stands in for the page', () => {
       banner.className = 'card';
       page.body.append(banner);
       assert.equal(page.getElementById('avit-1'), card);
-      assert.deepEqual(page.querySelectorAll('.card'), [banner, card]);
+      assert.deepEqual([...page.querySelectorAll('.card')], [banner, card]);
       assert.equal(page.querySelector('#cards'), page.getElementById('cards'));
       assert.equal(page.querySelector('dialog'), null);
       const text = page.createTextNode('<b>plain</b>');

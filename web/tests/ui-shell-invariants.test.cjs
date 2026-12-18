@@ -79,10 +79,10 @@ describe('Feature: report markdown is sanitised and its links are judged', () =>
       assert.deepEqual(plain(calls.sanitize[0].config), SANITIZE_CONFIG);
       assert.equal(calls.sanitize[0].html, '<p># Report</p>');
       const anchors = Object.fromEntries(
-        f
-          .node('report-markdown')
-          .querySelectorAll('a')
-          .map(anchor => [anchor.textContent, anchor]),
+        [...f.node('report-markdown').querySelectorAll('a')].map(anchor => [
+          anchor.textContent,
+          anchor,
+        ]),
       );
       assert.equal(anchors.https.getAttribute('href'), 'https://docs.example.test/fix');
       assert.equal(anchors.https.target, '_blank');
@@ -129,7 +129,7 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
     f.emit('threatlint:settings-open', { section: 'servicenow' });
     await f.flush();
     const note = f.node('snow-access-note');
-    const links = note.querySelectorAll('a');
+    const links = [...note.querySelectorAll('a')];
     return { f, note, links: Object.fromEntries(links.map(link => [link.textContent, link])) };
   }
   const INTRO =
@@ -158,7 +158,7 @@ describe('Feature: organisation help in the ServiceNow settings comes from /api/
         assert.equal(link.rel, 'noopener noreferrer');
       }
       assert.deepEqual(
-        note.querySelectorAll('code').map(code => code.textContent),
+        [...note.querySelectorAll('code')].map(code => code.textContent),
         ['/team/snow/client-id', '/team/snow/client-secret'],
       );
     },
@@ -774,7 +774,7 @@ describe('Feature: session keys reach the shared context but no global and no st
 
   // Picks a provider as the radio group does: only that radio checked, then its change event.
   async function chooseProvider(f, provider) {
-    const radios = f.document.querySelectorAll('input[name=provider]');
+    const radios = [...f.document.querySelectorAll('input[name=provider]')];
     for (const radio of radios) radio.checked = radio.value === provider;
     radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
     await f.flush();
@@ -1017,7 +1017,7 @@ describe("Feature: the Settings model form follows the server's model-provider r
   };
 
   async function chooseProvider(f, provider) {
-    const radios = f.document.querySelectorAll('input[name=provider]');
+    const radios = [...f.document.querySelectorAll('input[name=provider]')];
     for (const radio of radios) radio.checked = radio.value === provider;
     radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
     await f.flush();
@@ -1132,7 +1132,9 @@ describe("Feature: the Settings model form follows the server's model-provider r
         assert.equal(cached.provider, expected, saved);
         f.emit('threatlint:navigate', { view: 'settings' });
         await f.flush();
-        const checked = f.document.querySelectorAll('input[name=provider]').filter(r => r.checked);
+        const checked = [...f.document.querySelectorAll('input[name=provider]')].filter(
+          r => r.checked,
+        );
         assert.deepEqual(
           checked.map(radio => radio.value),
           [expected],
@@ -1952,7 +1954,7 @@ describe('Feature: classes built from server values come from fixed lists', () =
       const f = await bootShell({ route });
       f.emit('threatlint:open-report', { previewUrl: '/api/report/r3/json' });
       await f.flush();
-      const badges = f.node('report-findings').querySelectorAll('.severity-badge');
+      const badges = [...f.node('report-findings').querySelectorAll('.severity-badge')];
       const classes = Object.fromEntries(badges.map(badge => [badge.textContent, badge.className]));
       assert.deepEqual(classes, BADGES);
     },
@@ -1983,13 +1985,13 @@ describe('Feature: classes built from server values come from fixed lists', () =
       const f = await bootShell();
       const socket = f.sockets[0];
       socket.open();
-      const started = f.node('pipeline-list').querySelectorAll('li');
+      const started = [...f.node('pipeline-list').querySelectorAll('li')];
       assert.ok(started.length > 0, 'the default pipeline is listed');
       for (const item of started) {
         socket.receive({ type: 'agent_start', agentId: item.dataset.agentId, label: 'Agent' });
       }
       socket.receive({ type: 'pipeline_complete', status });
-      const items = f.node('pipeline-list').querySelectorAll('li');
+      const items = [...f.node('pipeline-list').querySelectorAll('li')];
       assert.equal(items.length, started.length);
       for (const item of items) assert.equal(item.className, expected);
       assert.equal(f.node('activity-badge').textContent, LABELS[status]);

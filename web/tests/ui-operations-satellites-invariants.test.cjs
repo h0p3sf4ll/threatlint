@@ -11,6 +11,7 @@ const { describe, it } = require('node:test');
 const {
   DetailEvent,
   FakeElement,
+  FakeNodeList,
   createDocument,
   createStorage,
   idsFromIndexHtml,
@@ -218,8 +219,8 @@ async function openPicker(route) {
   document.dispatchEvent(new DetailEvent('threatlint:context', { detail }));
   root.querySelector('.review-source-toggle').click();
   await settle(4);
-  const [repositoryList, branchList] = root.querySelectorAll('.review-source-list');
-  const labels = list => list.querySelectorAll('strong').map(label => label.textContent);
+  const [repositoryList, branchList] = [...root.querySelectorAll('.review-source-list')];
+  const labels = list => [...list.querySelectorAll('strong')].map(label => label.textContent);
   const choose = label => {
     const row = repositoryList.children.find(
       item => item.querySelector('strong').textContent === label,
@@ -308,9 +309,9 @@ describe('Feature: the in-page repository picker keeps only the latest answer', 
       ]);
       picker.choose('api');
       await settle(2);
-      const more = picker.root
-        .querySelectorAll('button')
-        .find(item => item.textContent === 'Load more repositories');
+      const more = [...picker.root.querySelectorAll('button')].find(
+        item => item.textContent === 'Load more repositories',
+      );
       assert.equal(more.hidden, false);
       more.click();
       await settle(4);
@@ -332,7 +333,10 @@ function twoShellPage({ route, profile, sources, timers } = {}) {
   document.querySelectorAll = selector => {
     const suffix = ':not(:disabled)';
     if (!selector.endsWith(suffix)) return query(selector);
-    return query(selector.slice(0, -suffix.length)).filter(element => !element.disabled);
+    const enabled = [...query(selector.slice(0, -suffix.length))].filter(
+      element => !element.disabled,
+    );
+    return new FakeNodeList(enabled);
   };
   const radios = {};
   for (const [name, values] of [
@@ -458,7 +462,7 @@ describe('Feature: the *-Shell fleet scan', () => {
       const page = fleetPage();
       page.open();
       await settle(6);
-      const inputs = page.node('twoshell-sources').querySelectorAll('input');
+      const inputs = [...page.node('twoshell-sources').querySelectorAll('input')];
       assert.deepEqual(
         inputs.map(input => [input.value, input.disabled]),
         [
@@ -467,10 +471,9 @@ describe('Feature: the *-Shell fleet scan', () => {
           ['', true],
         ],
       );
-      const labels = page
-        .node('twoshell-sources')
-        .querySelectorAll('strong')
-        .map(item => item.textContent);
+      const labels = [...page.node('twoshell-sources').querySelectorAll('strong')].map(
+        item => item.textContent,
+      );
       assert.deepEqual(labels, ['Work GitHub', 'dc', 'Old GitLab']);
     },
   );
@@ -825,10 +828,9 @@ async function xshellPicker(extra) {
     page.node('twoshell-picker-source').dispatchEvent(new Event('change'));
   };
   const listed = () =>
-    page
-      .node('twoshell-repositories')
-      .querySelectorAll('strong')
-      .map(item => item.textContent);
+    [...page.node('twoshell-repositories').querySelectorAll('strong')].map(
+      item => item.textContent,
+    );
   const asked = () =>
     page.requests
       .filter(request => request.url.includes('/repositories?'))
@@ -945,9 +947,9 @@ describe("Feature: the *-Shell picker's repository pages", () => {
 
 /** Unticks the *-Shell source `id` in the source list, as a click on its box does. */
 function untickSource(page, id) {
-  const box = page.document
-    .querySelectorAll('#twoshell-sources input[type=checkbox]')
-    .find(input => input.value === id);
+  const box = [...page.document.querySelectorAll('#twoshell-sources input[type=checkbox]')].find(
+    input => input.value === id,
+  );
   box.checked = false;
   box.dispatchEvent(new Event('change'));
 }
@@ -2209,20 +2211,18 @@ describe('Feature: scan-import jobs are labelled by their source', () => {
     return page;
   };
   const viewButton = (page, title) =>
-    page
-      .node('scanimport-history')
-      .querySelectorAll('button')
-      .find(item => item.getAttribute('aria-label') === `View import ${title}`);
+    [...page.node('scanimport-history').querySelectorAll('button')].find(
+      item => item.getAttribute('aria-label') === `View import ${title}`,
+    );
 
   it(
     'Scenario: Given imports from generic and codesonar, when the history and each job are ' +
       'shown, then they read the catalogue labels "Scanner PDF" and "CodeSonar"',
     async () => {
       const page = await labelsPage();
-      const meta = page
-        .node('scanimport-history')
-        .querySelectorAll('p')
-        .map(item => item.textContent.split(' · ')[0]);
+      const meta = [...page.node('scanimport-history').querySelectorAll('p')].map(
+        item => item.textContent.split(' · ')[0],
+      );
       assert.deepEqual(meta, ['Scanner PDF', 'CodeSonar']);
       const eyebrows = [];
       for (const job of jobs) {
@@ -2931,12 +2931,7 @@ describe('Feature: the upload of a finished import to its ServiceNow record is s
       await settle(8);
       const rows = page.node('scanimport-history').children;
       assert.deepEqual(
-        rows.map(row =>
-          row
-            .querySelectorAll('p')
-            .map(line => line.textContent)
-            .slice(1),
-        ),
+        rows.map(row => [...row.querySelectorAll('p')].map(line => line.textContent).slice(1)),
         [
           [`Uploaded to ${RECORD}.`],
           ['Not uploaded to SCTASK0012345. View the result for the reason and to retry.'],
