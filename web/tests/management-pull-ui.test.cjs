@@ -183,10 +183,9 @@ it('loads available saved sources, offers only relevant type overrides, and keep
   assert.equal(f.node('management-pull-start').disabled, false);
   assert.equal(f.node('management-pull-snow-note').hidden, true);
   assert.equal(
-    f
-      .node('management-pull-sources')
-      .querySelectorAll('input')
-      .some(input => input.type === 'password'),
+    [...f.node('management-pull-sources').querySelectorAll('input')].some(
+      input => input.type === 'password',
+    ),
     false,
   );
 });

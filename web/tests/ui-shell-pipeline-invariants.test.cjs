@@ -31,7 +31,7 @@ const selectedPreset = f =>
 /** [agent label, add-button text, disabled] of each agent card. */
 const agentCards = f =>
   children(f.node('agent-grid')).map(card => {
-    const buttons = card.querySelectorAll('button');
+    const buttons = [...card.querySelectorAll('button')];
     const add = buttons.at(-1);
     return [card.querySelector('h3').textContent, add.textContent, add.disabled];
   });

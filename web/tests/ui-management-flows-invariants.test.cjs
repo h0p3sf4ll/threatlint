@@ -171,9 +171,10 @@ function page({
     location: { replace: target => replaced.push(target) },
     FormData: class {
       constructor(form) {
-        this.entries = form
-          .querySelectorAll('input, select')
-          .map(input => [input.name, input.value]);
+        this.entries = [...form.querySelectorAll('input, select')].map(input => [
+          input.name,
+          input.value,
+        ]);
       }
 
       [Symbol.iterator]() {
@@ -191,16 +192,13 @@ function page({
   });
   const $ = id => document.getElementById(id);
   const panels = () =>
-    document
-      .querySelectorAll('[data-settings-panel]')
+    [...document.querySelectorAll('[data-settings-panel]')]
       .filter(panel => !panel.hidden)
       .map(panel => panel.dataset.settingsPanel);
   const since = count => requests.slice(count).map(request => request.url);
   const dispatch = (name, detail) => document.dispatchEvent(new DetailEvent(name, { detail }));
   const buttons = (id, label) =>
-    $(id)
-      .querySelectorAll('button')
-      .filter(item => item.textContent === label);
+    [...$(id).querySelectorAll('button')].filter(item => item.textContent === label);
   return {
     document,
     $,
@@ -280,7 +278,7 @@ describe('Feature: settings sections pick one Settings category', () => {
         await settle(5);
         const label = String(section);
         assert.deepEqual(f.panels(), [category], label);
-        const items = f.nav.querySelectorAll('[data-settings-category]');
+        const items = [...f.nav.querySelectorAll('[data-settings-category]')];
         assert.deepEqual(
           items.filter(item => item.classList.contains('active')).map(item => item.textContent),
           [category],
@@ -520,9 +518,9 @@ describe('Feature: access shapes the Sources entry, the role notices and the pul
         f.dispatch('threatlint:view', { view: 'settings' });
         await settle(5);
         for (const id of ['management-source-role-notice', 'management-role-notice']) {
-          const copies = f.document
-            .querySelectorAll('.management-role-notice')
-            .filter(item => item.id === id);
+          const copies = [...f.document.querySelectorAll('.management-role-notice')].filter(
+            item => item.id === id,
+          );
           assert.equal(copies.length, 1, id);
         }
       },
@@ -569,7 +567,7 @@ describe('Feature: organization members are listed, changed, removed and invited
     members,
     roles: ROLES,
   });
-  const rows = f => f.$('management-members').querySelectorAll('.management-member');
+  const rows = f => [...f.$('management-members').querySelectorAll('.management-member')];
   const toasts = f => f.events.filter(event => event.name === 'toast').map(event => event.detail);
 
   it(
@@ -606,7 +604,7 @@ describe('Feature: organization members are listed, changed, removed and invited
       assert.equal(f.$('management-members').children[0].textContent, 'Organization members (2)');
       const [active, blocked] = rows(f);
       assert.deepEqual(
-        active.querySelectorAll('button').map(item => item.textContent),
+        [...active.querySelectorAll('button')].map(item => item.textContent),
         ['Save role', 'Remove access'],
       );
       assert.equal(active.querySelector('select').getAttribute('aria-label'), 'Role for Bob');
@@ -616,7 +614,7 @@ describe('Feature: organization members are listed, changed, removed and invited
         ROLES,
       );
       assert.deepEqual(
-        blocked.querySelectorAll('button').map(item => item.textContent),
+        [...blocked.querySelectorAll('button')].map(item => item.textContent),
         ['Restore access'],
       );
       assert.match(blocked.textContent, /Access removed\. Restore access explicitly/);
@@ -727,16 +725,18 @@ describe('Feature: organization members are listed, changed, removed and invited
   const path = (item, action = '') => `${LIST}/${item.id}${action}`;
   function inviteForm(f) {
     const form = f.$('management-members').querySelector('.management-invite-member');
-    const [email] = form.querySelectorAll('input');
-    const [role] = form.querySelectorAll('select');
-    const [send] = form.querySelectorAll('button');
+    const [email] = [...form.querySelectorAll('input')];
+    const [role] = [...form.querySelectorAll('select')];
+    const [send] = [...form.querySelectorAll('button')];
     return { form, email, role, send };
   }
-  const pendingRows = f => f.$('management-members').querySelectorAll('.management-invitation');
+  const pendingRows = f => [
+    ...f.$('management-members').querySelectorAll('.management-invitation'),
+  ];
   const pendingNote = f =>
     f.$('management-members').querySelector('.management-invitations').querySelectorAll('p')[0];
-  const labels = row => row.querySelectorAll('button').map(item => item.textContent);
-  const lines = row => row.querySelectorAll('span').map(item => item.textContent);
+  const labels = row => [...row.querySelectorAll('button')].map(item => item.textContent);
+  const lines = row => [...row.querySelectorAll('span')].map(item => item.textContent);
 
   it(
     'Scenario: Given an administrator of a company, when access loads, then the invite form ' +
@@ -1147,14 +1147,11 @@ describe('Feature: Integrations rows connect, and saved connections are activate
     f.dispatch('threatlint:settings-section', { section: 'integrations' });
     await until(() => f.$('management-connections').children.length > 0);
     const card = id =>
-      f
-        .$('management-connections')
-        .querySelectorAll('article')
-        .find(item => item.querySelector('strong').textContent === `${id} name`);
+      [...f.$('management-connections').querySelectorAll('article')].find(
+        item => item.querySelector('strong').textContent === `${id} name`,
+      );
     const action = (id, label) =>
-      card(id)
-        .querySelectorAll('button')
-        .find(item => item.textContent === label);
+      [...card(id).querySelectorAll('button')].find(item => item.textContent === label);
     return { f, card, action };
   }
 
@@ -1255,11 +1252,11 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       'offers Connect',
     async () => {
       const { f } = await integrations();
-      const groups = f.$('management-connections').querySelectorAll('section');
+      const groups = [...f.$('management-connections').querySelectorAll('section')];
       assert.deepEqual(
         groups.map(group => [
           group.querySelector('h3').textContent,
-          group.querySelectorAll('li').map(item => item.dataset.integration),
+          [...group.querySelectorAll('li')].map(item => item.dataset.integration),
         ]),
         [
           ['Issue trackers', ['azure-boards', 'jira', 'github-issues', 'defectdojo', 'servicenow']],
@@ -1279,10 +1276,9 @@ describe('Feature: Integrations rows connect, and saved connections are activate
         ],
       );
       const row = id =>
-        f
-          .$('management-connections')
-          .querySelectorAll('li')
-          .find(item => item.dataset.integration === id);
+        [...f.$('management-connections').querySelectorAll('li')].find(
+          item => item.dataset.integration === id,
+        );
       const state = id => [
         row(id).querySelector('.integration-status').textContent,
         row(id).querySelector('.integration-row-actions button').textContent,
@@ -1295,7 +1291,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       const details = row('github').querySelector('.integration-connections');
       assert.equal(details.hidden, true);
       assert.deepEqual(
-        details.querySelectorAll('strong').map(item => item.textContent),
+        [...details.querySelectorAll('strong')].map(item => item.textContent),
         ['gh-1 name', 'gh-2 name'],
       );
       const manage = row('github').querySelector('.integration-row-actions button');
@@ -1315,9 +1311,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       'the saved provider locked',
     async () => {
       const { f, action } = await integrations({ connections: [scm] });
-      const connect = f
-        .$('management-connections')
-        .querySelectorAll('li')
+      const connect = [...f.$('management-connections').querySelectorAll('li')]
         .find(item => item.dataset.integration === 'jira')
         .querySelector('.integration-row-actions button');
       assert.equal(connect.textContent, 'Connect');
@@ -1365,13 +1359,12 @@ describe('Feature: Integrations rows connect, and saved connections are activate
         },
       );
       const row = id =>
-        f
-          .$('management-connections')
-          .querySelectorAll('li')
-          .find(item => item.dataset.integration === id);
+        [...f.$('management-connections').querySelectorAll('li')].find(
+          item => item.dataset.integration === id,
+        );
       row('jira').querySelector('.integration-row-actions button').click();
       f.$('management-connection-name').value = '  Team Jira ';
-      const fields = f.$('management-connection-fields').querySelectorAll('input');
+      const fields = [...f.$('management-connection-fields').querySelectorAll('input')];
       assert.deepEqual(
         fields.map(input => [input.name, input.type, input.required]),
         [
@@ -1431,9 +1424,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       assert.equal(f.$('management-save-connection').disabled, false);
       assert.equal(toasts(f).length, 1);
       assert.deepEqual(
-        f
-          .$('management-connections')
-          .querySelectorAll('li')
+        [...f.$('management-connections').querySelectorAll('li')]
           .filter(item => item.querySelector('.integration-status').textContent !== 'Not connected')
           .map(item => item.dataset.integration),
         ['jira'],
@@ -1462,9 +1453,9 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       'then the buttons are disabled, no dialog opens and nothing is posted',
     async () => {
       const { f } = await integrations({ access: { role: 'analyst', permissions: ANALYST } });
-      const connect = f
-        .$('management-connections')
-        .querySelectorAll('.integration-row-actions button');
+      const connect = [
+        ...f.$('management-connections').querySelectorAll('.integration-row-actions button'),
+      ];
       assert.equal(connect.length, 14);
       assert.equal(
         connect.every(item => item.disabled),
@@ -1796,7 +1787,7 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
     const form = f.$('management-avit-form');
     const field = name => form.elements.namedItem(name);
     const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
-    const rows = () => f.$('management-avits').querySelectorAll('article');
+    const rows = () => [...f.$('management-avits').querySelectorAll('article')];
     const posts = () => f.requests.filter(request => request.url === ITEMS);
     return { f, form, field, submit, rows, posts };
   }
@@ -1938,7 +1929,7 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
       a.submit();
       assert.equal(a.f.$('management-avit-status').textContent, 'Loading AVITs from ServiceNow…');
       assert.equal(
-        a.form.querySelectorAll('input, select').every(input => input.disabled),
+        [...a.form.querySelectorAll('input, select')].every(input => input.disabled),
         true,
       );
       assert.equal(a.form.querySelector('[type="submit"]').disabled, true);
@@ -1954,7 +1945,7 @@ describe('Feature: the ServiceNow AVIT browser loads, pages, refuses and suggest
       assert.equal(a.f.$('management-avit-status').textContent, 'AVIT refresh failed.');
       assert.equal(a.rows().length, 1);
       assert.equal(
-        a.form.querySelectorAll('input, select').some(input => input.disabled),
+        [...a.form.querySelectorAll('input, select')].some(input => input.disabled),
         false,
       );
       assert.equal(a.form.querySelector('[type="submit"]').disabled, false);
@@ -2269,10 +2260,9 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
     await f.ready();
     await until(() => f.$('management-count-total').textContent === String(list.length));
     const ids = () =>
-      f
-        .$('management-findings')
-        .querySelectorAll('h3')
-        .map(title => title.textContent.split(' · ')[0]);
+      [...f.$('management-findings').querySelectorAll('h3')].map(
+        title => title.textContent.split(' · ')[0],
+      );
     const filter = (id, value, event) => {
       f.$(id).value = value;
       f.$(id).dispatchEvent(new Event(event));
@@ -2289,7 +2279,7 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
       assert.equal(f.$('management-count-open').textContent, '3');
       assert.equal(f.$('management-count-fp').textContent, '1');
       assert.deepEqual(ids(), ['OPEN-1', 'DONE-2', 'FP-3', 'RES-4', 'OFF-5', 'SNOW-6']);
-      const rows = f.$('management-findings').querySelectorAll('article');
+      const rows = [...f.$('management-findings').querySelectorAll('article')];
       assert.equal(
         rows[0].querySelector('p').textContent,
         'Team Jira · Jira Cloud · F-9 · Created by Threatlint',
@@ -2348,10 +2338,9 @@ describe('Feature: the issue inbox counts, filters and offers closure', () => {
         finding(`SEV-${index}`, { severity }),
       );
       const { f } = await inbox(list);
-      const badges = f
-        .$('management-findings')
-        .querySelectorAll('article')
-        .map(row => row.querySelector('.management-severity'));
+      const badges = [...f.$('management-findings').querySelectorAll('article')].map(row =>
+        row.querySelector('.management-severity'),
+      );
       assert.deepEqual(
         badges.map(badge => [badge.textContent, badge.className]),
         SEVERITY_BADGES,

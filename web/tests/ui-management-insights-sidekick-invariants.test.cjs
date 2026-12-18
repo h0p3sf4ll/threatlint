@@ -148,16 +148,14 @@ function sidekick({
       await settle(3);
     },
     buttonIn: (view, label) =>
-      body(view)
-        .querySelectorAll('button')
-        .find(item => item.textContent === label),
+      [...body(view).querySelectorAll('button')].find(item => item.textContent === label),
     jobs: () =>
       requests.filter(request => request.method === 'POST' && request.url === '/api/sidekick/jobs'),
   };
 }
 
 const hasButton = label => root =>
-  root.querySelectorAll('button').some(item => item.textContent === label);
+  [...root.querySelectorAll('button')].some(item => item.textContent === label);
 
 async function exportMissing(names) {
   const page = sidekick({
@@ -262,7 +260,7 @@ describe('Feature: Sidekick requests and downloads use the signed-in profile', (
     const run = { id: 'run-1', created_at: '2026-01-02T03:04:05Z', loadout: HOSTILE, rows: 1 };
     const page = sidekick({ routes: { 'GET /api/sidekick/runs*': () => ({ runs: [run] }) } });
     await page.show('sk-reports', hasButton('Workbook'));
-    const cells = page.body('sk-reports').querySelectorAll('td');
+    const cells = [...page.body('sk-reports').querySelectorAll('td')];
     assert.equal(
       cells.some(cell => cell.textContent === HOSTILE),
       true,
@@ -777,7 +775,7 @@ describe('Feature: the Sidekick trend chart', () => {
       const page = trendsPage();
       await page.show('sk-trends', drawn);
       const body = page.body('sk-trends');
-      const tooltips = body.querySelectorAll('.chart-tooltip');
+      const tooltips = [...body.querySelectorAll('.chart-tooltip')];
       assert.equal(tooltips.length, 1, 'one tooltip, inside the trends view');
       const [tooltip] = tooltips;
       assert.equal(tooltip.id, '', 'no id: #chart-tooltip belongs to the Metrics view');

@@ -4,15 +4,19 @@
  * One fake DOM and script loader for the front-end tests.
  *
  * The Workbench front end is a set of classic browser scripts, so its tests run the real files
- * from web/public in a vm context against these fakes. Two properties matter more than fidelity:
+ * from web/public in a vm context against these fakes. Three properties matter more than fidelity:
  *
  * - Secure by default: writing innerHTML (or insertAdjacentHTML / outerHTML) throws unless the
  *   test opts out, so a script that starts rendering provider text as HTML fails its tests.
  * - Honest coverage: loadPublicScript compiles under the file's real path, so
  *   `node --test --experimental-test-coverage` attributes lines to web/public.
  *
- * Deliberate limits: events bubble but are never captured, `children` and query results are
- * plain arrays (so array methods work where a browser would refuse), and nothing is laid out.
+ * - Browser-shaped query results: `querySelectorAll` returns a static NodeList with no array
+ *   methods, so a script that calls `.find` or `.map` on one fails here as it does in a browser.
+ *   Spread it or use Array.from first.
+ *
+ * Deliberate limits: events bubble but are never captured, `children` is a plain array (so array
+ * methods work on it where a browser's HTMLCollection would refuse), and nothing is laid out.
  */
 
 const fs = require('node:fs');
@@ -221,6 +225,50 @@ function matchesSteps(element, steps, index) {
 
 const matchesSelector = (element, alternatives) =>
   alternatives.some(steps => matchesSteps(element, steps, steps.length - 1));
+
+/**
+ * A static list shaped like the NodeList a browser's querySelectorAll returns: indexed, `length`,
+ * `item`, `forEach`, `entries`, `keys`, `values` and iterable, with no array methods.
+ */
+class FakeNodeList {
+  #items;
+
+  constructor(items) {
+    this.#items = items;
+    items.forEach((item, index) =>
+      Object.defineProperty(this, index, { value: item, enumerable: true }),
+    );
+    Object.freeze(this);
+  }
+
+  get length() {
+    return this.#items.length;
+  }
+
+  item(index) {
+    return this.#items[index] ?? null;
+  }
+
+  forEach(callback, thisArg) {
+    this.#items.forEach((node, index) => callback.call(thisArg, node, index, this));
+  }
+
+  entries() {
+    return this.#items.entries();
+  }
+
+  keys() {
+    return this.#items.keys();
+  }
+
+  values() {
+    return this.#items.values();
+  }
+
+  [Symbol.iterator]() {
+    return this.#items.values();
+  }
+}
 
 /** Every element below `root` in document order, optionally filtered. */
 function descendants(root, predicate = () => true) {
@@ -588,7 +636,7 @@ class FakeElement extends EventTarget {
 
   querySelectorAll(selector) {
     const alternatives = parseSelector(selector);
-    return descendants(this, element => matchesSelector(element, alternatives));
+    return new FakeNodeList(descendants(this, element => matchesSelector(element, alternatives)));
   }
 
   querySelector(selector) {
@@ -751,7 +799,7 @@ class FakeDocument extends EventTarget {
       if (root !== this.body && matchesSelector(root, alternatives)) found.add(root);
       for (const element of root.querySelectorAll(selector)) found.add(element);
     }
-    return [...found];
+    return new FakeNodeList([...found]);
   }
 
   querySelector(selector) {
@@ -897,6 +945,7 @@ module.exports = {
   DetailEvent,
   FakeDocument,
   FakeElement,
+  FakeNodeList,
   FakeText,
   HTML_GUARD,
   PUBLIC_DIR,

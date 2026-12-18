@@ -124,9 +124,10 @@ function management({
     location: { replace: target => replaced.push(target) },
     FormData: class {
       constructor(form) {
-        this.entries = form
-          .querySelectorAll('input, select')
-          .map(input => [input.name, input.value]);
+        this.entries = [...form.querySelectorAll('input, select')].map(input => [
+          input.name,
+          input.value,
+        ]);
       }
 
       [Symbol.iterator]() {
@@ -260,7 +261,7 @@ describe('Feature: the shared AVIT filter form is cloned clean', () => {
       for (const input of clone.querySelectorAll('[list]')) {
         assert.match(input.getAttribute('list'), /^management-avit-sg-/);
       }
-      const originalLists = page.original.querySelectorAll('datalist');
+      const originalLists = [...page.original.querySelectorAll('datalist')];
       assert.equal(
         originalLists.every(list => list.children.length === 1),
         true,
@@ -391,9 +392,7 @@ describe('Feature: an expired session stops an issue pull', () => {
         routes: { '/api/access/members/auth0%7Cme': () => response({ signedOut: true }) },
       });
       await page.ready();
-      page
-        .$('management-members')
-        .querySelectorAll('button')
+      [...page.$('management-members').querySelectorAll('button')]
         .find(item => item.textContent === 'Remove access')
         .click();
       await until(() => page.replaced.length > 0);
@@ -443,18 +442,15 @@ async function integrations(options = {}, connection = JIRA, extra = {}) {
   );
   await until(() => page.$('management-connections').querySelectorAll('button').length > 0);
   const find = label =>
-    page
-      .$('management-connections')
-      .querySelectorAll('button')
-      .find(item => item.textContent === label);
+    [...page.$('management-connections').querySelectorAll('button')].find(
+      item => item.textContent === label,
+    );
   return { page, find };
 }
 
 /** Opens the connect dialog of a catalogue row from its Connect button. */
 function connectRow(page, row) {
-  page
-    .$('management-connections')
-    .querySelectorAll('li')
+  [...page.$('management-connections').querySelectorAll('li')]
     .find(item => item.dataset.integration === row)
     .querySelector('.integration-row-actions button')
     .click();
@@ -472,10 +468,9 @@ function submitConnection(page) {
 
 /** The names of the fields the dialog rendered, hidden ones included, in order. */
 function fieldNames(page) {
-  return page
-    .$('management-connection-fields')
-    .querySelectorAll('input, select')
-    .map(control => control.name);
+  return [...page.$('management-connection-fields').querySelectorAll('input, select')].map(
+    control => control.name,
+  );
 }
 
 /** The names of the secrets the dialog rendered: the static token row, then the built ones. */
@@ -483,10 +478,9 @@ function secretNames(page) {
   const row = page.$('management-connection-token-row');
   const token = !row.hidden || row.dataset.whenField ? ['token'] : [];
   return token.concat(
-    page
-      .$('management-connection-secrets')
-      .querySelectorAll('.secret-field')
-      .map(wrap => wrap.dataset.secret),
+    [...page.$('management-connection-secrets').querySelectorAll('.secret-field')].map(
+      wrap => wrap.dataset.secret,
+    ),
   );
 }
 
@@ -585,14 +579,12 @@ describe('Feature: the connection dialog renders the fields and secrets its prov
         const { page } = await integrations({}, { ...JIRA, id: 'jira-x' });
         connectRow(page, 'azure-devops');
         const wrap = name =>
-          page
-            .$('management-connection-fields')
-            .querySelectorAll('.management-field')
-            .find(item => item.dataset.field === name);
-        const password = page
-          .$('management-connection-secrets')
-          .querySelectorAll('.secret-field')
-          .find(item => item.dataset.secret === 'password');
+          [...page.$('management-connection-fields').querySelectorAll('.management-field')].find(
+            item => item.dataset.field === name,
+          );
+        const password = [
+          ...page.$('management-connection-secrets').querySelectorAll('.secret-field'),
+        ].find(item => item.dataset.secret === 'password');
         const entra = ['username', 'tenantId', 'clientId'];
         assert.equal(page.$('management-field-signIn').value, 'pat');
         assert.deepEqual(
@@ -712,9 +704,7 @@ describe('Feature: the connection dialog renders the fields and secrets its prov
       );
       assert.deepEqual(plain(toasts), [{ message: 'Bitbucket connected.', error: false }]);
       assert.equal(page.$('integration-connections-bitbucket').hidden, false);
-      page
-        .$('integration-connections-bitbucket')
-        .querySelectorAll('button')
+      [...page.$('integration-connections-bitbucket').querySelectorAll('button')]
         .find(item => item.textContent === 'Edit')
         .click();
       assert.deepEqual(
@@ -759,20 +749,16 @@ describe('Feature: the connection dialog renders the fields and secrets its prov
           new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
         );
         const card = id =>
-          page
-            .$('management-connections')
-            .querySelectorAll('article')
-            .find(item => item.querySelector('strong').textContent === `${id} name`);
+          [...page.$('management-connections').querySelectorAll('article')].find(
+            item => item.querySelector('strong').textContent === `${id} name`,
+          );
         const offers = id =>
-          card(id)
-            .querySelectorAll('button')
-            .some(item => item.textContent === 'Set default');
+          [...card(id).querySelectorAll('button')].some(item => item.textContent === 'Set default');
         await until(() => card('gh-2'));
         assert.deepEqual(['gh-1', 'gh-2', 'gh-3'].map(offers), [false, true, false]);
         const toasts = [];
         page.document.addEventListener('threatlint:toast', event => toasts.push(event.detail));
-        card('gh-2')
-          .querySelectorAll('button')
+        [...card('gh-2').querySelectorAll('button')]
           .find(item => item.textContent === 'Set default')
           .click();
         await until(() => toasts.length === 1);
@@ -803,10 +789,9 @@ describe('Feature: the connection dialog renders the fields and secrets its prov
         new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
       );
       await until(() => page.$('management-connections').querySelectorAll('li').length > 0);
-      const rows = page
-        .$('management-connections')
-        .querySelectorAll('li')
-        .map(item => item.dataset.integration);
+      const rows = [...page.$('management-connections').querySelectorAll('li')].map(
+        item => item.dataset.integration,
+      );
       const rendered = [];
       for (const provider of published) {
         connectRow(page, rows.includes(provider.id) ? provider.id : provider.id.split('-')[0]);
@@ -870,7 +855,7 @@ describe('Feature: issue inbox and connection text stays text', () => {
       await page.ready();
       await until(() => page.$('management-findings').querySelectorAll('h3').length === 4);
       const inbox = page.$('management-findings');
-      const titles = inbox.querySelectorAll('h3').map(title => title.children[0]);
+      const titles = [...inbox.querySelectorAll('h3')].map(title => title.children[0]);
       assert.deepEqual(
         titles.map(title => title.tagName),
         ['A', 'SPAN', 'SPAN', 'SPAN'],
@@ -946,10 +931,9 @@ describe('Feature: destructive management actions ask first', () => {
         const company = { name: 'Acme', slug: 'acme' };
         const page = management({ access, company, confirmAnswer: accepted });
         await page.ready();
-        const remove = page
-          .$('management-members')
-          .querySelectorAll('button')
-          .find(item => item.textContent === 'Remove access');
+        const remove = [...page.$('management-members').querySelectorAll('button')].find(
+          item => item.textContent === 'Remove access',
+        );
         remove.click();
         await settle(5);
         assert.match(page.confirms[0], /^Remove Bob from Acme\?/);
@@ -986,10 +970,9 @@ describe('Feature: management sends error false with a success toast', () => {
         new DetailEvent('threatlint:settings-section', { detail: { section: 'integrations' } }),
       );
       const remove = () =>
-        page
-          .$('management-connections')
-          .querySelectorAll('button')
-          .find(item => item.textContent === 'Remove');
+        [...page.$('management-connections').querySelectorAll('button')].find(
+          item => item.textContent === 'Remove',
+        );
       await until(() => remove());
       remove().click();
       await until(() => details.length === 1);
