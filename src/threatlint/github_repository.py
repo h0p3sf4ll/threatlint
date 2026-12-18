@@ -1,7 +1,9 @@
 """Trusted GitHub origins and host-scoped credentials for AVIT repository actions.
 
-Only local settings select the API host. AVIT content and repository responses
-cannot redirect credentials to another host. App authentication fails closed.
+Only local settings, or the Workbench's connections handed to this process (scm/handoff.py), select the
+API host. AVIT content and repository responses cannot redirect credentials to another host. App
+authentication fails closed. While a hand-off is active it is the only source: the owner's connection,
+else the unscoped connections on one host, and never the App configuration, a token variable or gh.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import urllib.parse
 from threatlint import github_app, github_app_config, tls
 from threatlint.github_app_payloads import GitHubAppError
 from threatlint.kernel.program_search import find_program
+from threatlint.scm import handoff
 
 _TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 _HOST = re.compile(
@@ -73,8 +76,24 @@ def _endpoints(url: str) -> dict[str, str]:
     return {"api_url": f"https://{host}/api/v3", "web_url": f"https://{host}", "hostname": host}
 
 
-def endpoints() -> dict[str, str]:
-    """Canonical API URL, web origin, and CLI hostname from trusted configuration."""
+def _handed(organization: str) -> handoff.Handed:
+    """The Workbench's GitHub connection for an owner; GitHubAppError when none covers it."""
+    try:
+        row = handoff.github(organization)
+    except handoff.HandoffError as exc:
+        raise GitHubAppError(str(exc)) from None
+    if row is None:
+        raise GitHubAppError(
+            handoff.missing(f"GitHub owner {organization}" if organization else "GitHub")
+        )
+    return row
+
+
+def endpoints(organization: str = "") -> dict[str, str]:
+    """Canonical API URL, web origin, and CLI hostname from trusted configuration, or from the Workbench's
+    connection for the owner while a hand-off is active."""
+    if handoff.active():
+        return _endpoints(_handed(organization).api_base)
     saved = github_app_config.saved_config()
     api = (
         os.environ.get(github_app_config.API_URL_ENV, "").strip()
@@ -116,8 +135,11 @@ def _checked_token(value: str) -> str:
     return value
 
 
-def token() -> tuple[str, str]:
-    """App token, then host-specific environment token, then the host's gh login."""
+def token(organization: str = "") -> tuple[str, str]:
+    """App token, then host-specific environment token, then the host's gh login; with a Workbench
+    hand-off, only its connection for the owner."""
+    if handoff.active():
+        return _checked_token(_handed(organization).token), handoff.SOURCE
     origins = endpoints()
     config = github_app.load_config()
     if config:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import io
+import base64
 import json
 import re
 import threading
@@ -237,6 +238,27 @@ def test_given_a_credential_without_an_api_base_when_loaded_then_its_provider_de
 ):
     [connection] = fleet.load_connections(credential(provider, ""))
     assert (connection.provider, connection.api_base) == (provider, default)
+
+
+@pytest.mark.parametrize(
+    ("token_type", "header"),
+    [
+        ("", "Basic " + base64.b64encode(b":tok-synthetic").decode()),
+        ("bearer", "Bearer tok-synthetic"),
+    ],
+    ids=["pat", "entra"],
+)
+def test_given_an_azure_devops_credential_when_its_client_is_built_then_its_token_type_picks_the_header(
+    token_type, header
+):
+    item = {"id": "x", "provider": "azure-devops", "organization": "acme", "token": "tok-synthetic"}
+    env = {
+        fleet.CREDENTIALS_ENV: json.dumps(
+            {"connections": [{**item, **({"tokenType": token_type} if token_type else {})}]}
+        )
+    }
+    api = fleet.client(fleet.load_connections(env)[0], Opener(lambda _url: 404), sleep=no_sleep)
+    assert api.http.headers["Authorization"] == header
 
 
 def test_given_a_data_center_credential_without_an_api_base_when_loaded_then_it_is_refused():

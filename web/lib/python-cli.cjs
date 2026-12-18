@@ -57,7 +57,9 @@ function absolutePythonPath(value) {
   return absoluteEntries(value).join(path.delimiter);
 }
 
-// The OS keychain needs keyring; prefer an interpreter on PATH that has it (PDF export needs only the standard library).
+// Saved secrets are sealed (src/threatlint/kernel/secret_box.py), which needs cryptography, and the OS keychain
+// needs keyring: prefer an interpreter on PATH that has cryptography, then one that also has keyring (PDF export
+// needs only the standard library).
 let chosenPython;
 function python() {
   if (process.env.THREATLINT_PYTHON) return process.env.THREATLINT_PYTHON;
@@ -80,7 +82,10 @@ function python() {
   const score = file => {
     const probe = spawnSync(
       file,
-      pythonArgs(['-c', 'import importlib.util as u;print(int(bool(u.find_spec("keyring"))))']),
+      pythonArgs([
+        '-c',
+        'import importlib.util as u;print(2*bool(u.find_spec("cryptography"))+bool(u.find_spec("keyring")))',
+      ]),
       {
         encoding: 'utf8',
         timeout: 10_000,

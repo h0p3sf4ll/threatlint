@@ -121,23 +121,17 @@ def test_given_a_saved_target_when_status_json_is_fed_back_to_token_then_the_sam
 @pytest.mark.parametrize(
     "module,save,name",
     [
+        (ado_login, lambda: ado_login.save("contoso", ADO_PAT), "ado.json"),
         (gl, lambda: gl.save(GITLAB_TOKEN, base_url="https://gitlab.corp.example"), "gitlab.json"),
         (bl, lambda: bl.save("bitbucket", BITBUCKET_TOKEN, workspace="acme"), "bitbucket.json"),
     ],
 )
-def test_given_a_profile_home_when_a_token_is_saved_then_the_store_lives_inside_that_profile(
-    module, save, name, isolated_stores
+def test_given_threatlint_home_when_a_token_is_saved_then_the_store_lives_there(
+    module, save, name, tmp_path
 ):
-    expected = isolated_stores / ".threatlint" / name
+    expected = tmp_path / "threatlint-home" / name
     assert module.store_path() == expected
     assert save() == str(expected)
-    assert expected.is_file()
-
-
-def test_given_threatlint_home_when_an_ado_pat_is_saved_then_the_store_lives_there(tmp_path):
-    expected = tmp_path / "threatlint-home" / "ado.json"
-    assert ado_login.store_path() == expected
-    assert ado_login.save("contoso", ADO_PAT) == str(expected)
     assert expected.is_file()
 
 

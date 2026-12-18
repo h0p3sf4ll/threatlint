@@ -9,7 +9,6 @@ It never modifies the checkout, runs repository code, approves, or merges a PR.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
@@ -23,11 +22,12 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from . import servicenow as sn, tls
-from .kernel import transport
+from .kernel import secret_box, transport
 from .kernel.program_search import with_program_search
 from .avit_redaction import KNOWN_TOKENS
 from .avit_report import ResolveError, verdict_for
 from .finding_review import _structure, is_conservative, report_fields
+from .scm import handoff
 
 _MAX_PATCH = 256 * 1024
 _MAX_FILE = 1024 * 1024
@@ -310,7 +310,7 @@ _NoRedirect = transport.NoRedirect
 
 def _request(
     base: str,
-    pat: str,
+    authorization: str,
     path: str = "",
     *,
     params: dict | None = None,
@@ -324,7 +324,7 @@ def _request(
         data=encoded,
         method=method,
         headers={
-            "Authorization": "Basic " + base64.b64encode(f":{pat}".encode()).decode(),
+            "Authorization": authorization,
             "Accept": "application/json",
             "Content-Type": "application/json",
         },
@@ -344,11 +344,11 @@ def _request(
         result = json.loads(data)
     except urllib.error.HTTPError as exc:
         raise ResolveError(
-            f"Azure DevOps PR operation failed (HTTP {exc.code}); check service-account Code write and PR permissions"
+            f"Azure DevOps PR operation failed (HTTP {exc.code}); check the Azure DevOps connection's Code write and PR permissions"
         ) from None
     except (urllib.error.URLError, TimeoutError, ValueError):
         raise ResolveError(
-            "Azure DevOps PR operation failed; check connectivity and service-account access"
+            "Azure DevOps PR operation failed; check connectivity and the Azure DevOps connection's access"
         ) from None
     if not isinstance(result, dict):
         raise ResolveError("Azure DevOps returned an unreadable PR response")
@@ -399,14 +399,18 @@ _IDENTITY = re.compile(
 )
 
 
-def _ado_identity(base: str, identities: str, pat: str, email: str, sha: str) -> tuple[str, str]:
+def _ado_identity(
+    base: str, identities: str, authorization: str, email: str, sha: str
+) -> tuple[str, str]:
     """(id, display name) of the account behind a commit, or ("", "").
 
     The account that pushed the commit is a real Azure DevOps identity even when the commit email is a vendor or
     personal address, and needs no extra PAT scope. Identity search by email is the fallback.
     """
     try:
-        pusher = (_request(base, pat, f"/commits/{sha}").get("push") or {}).get("pushedBy") or {}
+        pusher = (_request(base, authorization, f"/commits/{sha}").get("push") or {}).get(
+            "pushedBy"
+        ) or {}
         if (
             isinstance(pusher.get("id"), str)
             and _IDENTITY.fullmatch(pusher["id"])
@@ -419,7 +423,7 @@ def _ado_identity(base: str, identities: str, pat: str, email: str, sha: str) ->
     try:
         rows = _request(
             identities,
-            pat,
+            authorization,
             params={"searchFilter": "General", "filterValue": email, "queryMembership": "None"},
         ).get("value")
     except ResolveError:
@@ -434,11 +438,14 @@ def _ado_identity(base: str, identities: str, pat: str, email: str, sha: str) ->
     return "", ""
 
 
-def _branch_pushers(base: str, pat: str, branch_ref: str) -> list[tuple[str, str]]:
+def _branch_pushers(base: str, authorization: str, branch_ref: str) -> list[tuple[str, str]]:
     """(id, display name) of the people who most recently pushed to the target branch; no automation."""
     try:
         rows = _request(
-            base, pat, "/pushes", params={"searchCriteria.refName": branch_ref, "$top": 50}
+            base,
+            authorization,
+            "/pushes",
+            params={"searchCriteria.refName": branch_ref, "$top": 50},
         ).get("value")
     except ResolveError:
         return []
@@ -458,7 +465,7 @@ def _branch_pushers(base: str, pat: str, branch_ref: str) -> list[tuple[str, str
 
 def _ado_reviewers(
     base: str,
-    pat: str,
+    authorization: str,
     organization: str,
     number: int,
     authors: list[tuple[str, str, str]],
@@ -482,7 +489,7 @@ def _ado_reviewers(
         try:
             _request(
                 base,
-                pat,
+                authorization,
                 f"/pullrequests/{number}/reviewers/{identity}",
                 body={"vote": 0},
                 method="PUT",
@@ -495,11 +502,11 @@ def _ado_reviewers(
     for name, email, sha in authors:
         if len(added) >= _MAX_REVIEWERS:
             break
-        identity, display = _ado_identity(base, identities, pat, email, sha)
+        identity, display = _ado_identity(base, identities, authorization, email, sha)
         if not identity or (identity.casefold() not in ids and not add(identity, display or name)):
             unresolved.append(name)
     if not added and branch_ref:
-        for identity, display in _branch_pushers(base, pat, branch_ref):
+        for identity, display in _branch_pushers(base, authorization, branch_ref):
             if len(added) >= _MAX_REVIEWERS:
                 break
             add(identity, display)
@@ -519,9 +526,9 @@ def notice(result: dict) -> str:
     return text + "; branch-policy reviewers and code owners are notified where configured"
 
 
-def _ref(base: str, pat: str, name: str) -> str:
+def _ref(base: str, authorization: str, name: str) -> str:
     rows = _request(
-        base, pat, "/refs", params={"filter": name.removeprefix("refs/"), "$top": 100}
+        base, authorization, "/refs", params={"filter": name.removeprefix("refs/"), "$top": 100}
     ).get("value")
     if not isinstance(rows, list):
         raise ResolveError("Azure DevOps did not return readable branch references")
@@ -616,9 +623,15 @@ def create_fix_pr(
     publisher = _PUBLISHERS.get(canonical["scm"])
     if publisher is None:  # The gate above admits only providers with a publisher.
         raise ResolveError("No fix-PR publisher exists for this repository's SCM")
-    return publisher(
-        avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, profile=profile
-    )
+    try:
+        return publisher(
+            avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, profile=profile
+        )
+    except (
+        secret_box.SecretBoxError,
+        handoff.HandoffError,
+    ) as exc:  # fixed sentences that never hold a secret
+        raise ResolveError(str(exc)) from None
 
 
 def _publish_github(
@@ -648,23 +661,30 @@ def _publish_gitlab(
 def _publish_azure_devops(
     avit, verdict, repo, canonical, patch, head, changes, tree, avit_label, *, profile
 ) -> dict:
-    """Create or reuse the Azure DevOps fix PR over REST with the service-account PAT."""
+    """Create or reuse the Azure DevOps fix PR over REST with the organization's PR identity (the Workbench
+    connection, or the CLI's Parameter Store service account)."""
     target_ref = "refs/heads/" + canonical["branch"]
-    from .ado_login import AdoLoginError, service_account_pat
+    from . import ado_login
 
     try:
-        pat, _source = service_account_pat(canonical["organization"], profile)
-    except AdoLoginError as exc:
+        authorization, _source, secret = ado_login.authorization(
+            canonical["organization"], profile, write=True
+        )
+    except ado_login.AdoLoginError as exc:
         raise ResolveError(str(exc)) from None
-    if pat in patch or pat in json.dumps(changes):
-        raise ResolveError("The proposed fix contains the service-account credential")
+    if not authorization:
+        raise ResolveError(
+            handoff.missing(f"Azure DevOps organization {canonical['organization']}")
+        )
+    if secret in patch or secret in json.dumps(changes):
+        raise ResolveError("The proposed fix contains the Azure DevOps credential")
     quote = lambda value: urllib.parse.quote(value, safe="")
     base = f"https://dev.azure.com/{quote(canonical['organization'])}/{quote(canonical['project'])}/_apis/git/repositories/{quote(canonical['name'])}"
-    repository = _request(base, pat)
+    repository = _request(base, authorization)
     repo_id = repository.get("id")
     if not isinstance(repo_id, str) or not re.fullmatch(r"[a-fA-F0-9-]{36}", repo_id):
         raise ResolveError("Azure DevOps did not identify the target repository")
-    if _ref(base, pat, target_ref) != head:
+    if _ref(base, authorization, target_ref) != head:
         raise ResolveError(
             "The target branch changed since review; review its current revision before opening a fix PR"
         )
@@ -672,7 +692,7 @@ def _publish_azure_devops(
     source_ref = f"refs/heads/threatlint/{avit.lower()}-{fingerprint}"
     pulls = _request(
         base,
-        pat,
+        authorization,
         "/pullrequests",
         params={
             "searchCriteria.sourceRefName": source_ref,
@@ -687,9 +707,9 @@ def _publish_azure_devops(
         or any(not isinstance(pull, dict) for pull in pulls)
     ):
         raise ResolveError("Azure DevOps did not return an unambiguous fix PR lookup")
-    branch_commit = _ref(base, pat, source_ref)
+    branch_commit = _ref(base, authorization, source_ref)
     if branch_commit:
-        commit = _request(base, pat, f"/commits/{branch_commit}")
+        commit = _request(base, authorization, f"/commits/{branch_commit}")
         if commit.get("parents") != [head] or commit.get("treeId") != tree:
             raise ResolveError(
                 "The existing fix branch differs from the reviewed proposal; it was not overwritten"
@@ -709,7 +729,7 @@ def _publish_azure_devops(
         if not branch_commit:
             pushed = _request(
                 base,
-                pat,
+                authorization,
                 "/pushes",
                 body={
                     "refUpdates": [{"name": source_ref, "oldObjectId": "0" * 40}],
@@ -751,7 +771,7 @@ def _publish_azure_devops(
         )
         pull = _request(
             base,
-            pat,
+            authorization,
             "/pullrequests",
             body={
                 "sourceRefName": source_ref,
@@ -780,7 +800,7 @@ def _publish_azure_devops(
     if pulls and pull.get("isDraft") is True and pull.get("status") == "active":
         # Earlier Threatlint versions opened drafts, which notify no one; publish them now.
         pull = _request(
-            base, pat, f"/pullrequests/{number}", body={"isDraft": False}, method="PATCH"
+            base, authorization, f"/pullrequests/{number}", body={"isDraft": False}, method="PATCH"
         )
         if pull.get("isDraft") is not False:
             raise ResolveError(
@@ -801,7 +821,7 @@ def _publish_azure_devops(
         result.update(
             _ado_reviewers(
                 base,
-                pat,
+                authorization,
                 canonical["organization"],
                 number,
                 recent_authors(repo, head, changes),

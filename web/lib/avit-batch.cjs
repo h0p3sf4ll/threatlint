@@ -29,6 +29,11 @@
  * A kept review's retry (retryWriteback) takes its AVIT's claim and the lane too, so it runs beside the sets: a set
  * that reaches the AVIT meanwhile shows the retry's result, and a retry waits for no set that holds the AVIT.
  *
+ * Source control: integrations.scmCredentials() (server.js) is the Workbench's hand-off for the set
+ * (scm-handoff.cjs), resolved once when it starts; only `avit checkout`, `close-removed` and `fix-pr` get its
+ * environment (avit-review.cjs), every event's detail is redacted of its tokens, and an Azure DevOps
+ * connection in it stands for the CLI's own Azure DevOps PAT in the setup check.
+ *
  * Production code imports only createAvitBatch (server.js) and parseBatchInput and avitExecution
  * (avit-runs.cjs) from here. The re-exports redactSecrets (checkout-redaction.cjs), resolveOutcome,
  * outcomeActions, terminalResult and avitRecordUrl (avit-review-policy.cjs), and errorOf, runCli, setupStatus,
@@ -41,6 +46,7 @@ const servicenow = require('./servicenow.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
 const { orgValue } = require('./org-config.cjs');
 const { HttpError } = require('./http.cjs');
+const { NO_HANDOFF } = require('./scm-handoff.cjs');
 const {
   mapBounded,
   batchExecution,
@@ -200,11 +206,15 @@ function createAvitBatch({
   const pending = require('./pending-writebacks.cjs').createPendingWritebacks({
     directory: integrations.pendingWritebacksDirectory ?? store.directory,
   });
-  // ServiceNow values typed on the page this session count as configured.
-  const missingSetup = async env =>
+  const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
+  // ServiceNow values typed on the page this session count as configured, and an Azure DevOps connection
+  // handed to the run stands for the CLI's own PAT.
+  const missingSetup = async (env, scm = NO_HANDOFF) =>
     (await setupStatus(cli, env)).filter(
       item =>
-        !item.configured && !(item.name.startsWith('ServiceNow') && env.THREATLINT_SNOW_CLIENT_ID),
+        !item.configured &&
+        !(item.name.startsWith('ServiceNow') && env.THREATLINT_SNOW_CLIENT_ID) &&
+        !(item.name === 'Azure DevOps PAT' && scm.providers.includes('azure-devops')),
     );
   const semgrepVersion = integrations.semgrepVersion || servicenow.semgrepVersion;
   // The single-AVIT review loads with the first run, not with the Workbench. One reviewer is built over this
@@ -263,7 +273,7 @@ function createAvitBatch({
     return (
       env.THREATLINT_SNOW_INSTANCE ||
       process.env.THREATLINT_SNOW_INSTANCE ||
-      readServiceNow().instance ||
+      readServiceNow({ secret: false }).instance ||
       orgValue('snowInstance') ||
       ''
     );
@@ -290,9 +300,14 @@ function createAvitBatch({
     // without one. Group claims settle on their own final event, however the group ends.
     const finals = new Map(),
       groupClaims = new Map();
+    let scm = NO_HANDOFF;
     // Every event carries the time it happened, so the page can keep a timestamped history per card and per run.
     const send = event => {
-      const stamped = { at: new Date().toISOString(), ...event };
+      const stamped = {
+        at: new Date().toISOString(),
+        ...event,
+        ...(typeof event.detail === 'string' ? { detail: scm.redact(event.detail) } : {}),
+      };
       rawSend(stamped);
       if (!stamped.done) return;
       if (stamped.type === 'avit_item') finals.set(stamped.avit, stamped);
@@ -307,7 +322,8 @@ function createAvitBatch({
     const semgrep = await semgrepVersion();
     const env = cliEnv(message);
     const instance = snowInstance(env);
-    const setup = await missingSetup(env);
+    scm = await scmCredentials();
+    const setup = await missingSetup(env, scm);
     const missingSemgrepToken = setup.some(item => item.name === 'Semgrep API token');
     const missing = setup.filter(item => item.name !== 'Semgrep API token');
     if (missing.length)
@@ -595,6 +611,7 @@ function createAvitBatch({
             semgrep,
             missingSemgrepToken,
             env,
+            scmEnv: scm.env,
             instance,
             profile,
             signal: controller.signal,

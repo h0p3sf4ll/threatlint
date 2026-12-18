@@ -44,10 +44,6 @@ def store_records(data: object) -> dict[str, dict]:
 
 
 def store_payload(records: dict[str, dict]) -> dict:
-    """Keep legacy single-PAT fields alongside the organization-keyed records."""
-    legacy = next(
-        (record for record in records.values() if record.get("keyring_user") in ("pat", None)),
-        next(iter(records.values()), {}),
-    )
-    top = {key: legacy[key] for key in ("organization", "storage", "pat") if key in legacy}
-    return {**top, "organizations": records}
+    """The organization-keyed records only; the older top-level single-PAT mirror is no longer written
+    (store_records still reads a file that has only that shape)."""
+    return {"version": 2, "organizations": records}

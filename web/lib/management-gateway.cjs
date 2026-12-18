@@ -4,11 +4,22 @@ const http = require('node:http');
 const express = require('express');
 const { HttpError } = require('./http.cjs');
 const { registerManagementRoutes } = require('./routes/management.cjs');
-const { trackerHandoff } = require('./ticket-ingestion.cjs');
+const { prepareHandoff } = require('./ticket-ingestion.cjs');
+const { pickActivation } = require('./saved-sources.cjs');
+const { activationInput, activationAuth } = require('./connection-activation.cjs');
+const { resolveHandoff } = require('./scm-handoff.cjs');
+const { privateHostsAllowed } = require('./pinned-https.cjs');
 
 /** The worker requests that read the organization's tracker connections (ticket triage, Metrics, MCP). */
 const TRACKER_REQUEST =
   /^\/api\/(?:issue-trackers\/[^/]+\/(?:settings|triage)|trackers(?:\/[^/]+\/sync)?|metrics\/(?:trackers|sources)|mcp)\/?$/i;
+/**
+ * The worker requests that may start a CLI run reaching a repository: Sidekick (but not polling a job),
+ * a DefectDojo or SonarQube post (its Semgrep tuning checkout), and MCP (review sets). Review sets started
+ * from the page arrive over the WebSocket: its upgrade hands over the same rows (handScm).
+ */
+const AVIT_REQUEST =
+  /^\/api\/(?:sidekick\/(?!jobs\/).+|sidekick\/jobs|scanners\/[^/]+\/resolve|mcp)\/?$/i;
 
 /** A bounded private call into the current user's isolated worker. The organization registry
  * stays at the gateway; source credentials enter only the requesting member's runtime. */
@@ -111,23 +122,58 @@ function registerGatewayManagement(
         `/internal/management/report/${encodeURIComponent(id)}`,
       );
     },
-    activateSource: (req, connection) =>
-      workerCall(workers, userForRequest(req), '/internal/management/source', {
-        provider: connection.provider,
-        token: connection.token,
-        organization: connection.organization || undefined,
-      }),
+    // The activation input (connection-activation.cjs): a PAT row's own token or a minted one, never a
+    // password or private key, and only the activation fields.
+    activateSource: (req, input) =>
+      workerCall(
+        workers,
+        userForRequest(req),
+        '/internal/management/source',
+        pickActivation(input),
+      ),
   });
+  const network = {
+    fetchImpl: integrations.fetchImpl,
+    lookup: integrations.lookup,
+    allowPrivate: privateHostsAllowed({ hosted: true }),
+  };
+  /**
+   * Hand the member's worker the organization's source-control connections, resolved here (Entra and
+   * GitHub App tokens minted at the gateway; a password or private key never leaves it), for the CLI runs
+   * of the request about to be proxied. When the registry cannot be read an empty list is handed over, so
+   * the worker keeps no connection that may have been removed. Never throws.
+   */
+  async function handScm(req) {
+    let connections = [];
+    try {
+      ({ connections } = await resolveHandoff((await management.storeFor(req)).state.connections, {
+        resolve: row => activationInput(row, activationAuth(network)),
+      }));
+    } catch {
+      /* Hand over none rather than rows that may be stale. */
+    }
+    try {
+      await workerCall(workers, userForRequest(req), '/internal/management/scm', { connections });
+    } catch {
+      /* The proxy reaches the worker next and answers its own error. */
+    }
+  }
   // Ticket triage and Metrics run in the member's worker, which cannot read this registry. Before a
   // request that may need a tracker is proxied, the worker is handed the organization's chosen tracker
-  // rows (trackerHandoff) over the private worker transport, as activateSource hands it a source. The
-  // request body is left unread for the proxy. When the registry cannot be read an empty list is handed
-  // over, so the worker keeps no row that may have been removed.
+  // rows (prepareHandoff: each provider's default, plus the row ?connection= names) over the private
+  // worker transport, as activateSource hands it a source. The request body is left unread for the
+  // proxy. When the registry cannot be read an empty list is handed over, so the worker keeps no row
+  // that may have been removed.
   app.use(async (req, _res, next) => {
+    if (AVIT_REQUEST.test(req.path)) await handScm(req);
     if (!TRACKER_REQUEST.test(req.path)) return next();
     let connections = [];
     try {
-      connections = trackerHandoff((await management.storeFor(req)).state.connections);
+      const connectionId =
+        typeof req.query?.connection === 'string' ? req.query.connection : undefined;
+      connections = await prepareHandoff((await management.storeFor(req)).state.connections, {
+        connectionId,
+      });
     } catch {
       /* Hand over none rather than rows that may be stale. */
     }
@@ -140,7 +186,7 @@ function registerGatewayManagement(
     }
     next();
   });
-  return management;
+  return Object.assign(management, { handScm });
 }
 
-module.exports = { registerGatewayManagement, workerCall, TRACKER_REQUEST };
+module.exports = { registerGatewayManagement, workerCall, TRACKER_REQUEST, AVIT_REQUEST };

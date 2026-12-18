@@ -31,12 +31,12 @@ def test_loadout_text_uses_org_directives_and_skips_duplicates():
 def test_ado_credential_failure_is_reported_per_organization_without_aborting_discovery(
     monkeypatch,
 ):
-    def load(organization):
+    def authorization(organization):
         if organization == "contoso":
             raise clients.ado_login.AdoLoginError("AWS Parameter Store access was denied")
-        return "synthetic-service-account-pat", "AWS Parameter Store (service account)"
+        return "Basic synthetic", "AWS Parameter Store (service account)", "synthetic"
 
-    monkeypatch.setattr(clients.ado_login, "load", load)
+    monkeypatch.setattr(clients.ado_login, "authorization", authorization)
     monkeypatch.setattr(clients.Ado, "repositories", lambda self: [{"name": "api", "project": "P"}])
     result = ops.find_projects(["api"], ["contoso", "fabrikam"])
     assert result["results"] == [

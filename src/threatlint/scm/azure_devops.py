@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import urllib.parse
 
 from threatlint.scm.spec import ScmSpec
@@ -12,7 +11,7 @@ ALIASES = ("ado", "azure devops", "azuredevops", "azure repos", "vsts", "tfs")
 HOST = "https://dev.azure.com/"
 AUTH_FAILURE_HINT = (
     "Repository authentication or read access was rejected. "
-    "Check the configured Azure DevOps PAT and Code: Read permission."
+    "Check the Azure DevOps connection (PAT or Microsoft Entra sign-in) and Code: Read permission."
 )
 # The Azure DevOps resource id an `az login` token is requested for.
 _AZ_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"
@@ -41,19 +40,19 @@ def _quote(value: str) -> str:
     return urllib.parse.quote(value, safe="")
 
 
-def _basic(pat: str) -> str:
-    return "Basic " + base64.b64encode(f":{pat}".encode()).decode()
-
-
 def credential(organization: str = "", *, run_tool) -> tuple[str, str]:
-    """The PAT saved for the organization, then the `az login` token, then any saved PAT.
+    """ado_login.authorization for the organization, then the `az login` token, then any saved PAT.
 
+    With a Workbench hand-off only its connection for the organization is used (no `az`, no other PAT).
     The last fallback sends a PAT saved for another organization (Defect, pinned as it is today)."""
-    from threatlint.ado_login import load  # noqa: PLC0415
+    from threatlint import ado_login  # noqa: PLC0415
+    from threatlint.scm import handoff  # noqa: PLC0415
 
-    pat, source = load(organization) if organization else load()
-    if pat:
-        return _basic(pat), source
+    header, source, _secret = ado_login.authorization(organization)
+    if header:
+        return header, source
+    if handoff.active():
+        return "", ""
     token = run_tool(
         "az",
         [
@@ -69,8 +68,8 @@ def credential(organization: str = "", *, run_tool) -> tuple[str, str]:
     )
     if token:
         return f"Bearer {token}", "az login"
-    pat, source = load()
-    return (_basic(pat), source) if pat else ("", "")
+    pat, source = ado_login.load()
+    return (handoff.basic(pat), source) if pat else ("", "")
 
 
 def git_host(organization: str = "") -> str:
@@ -78,7 +77,13 @@ def git_host(organization: str = "") -> str:
 
 
 def login_hint(organization: str = "") -> str:
-    return "threatlint ado login"
+    from threatlint.scm import handoff  # noqa: PLC0415
+
+    return (
+        "Workbench → Settings → Integrations → Azure DevOps"
+        if handoff.active()
+        else "threatlint ado login"
+    )
 
 
 SPEC = ScmSpec(

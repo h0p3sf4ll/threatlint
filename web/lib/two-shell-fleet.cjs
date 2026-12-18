@@ -16,6 +16,8 @@
  *   to the child ONLY through THREATLINT_XSHELL_CREDENTIALS in its environment. They are never written to the
  *   targets file, argv, job state, errors, HTTP or MCP responses. Provider keys are passed to the pipeline for the
  *   run and never retained on the job.
+ * - GitHub Enterprise Cloud and Server sources reach the collector as github with their API base, and an Azure
+ *   DevOps source signed in with Microsoft Entra carries tokenType 'bearer' (sent as Bearer, not Basic).
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -26,6 +28,8 @@ const { HttpError } = require('./http.cjs');
 const { SESSION_KEY_FIELDS } = require('./model-providers.cjs');
 const { superviseChild } = require('./child-lifecycle.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
+const { redactor } = require('./redaction.cjs');
+const { HANDOFF_PROVIDER } = require('./scm-handoff.cjs');
 
 const AGENT_ID = 'appsec-xshell-detector';
 const SCAN_PROVIDERS = Object.freeze([
@@ -124,8 +128,11 @@ const FLEET_NAMING = Object.freeze({
   },
 });
 
+/** The fleet provider of a source: GitHub Enterprise Cloud and Server sources are GitHub on their API base. */
+const fleetProvider = provider => HANDOFF_PROVIDER[provider];
+
 function normalizeRepositories(value, connection) {
-  const rule = FLEET_NAMING[connection?.provider];
+  const rule = FLEET_NAMING[fleetProvider(connection?.provider)];
   if (!rule) throw new HttpError(UNSUPPORTED_SOURCE);
   if (value === undefined || value === 'all') return 'all';
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REPOSITORIES)
@@ -166,47 +173,6 @@ function normalizeBranches(value) {
     }
   }
   return patterns;
-}
-
-/**
- * Remove every token (and every encoding a source sends of it) from text that may reach a user. credentials are
- * the { token, email } pairs whose '<email>:<token>' Basic form a source sends (Bitbucket Cloud API tokens).
- */
-function redactor(tokens, credentials = []) {
-  const basic = (user, token) => Buffer.from(`${user}:${token}`).toString('base64');
-  const secrets = [
-    ...tokens.flatMap(token => [
-      token,
-      encodeURIComponent(token),
-      basic('', token),
-      basic('x-access-token', token),
-      // Matches only when basic('', token) is under the 8-character floor (a token of 2 UTF-8 bytes or fewer):
-      // 'oauth2' is 6 bytes, so this form ends with basic('', token), which is replaced first.
-      basic('oauth2', token),
-    ]),
-    // After the forms above, so every replacement they made before stays exactly as it was.
-    ...tokens.flatMap(token => [
-      encodeURIComponent(token).replace(
-        /[!'()*]/g,
-        char => `%${char.codePointAt(0).toString(16).toUpperCase()}`,
-      ),
-      // Matches only when basic('', token) is under the 8-character floor (a token of 2 UTF-8 bytes or fewer):
-      // 'x-token-auth' is 12 bytes, so this form ends with basic('', token), which is replaced first.
-      basic('x-token-auth', token),
-      basic('x-bitbucket-api-token-auth', token),
-    ]),
-    ...credentials
-      .filter(item => item.token && item.email)
-      .map(item => basic(item.email, item.token)),
-  ].filter(secret => secret && secret.length >= 8);
-  return text => {
-    let value = String(text ?? '');
-    for (const secret of secrets) value = value.split(secret).join('[REDACTED]');
-    return value.replace(
-      /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,})\b/g,
-      '[REDACTED]',
-    );
-  };
 }
 
 /** The default runner: Python CLI with stderr streamed line by line for progress. */
@@ -353,7 +319,8 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
         );
       if (seen.has(item.connectionId)) throw new HttpError('Each source can be selected once');
       seen.add(item.connectionId);
-      if (!SCAN_PROVIDERS.includes(connection.provider)) throw new HttpError(UNSUPPORTED_SOURCE);
+      if (!SCAN_PROVIDERS.includes(fleetProvider(connection.provider)))
+        throw new HttpError(UNSUPPORTED_SOURCE);
       return {
         connectionId: connection.id,
         provider: connection.provider,
@@ -456,8 +423,11 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
           tokenEmailPairs.push({ token: credential.token, email: credential.email });
         connections.push({
           id: item.connectionId,
-          provider: credential.provider,
+          provider: fleetProvider(credential.provider),
           token: credential.token,
+          ...(credential.tokenType === 'bearer' && credential.provider === 'azure-devops'
+            ? { tokenType: 'bearer' }
+            : {}),
           ...(credential.organization
             ? { organization: credential.organization }
             : item.provider === 'azure-devops'
