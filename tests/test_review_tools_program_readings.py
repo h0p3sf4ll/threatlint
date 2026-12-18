@@ -10,7 +10,9 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
 - a WSL symbolic link and an app execution alias, reparse points that os.lstat reports as plain
   files, are followed where they point (_windows_unread_link);
 - a link's target is read name by name in the names such a program opens: the characters it maps,
-  a trailing dot or space kept (_windows_walk_names with opened).
+  a trailing dot or space kept (_windows_walk_names with opened);
+- a word without a slash that leaves the folder on its text is a path when its first name outside
+  is there in that reading, or under a name such a program tries (_windows_outside_as_opened).
 
 Every row plants its links in the test's own temporary folder and starts no program: only
 _validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
@@ -756,3 +758,90 @@ def test_given_links_with_a_mapped_target_to_a_missing_name_a_file_and_a_folder_
         seen[name] = (verdict, _judged(monkeypatch, linked.repo, command)[0], used)
     assert len(set(seen.values())) == 1, seen
     assert seen["Tm"][:2] == ("outside", "outside"), seen
+
+
+# ---------------------------------------------------------------------------------------------
+# D: a word without a slash that leaves the folder on its text, when its first name outside is
+# there only as an MSYS2 program opens it (finding MUST-C of the seventh security review and M-3
+# of the seventh correctness review), or only under a name such a program tries.
+
+QQ, PP, PD = _mapped("qq:x"), _mapped("pp:x"), _mapped("pd?q")
+OPENED_OUTSIDE = [
+    # The name Win32 reads (cut at the colon), then the name an MSYS2 program opens.
+    ("cat '..\\qq:x\\marker.txt'", ["qq", QQ]),
+    ("head -n 1 '..\\qq:x\\marker.txt'", ["qq", QQ]),
+    ("grep -n x '..\\qq:x\\marker.txt'", ["qq", QQ]),
+    ("ls '..\\qq:x'", ["qq", QQ, QQ + ".exe", QQ + ".lnk"]),
+    ("cat '..\\pp:x'", ["pp", PP, PP + ".exe", PP + ".lnk"]),
+    ("cat 'src\\..\\..\\pp:x'", ["pp", PP, PP + ".exe", PP + ".lnk"]),
+    ("ls '..\\pd?q'", ["pd?q", PD, PD + ".exe", PD + ".lnk"]),
+    ("cat '..\\pd?q\\f.txt'", ["pd?q", PD]),
+    # Under a name such a program tries: no link is needed, and no mapped character.
+    ("cat '..\\Fo'", ["Fo", "Fo.exe", "Fo.lnk"]),
+    ("cat '..\\FO'", ["FO", "FO.exe", "FO.lnk"]),
+    ("cat 'src\\..\\..\\Fo'", ["Fo", "Fo.exe", "Fo.lnk"]),
+    ("grep -n x '..\\Fo'", ["Fo", "Fo.exe", "Fo.lnk"]),
+    # A first name outside with a trailing dot or space cannot be asked: refused unasked.
+    ("cat '..\\rr.\\marker.txt'", []),
+    ("ls '..\\rr.'", []),
+    ("cat '..\\ss.'", []),
+    ("cat '..\\ss '", []),
+    ("cat 'src\\..\\..\\ss.'", []),
+]
+
+
+@pytest.mark.parametrize(("command", "asked"), OPENED_OUTSIDE)
+def test_given_a_name_outside_the_folder_that_only_an_msys2_program_opens_when_a_word_without_a_slash_leaves_the_folder_to_it_then_it_gets_the_outside_refusal_and_only_its_first_name_outside_is_asked(
+    folder, monkeypatch, command, asked
+):
+    calls: list[tuple[str, str]] = []
+
+    def recorded(name, original):
+        def call(path, *args, **kwargs):
+            if not _under(path, folder.repo):
+                calls.append((name, _key(path)))
+            return original(path, *args, **kwargs)
+
+        return call
+
+    with monkeypatch.context() as patched:
+        for name in ("lstat", "stat", "readlink", "scandir", "listdir"):
+            patched.setattr(os, name, recorded(name, getattr(os, name)))
+        for name in ("exists", "lexists", "isdir", "isfile"):
+            patched.setattr(os.path, name, recorded(name, getattr(os.path, name)))
+        verdict = _judged(patched, folder.repo, command)[0]
+    assert verdict == "outside", command
+    # One os.lstat a name, each a name in the folder above the root, none below one.
+    expected = sorted(("lstat", _key(str(folder.top) + "\\" + name)) for name in asked)
+    assert sorted(calls) == expected, (command, calls)
+
+
+@pytest.mark.parametrize(
+    ("there", "missing"),
+    [
+        ("cat '..\\qq:x\\marker.txt'", "cat '..\\qz:x\\marker.txt'"),
+        ("cat '..\\pp:x'", "cat '..\\pz:x'"),
+        ("cat '..\\Fo'", "cat '..\\Fz'"),
+    ],
+)
+def test_given_a_word_without_a_slash_that_leaves_the_folder_when_its_first_name_outside_is_there_or_not_as_an_msys2_program_opens_it_then_the_count_is_the_same_and_only_the_one_that_is_there_is_refused(
+    folder, monkeypatch, there, missing
+):
+    refused, counted = _judged(monkeypatch, folder.repo, there, lifted=True)
+    runs, count = _judged(monkeypatch, folder.repo, missing, lifted=True)
+    assert (refused, runs) == ("outside", "runs")
+    assert counted == count, (counted, count)
+
+
+# The cost: a search word that starts with a backslash or "..\\" and whose first name ends in a
+# dot or a space names, for an MSYS2 program, a name outside the folder that nothing can ask.
+@pytest.mark.parametrize(
+    "command",
+    ["grep -n '\\w.' src/a.txt", "grep -n '\\bword. ' src/a.txt", "grep -n '..\\x. ' src/a.txt"],
+)
+def test_given_a_search_word_whose_first_name_outside_the_folder_ends_in_a_dot_or_a_space_when_validated_then_it_gets_the_outside_refusal_unasked(
+    folder, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, folder, command)
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)

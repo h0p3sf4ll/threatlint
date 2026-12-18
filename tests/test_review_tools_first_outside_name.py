@@ -244,19 +244,21 @@ def test_given_a_root_given_by_its_realpath_when_a_word_leaves_it_on_its_text_an
 
 
 @pytest.mark.parametrize(
-    ("command", "first", "verdict"),
+    ("command", "first", "verdict", "tried"),
     [
         # A pattern whose first name after a leading backslash names an existing top folder of the
         # root's drive is a path, outside the folder.
-        ("grep '\\Program Files\\Foo' src/a.txt", "Program Files", "outside"),
+        ("grep '\\Program Files\\Foo' src/a.txt", "Program Files", "outside", []),
         # Patterns whose first name names nothing there are no path, as before.
-        ("grep '\\bfoo\\b' src/a.txt", "bfoo", "runs"),
-        ("grep '\\d+' src/a.txt", "d+", "runs"),
-        ("cut -d '\\0' src/a.txt", "0", "runs"),
+        ("grep '\\bfoo\\b' src/a.txt", "bfoo", "runs", []),
+        # One that is that name alone is also asked under the names an MSYS2 program tries for a
+        # last name that is not there (cat '..\\Fo' opens ..\\Fo.exe).
+        ("grep '\\d+' src/a.txt", "d+", "runs", [".exe", ".lnk"]),
+        ("cut -d '\\0' src/a.txt", "0", "runs", [".exe", ".lnk"]),
     ],
 )
 def test_given_a_pattern_with_a_leading_backslash_when_validated_then_only_its_first_name_on_the_roots_drive_is_asked_and_decides_whether_it_is_a_path(
-    beyond, monkeypatch, command, first, verdict
+    beyond, monkeypatch, command, first, verdict, tried
 ):
     # Every call about a path outside the test's own folder is kept and answered on the text,
     # never made: the drive's top folder "Program Files" exists, and nothing else does.
@@ -283,7 +285,8 @@ def test_given_a_pattern_with_a_leading_backslash_when_validated_then_only_its_f
     for name in ("exists", "lexists", "isdir", "isfile"):
         monkeypatch.setattr(os.path, name, answered(name, getattr(os.path, name), lambda p: False))
     assert _judged(monkeypatch, beyond.repo, command)[0] == verdict
-    assert asked == [("lstat", _key(f"{drive}\\{first}"))], asked
+    names = [first + ending for ending in ["", *tried]]
+    assert sorted(asked) == sorted(("lstat", _key(f"{drive}\\{name}")) for name in names), asked
 
 
 @pytest.mark.parametrize(

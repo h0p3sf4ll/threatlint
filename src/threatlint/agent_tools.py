@@ -1291,6 +1291,52 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
     return left, found
 
 
+def _windows_outside_as_opened(repo_root: str, word: str) -> bool:
+    """Rule 1 for a word without a slash in the names a program built on the MSYS2 runtime opens:
+    whether the word, read on its text in those names (each mapped, none trimmed, every ".."
+    applied on the text, as such a program reads a word that holds a backslash or a drive), leaves
+    the root and its first name outside the root is there, which makes the word a path, refused on
+    its text. _exists asks that name as Win32 reads it; here it is asked as such a program opens
+    it, where that is another name (cat '..\\qq:x\\f' opens the folder qq<U+F03A>x), and, where
+    it is the word's last name, under the names such a program tries when it is not there
+    (_MSYS_TRIED: cat '..\\Fo' opens ..\\Fo.exe). Each is asked with one os.lstat, counted
+    whatever it answers (_first_outside_exists), and all of them are asked, so the count depends
+    on the word's text alone; they are names in one folder, and nothing beyond them is looked up.
+    A first name outside that ends in a dot or a space cannot be asked at all: Win32 trims it, and
+    listing a folder outside the root is not done, so the word is refused with _OUTSIDE unasked
+    (cat '..\\rr.\\f', cat '..\\ss.')."""
+    if "\\" not in word:
+        # One name: it cannot leave the root on its text. Nothing is asked, the root not either.
+        return False
+    start, names = _windows_names_as_written(repo_root, word, True)
+    start, kept = _windows_names_on_text(start, names)
+    full = ntpath.join(start, *kept) if kept else start
+    if _windows_in_either_root(repo_root, full):
+        return False
+    met = _windows_names_to_outside(repo_root, full)
+    if not met or _windows_on_either_path(repo_root, met[-1]):
+        return False
+    outside = met[-1]
+    name = ntpath.basename(outside)
+    if name.endswith((".", " ")):
+        raise ValueError(_OUTSIDE)
+    reading = _windows_reading(repo_root, word) or ""
+    asked_already = _windows_names_to_outside(repo_root, reading)[-1:] if reading else []
+    asked = (
+        []
+        if [ntpath.normcase(outside)] == [ntpath.normcase(a) for a in asked_already]
+        else [outside]
+    )
+    if ntpath.normcase(outside) == ntpath.normcase(full) and names[-1] not in ("", ".", ".."):
+        asked += [
+            outside + suffix
+            for suffix in _MSYS_TRIED
+            if not (suffix == ".exe" and name.lower().endswith(_MSYS_TRIED))
+        ]
+    # Every name is asked, whatever the one before answered.
+    return any([_first_outside_exists(candidate) for candidate in asked])
+
+
 def _windows_share_walk(repo_root: str, reading: str) -> bool:
     """_windows_link_reaches_share for the reading of a word, an attached value or a part after a
     colon that Bash's checks judge next, as written and as opened: what the walk tells them of
@@ -1556,6 +1602,10 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
     # or names something that exists, a link included, in the names Win32 opens or the ones an
     # MSYS2 program opens. The value attached to an option is not judged here (the per-program
     # option tables will judge it).
+    # A drive-relative word reaches here for git alone, which reads it as a revision and a path:
+    # the colon rule has judged it.
+    if _WINDOWS and "/" not in argument and not _windows_drive_relative(argument):
+        opened = _windows_outside_as_opened(repo_root, argument) or opened
     looks_like_path = (
         "/" in argument
         or (program == "git" and argument.startswith("-") and separated)
