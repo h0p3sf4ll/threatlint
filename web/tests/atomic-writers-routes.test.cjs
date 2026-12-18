@@ -7,9 +7,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { createScannerPolicies } = require('../lib/scanner-policies.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
+const {
+  TEMPORARY_SUFFIX,
+  onPlatform,
+  withChmod,
+  assertTemporaryChmod,
+} = require('./helpers/atomic-write.cjs');
 
-// A writer's temporary file is "<target file>.<random UUID>.tmp".
-const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 const WINDOWS_MODES =
   process.platform === 'win32' && 'POSIX file modes are not enforced on Windows';
 const FOREVER = '9999-12-31';
@@ -81,33 +85,6 @@ function policyFixture(t) {
   return { state, session, target, file: path.join(state, 'reviewed-scanner-policies.json') };
 }
 
-/** Runs action with process.platform reading as `platform` until it settles, then restores it. */
-async function onPlatform(platform, action) {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
-  try {
-    return await action();
-  } finally {
-    Object.defineProperty(process, 'platform', descriptor);
-  }
-}
-
-/**
- * Replaces chmodSync with `fake` while action runs and returns the calls aimed at target or at a
- * file whose name starts with it (its temporary siblings).
- */
-async function withChmod(t, target, fake, action) {
-  const chmod = t.mock.method(fs, 'chmodSync', fake);
-  try {
-    await action();
-  } finally {
-    chmod.mock.restore();
-  }
-  return chmod.mock.calls
-    .map(call => call.arguments)
-    .filter(([file]) => String(file).startsWith(target));
-}
-
 /** A volume that refuses file modes (a CIFS mount owned by another uid). */
 const chmodRefusal = () => {
   throw Object.assign(new Error('injected chmod refusal'), { code: 'EPERM' });
@@ -117,14 +94,6 @@ const chmodRefusal = () => {
 const chmodFailure = () => {
   throw Object.assign(new Error('injected chmod failure'), { code: 'EIO' });
 };
-
-/** Exactly one chmod 0600, aimed at a UUID temporary sibling of target and never at target. */
-function assertTemporaryChmod(calls, target, label) {
-  assert.equal(calls.length, 1, label);
-  const [[file, mode]] = calls;
-  assert.match(String(file).slice(target.length), TEMPORARY_SUFFIX, label);
-  assert.equal(mode, 0o600, label);
-}
 
 const trackerFetch = async () => ({
   ok: true,
@@ -206,49 +175,6 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.doesNotMatch(JSON.stringify(saved.body), /atomicWriterPinSecret/);
     assert.deepEqual(fs.readFileSync(file), before);
     assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
-  });
-
-  it('Scenario: Given each route-level writer on a POSIX platform when it saves then only its UUID temporary file is set to 0600 and never the saved file, and nothing when the platform reads win32', async t => {
-    const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
-    const { state, session, target, file: policyFile } = policyFixture(t);
-    const policies = createScannerPolicies(state);
-    const writers = [
-      {
-        name: 'metrics preferences',
-        file: path.join(harness.storage, 'metrics-preferences.json'),
-        save: () => harness.api('/api/metrics/preferences', { sources: ['report'] }),
-      },
-      {
-        name: 'scanner policies',
-        file: policyFile,
-        save: async () => policies.save(session, target('package-lock.json'), FOREVER, 'r', 'FR-1'),
-      },
-      {
-        name: 'tracker settings',
-        file: path.join(harness.home, 'tracker-github.json'),
-        save: () =>
-          harness.api('/api/issue-trackers/github/settings', {
-            token: TRACKER_TOKEN,
-            repository: 'owner/repo',
-          }),
-      },
-    ];
-    for (const writer of writers) {
-      const posix = await withChmod(
-        t,
-        writer.file,
-        () => {},
-        () => onPlatform('linux', writer.save),
-      );
-      assertTemporaryChmod(posix, writer.file, writer.name);
-      const windows = await withChmod(
-        t,
-        writer.file,
-        () => {},
-        () => onPlatform('win32', writer.save),
-      );
-      assert.deepEqual(windows, [], writer.name);
-    }
   });
 
   it('Scenario: Given saved metrics sources when chmod fails with EIO then the route answers 400, keeps serving the old sources and the file keeps them', async t => {

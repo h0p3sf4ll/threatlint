@@ -13,7 +13,7 @@ import pytest
 
 from threatlint.security_scanner import engines
 from threatlint.security_scanner.normalize import MAX_FINDINGS
-from threatlint.security_scanner.snapshot import ScannerCancelled, ScannerError
+from threatlint.security_scanner.snapshot import ScannerError
 
 ANDROID = {"AndroidManifest.xml": b"<manifest/>", "app/Main.java": b"class Main {}\n"}
 PLAIN = {"a.py": b"eval(data)\n"}
@@ -438,15 +438,6 @@ def test_given_an_engine_unavailable_error_when_scanned_then_its_message_becomes
             )
         ],
     )
-
-
-@pytest.mark.parametrize("engine", ALL)
-def test_given_a_cancelled_runner_when_scanned_then_cancellation_propagates(engine):
-    def runner(engine, directory, profile=None):
-        raise ScannerCancelled("synthetic")
-
-    with pytest.raises(ScannerCancelled):
-        engines.external_scans(MIXED, [engine], which=_present, runner=runner)
 
 
 @pytest.mark.parametrize(

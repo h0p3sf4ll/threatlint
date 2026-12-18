@@ -27,19 +27,9 @@ const {
   BOB,
   NO_REPORT_FILTERS,
 } = require('./helpers/library-conformance.cjs');
+const { loopbackUrl } = require('./helpers/supabase-pg.cjs');
 
 const URL_TEXT = process.env.THREATLINT_TEST_DATABASE_URL || '';
-function loopbackUrl(text) {
-  try {
-    const url = new URL(text);
-    return (
-      ['postgres:', 'postgresql:'].includes(url.protocol) &&
-      ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
-    );
-  } catch {
-    return false;
-  }
-}
 const SKIP = loopbackUrl(URL_TEXT)
   ? false
   : 'set THREATLINT_TEST_DATABASE_URL to a loopback postgres:// URL to run against PostgreSQL';

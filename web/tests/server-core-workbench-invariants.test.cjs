@@ -12,21 +12,10 @@ const express = require('express');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { unhandledRejectionsDuring, barrier } = require('./helpers/concurrent-probes.cjs');
 const { localRequest, handle, activeRequestCount } = require('../lib/http.cjs');
+const { withEnvironment } = require('./helpers/fs-env.cjs');
 
 const SERVER_ENTRY = require.resolve('../server.js');
 const SYSTEM_ENV = require.resolve('../lib/system-env.cjs');
-
-function withEnvironment(t, values) {
-  const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
-  const apply = entries => {
-    for (const [name, value] of Object.entries(entries)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-  apply(values);
-  t.after(() => apply(previous));
-}
 
 // Declared first on purpose: the default Workbench is built once per process, when server.js is
 // first required, and that happens inside this scenario's startWorkbench.

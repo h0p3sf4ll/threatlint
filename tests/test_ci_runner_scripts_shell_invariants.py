@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from helpers.shell import (
+    find_bash as _bash,
+    literal_block as _literal_block,
+    python3_shim as _python3_shim,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "ci" / "threatlint-run.sh"
@@ -32,17 +37,6 @@ AZURE_STEPS = ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml"
 AGENT = "appsec-code-reviewer"
 SHA40 = "0123456789abcdef0123456789abcdef01234567"
 SHA64 = SHA40 + "0123456789abcdef01234567"
-
-
-def _bash():
-    found = shutil.which("bash")
-    if not found:
-        return None
-    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
-    lowered = found.lower()
-    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
-        return None
-    return found
 
 
 BASH = _bash()
@@ -159,20 +153,6 @@ def test_given_a_documented_runner_input_when_validated_then_only_the_checkout_c
     assert result.stderr.startswith("threatlint: Threatlint was not found at TL_ROOT=")
     assert result.stdout == ""
     assert not (tmp_path / "out").exists()
-
-
-def _literal_block(path, marker, key):
-    """The dedented YAML block scalar of the first `key` line after the `marker` line."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == marker)
-    header = next(i for i in range(start, len(lines)) if lines[i].strip().lstrip("- ") == key)
-    indent = len(lines[header]) - len(lines[header].lstrip(" -"))
-    body = []
-    for line in lines[header + 1 :]:
-        if line.strip() and len(line) - len(line.lstrip()) <= indent:
-            break
-        body.append(line)
-    return textwrap.dedent("\n".join(body)) + "\n"
 
 
 def _resolve_step():
@@ -852,17 +832,6 @@ def resolve_repo(tmp_path):
     _git(repo, env, "checkout", "-q", "-b", "side", shas["c0"])
     _git(repo, env, "checkout", "-q", "main")
     return repo, shas
-
-
-def _python3_shim(tmp_path):
-    """A python3 first on PATH that runs this interpreter, under Git Bash on Windows too."""
-    shims = tmp_path / "bin"
-    shims.mkdir(exist_ok=True)
-    shim = shims / "python3"
-    executable = Path(sys.executable).as_posix()
-    shim.write_text(f'#!/bin/sh\nexec "{executable}" "$@"\n', encoding="utf-8", newline="\n")
-    shim.chmod(0o755)
-    return shims
 
 
 def _resolve_env(tmp_path, shas, **variables):

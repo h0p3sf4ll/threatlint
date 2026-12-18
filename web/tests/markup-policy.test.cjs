@@ -331,6 +331,9 @@ function assertStrictCsp(policy) {
   assert.deepEqual(parseCsp(policy).get('script-src'), ["'self'"]);
   assert.deepEqual(parseCsp(policy).get('style-src'), ["'self'"]);
   assert.doesNotMatch(policy, /'unsafe-(?:inline|eval)'/);
+  // controls.css draws its select chevron from a data: SVG; nothing else needs data:.
+  assert.deepEqual(parseCsp(policy).get('img-src'), ["'self'", 'data:']);
+  assert.deepEqual(parseCsp(policy).get('font-src'), ["'self'"]);
 }
 
 /**
@@ -675,7 +678,7 @@ describe('Feature: the markup policy reports each kind of violation', () => {
 describe('Feature: the servers send the Content-Security-Policy the markup relies on', () => {
   const STRICT = "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'";
 
-  it('Scenario: Given the desktop runner when it answers then script and style are self', () => {
+  it('Scenario: Given the desktop runner when it answers then script, style and font are self and only images add data:', () => {
     assertStrictCsp(desktopCsp());
   });
 

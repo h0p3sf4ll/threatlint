@@ -20,6 +20,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { router } = require('./helpers/ui-router.cjs');
 const { rowsFor } = require('./helpers/hostile-urls.cjs');
 
 const IDS = idsFromIndexHtml();
@@ -32,16 +33,6 @@ function deferred() {
     reject = fail;
   });
   return { promise, resolve, reject };
-}
-
-function router(table) {
-  return request => {
-    for (const [pattern, reply] of table) {
-      const hit = typeof pattern === 'string' ? request.url === pattern : pattern.test(request.url);
-      if (hit) return typeof reply === 'function' ? reply(request) : reply;
-    }
-    return response({ error: `unexpected ${request.url}` }, { status: 404 });
-  };
 }
 
 function recorder(route) {

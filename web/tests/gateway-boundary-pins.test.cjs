@@ -14,13 +14,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const net = require('node:net');
 const express = require('express');
 const { WebSocket, WebSocketServer } = require('ws');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
 const { loadPatched } = require('./helpers/patched-module.cjs');
+const { closedPort, boundPort } = require('./helpers/ports.cjs');
 
 const COMPANIES = [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' }];
 const WORKER_TOKEN = 'fixture-boundary-worker-token';
@@ -73,44 +73,6 @@ async function within(promise, awaited, ms = 10_000) {
 
 function listen(server, port = 0) {
   return new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
-}
-
-/**
- * A loopback port nothing listens on, for a worker port that refuses connections: one the system
- * gave this test and that it closed again.
- */
-async function closedPort() {
-  const reserve = net.createServer();
-  await listen(reserve);
-  const port = reserve.address().port;
-  await new Promise(resolve => reserve.close(resolve));
-  return port;
-}
-
-/**
- * A loopback port that stays bound until the gateway serves it: holder listens on port 0, and
- * serveOn(server) hands holder's listening handle to server (server.listen(handle)). Reserving a
- * port, closing it and listening again later let a test file running in parallel take it first
- * (EADDRINUSE under load). close() releases the port when it was never handed over.
- */
-async function boundPort() {
-  const holder = net.createServer();
-  await listen(holder);
-  let handedOver = false;
-  return {
-    port: holder.address().port,
-    serveOn: server =>
-      new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(holder, () => {
-          server.off('error', reject);
-          handedOver = true;
-          resolve();
-        });
-      }),
-    close: () =>
-      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
-  };
 }
 
 /** Waits until check() is true, polling on real timers, or fails with message after ms. */
@@ -635,6 +597,10 @@ describe("Feature: the worker proxy relays a worker's reply without its cookies 
       'referrer-policy',
     ])
       assert.equal(response.headers[name], own.get(name), name);
+    assert.match(
+      own.get('content-security-policy'),
+      /connect-src 'self' ws: wss: https:\/\/tenant\.auth0\.test/,
+    );
     assert.equal(response.headers['cache-control'], 'no-store');
     assert.equal(response.headers['x-frame-options'], 'DENY');
     assert.equal(response.headers['access-control-allow-origin'], '*');

@@ -20,6 +20,7 @@ const assert = require('node:assert/strict');
 const { HttpError } = require('../lib/http.cjs');
 const registry = require('../lib/trackers/registry.cjs');
 const { contextFor } = require('../lib/trackers/transport.cjs');
+const { recorder } = require('./helpers/fetch-recorder.cjs');
 
 const FAMILY_SAMPLES = {
   atlassian: 'https://example.atlassian.net/rest/api/3/myself',
@@ -29,14 +30,6 @@ const FAMILY_SAMPLES = {
 const basic = value => `Basic ${Buffer.from(value).toString('base64')}`;
 const CONTROL = String.fromCharCode(7);
 
-function recorder(answer) {
-  const calls = [];
-  async function fetchImpl(url, options = {}) {
-    calls.push({ url, options, body: options.body ? JSON.parse(options.body) : undefined });
-    return answer(url, options, calls.length);
-  }
-  return { fetchImpl, calls };
-}
 function json(value, init) {
   return Response.json(value, init);
 }
@@ -241,6 +234,24 @@ function assertOwnRequests(adapter, fixture, calls) {
   }
 }
 
+/** The fixture row passes checkStored and each fixture.storedRefusals change is refused with 400. */
+function assertStoredRefusals(adapter, connection, fixture) {
+  adapter.checkStored(connection);
+  for (const change of fixture.storedRefusals)
+    assert.throws(
+      () => adapter.checkStored({ ...connection, ...change }),
+      error => error instanceof HttpError && error.status === 400,
+      JSON.stringify(change),
+    );
+}
+
+/** reviewReference for fixture.goodId equals the golden closure proof and never holds undefined. */
+function assertReviewReference(adapter, connection, fixture) {
+  const reference = adapter.reviewReference(connection, fixture.goodId);
+  assert.equal(reference, fixture.reviewReference);
+  assert.equal(reference.includes('undefined'), false);
+}
+
 describe('Feature: Every adapter with operations has a conformance fixture', () => {
   it('Scenario: Given the registry, when adapters with ticket operations are listed, then each ticket adapter has a ticket fixture and each pull-only one a pull-only fixture', () => {
     const ids = predicate =>
@@ -314,13 +325,7 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
     });
 
     it('Scenario: Given the fixture row and a stored row changed outside the scope and host rules, when checkStored runs, then the fixture passes and each change is refused with 400', () => {
-      adapter.checkStored(connection);
-      for (const change of fixture.storedRefusals)
-        assert.throws(
-          () => adapter.checkStored({ ...connection, ...change }),
-          error => error instanceof HttpError && error.status === 400,
-          JSON.stringify(change),
-        );
+      assertStoredRefusals(adapter, connection, fixture);
     });
 
     it('Scenario: Given save input outside the scope and host rules, when validate runs, then it is refused with the save message', () => {
@@ -431,9 +436,7 @@ for (const [id, fixture] of Object.entries(TICKET_FIXTURES)) {
     });
 
     it('Scenario: Given the fixture, when reviewReference runs, then it equals the golden closure proof and never contains undefined', () => {
-      const reference = adapter.reviewReference(connection, fixture.goodId);
-      assert.equal(reference, fixture.reviewReference);
-      assert.equal(reference.includes('undefined'), false);
+      assertReviewReference(adapter, connection, fixture);
     });
   });
 }
@@ -557,9 +560,7 @@ for (const [id, fixture] of Object.entries(PULL_ONLY_FIXTURES)) {
     });
 
     it('Scenario: Given the fixture, when reviewReference runs, then it equals the golden closure proof and never contains undefined', () => {
-      const reference = adapter.reviewReference(connection, fixture.goodId);
-      assert.equal(reference, fixture.reviewReference);
-      assert.equal(reference.includes('undefined'), false);
+      assertReviewReference(adapter, connection, fixture);
     });
   });
 }
@@ -639,13 +640,7 @@ for (const [id, fixture] of Object.entries(PROBE_FIXTURES)) {
     });
 
     it('Scenario: Given a stored row changed outside the scope rules, when checkStored runs, then each change is refused with 400', () => {
-      adapter.checkStored(connection);
-      for (const change of fixture.storedRefusals)
-        assert.throws(
-          () => adapter.checkStored({ ...connection, ...change }),
-          error => error instanceof HttpError && error.status === 400,
-          JSON.stringify(change),
-        );
+      assertStoredRefusals(adapter, connection, fixture);
     });
   });
 }

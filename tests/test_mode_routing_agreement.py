@@ -13,7 +13,6 @@ runs in a temporary git repository with a python3 shim that points at this inter
 import functools
 import json
 import os
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -25,6 +24,7 @@ from threatlint import agent_batch
 from threatlint.cli import build_parser
 from threatlint.run_context import _MODE_TO_AGENT as CLI_MODES
 from threatlint.skills import skill_map
+from helpers.shell import find_bash as _bash
 
 ROOT = Path(__file__).resolve().parents[1]
 CI_COPIES = {
@@ -174,17 +174,6 @@ def test_given_every_cli_mode_when_a_targets_list_is_loaded_then_exactly_the_sha
 
 
 # --- The composite action's resolve step, run as written.
-
-
-def _bash():
-    found = shutil.which("bash")
-    if not found:
-        return None
-    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
-    lowered = found.lower()
-    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
-        return None
-    return found
 
 
 BASH = _bash()

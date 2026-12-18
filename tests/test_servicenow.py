@@ -19,11 +19,11 @@ INSTANCE = "https://example.service-now.com"
 
 
 def test_avit_numbers_are_normalized_and_unlimited():
+    # 7 and 15 digits are the shortest and longest accepted; refusals are pinned in
+    # test_avit_servicenow_invariants.py.
     assert servicenow.parse_avit_numbers(
-        ["avit000000000001234, AVIT000000000001235", "AVIT000000000001234"]
-    ) == ["AVIT000000000001234", "AVIT000000000001235"]
-    with pytest.raises(ServiceNowError, match="Not an AVIT"):
-        servicenow.parse_avit_numbers("CVE-2024-0001")
+        ["avit000000000001234, AVIT000000000001235", "AVIT000000000001234", "avit0042599"]
+    ) == ["AVIT000000000001234", "AVIT000000000001235", "AVIT0042599"]
     assert len(servicenow.parse_avit_numbers([f"AVIT{i:015d}" for i in range(1000)])) == 1000, (
         "no count limit"
     )
@@ -290,15 +290,6 @@ def test_avits_become_one_untrusted_findings_artifact(monkeypatch):
         "CWE-918" in content
         and "~~~text\na\nb\n~~~" in content
         and "client-secret-value" not in content
-    )
-
-
-def test_redirects_are_not_followed():
-    assert (
-        servicenow._NoRedirect().redirect_request(
-            None, None, 302, "", {}, "https://elsewhere.example"
-        )
-        is None
     )
 
 

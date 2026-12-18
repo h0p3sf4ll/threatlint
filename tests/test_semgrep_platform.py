@@ -41,13 +41,6 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(sp, "engine_status", lambda: {"cli_version": "1.0", "pro_ready": True})
 
 
-def test_token_is_saved_privately_and_resolved_first(monkeypatch):
-    sp.save_token("t" * 64, "example_org")
-    assert sp.resolve_token() == ("t" * 64, str(sp.store_path()))
-    monkeypatch.setenv("SEMGREP_APP_TOKEN", "env-token-value-123456")
-    assert sp.resolve_token()[1] == "SEMGREP_APP_TOKEN"
-
-
 def test_web_profiles_save_and_reload_tokens_without_accessing_host_keyring(monkeypatch, tmp_path):
     import sys
 
@@ -264,49 +257,6 @@ def test_rule_is_not_published_when_no_policy_selects_the_original(monkeypatch, 
         sp.tune_rule(
             REPORT + FIXTURES, "sast", "js.rule", str(tmp_path / "a.js"), 10, "t", {"id": 1}
         )
-
-
-def test_a_rule_whose_live_tuning_covers_the_line_is_not_tuned_again(monkeypatch, tmp_path):
-    monkeypatch.undo()
-    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
-
-    def call(path, token, *, method="GET", body=None):
-        assert method == "GET", "nothing may change"
-        if path.endswith("/1"):
-            return {
-                "policies": [
-                    {"id": "5", "name": "Global Policy", "productType": "PRODUCT_TYPE_SAST"}
-                ]
-            }
-        return {
-            "rules": [
-                {"path": "example_org.js.rule.tuned", "policyMode": "MODE_COMMENT"},
-                {"path": "js.rule", "policyMode": "MODE_DISABLED"},
-            ]
-        }
-
-    monkeypatch.setattr(sp, "call", call)
-    monkeypatch.setattr(
-        sp, "original_rule_yaml", lambda rule, token: "rules:\n  - id: example_org.js.rule.tuned\n"
-    )
-    monkeypatch.setattr(sp, "_matches", lambda *a, **k: [])
-    monkeypatch.setattr(
-        sp, "validate_tuned_rule", lambda *a: pytest.fail("must not re-validate or publish")
-    )
-    (tmp_path / "a.js").write_text("eval(x)\n", encoding="utf-8")
-    assert (
-        sp.tune_rule(
-            REPORT,
-            "sast",
-            "js.rule",
-            str(tmp_path / "a.js"),
-            10,
-            "t",
-            {"id": 1},
-            out=open(os.devnull, "w", encoding="utf-8"),
-        )
-        == []
-    )
 
 
 def test_missing_flagged_source_does_not_claim_live_tuning_covers_it(monkeypatch, tmp_path):

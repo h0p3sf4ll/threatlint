@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const { createWorkbench } = require('../server.js');
 const { createClaims, claimKey, scannerClaimKey } = require('../lib/review-claims.cjs');
 const { createUpdateLane } = require('../lib/concurrency.cjs');
+const { until, holdLane } = require('./helpers/wait.cjs');
 const {
   createManualWrites,
   serviceNowRecord,
@@ -30,25 +31,6 @@ const SONAR_ISSUE = 'SONAR-AYxExampleKey01';
 const SYS_ID = 'c'.repeat(32);
 const CREDENTIALS = { instance: INSTANCE, clientId: 'id', clientSecret: 'secret' };
 const HELD = 'record_in_review_set';
-
-async function until(condition, what) {
-  const deadline = Date.now() + 5000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-}
-
-/** A set's update holding the lane until released, as a set's ServiceNow update would. */
-async function holdLane(lane) {
-  let release;
-  const held = lane(() => new Promise(resolve => (release = resolve)));
-  await until(() => lane.active === 1 && release, 'the set update to hold the lane');
-  return async () => {
-    release();
-    await held;
-  };
-}
 
 /** Set 3 (or `name`) holding `keys` until it leaves. */
 function holding(claims, keys, name = 'Set 3') {

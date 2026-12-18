@@ -192,35 +192,18 @@ describe('Feature: the missing-repositories CSV neutralises spreadsheet formulas
     ['say "hi"', '"say ""hi"""'],
     ['two\nlines', '"two\nlines"'],
     ['shop', 'shop'],
-  ];
-  for (const [name, cell] of cases) {
-    it(
-      `Scenario: Given the repository ${JSON.stringify(name)} when exported then the cell is ` +
-        `${JSON.stringify(cell)}`,
-      async () => {
-        assert.equal(await exportMissing([name]), `repository\n${cell}\n`);
-      },
-    );
-  }
-
-  // Like the server's csvCell, a leading carriage return is prefixed, and a cell holding one is
-  // quoted so the row cannot be split.
-  const carriageReturns = [
+    // Like the server's csvCell, a leading carriage return is prefixed, and a cell holding one is
+    // quoted so the row cannot be split.
     ['\r=1', '"\'\r=1"'],
     ['\rplain', '"\'\rplain"'],
     ['\r\n=1', '"\'\r\n=1"'],
     ['\r\r@SUM(A1)', '"\'\r\r@SUM(A1)"'],
     ['two\rlines', '"two\rlines"'],
   ];
-  for (const [name, cell] of carriageReturns) {
-    it(
-      `Scenario: Given the repository ${JSON.stringify(name)} with a carriage return when ` +
-        `exported then the cell is ${JSON.stringify(cell)}`,
-      async () => {
-        assert.equal(await exportMissing([name]), `repository\n${cell}\n`);
-      },
-    );
-  }
+  it('Scenario: Given formula, separator, quote, newline and carriage-return repository names when exported then each cell is neutralised and quoted, one row per name', async () => {
+    const csv = await exportMissing(cases.map(([name]) => name));
+    assert.equal(csv, `repository\n${cases.map(([, cell]) => `${cell}\n`).join('')}`);
+  });
 });
 
 describe('Feature: Sidekick requests and downloads use the signed-in profile', () => {

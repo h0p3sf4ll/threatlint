@@ -17,7 +17,7 @@ const { describe, it, beforeEach, afterEach } = require('node:test');
 // On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
 require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
-const childProcess = require('node:child_process');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -94,22 +94,7 @@ const realSources = () =>
   );
 
 /** A private copy of tools.cjs whose execFile records each start and answers "ok". */
-function loadTools() {
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args, options });
-    process.nextTick(() => callback(null, { stdout: 'ok\n', stderr: '' }));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadTools = () => loadRecordedTools({ raw: true });
 
 /** Every git start carries a GIT_DIR the tool set and the environment of the one builder. */
 function checkGitStarts(calls, gitDirs) {

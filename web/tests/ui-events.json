@@ -242,6 +242,32 @@
       ],
       "pinnedBy": ["ui-shell-invariants.test.cjs"]
     },
+    "threatlint:open-fix-prs": {
+      "kind": "command",
+      "summary": "Open pull request in the Issue inbox hands these AVITs to the shell, which shows Finding triage and starts one ServiceNow review set for them with fix PRs on, so each PR is opened and its reviewers asked as in any review set.",
+      "dispatchers": ["management-pull-requests.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "avits": "AVIT numbers; anything else is dropped and duplicates are merged."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "only AVIT numbers are kept; with none, no set starts",
+          "pinnedBy": {
+            "file": "management-pull-requests.test.cjs",
+            "scenario": "Given a handoff with no AVIT"
+          }
+        },
+        {
+          "kind": "ui-hint",
+          "check": "refused when profile.permissions.review is false",
+          "server": "The hosted gateway refuses the runner WebSocket upgrade without review permission (web/lib/gateway/worker-proxy.cjs)."
+        }
+      ],
+      "pinnedBy": ["management-pull-requests.test.cjs"]
+    },
     "threatlint:open-report": {
       "kind": "command",
       "summary": "Opens a saved report in the Findings reader by its reader URL, switching first to the workspace of a Workbench report when no review runs. The listener also takes { reportId } (no dispatch site sends it yet): the report library's id, opened through GET /api/library/reports/<id> with no workspace switch, which wins over previewUrl. app.js hears it and workbench-reports.js checks it.",

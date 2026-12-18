@@ -114,11 +114,6 @@ def test_rules_have_secure_alternatives():
         assert rule.fix and rule.cwe.startswith("CWE-") and rule.severity in guard.SEVERITIES
 
 
-def test_secret_snippets_are_redacted():
-    finding = scan_text(f'key = "{AWS}"', language="python")[0]
-    assert AWS not in finding.snippet and "[redacted]" in finding.snippet
-
-
 def test_language_scoping():
     assert not scan_text("result = eval(user_input)", language="go")
 

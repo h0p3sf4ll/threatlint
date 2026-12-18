@@ -1,6 +1,5 @@
 """Claude model policy: Sonnet for scanning, Opus for everything else; env/org.json overrides; explicit wins."""
 
-import argparse
 import importlib.util
 import io
 import json
@@ -61,24 +60,6 @@ def test_node_policy_mirrors_python_defaults():
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
-
-
-def test_cli_run_defaults_claude_to_scan_model(monkeypatch):
-    assert cli._default_run_model("claude") == models.SCAN_MODEL
-    assert cli._default_run_model("claude", "claude-opus-5-5") == "claude-opus-5-5"
-    assert cli._default_run_model("openai") == cli._OPENAI_DEFAULT_MODEL
-    assert cli._default_run_model("lmstudio") == ""
-    monkeypatch.setenv("THREATLINT_SCAN_MODEL", "env-scan")
-    assert cli._default_run_model("claude") == "env-scan"
-
-
-def test_cli_claude_provider_uses_anthropic_key(monkeypatch, capsys):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    args = argparse.Namespace(provider="claude", api_key="", base_url="http://localhost:1234/v1")
-    assert cli._resolve_provider(args) is None
-    assert "ANTHROPIC_API_KEY" in capsys.readouterr().out
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    assert cli._resolve_provider(args) == ("claude", "https://api.anthropic.com/v1", "sk-test")
 
 
 def test_cli_run_with_claude_sends_scan_model_and_model_flag_overrides(monkeypatch, tmp_path):

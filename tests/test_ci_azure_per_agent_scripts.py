@@ -1301,14 +1301,6 @@ def test_given_a_folder_that_links_outside_the_checkout_when_iac_review_lists_it
     assert SECRET_TEXT not in prompt
 
 
-def test_given_ordinary_context_files_when_read_then_each_is_in_the_prompt(checkout, tmp_path):
-    # The goldens prove every prompt unchanged; this says so for the files the links replace.
-    for stem, relative in sorted(CONTEXT_FILE.items()):
-        prompt = context_prompt(stem, tmp_path / stem, checkout)
-
-        assert f"## {relative}\n```\n{SOURCE_FILES[relative]}" in prompt, stem
-
-
 def _pr_openai_step(tmp_path, own, target):
     pull_request = {"target": target, "source": own.head}
     rendered, _, _ = prepare("pr-review", "custom", tmp_path, own, pull_request)

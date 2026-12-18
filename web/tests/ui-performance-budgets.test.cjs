@@ -74,33 +74,24 @@ describe('Feature: the activity log reads its streaming entry back only to trunc
     });
   }
 
-  it(
-    'Scenario: Given one agent and four thousand chunks of twenty characters, when they are ' +
-      'appended, then the text read stays within the budget the two limits give',
-    () => {
-      const limit = budget(80_000, 20);
-      const counted = stream(4_000, 20);
-      assert.ok(counted.reads <= limit.reads, `${counted.reads} reads, limit ${limit.reads}`);
-      assert.ok(
-        counted.characters <= limit.characters,
-        `${counted.characters} characters read, limit ${limit.characters}`,
-      );
-    },
-  );
-
-  it(
-    'Scenario: Given one agent and twelve thousand chunks of twenty characters crossing the ' +
-      'cap many times, when they are appended, then the text read stays within the budget',
-    () => {
-      const limit = budget(240_000, 20);
-      const counted = stream(12_000, 20);
-      assert.ok(counted.reads <= limit.reads, `${counted.reads} reads, limit ${limit.reads}`);
-      assert.ok(
-        counted.characters <= limit.characters,
-        `${counted.characters} characters read, limit ${limit.characters}`,
-      );
-    },
-  );
+  for (const [chunks, words] of [
+    [4_000, 'four thousand chunks of twenty characters'],
+    [12_000, 'twelve thousand chunks of twenty characters crossing the cap many times'],
+  ]) {
+    it(
+      `Scenario: Given one agent and ${words}, when they are appended, then the text read stays ` +
+        'within the budget the two limits give',
+      () => {
+        const limit = budget(chunks * 20, 20);
+        const counted = stream(chunks, 20);
+        assert.ok(counted.reads <= limit.reads, `${counted.reads} reads, limit ${limit.reads}`);
+        assert.ok(
+          counted.characters <= limit.characters,
+          `${counted.characters} characters read, limit ${limit.characters}`,
+        );
+      },
+    );
+  }
 });
 
 describe('Feature: a finding-triage replay summarises the run and follows its log once', () => {

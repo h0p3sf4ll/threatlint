@@ -31,6 +31,8 @@ npm --prefix web run docs:mcp:check # MCP tool reference
 python3 scripts/agent_mirrors.py --check # agent, command, skill and script mirrors
 ```
 
+Keep the tests lean: extend an existing test or parametrize instead of copying one, share helpers instead of copying them, and do not wait on real time (see "Keep the tests lean" in docs/development.md).
+
 The Workbench tests run under two guards, one refusing any connection or lookup off this machine and one refusing any program a test should not start, and the npm scripts load both for you; to run one test file under them, preload both yourself, from the repository root: `node --require ./web/tests/helpers/no-network.cjs --require ./web/tests/helpers/no-child-process.cjs --test web/tests/<name>.test.cjs` (see "Run the checks that match your change" in docs/development.md).
 
 Code is formatted by tools, and CI fails on a file they would change or on a new lint violation:

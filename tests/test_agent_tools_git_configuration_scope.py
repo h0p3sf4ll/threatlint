@@ -21,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers.git_scratch import environments_started, write
 
 from threatlint import agent_tools
 
@@ -63,27 +64,6 @@ def git(cwd: Path, env: dict[str, str], *args: str) -> str:
     )
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     return result.stdout.decode()
-
-
-def write(path: Path, data: str | bytes) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if isinstance(data, bytes):
-        path.write_bytes(data)
-    else:
-        path.write_text(data, encoding="utf-8", newline="\n")
-    return path
-
-
-def environments_started(monkeypatch) -> list[dict[str, str]]:
-    """The environment of every program the tools start from now on; nothing starts."""
-    environments = []
-
-    def run(args, **options):
-        environments.append(options["env"])
-        return SimpleNamespace(stdout="ok", stderr="", returncode=0)
-
-    monkeypatch.setattr(agent_tools, "_run_program", run)
-    return environments
 
 
 def test_given_a_git_command_when_bash_starts_git_then_it_reads_neither_system_nor_global_configuration(

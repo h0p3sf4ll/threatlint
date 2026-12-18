@@ -22,6 +22,7 @@ const {
 } = require('../lib/finding-intelligence.cjs');
 const { registerFindingIntelligenceRoutes } = require('../lib/routes/finding-intelligence.cjs');
 const { createMcpServer } = require('../lib/mcp.cjs');
+const { verifiedEvidence: verified } = require('./helpers/intelligence-ledger.cjs');
 
 const SHOP = '/repos/shop';
 const OTHER = '/repos/other';
@@ -49,16 +50,6 @@ function ingestion(overrides = {}) {
       },
     ],
     ...overrides,
-  };
-}
-function verified(quote, extra = {}) {
-  return {
-    path: 'api.js',
-    line: 10,
-    quote,
-    verification: 'verified',
-    verificationMethod: 'Manual source and caller review in the bound revision',
-    ...extra,
   };
 }
 const reviewInput = (extra = {}) => ({

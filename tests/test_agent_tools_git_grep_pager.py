@@ -59,15 +59,6 @@ def repo(tmp_path):
 
 
 @pytest.mark.parametrize("command", PAGER_SPELLINGS)
-def test_given_a_git_grep_pager_spelling_when_validated_then_it_is_refused_as_an_unsafe_option(
-    repo, command
-):
-    with pytest.raises(ValueError) as refusal:
-        agent_tools._validate_bash(str(repo), command)
-    assert str(refusal.value) == OPTION_REFUSAL
-
-
-@pytest.mark.parametrize("command", PAGER_SPELLINGS)
 def test_given_a_git_grep_pager_spelling_when_the_bash_tool_runs_then_it_replies_unexecuted(
     repo, monkeypatch, command
 ):
