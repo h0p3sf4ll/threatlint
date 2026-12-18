@@ -82,6 +82,14 @@ const jiraAdapter = {
         label: 'False-positive close transition ID',
         placeholder: 'Workflow transition to a Done status',
       },
+      // Ticket triage and Metrics sync the issues this query finds; empty means the whole project.
+      // A filter, not a destination, so it is in neither DESTINATION_FIELDS nor TOKEN_BINDING_FIELDS.
+      {
+        name: 'triageQuery',
+        label: 'Security findings JQL',
+        placeholder: 'project = SEC AND labels = security',
+        maxLength: 1000,
+      },
     ],
   },
   scopeFields: ['baseUrl', 'project'],

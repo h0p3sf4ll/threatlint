@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 const { registerManagementRoutes } = require('../lib/routes/management.cjs');
+const { createManagementStore, MAX_CONNECTIONS } = require('../lib/integration-management.cjs');
 const { requiredPermission } = require('../lib/rbac.cjs');
 
 const JIRA = {
@@ -23,10 +24,19 @@ const DECRYPTED = 'fixture-decrypted-parameter-token';
 
 /**
  * A management router on a private temporary store. `answer(url, options)` is the provider; each
- * request is recorded. `readParameters` and `hosted` reach the routes as in the product.
+ * request is recorded. `readParameters` and `hosted` reach the routes as in the product. `seed(store)`
+ * fills the saved registry before the routes first load it.
  */
-async function fixture(t, { answer = async () => Response.json({}), hosted, reads = {} } = {}) {
+async function fixture(
+  t,
+  { answer = async () => Response.json({}), hosted, reads = {}, seed } = {},
+) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-connect-'));
+  if (seed) {
+    const store = createManagementStore(directory);
+    seed(store);
+    store.save();
+  }
   const requests = [],
     parameterReads = [];
   const app = express();
@@ -152,21 +162,108 @@ describe('Feature: Connect tests a tracker or source-control connection before i
     const edited = await f.call('/connections/connect', {
       ...JIRA,
       id,
-      token: '',
+      token: 'fixture-new-jira-token',
       baseUrl: 'https://other.atlassian.net',
     });
     assert.equal(edited.status, 403);
-    // The test used the saved token against the new site.
+    // The test used the newly typed token against the new site.
     assert.equal(new URL(f.requests[1].url).origin, 'https://other.atlassian.net');
     assert.equal(
       f.requests[1].options.headers.Authorization,
-      `Basic ${Buffer.from(`${JIRA.username}:${JIRA.token}`).toString('base64')}`,
+      `Basic ${Buffer.from(`${JIRA.username}:fixture-new-jira-token`).toString('base64')}`,
     );
     assert.equal(f.saved(), before);
     assert.equal(
       (await f.call('/connections')).body.connections[0].baseUrl,
       'https://example.atlassian.net',
     );
+  });
+
+  it('Scenario: Given a saved connection, when an edit changes its destination and leaves the token blank, then the saved token is not sent anywhere and a fixed 400 asks for a new one', async t => {
+    const f = await fixture(t);
+    const id = (await f.call('/connections/connect', JIRA)).body.connection.id;
+    const before = f.saved();
+    for (const change of [
+      { baseUrl: 'https://other.atlassian.net' },
+      { project: 'OPS' },
+      { baseUrl: 'https://other.atlassian.net', token: '' },
+    ]) {
+      const { token: _saved, ...body } = JIRA;
+      const refused = await f.call('/connections/connect', { ...body, id, ...change });
+      assert.equal(refused.status, 400, JSON.stringify(change));
+      assert.equal(
+        refused.body.error,
+        'Enter the token again, or choose its Parameter Store reference, to connect to a new destination.',
+      );
+    }
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.saved(), before);
+    // An edit that keeps the destination still reuses the saved token.
+    const renamed = await f.call('/connections/connect', {
+      ...JIRA,
+      id,
+      token: '',
+      name: 'Renamed',
+    });
+    assert.equal(renamed.status, 200, renamed.text);
+    assert.equal(
+      f.requests[1].options.headers.Authorization,
+      `Basic ${Buffer.from(`${JIRA.username}:${JIRA.token}`).toString('base64')}`,
+    );
+  });
+
+  it('Scenario: Given a connection with ticket history, when Connect changes its destination, then the 409 lock answers before any provider request, with or without a new token', async t => {
+    let id;
+    const f = await fixture(t, {
+      seed: store => {
+        id = store.upsert(JIRA).id;
+        store.state.findings.push({ id: 'fixture-row', connectionId: id });
+      },
+    });
+    const before = f.saved();
+    for (const token of ['', 'fixture-new-jira-token']) {
+      const refused = await f.call('/connections/connect', {
+        ...JIRA,
+        id,
+        token,
+        baseUrl: 'https://other.atlassian.net',
+      });
+      assert.equal(refused.status, 409);
+      assert.equal(
+        refused.body.error,
+        'This connection has ticket history. Add a new named connection to change its destination.',
+      );
+    }
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.saved(), before);
+  });
+
+  it('Scenario: Given the store would refuse the save, when Connect posts, then it is refused before AWS or the provider is asked', async t => {
+    let id;
+    const f = await fixture(t, {
+      reads: { [REFERENCE]: DECRYPTED },
+      seed: store => {
+        id = store.upsert(JIRA).id;
+        for (let index = 1; index < MAX_CONNECTIONS; index += 1)
+          store.upsert({ ...JIRA, name: `Jira ${index}` });
+      },
+    });
+    const { token: _typed, ...body } = JIRA;
+    const full = await f.call('/connections/connect', {
+      ...body,
+      tokenParameter: { parameter: REFERENCE },
+    });
+    assert.equal(full.status, 409);
+    assert.equal(full.body.error, 'At most 100 saved connections are supported');
+    const moved = await f.call('/connections/connect', {
+      ...JIRA,
+      id,
+      provider: 'github-issues',
+      repository: 'example/app',
+    });
+    assert.equal(moved.status, 400);
+    assert.equal(f.parameterReads.length, 0);
+    assert.equal(f.requests.length, 0);
   });
 
   it('Scenario: Given a tokenParameter reference, when Connect posts it, then the server reads it, probes with the decrypted value and never returns it', async t => {

@@ -220,7 +220,7 @@ def optional_check() -> list[tuple[str, str, str]]:
         (
             "GitHub credential",
             github_app.source(),
-            "threatlint github login  (or Workbench → Settings → GitHub)",
+            "threatlint github login  (or Workbench → Settings → Integrations → GitHub App)",
         )
     ]
 
@@ -264,19 +264,19 @@ def check(profile: str | None = None) -> list[tuple[str, str, str]]:
         (
             "ServiceNow OAuth client",
             snow,
-            "threatlint setup  (or Workbench → Settings → ServiceNow)",
+            "threatlint setup  (or Workbench → Settings → Integrations → ServiceNow AVIT)",
         ),
         (
             "Azure DevOps PAT",
             ado,
-            "threatlint setup  (or Workbench → Settings → Azure DevOps)"
+            "threatlint setup  (or Workbench → Settings → Integrations → Azure DevOps service account)"
             if shared["parameter"]
-            else "threatlint ado login --organization <org>  (or Workbench → Settings → Azure DevOps)",
+            else "threatlint ado login --organization <org>  (or Workbench → Settings → Integrations → Azure DevOps service account)",
         ),
         (
             "Semgrep API token",
             semgrep,
-            "threatlint semgrep login  (or Workbench → Settings → Semgrep)",
+            "threatlint semgrep login  (or Workbench → Settings → Integrations → Semgrep AppSec Platform)",
         ),
     ]
 

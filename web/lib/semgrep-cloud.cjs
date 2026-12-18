@@ -73,7 +73,7 @@ async function semgrepToken({ profile } = {}) {
   const name = orgValue('semgrepTokenParameter');
   if (!name)
     throw new HttpError(
-      'No Semgrep token is configured. Save one in Settings → Semgrep, run `threatlint semgrep login`, or set THREATLINT_SEMGREP_TOKEN_PARAMETER to read it from Parameter Store.',
+      'No Semgrep token is configured. Save one in Settings → Integrations → Semgrep AppSec Platform, run `threatlint semgrep login`, or set THREATLINT_SEMGREP_TOKEN_PARAMETER to read it from Parameter Store.',
       412,
     );
   const token = (await readParameters([name], { profile }))[name];

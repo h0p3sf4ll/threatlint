@@ -158,9 +158,19 @@ const { createWorkbench } = require('../server.js');
     );
     assert.equal(await page.locator('#management-connection-provider').isDisabled(), true);
     await page.locator('#management-connection-dialog .close-dialog').click();
-    // Ticket triage reads the tracker settings the server keeps for it, saved here directly.
-    const saved = await page.request.post(`${base}/api/issue-trackers/github/settings`, {
-      data: { repository: 'acme/app', token: 'synthetic-token' },
+    // Ticket triage uses the GitHub Issues connection saved in Settings → Integrations. It is
+    // connected here through the route the sub-card posts to; the fetchImpl stub above answers the
+    // provider's connection test.
+    const saved = await page.request.post(`${base}/api/management/connections/connect`, {
+      data: {
+        name: 'Application issues',
+        kind: 'tracker',
+        provider: 'github-issues',
+        repository: 'acme/app',
+        token: 'synthetic-token',
+        enabled: true,
+        isDefault: true,
+      },
     });
     assert.equal(saved.ok(), true);
     await page.locator('#settings-button').click();

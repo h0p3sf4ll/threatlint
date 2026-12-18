@@ -272,13 +272,18 @@ function createWorkbench(options = {}) {
   const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
   registerRuntimeRoutes(app, { runtime, history });
   // Ticket triage and Metrics use the encrypted Integrations connections (routes/management.cjs,
-  // registered below). A hosted profile worker cannot reach them: its organization's registry is kept
-  // by the gateway, so there only a legacy tracker-<id>.json is read.
-  let management = null;
+  // registered below). A hosted profile worker cannot read its organization's registry, which the
+  // gateway keeps: before each request that may need a tracker, the gateway hands the worker the rows
+  // triage and Metrics use (POST /internal/management/trackers, below), held in memory only. A legacy
+  // tracker-<id>.json is still read when there is no row.
+  let management = null,
+    hostedTrackers = [];
   const trackerConnections = async () =>
-    process.env.THREATLINT_PROFILE_WORKER === '1' || !management
-      ? []
-      : (await management.storeFor({})).state.connections;
+    process.env.THREATLINT_PROFILE_WORKER === '1'
+      ? hostedTrackers
+      : !management
+        ? []
+        : (await management.storeFor({})).state.connections;
   registerInsightRoutes(app, {
     store,
     history,
@@ -395,6 +400,17 @@ function createWorkbench(options = {}) {
         error: 'Source connection could not be activated. Check its credentials and permissions.',
       });
     }
+  });
+  // The gateway's organization trackers for ticket triage and Metrics, replaced on every hand-off (an
+  // empty list clears them). Never returned, written to disk or logged.
+  app.post('/internal/management/trackers', (req, res) => {
+    if (process.env.THREATLINT_PROFILE_WORKER !== '1')
+      return res.status(404).json({ error: 'Not found' });
+    const rows = req.body?.connections;
+    if (!Array.isArray(rows) || rows.length > 10)
+      return res.status(400).json({ error: 'Invalid tracker connections' });
+    hostedTrackers = require('./lib/ticket-ingestion.cjs').trackerHandoff(rows);
+    res.json({ ok: true, count: hostedTrackers.length });
   });
   app.get('/internal/management/servicenow/source', (_req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')

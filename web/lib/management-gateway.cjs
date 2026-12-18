@@ -4,6 +4,11 @@ const http = require('node:http');
 const express = require('express');
 const { HttpError } = require('./http.cjs');
 const { registerManagementRoutes } = require('./routes/management.cjs');
+const { trackerHandoff } = require('./ticket-ingestion.cjs');
+
+/** The worker requests that read the organization's tracker connections (ticket triage, Metrics, MCP). */
+const TRACKER_REQUEST =
+  /^\/api\/(?:issue-trackers\/[^/]+\/(?:settings|triage)|trackers(?:\/[^/]+\/sync)?|metrics\/(?:trackers|sources)|mcp)\/?$/i;
 
 /** A bounded private call into the current user's isolated worker. The organization registry
  * stays at the gateway; source credentials enter only the requesting member's runtime. */
@@ -83,7 +88,7 @@ function registerGatewayManagement(
 ) {
   // This router is mounted after session, organization and role checks and before the worker proxy.
   app.use('/api/management', express.json({ limit: '128kb' }));
-  return registerManagementRoutes(app, {
+  const management = registerManagementRoutes(app, {
     scopeDirectory,
     documents,
     integrations,
@@ -113,6 +118,29 @@ function registerGatewayManagement(
         organization: connection.organization || undefined,
       }),
   });
+  // Ticket triage and Metrics run in the member's worker, which cannot read this registry. Before a
+  // request that may need a tracker is proxied, the worker is handed the organization's chosen tracker
+  // rows (trackerHandoff) over the private worker transport, as activateSource hands it a source. The
+  // request body is left unread for the proxy. When the registry cannot be read an empty list is handed
+  // over, so the worker keeps no row that may have been removed.
+  app.use(async (req, _res, next) => {
+    if (!TRACKER_REQUEST.test(req.path)) return next();
+    let connections = [];
+    try {
+      connections = trackerHandoff((await management.storeFor(req)).state.connections);
+    } catch {
+      /* Hand over none rather than rows that may be stale. */
+    }
+    try {
+      await workerCall(workers, userForRequest(req), '/internal/management/trackers', {
+        connections,
+      });
+    } catch {
+      /* The proxy reaches the worker next and answers its own error. */
+    }
+    next();
+  });
+  return management;
 }
 
-module.exports = { registerGatewayManagement, workerCall };
+module.exports = { registerGatewayManagement, workerCall, TRACKER_REQUEST };

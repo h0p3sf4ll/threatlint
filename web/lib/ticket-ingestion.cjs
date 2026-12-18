@@ -83,35 +83,82 @@ function validate(id, body, saved = {}) {
     throw new HttpError('Enter a bounded JQL query for the security issues to sync');
   return { token, url: url.origin, email: body.email, query: body.query.trim() };
 }
-/** A management connection in this module's shape. Jira syncs its connection's project. */
-function fromManaged(id, row) {
+/**
+ * A management connection in this module's shape. Jira syncs its row's Security findings JQL
+ * (triageQuery); without one, the query a legacy tracker-jira.json kept (`legacyQuery`), else every
+ * issue of the row's project.
+ */
+function fromManaged(id, row, legacyQuery = '') {
   if (id === 'github') return { token: row.token, repository: row.repository };
   if (id === 'azure-devops')
     return { token: row.token, organization: row.organization, project: row.project };
+  const own = typeof row.triageQuery === 'string' ? row.triageQuery.trim() : '';
   return {
     token: row.token,
     url: row.baseUrl,
     email: row.username,
-    query: `project = "${row.project}" ORDER BY created ASC`,
+    query: own || legacyQuery || `project = "${row.project}" ORDER BY created ASC`,
   };
 }
 /**
+ * The connection triage and Metrics use for each tracker among management rows: the default, else the
+ * first, enabled tracker connection with a token of its provider. { [provider]: row }.
+ */
+function managedRows(rows) {
+  const chosen = {};
+  for (const provider of Object.values(MANAGED_PROVIDERS)) {
+    const matching = (Array.isArray(rows) ? rows : []).filter(
+      row =>
+        row?.provider === provider && row.kind === 'tracker' && row.enabled !== false && row.token,
+    );
+    const row = matching.find(item => item.isDefault === true) || matching[0];
+    if (row) chosen[provider] = row;
+  }
+  return chosen;
+}
+/** The fields of a managedRows() row that ticket ingestion reads, each a string when present. */
+const HANDOFF_FIELDS = Object.freeze([
+  'provider',
+  'token',
+  'baseUrl',
+  'username',
+  'project',
+  'repository',
+  'organization',
+  'triageQuery',
+]);
+/**
+ * The trackers a hosted gateway hands its member's profile worker (POST /internal/management/trackers):
+ * the managedRows() row of each provider, reduced to HANDOFF_FIELDS. Applied the same way on both sides,
+ * so a worker keeps at most one row per provider and nothing a browser could send.
+ */
+function trackerHandoff(rows) {
+  return Object.values(managedRows(rows)).map(row => ({
+    ...Object.fromEntries(
+      HANDOFF_FIELDS.filter(field => typeof row[field] === 'string').map(field => [
+        field,
+        row[field],
+      ]),
+    ),
+    kind: 'tracker',
+    enabled: true,
+    isDefault: true,
+  }));
+}
+/**
  * The connection triage and Metrics use for a tracker, validated again before any token is sent: the
- * default, else the first, enabled connection of its provider among `connections()` (the management
- * store's rows, tokens decrypted), else a legacy tracker-<id>.json. null when there is neither.
+ * managedRows() row of its provider among `connections()` (the management store's rows, tokens
+ * decrypted), else a legacy tracker-<id>.json. null when there is neither.
  */
 async function savedConnection(id, connections) {
   spec(id);
   const rows = (connections && (await connections())) || [];
-  const matching = rows.filter(
-    row =>
-      row.provider === MANAGED_PROVIDERS[id] &&
-      row.kind === 'tracker' &&
-      row.enabled !== false &&
-      row.token,
-  );
-  const row = matching.find(item => item.isDefault === true) || matching[0];
-  if (row) return { source: 'integrations', connection: validate(id, fromManaged(id, row)) };
+  const row = managedRows(rows)[MANAGED_PROVIDERS[id]];
+  if (row) {
+    const legacy = id === 'jira' ? readConfig(id) : {};
+    const legacyQuery = typeof legacy.query === 'string' ? legacy.query.trim() : '';
+    return { source: 'integrations', connection: validate(id, fromManaged(id, row, legacyQuery)) };
+  }
   const legacy = readConfig(id);
   if (legacy.token) return { source: 'legacy', connection: validate(id, legacy) };
   return null;
@@ -435,6 +482,8 @@ module.exports = {
   readConfig,
   publicConfig,
   savedConnection,
+  managedRows,
+  trackerHandoff,
   isConnected,
   validate,
   normalize,

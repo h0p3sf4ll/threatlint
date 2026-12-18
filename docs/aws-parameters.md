@@ -9,7 +9,7 @@ description: Name an AWS Parameter Store parameter as the source of an integrati
 - **Before you start:** An AWS account and a signed-in AWS CLI profile that can read the parameters.
 :::
 
-Each secret in a connect sub-card of **Settings → Integrations** can come from AWS Parameter Store. Threatlint reads the parameter you name on your machine, tests the integration with it and saves the reference. The browser never receives the decrypted value. Teams can also use the CLI setup wizard to import shared configuration.
+Each secret in a connect sub-card of **Settings → Integrations** can come from AWS Parameter Store. Threatlint reads the parameter you name on your machine, tests the integration with its value, and saves that value the way a typed secret for the integration is saved; the reference itself is not kept. After you rotate the parameter, connect the integration again so Threatlint saves the new value. Only the Azure DevOps service account keeps a reference and reads its current value each time. The browser never receives the decrypted value. Teams can also use the CLI setup wizard to import shared configuration.
 
 ## Company sign-in (easiest)
 
@@ -116,7 +116,7 @@ AWS sign-in or shared-settings failures stop setup before integration prompts. A
 
 ## Configure the Azure DevOps service account
 
-Use **Settings → Azure DevOps**, or run:
+Use **Settings → Integrations → Azure DevOps service account**, or run:
 
 ```bash
 threatlint ado service-account --parameter /your-team/ado/pat --organization your-organization --aws-profile appsec --region us-west-2

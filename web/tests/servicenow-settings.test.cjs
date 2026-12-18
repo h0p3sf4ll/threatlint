@@ -163,6 +163,58 @@ describe('Saved ServiceNow settings', () => {
       delete process.env.THREATLINT_SNOW_CLIENT_SECRET;
     }
   });
+  it('Scenario: Given an environment client secret pinned to its instance, when a masked save names another instance, then that secret is never sent there and only the file own secret or a typed one is used', async () => {
+    const file = path.join(home, 'servicenow.json');
+    fs.rmSync(file, { force: true });
+    process.env.THREATLINT_SNOW_INSTANCE = 'https://corp-fixture.service-now.com';
+    process.env.THREATLINT_SNOW_CLIENT_SECRET = 'fixture-environment-secret';
+    const sentSecrets = () =>
+      tokenRequests.map(request => [
+        new URL(request.url).origin,
+        new URLSearchParams(request.options.body).get('client_secret'),
+      ]);
+    try {
+      tokenRequests.length = 0;
+      const refused = await call('POST', {
+        instance: 'https://other-fixture.service-now.com',
+        clientId: 'client-id-7',
+      });
+      assert.equal(refused.status, 400);
+      assert.equal(
+        refused.body.error,
+        'ServiceNow needs the instance URL, client ID, and client secret together',
+      );
+      assert.equal(fs.existsSync(file), false);
+      // The pinned instance itself may still be tested with the environment secret.
+      const pinned = await call('POST', {
+        instance: 'https://corp-fixture.service-now.com',
+        clientId: 'client-id-7',
+      });
+      assert.equal(pinned.status, 200);
+      assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /fixture-environment-secret/);
+      // With a secret of its own in the file, another instance is tested with that one.
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          instance: 'https://other-fixture.service-now.com',
+          clientId: 'client-id-7',
+          clientSecret: 'fixture-file-secret',
+        }),
+      );
+      const own = await call('POST', {
+        instance: 'https://other-fixture.service-now.com',
+        clientId: 'client-id-8',
+      });
+      assert.equal(own.status, 200);
+      assert.deepEqual(sentSecrets(), [
+        ['https://corp-fixture.service-now.com', 'fixture-environment-secret'],
+        ['https://other-fixture.service-now.com', 'fixture-file-secret'],
+      ]);
+    } finally {
+      delete process.env.THREATLINT_SNOW_INSTANCE;
+      delete process.env.THREATLINT_SNOW_CLIENT_SECRET;
+    }
+  });
   it('Scenario: Given the removed Parameter Store read, when the page asks for it, then the route is gone', async () => {
     const response = await fetch(`${base}/api/servicenow/parameter-store`, {
       method: 'POST',

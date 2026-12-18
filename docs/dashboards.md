@@ -44,21 +44,25 @@ an explicit list of AVIT numbers or a bounded ServiceNow filter and run the sepa
 sync. The AVIT table can contain millions of records, so a full detailed download is not
 supported. DefectDojo uses its **Settings → Integrations → DefectDojo** connection for a detailed sync.
 
-GitHub Issues, Jira, and Azure DevOps Boards also have detailed Metrics adapters. Configure their
-individual rows under **Settings → Integrations**, or use **Configure in Settings** on the
-tracker's Metrics card:
+GitHub Issues, Jira, and Azure DevOps Boards also have detailed Metrics adapters. Each uses the
+default (else the first) enabled connection of its provider on the **Jira**, **GitHub Issues** or
+**Azure Boards** row under **Settings → Integrations**; **Configure in Settings** on the tracker's
+Metrics card opens that row:
 
 | Metrics source | Credentials and scope |
 | --- | --- |
 | GitHub Issues | API token with Issues and Metadata read access; one `owner/repository`. Pull requests are excluded. |
-| Jira | Jira Cloud account email and API token; the configured **Security findings JQL** query. |
+| Jira | Jira Cloud account email and API token; the connection's optional **Security findings JQL**. Without one, a query saved by an older build in `tracker-jira.json` is used, else every issue of the connection's project, ordered by creation. |
 | Azure DevOps Boards | PAT with Work Items read access; one organization and project. This sync reads the project's work items, rather than an Issue management connection's selected work-item type. |
 
-These settings are separate from the connections and inbox in [Issue management](integrations.md).
-Saving or pulling an Issue management connection does not configure a Metrics adapter or generate
-a review report. Metrics uses each profile's saved tracker configuration; company members do not
-automatically share these legacy settings. An administrator is required to save integration credentials
-in a company profile; analysts can refresh configured sources and viewers can read saved results.
+These are the same connections that [Issue management](integrations.md) uses for its inbox, so
+disabling or removing a provider's chosen connection also disconnects its Metrics adapter. Pulling
+issues does not add them to Metrics or generate a review report. A `tracker-<id>.json` saved by an
+older build is read only when the provider has no enabled connection; nothing writes one any more.
+In the hosted web app, company members share their organization's connections: the gateway hands
+the chosen connection to the member's profile before each Metrics or triage request. An
+administrator is required to save integration credentials in a company profile; analysts can
+refresh configured sources and viewers can read saved results.
 
 The all-AVIT filters are:
 

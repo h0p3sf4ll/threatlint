@@ -37,7 +37,7 @@ function validateConnection(raw, previous = null) {
     value[field.name] = input(
       raw[field.name],
       field.label,
-      field.name === 'baseUrl' ? 300 : 200,
+      field.name === 'baseUrl' ? 300 : field.maxLength || 200,
       !field.required,
     );
   const token = raw.token === undefined || raw.token === '' ? previous?.token : raw.token;

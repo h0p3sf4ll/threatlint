@@ -24,7 +24,7 @@ On the web, company connections and tracked ticket records are shared within the
 
 | Provider | Required settings and access |
 | --- | --- |
-| Jira Cloud | `https://company.atlassian.net`, account email, project key, and API token. Browse access is needed to pull issues; creating or closing tickets needs the corresponding create, edit, comment, and transition permissions. Issue type defaults to `Task`. |
+| Jira Cloud | `https://company.atlassian.net`, account email, project key, and API token. Browse access is needed to pull issues; creating or closing tickets needs the corresponding create, edit, comment, and transition permissions. Issue type defaults to `Task`. An optional **Security findings JQL** limits Finding triage and Metrics to the tickets it finds. |
 | Azure Boards | Organization slug, project, and PAT with Work Items read to pull issues. Ticket creation or closure needs Work Items write. Work item type defaults to `Bug`; closed state defaults to `Closed`. |
 | GitHub Issues | `owner/repository` and token with repository metadata and Issues read to pull issues. Ticket creation or closure needs Issues write. |
 | GitHub source | Token with Metadata and Contents read; optional organization filter. |
@@ -95,7 +95,7 @@ A ticket closed externally is not automatically reclassified as a false positive
 
 ## Review findings and report progress
 
-Named connections and the issue inbox are separate from the credentials used by **Finding triage** and **Metrics**. Connect the relevant source on its row under **Settings → Integrations** before using those views. Pulling issues does not automatically add them to Metrics or publish reports.
+**Finding triage** and **Metrics** for GitHub Issues, Jira, and Azure Boards use the enabled default (else the first) connection of that provider listed here, in the hosted web app too; ServiceNow, DefectDojo, and SonarQube use their own rows under **Settings → Integrations**. Connect the relevant source on its row before using those views. For Jira, the connection's optional **Security findings JQL** chooses the tickets those views sync; without it they sync the whole project. Pulling issues does not automatically add them to Metrics or publish reports.
 
 - [Finding triage](workbench.md#triaging-a-scan-report) reviews ticket evidence or an uploaded scan report with the selected model and source context.
 - [DefectDojo](integrations/defectdojo.md) and [SonarQube](integrations/sonarqube.md) have dedicated review and confirmed posting workflows.
