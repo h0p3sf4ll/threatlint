@@ -491,15 +491,20 @@ function printsLinkTargetKind(format) {
 /**
  * Whether find is asked for what a link points at, though no word names the link: -xtype tests
  * the kind of a link's target, and %Y in a -printf format prints it (d for a folder, f for a
- * file, N for a name that is not there). With a link in the root that points out of it, either
- * tells the existence and kind of a chosen name outside. Measured with GNU find 4.10 (Git for
- * Windows), which the Workbench starts on every system. -lname and %l read the link's own text,
- * %y its own kind, and -samefile and -newer the file a word names, which the path checks judge.
+ * file, N for a name that is not there); -readable and -writable ask the system whether the name
+ * can be opened, which follows a link, so they hold for a link whose target is there and not for
+ * one whose target is missing (-executable, which holds for a link to a folder, is refused with
+ * every word that starts with -exec). With a link in the root that points out of it, each tells
+ * the existence or kind of a chosen name outside. Measured with GNU find 4.10 (Git for Windows),
+ * which the Workbench starts on every system. -lname and %l read the link's own text, %y its own
+ * kind, and -samefile and -newer the file a word names, which the path checks judge. The words
+ * are refused wherever they stand, as the value of another test too (find . -name -xtype).
  */
 function findAsksLinkTargets(rest) {
   return rest.some(
     (arg, at) =>
-      arg === '-xtype' || (arg === '-printf' && printsLinkTargetKind(rest[at + 1] ?? '')),
+      ['-xtype', '-readable', '-writable'].includes(arg) ||
+      (arg === '-printf' && printsLinkTargetKind(rest[at + 1] ?? '')),
   );
 }
 
@@ -540,7 +545,8 @@ const PROGRAM_DENY = {
   // judges such a word as a name that does not exist, so on Windows no find word holds one either.
   // BSD find's -f takes the rest of a leading cluster as a start point (find -sf../outside); an L
   // there follows every link, and verifyCommandPaths refuses it as it refuses -L.
-  // -xtype and a %Y in a -printf format ask what a link points at (findAsksLinkTargets).
+  // -xtype, -readable, -writable and a %Y in a -printf format ask what a link points at
+  // (findAsksLinkTargets).
   find: rest =>
     rest.some(
       arg =>

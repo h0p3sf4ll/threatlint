@@ -415,6 +415,25 @@ describe('Feature: Bash find prints and tests no kind of what a link points at',
   );
 });
 
+describe('Feature: Bash find tests no access to what a link points at', () => {
+  // GNU find's -readable and -writable ask the system whether the name can be opened, which
+  // follows a link: true for a link whose target is there, false for one whose target is not.
+  // -executable does the same and was refused already.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'find . -readable',
+      'find . -maxdepth 1 -type l -readable',
+      'find . -writable',
+      'find src -type l -writable -name x',
+    ],
+    NOT_PERMITTED,
+    REFUSED,
+  );
+  scenarios(fixture, ['find . -name readable', 'find . -name -readables'], RUNS, 'find starts');
+});
+
 describe('Feature: Bash ls prints no kind of what a link points at', () => {
   // In the long format (-l, -g, -n, -o, --numeric-uid-gid, --full-time, --format=long) GNU ls
   // with the indicator style file-type or classify (-F, --file-type, --classify,
