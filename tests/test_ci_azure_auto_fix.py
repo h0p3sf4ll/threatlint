@@ -54,7 +54,7 @@ from test_ci_azure_per_agent_scripts import (
     shell_steps,
     system_variables,
 )
-from test_ci_azure_per_agent_surface import pipeline_document
+from test_ci_azure_per_agent_surface import ROOT, parse, pipeline_document
 from test_ci_other_pipelines_invariants import NEEDS_BASH
 
 CASES = {
@@ -1010,3 +1010,45 @@ def test_given_the_auto_fix_checkout_when_read_then_it_keeps_no_job_credentials(
     # The job token is no longer left in .git/config for every later step, the model step
     # included: only the push holds it, in its own environment.
     assert checkout == {"checkout": "self", "persistCredentials": "false", "fetchDepth": "0"}
+
+
+JOB_TOKEN_MACRO = re.compile(r"\$\(\s*System\.AccessToken\s*\)", re.IGNORECASE)
+
+
+def _holds_the_job_token(step):
+    """The step names the job token anywhere Azure expands it, or maps it into its environment."""
+    env = step.get("env") or {}
+    return "SYSTEM_ACCESSTOKEN" in {name.upper() for name in env} or bool(
+        JOB_TOKEN_MACRO.search(json.dumps(step))
+    )
+
+
+def test_given_the_auto_fix_steps_when_their_env_is_read_then_only_push_and_pr_hold_the_job_token():
+    # The model step reads checkout files into its prompt and runs with the model's output; the
+    # job token is held only by the two steps that need it, so a regenerated surface golden cannot
+    # put it back anywhere else unnoticed.
+    (job,) = pipeline_document("auto-fix")["jobs"]
+
+    holders = [step.get("displayName") for step in job["steps"] if _holds_the_job_token(step)]
+
+    assert holders == ["Push fix branch", "Create pull request"]
+    for step in job["steps"]:
+        if step.get("displayName") in holders:
+            assert step["env"]["SYSTEM_ACCESSTOKEN"] == "$(System.AccessToken)"
+
+
+@pytest.mark.parametrize(
+    "spelling", ["SYSTEM_ACCESSTOKEN: $(System.AccessToken)", "TOKEN: $(system.accesstoken)"]
+)
+def test_given_the_job_token_added_to_the_model_step_when_read_then_the_check_sees_it(spelling):
+    # Mutation: the token mapped into the 'Apply AI-assisted fixes' env under either name.
+    text = (ROOT / "azure-pipelines" / "auto-fix.yml").read_text(encoding="utf-8")
+    anchor = "        displayName: Apply AI-assisted fixes\n"
+    start = text.index(anchor)
+    env = text.index("        env:\n", start) + len("        env:\n")
+    mutated = text[:env] + f"          {spelling}\n" + text[env:]
+    (job,) = parse(mutated)["jobs"]
+
+    holders = [step.get("displayName") for step in job["steps"] if _holds_the_job_token(step)]
+
+    assert "Apply AI-assisted fixes" in holders

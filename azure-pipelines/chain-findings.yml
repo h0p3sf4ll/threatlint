@@ -39,7 +39,10 @@ parameters:
     default: ''
   - name: githubToken
     type: string
-    default: $(System.AccessToken)
+    default: ''
+  - name: threatlintRepository
+    type: string
+    default: threatlint
   - name: dependsOn
     type: object
     default: []
@@ -57,4 +60,5 @@ jobs:
       anthropicApiKey: ${{ parameters.anthropicApiKey }}
       openaiApiKey: ${{ parameters.openaiApiKey }}
       githubToken: ${{ parameters.githubToken }}
+      threatlintRepository: ${{ parameters.threatlintRepository }}
       dependsOn: ${{ parameters.dependsOn }}

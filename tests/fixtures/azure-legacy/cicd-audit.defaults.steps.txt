@@ -1,5 +1,5 @@
 # azure-pipelines/cicd-audit.yml, shell steps, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
+parameters: {"createWorkItems": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "threatlintRepository": "threatlint"}
 
 === step 3: Install Anthropic SDK
 env: {"TL_MODEL": ""}
@@ -8,7 +8,7 @@ env: {"TL_MODEL": ""}
 env: {"TL_MODEL": ""}
 
 === step 6: Run CI/CD audit (OpenAI / GitHub Models)
-env: {"GH_TOKEN": "test-ado-job-token", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "claude", "TL_MODEL": "", "TL_TARGET": ""}
+env: {"GH_TOKEN": "", "OPENAI_API_KEY": "test-openai-key", "PROVIDER": "claude", "TL_MODEL": "", "TL_TARGET": ""}
 
 === step 8: Convert report to SARIF
 env: {}
