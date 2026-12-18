@@ -58,6 +58,12 @@
           description: 'Fetch findings for review and post verdicts back.',
         },
         {
+          id: 'defectdojo-tracker',
+          name: 'DefectDojo findings',
+          providers: ['defectdojo'],
+          description: 'Push findings into a DefectDojo test, and pull and close them.',
+        },
+        {
           id: 'servicenow',
           name: 'ServiceNow AVR',
           form: 'servicenow-form',
@@ -494,7 +500,14 @@
    */
   function integrationConnected(detail) {
     const integration = detail?.integration;
-    const item = ITEMS.get(PROVIDER_ROWS.get(integration) ?? integration);
+    // A saved connection names its provider; a settings form names its own row (DefectDojo is both).
+    const item = ITEMS.get(
+      detail?.connection
+        ? PROVIDER_ROWS.get(integration)
+        : ITEMS.has(integration)
+          ? integration
+          : PROVIDER_ROWS.get(integration),
+    );
     if (!item) return;
     if (item.providers) expanded.add(item.id);
     else {

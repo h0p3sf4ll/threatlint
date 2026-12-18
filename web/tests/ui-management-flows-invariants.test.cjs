@@ -1351,7 +1351,17 @@ describe('Feature: Integrations rows connect, and saved connections are activate
           [...group.querySelectorAll('li')].map(item => item.dataset.integration),
         ]),
         [
-          ['Issue trackers', ['azure-boards', 'jira', 'github-issues', 'defectdojo', 'servicenow']],
+          [
+            'Issue trackers',
+            [
+              'azure-boards',
+              'jira',
+              'github-issues',
+              'defectdojo',
+              'defectdojo-tracker',
+              'servicenow',
+            ],
+          ],
           [
             'Source control',
             [
@@ -1497,7 +1507,7 @@ describe('Feature: Integrations rows connect, and saved connections are activate
       assert.equal(f.$('management-connection-token').value, '');
       assert.deepEqual(
         f.events.filter(event => event.name === 'integration-connected'),
-        [{ name: 'integration-connected', detail: { integration: 'jira' } }],
+        [{ name: 'integration-connected', detail: { integration: 'jira', connection: true } }],
       );
       assert.deepEqual(toasts(f), [{ message: 'Jira connected.', error: false }]);
       assert.equal(row('jira').querySelector('.integration-status').textContent, 'Connected');

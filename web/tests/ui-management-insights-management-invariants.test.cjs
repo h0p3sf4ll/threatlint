@@ -485,6 +485,9 @@ function secretNames(page) {
 }
 
 // One saved connection per secret: each is saved, and its public row says so but never holds it.
+/** The row that connects a provider, where its id names another row (defectdojo is also the scanner row). */
+const ROW_OF = Object.freeze({ defectdojo: 'defectdojo-tracker' });
+
 const SAVED_SECRETS = [
   { secret: 'token', note: 'management-token-note', connection: JIRA, fields: ['baseUrl'] },
   {
@@ -794,7 +797,11 @@ describe('Feature: the connection dialog renders the fields and secrets its prov
       );
       const rendered = [];
       for (const provider of published) {
-        connectRow(page, rows.includes(provider.id) ? provider.id : provider.id.split('-')[0]);
+        connectRow(
+          page,
+          ROW_OF[provider.id] ??
+            (rows.includes(provider.id) ? provider.id : provider.id.split('-')[0]),
+        );
         const select = page.$('management-connection-provider');
         if (select.value !== provider.id) choose(select, provider.id);
         rendered.push([provider.id, fieldNames(page), secretNames(page)]);

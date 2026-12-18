@@ -540,7 +540,7 @@
       fillTrackerFilters();
       document.dispatchEvent(
         new CustomEvent('threatlint:integration-connected', {
-          detail: { integration: provider.id },
+          detail: { integration: provider.id, connection: true },
         }),
       );
     } catch (error) {

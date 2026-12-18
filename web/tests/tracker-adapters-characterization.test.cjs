@@ -370,6 +370,7 @@ const GOLDEN_PROVIDERS = [
       },
       { name: 'test', label: 'Test ID', required: true, placeholder: 'Test new findings go into' },
     ],
+    secrets: [{ name: 'token', label: 'API token', format: 'token' }],
   },
 ];
 
