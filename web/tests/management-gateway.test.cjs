@@ -445,3 +445,51 @@ describe('Feature: A managed source reaches the member runtime as provider, toke
     },
   );
 });
+
+describe('Feature: Connect on the gateway tests a shared connection before the organization saves it', () => {
+  it(
+    'Scenario: Given an administrator, an analyst and a Parameter Store reference, when each asks ' +
+      'the gateway to Connect, then only the administrator saves, after the probe, and the ' +
+      'reference is refused because the gateway has no AWS session',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const analyst = await f.signIn('analyst');
+      const settings = {
+        name: 'Application issues',
+        kind: 'tracker',
+        provider: 'github-issues',
+        repository: 'acme/app',
+      };
+      const refused = await f.call('/api/management/connections/connect', {
+        method: 'POST',
+        cookie: analyst.cookie,
+        json: { ...settings, token: 'fixture-token-only' },
+      });
+      assert.equal(refused.status, 403);
+      const hosted = await f.call('/api/management/connections/connect', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...settings, tokenParameter: { parameter: '/acme/github-token' } },
+      });
+      assert.equal(hosted.status, 400);
+      assert.equal(
+        hosted.body.error,
+        'AWS Parameter Store is available in the desktop app. Enter the secret instead.',
+      );
+      assert.equal(f.upstream.length, 0);
+      const connected = await f.call('/api/management/connections/connect', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: { ...settings, token: 'fixture-token-only' },
+      });
+      assert.equal(connected.status, 200, JSON.stringify(connected.body));
+      assert.equal(f.upstream.length, 1);
+      assert.equal(new URL(f.upstream[0].url).origin, 'https://api.github.com');
+      assert.equal(f.upstream[0].options.redirect, 'error');
+      assert.equal(JSON.stringify(connected.body).includes('fixture-token-only'), false);
+      const list = await f.call('/api/management/connections', { cookie: analyst.cookie });
+      assert.equal(list.body.connections.length, 1);
+    },
+  );
+});

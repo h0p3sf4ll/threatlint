@@ -548,6 +548,7 @@ function requiredPermission(method, pathname) {
   if (pathname.startsWith('/api/access/')) return 'manageMembers';
   if (
     /^\/api\/management\/connections(?:\/[^/]+)?(?:\/test)?\/?$/.test(pathname) ||
+    pathname === '/api/management/connections/connect' ||
     /^\/api\/(?:servicenow|semgrep|github|ado)(?:\/settings(?:\/|$)|\/service-account(?:\/|$)|\/parameter-store(?:\/|$))/.test(
       pathname,
     ) ||

@@ -9,6 +9,7 @@ const {
   MAX_FINDINGS,
 } = require('../integration-management.cjs');
 const { hasFpEvidence, structure } = require('../finding-disposition.cjs');
+const { secretFromBody } = require('../secret-source.cjs');
 
 function originalReference(body) {
   const references = [];
@@ -28,6 +29,8 @@ function registerManagementRoutes(app, options = {}) {
   const stores = new Map(),
     integrations = options.integrations || {};
   const adapter = { fetchImpl: integrations.fetchImpl };
+  // The gateway (options.hosted) has no AWS session, so a Parameter Store reference is refused there.
+  const secrets = { hosted: options.hosted === true, readParameters: integrations.readParameters };
   const actor = req => (options.actor ? options.actor(req) : 'local');
   async function storeFor(req) {
     const directory = options.scopeDirectory
@@ -278,6 +281,31 @@ function registerManagementRoutes(app, options = {}) {
         const value = store.transaction(() => {
           const saved = store.upsert(req.body);
           store.audit(actor(req), 'connection.saved', saved.id);
+          return saved;
+        });
+        return { connection: publicConnection(value), connections: store.listConnections() };
+      }),
+    ),
+  );
+  // Connect: the candidate is tested with its provider before anything is saved. A failed test
+  // answers the provider's fixed error and leaves the registry as it was.
+  app.post(
+    '/api/management/connections/connect',
+    route((req, store) =>
+      store.mutate(async () => {
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body))
+          throw new HttpError('Enter connection settings');
+        const { tokenParameter: _reference, ...raw } = body;
+        const previous = raw.id ? store.connection(raw.id, { enabled: false }) : null;
+        // A blank token with no reference keeps the saved one when editing (validateConnection).
+        const token = await secretFromBody(body, 'token', secrets);
+        const input = token === null ? { ...raw, token: undefined } : { ...raw, token };
+        const candidate = trackers.validateConnection(input, previous);
+        await trackers.testConnection(candidate, adapter);
+        const value = store.transaction(() => {
+          const saved = store.upsert(input);
+          store.audit(actor(req), 'connection.connected', saved.id);
           return saved;
         });
         return { connection: publicConnection(value), connections: store.listConnections() };
