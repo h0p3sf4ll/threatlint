@@ -13,18 +13,27 @@ from pathlib import Path
 
 
 def write_private_json(path: Path, payload, *, indent: int | None = None) -> None:
-    """Create or truncate path with mode 0600 and write payload as JSON text.
+    """Replace path with payload as JSON text, owner-only (0600), through a temporary file.
 
-    Text mode keeps the platform newline (CRLF on Windows when indented). On POSIX an existing file
-    keeps its old mode through O_CREAT, so it is chmodded to 0600; on Windows the profile ACL applies.
-    The file is truncated in place, not replaced, as every store has always done.
+    The text goes to an exclusive "<name>.<random>.tmp" beside path, opened with mode 0600, is flushed
+    and fsynced, and then os.replace puts it in place, so a writer that is killed mid-write leaves the
+    old file whole. Text mode keeps the platform newline (CRLF on Windows when indented). On POSIX the
+    temporary file is chmodded to 0600 against the umask; on Windows the profile ACL applies.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=indent)
-    if os.name != "nt":
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    temporary = path.with_name(f"{path.name}.{os.urandom(8).hex()}.tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=indent)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.name != "nt":
+            os.chmod(temporary, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def optional_keyring(disabled_by: str):

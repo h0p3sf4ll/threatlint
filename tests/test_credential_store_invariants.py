@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import ssl
-import stat
 import sys
 import threading
 import types
@@ -26,7 +25,7 @@ from pathlib import Path
 import json
 
 import pytest
-from helpers.fake_os import OsView as _OsView
+from helpers.fake_os import OsView as _OsView, assert_private_replace
 from helpers.integrations import sealed_file
 
 from threatlint import ado_login, org_config, servicenow_credentials, setup_wizard
@@ -272,8 +271,7 @@ def test_given_an_os_when_the_setup_wizard_saves_servicenow_then_it_is_created_o
     monkeypatch.setattr(setup_wizard, "os", view)
     monkeypatch.setattr(secret_store, "os", view)  # the shared writer the wizard may use
     path = setup_wizard._save_servicenow("https://acme.service-now.com", "client", TOKEN)
-    assert view.opened == [(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
-    assert view.chmods == [(path, stat.S_IRUSR | stat.S_IWUSR)] * chmods
+    assert_private_replace(view, path, chmods)
 
 
 # ── Secrets at rest ───────────────────────────────────────────────────────────
@@ -438,6 +436,79 @@ def test_given_a_keyed_plaintext_file_from_an_older_build_when_sealed_then_it_mo
     ]
     assert read() == TOKEN
     assert module.seal_saved() == 0
+
+
+# The keyed files ~/.threatlint shares with THREATLINT_HOME: name -> (save the record KEYED_STORES reads,
+# save another target, read that one).
+MOVED_STORES = {
+    "gitlab": (
+        lambda: gl.save(TOKEN, base_url=GITLAB_BASE, username="dev"),
+        lambda: gl.save("synthetic-second-token", base_url="https://gitlab.other.example"),
+        lambda: gl.load("https://gitlab.other.example")[0],
+    ),
+    "bitbucket": (
+        lambda: bl.save("bitbucket", TOKEN, workspace="acme", email="dev@example.com"),
+        lambda: bl.save("bitbucket", "synthetic-second-token", workspace="beta"),
+        lambda: bl.load("bitbucket", workspace="beta")[0],
+    ),
+}
+
+
+def _save_in_default_home(name: str, monkeypatch) -> Path:
+    """The record saved by this build while THREATLINT_HOME was unset: sealed under ~/.threatlint's key."""
+    module, *_ = KEYED_STORES[name]
+    custom = os.environ["THREATLINT_HOME"]
+    default = keyed_store.legacy(module.store_path())
+    monkeypatch.setenv("THREATLINT_HOME", str(default.parent))
+    MOVED_STORES[name][0]()
+    monkeypatch.setenv("THREATLINT_HOME", custom)
+    assert TOKEN not in _text(default) and (default.parent / "secrets.key").exists()
+    return default
+
+
+@pytest.mark.parametrize("name", sorted(MOVED_STORES))
+def test_given_a_file_sealed_in_the_default_home_when_a_custom_home_seals_and_saves_then_both_homes_keep_the_token(
+    name, monkeypatch
+):
+    """Given a token this build sealed in ~/.threatlint, when THREATLINT_HOME points elsewhere and the seal
+    pass, a save and a logout run there, then the token is sealed again under the new home's key, new
+    saves seal, and the ~/.threatlint file is never deleted."""
+    module, read, section, key, _record = KEYED_STORES[name]
+    save, save_other, read_other = MOVED_STORES[name]
+    default = _save_in_default_home(name, monkeypatch)
+    before = default.read_bytes()
+    assert read() == TOKEN  # opened with ~/.threatlint's key while the new file is missing
+    assert module.seal_saved() == 1
+    assert default.read_bytes() == before
+    envelope = json.loads(_text(module.store_path()))[section][key]["encryptedToken"]
+    assert envelope not in before.decode("utf-8") and (_home() / "secrets.key").exists()
+    assert read() == TOKEN
+    save_other()
+    assert read_other() == "synthetic-second-token" and read() == TOKEN
+    module.logout()
+    assert not module.store_path().exists() and default.read_bytes() == before
+    monkeypatch.setenv("THREATLINT_HOME", str(default.parent))
+    assert read() == TOKEN
+
+
+@pytest.mark.parametrize("name", sorted(MOVED_STORES))
+def test_given_a_default_home_record_that_no_longer_opens_when_a_custom_home_seals_or_saves_then_it_is_never_copied_or_deleted(
+    name, monkeypatch
+):
+    """Given a ~/.threatlint record whose key is lost, when the seal pass runs under another home, then it
+    refuses the move and writes nothing; when a save runs, then the new file holds only what opens, it
+    seals under a key of its own, and the ~/.threatlint file stays."""
+    module, read, section, key, _record = KEYED_STORES[name]
+    _save, save_other, read_other = MOVED_STORES[name]
+    default = _save_in_default_home(name, monkeypatch)
+    (default.parent / "secrets.key").unlink()
+    before = default.read_bytes()
+    assert module.seal_saved() == 0
+    assert not module.store_path().exists() and default.read_bytes() == before
+    save_other()
+    assert read_other() == "synthetic-second-token"
+    assert key not in json.loads(_text(module.store_path()))[section]
+    assert default.read_bytes() == before
 
 
 @pytest.mark.parametrize(
