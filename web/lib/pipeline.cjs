@@ -147,6 +147,8 @@ function runModel({
     effort: settings.effort || '',
     baseUrl: settings.baseUrl,
     bedrock: settings.provider === 'bedrock',
+    // Claude in Microsoft Foundry takes its resource key as X-Api-Key, as Bedrock's Messages endpoint does.
+    foundry: settings.provider === 'foundry-claude',
     signal,
     onEvent,
     daybreakBlue: settings.daybreakBlue,

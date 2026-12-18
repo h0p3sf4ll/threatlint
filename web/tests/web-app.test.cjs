@@ -5,13 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const net = require('node:net');
 const http = require('node:http');
 const WebSocket = require('ws');
 const { createWebApp } = require('../web-server.cjs');
 const { createStore } = require('../lib/store.cjs');
 const { createReportWriter } = require('../lib/report-writer.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
+const { boundPort } = require('./helpers/ports.cjs');
 
 const PREFERENCES = {
   provider: 'openai',
@@ -29,32 +29,6 @@ function directory(t) {
     fs.rmSync(root, { recursive: true, force: true });
   });
   return root;
-}
-/**
- * A loopback port that stays bound until the gateway serves it: holder listens on port 0, and
- * serveOn(server) hands holder's listening handle to server (server.listen(handle)), as
- * gateway-boundary-pins.test.cjs does. Reserving a port, closing it and listening again later let
- * a test file running in parallel take it first (EADDRINUSE under load). close() releases the port
- * when it was never handed over.
- */
-async function boundPort() {
-  const holder = net.createServer();
-  await new Promise(resolve => holder.listen(0, '127.0.0.1', resolve));
-  let handedOver = false;
-  return {
-    port: holder.address().port,
-    serveOn: server =>
-      new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(holder, () => {
-          server.off('error', reject);
-          handedOver = true;
-          resolve();
-        });
-      }),
-    close: () =>
-      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
-  };
 }
 async function start(root, options = {}) {
   const bound = await boundPort(),

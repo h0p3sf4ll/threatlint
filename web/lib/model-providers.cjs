@@ -9,10 +9,14 @@
  *                    The Python registry calls this selector protocol too; on this side settings.transport means
  *                    only the Daybreak Codex fallback (model-route.cjs)
  *   sessionKeyField  the one request field its session key is read from, or null for a provider that
- *                    authenticates itself (no key passes through Threatlint)
+ *                    authenticates itself (no key passes through Threatlint). Two keyed providers fall back to a
+ *                    CLI login when no key is given (model-route.cjs): daybreak to Codex, and claude-code, whose
+ *                    key is a Claude Code token from `claude setup-token` (the web version has no terminal to
+ *                    sign the CLI in, so a token is its only way in)
  *   origin           where its requests go: a fixed https base URL, which may carry a path (OPENAI_API ends in
  *                    /v1), so it is not a URL origin in the strict sense; 'credential' (the credential resolver
- *                    names the host: Anthropic or its gateway, the Bedrock region, the Mantle endpoint),
+ *                    names the host: Anthropic or its gateway, the Bedrock region, the Mantle endpoint, the
+ *                    Microsoft Foundry resource),
  *                    'lmstudio' (the validated LM Studio URL), or null for a CLI that reaches its own host
  *   efforts          the reasoning effort levels it accepts
  *   missingKey       the message shown when it has no credential, or null when it is keyless
@@ -27,6 +31,8 @@ const { HttpError } = require('./http.cjs');
 const OPENAI_API = 'https://api.openai.com/v1';
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/openai';
 const COPILOT_API = 'https://api.githubcopilot.com';
+// xAI's API host: its docs moved from docs.x.ai to docs.grok.com, and every example names api.grok.com.
+const GROK_API = 'https://api.grok.com/v1';
 // Copilot requires an editor identity on every request.
 const COPILOT_HEADERS = Object.freeze({
   'Copilot-Integration-Id': 'vscode-chat',
@@ -50,6 +56,8 @@ const BASIC_EFFORTS = Object.freeze(['low', 'medium', 'high']);
 const ADD_KEY = 'Add a provider API key in Settings or configure the server environment';
 const COPILOT_SIGN_IN =
   'Sign in with the GitHub CLI (gh auth login) or enter a GitHub token with Copilot access in Settings';
+const CLAUDE_CODE_SIGN_IN =
+  'Sign Claude Code in, or paste the token `claude setup-token` prints into Settings';
 
 const route = fields => Object.freeze(fields);
 const ROUTES = Object.freeze(
@@ -66,16 +74,26 @@ const ROUTES = Object.freeze(
     'claude-code': route({
       id: 'claude-code',
       protocol: 'claude-code',
-      sessionKeyField: null,
+      sessionKeyField: 'claudeCodeToken',
       origin: null,
       efforts: CLAUDE_EFFORTS,
-      missingKey: null,
+      missingKey: CLAUDE_CODE_SIGN_IN,
       headers: null,
     }),
     bedrock: route({
       id: 'bedrock',
       protocol: 'messages',
       sessionKeyField: 'bedrockApiKey',
+      origin: 'credential',
+      efforts: CLAUDE_EFFORTS,
+      missingKey: ADD_KEY,
+      headers: null,
+    }),
+    // Claude deployed in a Microsoft Foundry resource, through its Anthropic Messages endpoint.
+    'foundry-claude': route({
+      id: 'foundry-claude',
+      protocol: 'messages',
+      sessionKeyField: 'foundryApiKey',
       origin: 'credential',
       efforts: CLAUDE_EFFORTS,
       missingKey: ADD_KEY,
@@ -113,6 +131,37 @@ const ROUTES = Object.freeze(
       protocol: 'chat-completions',
       sessionKeyField: 'geminiApiKey',
       origin: GEMINI_API,
+      efforts: BASIC_EFFORTS,
+      missingKey: ADD_KEY,
+      headers: null,
+    }),
+    grok: route({
+      id: 'grok',
+      protocol: 'chat-completions',
+      sessionKeyField: 'xaiApiKey',
+      origin: GROK_API,
+      efforts: OPENAI_EFFORTS,
+      missingKey: ADD_KEY,
+      headers: null,
+    }),
+    // Every other Bedrock model (DeepSeek, Mistral, Qwen, gpt-oss, Grok and more), through Bedrock Mantle's
+    // OpenAI-compatible Chat Completions with the same Bedrock API key; Claude stays on bedrock.
+    'bedrock-models': route({
+      id: 'bedrock-models',
+      protocol: 'chat-completions',
+      sessionKeyField: 'bedrockApiKey',
+      origin: 'credential',
+      efforts: BASIC_EFFORTS,
+      missingKey: ADD_KEY,
+      headers: null,
+    }),
+    // Any model deployed in a Microsoft Foundry resource (GPT, Grok, DeepSeek, Llama, Mistral and more), through
+    // its OpenAI-compatible v1 Chat Completions; the model is the deployment name.
+    foundry: route({
+      id: 'foundry',
+      protocol: 'chat-completions',
+      sessionKeyField: 'foundryApiKey',
+      origin: 'credential',
       efforts: BASIC_EFFORTS,
       missingKey: ADD_KEY,
       headers: null,
@@ -172,6 +221,14 @@ const policyDefault = (message, { purpose, defaultModel }) =>
   );
 
 /** A provider with exactly one model: it is the default, and any other is refused with this provider's message. */
+/**
+ * A Bedrock model or inference profile ID without its cross-region prefix (us., eu., apac., global., ...), so
+ * 'us.anthropic.claude-…' and 'anthropic.claude-…' name the same family. An ARN is returned unchanged.
+ */
+const bedrockModelFamily = model =>
+  model.trim().replace(/^(?:us|eu|apac|global|jp|au|ca|us-gov)\./, '');
+const DAYBREAK_BEDROCK = /^openai\.gpt-daybreak/;
+
 const onlyModel = (id, refusal) => message => {
   const model = checkModel(message.model || id);
   if (model.trim() !== id) throw new HttpError(refusal);
@@ -188,8 +245,21 @@ const MODEL_RULES = Object.freeze(
     'claude-code': policyDefault,
     bedrock: message => {
       const model = checkModel(message.model);
-      if (/^openai\./.test(model.trim()))
-        throw new HttpError('Choose Daybreak Blue on Bedrock for OpenAI models');
+      const family = bedrockModelFamily(model);
+      if (DAYBREAK_BEDROCK.test(family))
+        throw new HttpError('Choose Daybreak Blue on Bedrock for the Daybreak Blue model');
+      // Claude, an ARN (an application inference profile) and anything without a vendor prefix stay here.
+      if (/^[a-z0-9-]+\./.test(family) && !/^anthropic\./.test(family) && !/^arn:/.test(family))
+        throw new HttpError('Choose Bedrock (other models) for models other than Claude');
+      return model;
+    },
+    'bedrock-models': message => {
+      const model = checkModel(message.model);
+      const family = bedrockModelFamily(model);
+      if (/^anthropic\./.test(family))
+        throw new HttpError('Choose Amazon Bedrock under Claude for Claude models');
+      if (DAYBREAK_BEDROCK.test(family))
+        throw new HttpError('Choose Daybreak Blue on Bedrock for the Daybreak Blue model');
       return model;
     },
     daybreak: onlyModel('gpt-6-sol', 'Daybreak Blue through OpenAI uses gpt-6-sol'),
@@ -230,4 +300,6 @@ module.exports = {
   GEMINI_API,
   COPILOT_API,
   COPILOT_HEADERS,
+  GROK_API,
+  bedrockModelFamily,
 };

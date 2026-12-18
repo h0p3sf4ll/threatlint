@@ -1,6 +1,7 @@
 'use strict';
 
-// The access part of the Management page: roles, members and the page gating. management.js
+// The access part of the Management page: roles, members, email invitations and the page gating.
+// A new member joins only by an invitation (lib/invitation-service.cjs); management.js
 // calls createAccessPanel once and passes, by name, every page global and helper these
 // functions use; no browser global but window is defined here (see eslint.config.cjs). can()
 // stays false until /api/access answers.
@@ -164,108 +165,190 @@
         );
       list.append(row);
     }
-    renderAddMember(list);
+    renderInvitations(list);
   }
-  function renderAddMember(list) {
-    const form = node('form', 'management-add-member');
-    form.setAttribute('aria-label', 'Add an organization member');
-    const heading = node('h3', '', 'Add a member');
+  // Names for the sign-in providers an invitation can be claimed with; anything else is SSO.
+  const PROVIDERS = { github: 'GitHub', apple: 'Apple' };
+  // Each invitation list load counts up, so an answer that a later render replaced is ignored.
+  let invitationsVersion = 0;
+  function renderInviteMember(list, refresh) {
+    const form = node('form', 'management-invite-member');
+    form.setAttribute('aria-label', 'Invite a member');
+    const heading = node('h3', '', 'Invite a member');
     const help = node(
       'p',
       'small subtle',
-      'Enter the email they use to sign in to Threatlint. They must sign in once before you can add them. Choose the correct sign-in account if more than one is listed.',
+      "We'll email an invitation from support@threatlint.dev. They can join with GitHub, Apple or your single sign-on. If the account they use has a different email address, you'll be asked to approve it.",
     );
-    const label = node('label', '', 'Member email');
+    const label = node('label', '', 'Email address');
     const email = node('input');
     email.type = 'email';
     email.required = true;
     email.maxLength = 254;
     email.autocomplete = 'off';
     label.append(email);
-    const choices = node('select');
-    choices.setAttribute('aria-label', 'Sign-in account to add');
-    choices.hidden = true;
     const role = node('select');
-    role.setAttribute('aria-label', 'New member role');
+    role.setAttribute('aria-label', 'Role for the invited member');
     role.append(...(state.access.roles || []).map(value => option(value, value)));
-    role.value = 'analyst';
-    const resultNote = node('p', 'small subtle');
-    resultNote.setAttribute('role', 'status');
-    let candidates = new Set(),
-      version = 0;
-    const add = button(
-      'Add member',
+    role.value = 'viewer';
+    const send = button(
+      'Send invitation',
       async b => {
-        if (!candidates.has(choices.value)) return;
+        if (!email.reportValidity()) return;
+        const value = email.value.trim();
         b.disabled = true;
+        $('management-access-error').textContent = '';
         try {
-          await api('/api/access/members', {
+          await api('/api/access/invitations', {
             method: 'POST',
-            body: { subject: choices.value, role: role.value },
+            body: { email: value, role: role.value },
           });
-          await loadAccess();
-          toast('Member added to this organization.');
+          email.value = '';
+          toast(`Invitation sent to ${value}.`);
+          refresh();
         } catch (error) {
           $('management-access-error').textContent = error.message;
+        } finally {
           b.disabled = false;
         }
       },
       'button primary small-button',
     );
-    add.disabled = true;
-    const find = button('Find account', async b => {
-      if (!email.reportValidity()) return;
-      const current = ++version,
-        value = email.value.trim();
-      b.disabled = true;
-      add.disabled = true;
-      choices.hidden = true;
-      candidates = new Set();
-      resultNote.textContent = 'Checking sign-in accounts…';
-      $('management-access-error').textContent = '';
-      try {
-        const result = await api(`/api/access/candidates?email=${encodeURIComponent(value)}`);
-        if (current !== version) return;
-        const users = Array.isArray(result.users) ? result.users : [];
-        choices.replaceChildren(
-          ...(users.length > 1 ? [option('', 'Choose a sign-in account')] : []),
-          ...users.map(user =>
-            option(user.subject, `${user.displayName || user.email} · ${user.provider || 'SSO'}`),
-          ),
-        );
-        candidates = new Set(users.map(user => user.subject));
-        choices.hidden = users.length === 0;
-        add.disabled = !candidates.has(choices.value);
-        resultNote.textContent = users.length
-          ? 'Select the account and access level, then add the member.'
-          : 'No sign-in account found. Ask them to sign in to Threatlint first, then try again.';
-      } catch (error) {
-        if (current === version) {
-          resultNote.textContent = '';
-          $('management-access-error').textContent = error.message;
-        }
-      } finally {
-        b.disabled = false;
-      }
-    });
-    email.addEventListener('input', () => {
-      version++;
-      candidates.clear();
-      choices.hidden = true;
-      add.disabled = true;
-      resultNote.textContent = '';
-    });
-    choices.addEventListener('change', () => {
-      add.disabled = !candidates.has(choices.value);
-    });
     form.addEventListener('submit', event => {
       event.preventDefault();
-      find.click();
+      send.click();
     });
     const controls = node('div', 'management-actions');
-    controls.append(find, choices, role, add);
-    form.append(heading, help, label, controls, resultNote);
+    controls.append(role, send);
+    form.append(heading, help, label, controls);
     list.append(form);
+  }
+  /** The account that opened an invitation link, as the administrator is asked to approve it. */
+  function claimant(claimedBy) {
+    const provider = PROVIDERS[claimedBy?.provider] || 'SSO';
+    const name = claimedBy?.displayName ? ` (${claimedBy.displayName})` : '';
+    return `Accepted by ${provider} account ${claimedBy?.email || 'no email'}${name}`;
+  }
+  function renderInvitation(item, refresh) {
+    const row = node('div', 'management-invitation');
+    const info = node('div');
+    info.append(
+      node('strong', '', item.email),
+      node(
+        'span',
+        'small subtle',
+        `${item.role} · Expires ${new Date(item.expiresAt).toLocaleDateString()}`,
+      ),
+    );
+    const failed = (b, error) => {
+      $('management-access-error').textContent = error.message;
+      b.disabled = false;
+    };
+    const path = `/api/access/invitations/${encodeURIComponent(item.id)}`;
+    if (item.status === 'awaiting_approval') {
+      info.append(node('span', 'small subtle', claimant(item.claimedBy)));
+      if (item.claimedBy?.email && item.claimedBy.emailVerified !== true)
+        info.append(node('span', 'small subtle', 'This email address is not verified.'));
+      if (item.claimedBy?.previouslyRemoved === true)
+        info.append(
+          node(
+            'span',
+            'small subtle',
+            'This account was removed before. Approving it restores its access.',
+          ),
+        );
+      const subject = { subject: item.claimedBy?.subject };
+      row.append(
+        info,
+        button(
+          'Approve',
+          async b => {
+            b.disabled = true;
+            try {
+              await api(`${path}/approve`, { method: 'POST', body: subject });
+              toast('Account approved. It has joined this organization.');
+              await loadAccess();
+            } catch (error) {
+              failed(b, error);
+            }
+          },
+          'button primary small-button',
+        ),
+        button('Decline', async b => {
+          if (
+            !confirm(
+              `Decline this account for ${item.email}? The invitation will stop working and they won't get access.`,
+            )
+          )
+            return;
+          b.disabled = true;
+          try {
+            await api(`${path}/decline`, { method: 'POST', body: subject });
+            toast('Invitation declined.');
+            refresh();
+          } catch (error) {
+            failed(b, error);
+          }
+        }),
+      );
+      return row;
+    }
+    info.append(node('span', 'small subtle', 'Waiting for them to accept.'));
+    row.append(
+      info,
+      button('Resend', async b => {
+        b.disabled = true;
+        try {
+          await api(`${path}/resend`, { method: 'POST' });
+          toast(`Invitation sent again to ${item.email}.`);
+          refresh();
+        } catch (error) {
+          failed(b, error);
+        }
+      }),
+      button('Revoke', async b => {
+        if (
+          !confirm(
+            `Revoke the invitation to ${item.email}? The link in their email will stop working.`,
+          )
+        )
+          return;
+        b.disabled = true;
+        try {
+          await api(path, { method: 'DELETE' });
+          toast('Invitation revoked.');
+          refresh();
+        } catch (error) {
+          failed(b, error);
+        }
+      }),
+    );
+    return row;
+  }
+  function renderInvitations(list) {
+    const section = node('section', 'management-invitations');
+    section.setAttribute('aria-label', 'Pending invitations');
+    const rows = node('div');
+    const note = node('p', 'small subtle', 'Loading invitations…');
+    note.setAttribute('role', 'status');
+    section.append(node('h3', '', 'Pending invitations'), note, rows);
+    async function refresh() {
+      const current = ++invitationsVersion;
+      try {
+        const result = await api('/api/access/invitations');
+        if (current !== invitationsVersion) return;
+        const items = Array.isArray(result.invitations) ? result.invitations : [];
+        rows.replaceChildren(...items.map(item => renderInvitation(item, refresh)));
+        note.textContent = items.length ? '' : 'No pending invitations.';
+      } catch (error) {
+        if (current !== invitationsVersion) return;
+        note.textContent = '';
+        $('management-access-error').textContent = error.message;
+      }
+    }
+    renderInviteMember(list, refresh);
+    list.append(section);
+    void refresh();
   }
   return { can, applyAccess, loadAccess };
 };

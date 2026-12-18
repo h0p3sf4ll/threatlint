@@ -16,29 +16,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from helpers.fake_os import OsView
 
 from threatlint.kernel import secret_store
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-
-
-class OsView:
-    """The os module as secret_store sees it, with a chosen os.name and recorded writes."""
-
-    def __init__(self, name):
-        self.name = name
-        self.opened = []
-        self.chmods = []
-
-    def __getattr__(self, attribute):
-        return getattr(os, attribute)
-
-    def open(self, path, flags, mode=0o777):
-        self.opened.append((Path(path), flags, mode))
-        return os.open(path, flags, mode)
-
-    def chmod(self, path, mode):
-        self.chmods.append((Path(path), mode))
 
 
 @pytest.mark.parametrize(("name", "chmods"), [("posix", 1), ("nt", 0)])

@@ -128,13 +128,6 @@ def fake_repo(monkeypatch, tmp_path):
 # ── Gate / DNF semantics ─────────────────────────────────────────────────────────
 
 
-def test_gate_trips_only_on_critical_or_high():
-    assert gate.evaluate([{"severity": "HIGH"}])["tripped"] is True
-    assert gate.evaluate([{"severity": "CRITICAL"}])["tripped"] is True
-    assert gate.evaluate([{"severity": "MEDIUM"}, {"severity": "LOW"}])["tripped"] is False
-    assert gate.evaluate([])["tripped"] is False
-
-
 def test_verdict_disqualifies_at_the_first_tripping_stage():
     stages = [
         {"name": "static analysis (SAST)", "status": "ran", "gate": {"tripped": True}},

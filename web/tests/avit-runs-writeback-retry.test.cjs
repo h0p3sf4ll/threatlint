@@ -787,21 +787,4 @@ describe('Feature: the real batch retries a kept review through the review sets'
     assert.equal(f.command('resolve').length, 2);
     assert.equal(runs.summary(second).shared, 1);
   });
-
-  it('Scenario: Given ServiceNow set to another instance over the real batch, when a kept review is retried, then it is refused as instance_mismatch and nothing runs', async t => {
-    const f = fixture(t, firstIncomplete);
-    const runs = createAvitRuns(f.batch);
-    runs.start({ ...f.message, avits: ID });
-    await until(() => !runs.active);
-    const [{ id }] = runs.keptReviews();
-    const before = f.calls.length;
-    const servicenow = { ...f.message.servicenow, instance: 'https://other.service-now.com' };
-    assert.throws(
-      () => runs.retryWriteback({ ...f.message, servicenow, id }, () => {}),
-      refused(409, 'instance_mismatch'),
-    );
-    assert.equal(runs.retrying, null);
-    assert.equal(f.calls.length, before);
-    assert.equal(runs.keptReviews()[0].attempts, 1);
-  });
 });

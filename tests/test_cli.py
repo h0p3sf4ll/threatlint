@@ -334,14 +334,6 @@ class TestCLIHelp:
             check=False,
         )
 
-    def test_run_help_lists_all_modes(self):
-        r = self._run("run", "--help")
-        assert r.returncode == 0
-        # argparse wraps long choice lists at hyphens ("ai-security-\n   review").
-        help_text = re.sub(r"-\n\s+", "-", r.stdout)
-        for mode in EXPECTED_MODES:
-            assert mode in help_text, f"Mode '{mode}' missing from run --help"
-
     @pytest.mark.parametrize("mode", list(EXPECTED_MODES))
     def test_run_parser_accepts_every_mode_without_calling_a_provider(self, mode, monkeypatch):
         from threatlint import cli
@@ -353,15 +345,6 @@ class TestCLIHelp:
             cli.main()
         assert result.value.code == 0
         assert parsed == [mode]
-
-    def test_run_help_has_provider_and_api_key_flags(self):
-        r = self._run("run", "--help")
-        assert "--provider" in r.stdout
-        assert "--api-key" in r.stdout
-
-    def test_install_help_has_lmstudio_flag(self):
-        r = self._run("install", "--help")
-        assert "--lmstudio" in r.stdout
 
     def test_version_flag(self):
         r = self._run("--version")

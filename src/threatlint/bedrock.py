@@ -14,6 +14,13 @@ REGION_ENV_NAMES = ("AWS_REGION", "AWS_DEFAULT_REGION")
 DEFAULT_REGION = "us-east-1"
 DAYBREAK_BLUE_MODEL = "openai.gpt-daybreak-blue-5.6-sol"
 DAYBREAK_BLUE_REGION = "us-east-2"
+# The Daybreak model family, whatever its version: --provider daybreak-bedrock serves it, no other Bedrock row.
+DAYBREAK_FAMILY = "openai.gpt-daybreak"
+# A cross-region inference profile's prefix (us.anthropic.claude-..., global.openai.gpt-oss-...).
+_CROSS_REGION_PREFIX = re.compile(r"(?:us|us-gov|eu|apac|global|jp|au|ca)\.")
+# On Bedrock Mantle the path prefix varies by model (AWS: most models are served under /v1, some under /openai/v1,
+# and a wrong prefix is refused). The model cards name OpenAI, Gemma and xAI models under /openai/v1.
+_MANTLE_OPENAI_FAMILIES = ("openai.", "google.gemma", "xai.")
 
 
 def _claude_environment(settings_path: Path | None = None) -> dict[str, str]:
@@ -59,6 +66,31 @@ def daybreak_blue_endpoint(region: str) -> str:
             f"Daybreak Blue on Bedrock is currently available in {DAYBREAK_BLUE_REGION} only."
         )
     return f"https://bedrock-mantle.{region}.api.aws/openai/v1"
+
+
+def model_family(model: str) -> str:
+    """A Bedrock model or inference profile ID without its cross-region prefix, so us.anthropic.claude-... and
+    anthropic.claude-... name one family. Any other ID (an ARN, an unknown prefix) is returned stripped only."""
+    model = model.strip() if isinstance(model, str) else ""
+    match = _CROSS_REGION_PREFIX.match(model)
+    return model[match.end() :] if match else model
+
+
+def mantle_endpoint(region: str, model: str) -> str:
+    """Bedrock Mantle's OpenAI-compatible base URL for Bedrock's other models (--provider bedrock-models).
+
+    Only the validated region and a choice between two fixed paths come from the caller: /openai/v1 for the
+    OpenAI, Gemma and xAI families, /v1 for every other model. The model never becomes part of the URL.
+    """
+    endpoint(region)  # Reuse the strict region validation before constructing a host.
+    if region.startswith("cn-"):
+        # Mantle's host in the China partition is not documented; no key is sent to a guessed one.
+        raise ValueError(
+            "Amazon Bedrock (other models) is not available in the China regions. "
+            "Choose another AWS region with --bedrock-region."
+        )
+    path = "/openai/v1" if model_family(model).startswith(_MANTLE_OPENAI_FAMILIES) else "/v1"
+    return f"https://bedrock-mantle.{region}.api.aws{path}"
 
 
 @dataclass(frozen=True)

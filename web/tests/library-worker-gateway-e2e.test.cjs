@@ -34,6 +34,7 @@ const { createFileReportLibrary } = require('../lib/data/report-library-file.cjs
 const { createPgReportLibrary } = require('../lib/data/report-library-pg.cjs');
 const { createDatabase } = require('../lib/data/database.cjs');
 const model = require('../lib/data/library-model.cjs');
+const { loopbackUrl } = require('./helpers/supabase-pg.cjs');
 
 const COMPANY = Object.freeze({ slug: 'contoso', name: 'Contoso', organizationId: 'org_Contoso1' });
 const SCOPE = 'org:org_Contoso1';
@@ -85,17 +86,6 @@ Proposed fix: fix it. Acceptance: tested.
 `;
 
 const URL_TEXT = process.env.THREATLINT_TEST_DATABASE_URL || '';
-function loopbackUrl(text) {
-  try {
-    const url = new URL(text);
-    return (
-      ['postgres:', 'postgresql:'].includes(url.protocol) &&
-      ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
-    );
-  } catch {
-    return false;
-  }
-}
 const PG_SKIP = loopbackUrl(URL_TEXT)
   ? false
   : 'set THREATLINT_TEST_DATABASE_URL to a loopback postgres:// URL to run against PostgreSQL';

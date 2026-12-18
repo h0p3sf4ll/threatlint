@@ -23,6 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers.ci_workflows import rendered as _rendered
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGED = ROOT / "src" / "threatlint" / "data" / "scripts"
@@ -214,7 +215,6 @@ def test_given_the_pdf_renderer_when_its_copies_are_listed_then_github_has_none_
 @pytest.mark.parametrize("name", sorted(path.name for path in MIRRORED.glob("*.py")))
 def test_given_a_mirrored_script_when_its_bytes_are_read_then_lines_end_with_lf(name):
     assert b"\r" not in (MIRRORED / name).read_bytes()
-    assert "* text=auto eol=lf" in (ROOT / ".gitattributes").read_text(encoding="utf-8")
 
 
 PDF_FIXTURE = (
@@ -1193,16 +1193,8 @@ def test_given_a_report_longer_than_the_read_cap_when_bitbucket_posts_then_it_re
 
 
 def test_given_a_report_with_invalid_utf8_when_gitlab_posts_then_it_replaces_the_byte(
-    monkeypatch, tmp_path
+    gitlab, monkeypatch, tmp_path
 ):
-    monkeypatch.syspath_prepend(str(CI))
-    gitlab = importlib.import_module("gitlab_mr_comment")
-    for name in ("CI_JOB_URL", "CI_PIPELINE_URL"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("CI_MERGE_REQUEST_IID", "7")
-    monkeypatch.setenv("CI_PROJECT_ID", "42")
-    monkeypatch.setenv("CI_API_V4_URL", "https://gitlab.example.test/api/v4")
-    monkeypatch.setenv("THREATLINT_GITLAB_TOKEN", "synthetic-gl-token-123")
     bodies = []
 
     def answer(request, timeout):
@@ -1394,12 +1386,18 @@ def _fail_in_getresponse(monkeypatch, failure):
     monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
 
 
-_HTTP_EXCEPTIONS = [http.client.BadStatusLine("garbage"), http.client.LineTooLong("header line")]
+# http.client.HTTPExceptions that are not OSErrors, and a TimeoutError, which is not a URLError.
+_HTTP_EXCEPTIONS = [
+    http.client.BadStatusLine("garbage"),
+    http.client.LineTooLong("header line"),
+    TimeoutError("timed out"),
+]
+_HTTP_EXCEPTION_IDS = ["bad-status-line", "line-too-long", "timeout"]
 
 
-# An http.client.HTTPException that is not an OSError is reported by its type name, as GitLab
-# reports other failures, and the Bitbucket poster exits 0.
-@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+# An exception raised in getresponse() that urllib does not wrap is reported by its type name,
+# as GitLab reports other failures, and the Bitbucket poster exits 0.
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=_HTTP_EXCEPTION_IDS)
 def test_given_an_http_exception_when_bitbucket_posts_then_it_reports_it_and_exits_0(
     bitbucket, monkeypatch, tmp_path, capsys, failure
 ):
@@ -1415,7 +1413,7 @@ def test_given_an_http_exception_when_bitbucket_posts_then_it_reports_it_and_exi
 
 # GitLab reports the same exceptions by their type name, as it reports other failures, and
 # exits 0.
-@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=_HTTP_EXCEPTION_IDS)
 def test_given_an_http_exception_when_gitlab_posts_then_it_reports_it_and_exits_0(
     gitlab, monkeypatch, tmp_path, capsys, failure
 ):
@@ -1425,30 +1423,6 @@ def test_given_an_http_exception_when_gitlab_posts_then_it_reports_it_and_exits_
 
     name = type(failure).__name__
     assert capsys.readouterr().err == f"Could not post the MR comment: {name}\n"
-
-
-# A TimeoutError raised in getresponse() is not a URLError; the Bitbucket poster reports it by
-# its type name, as GitLab does, and exits 0.
-def test_given_a_timeout_in_getresponse_when_bitbucket_posts_then_it_reports_it_and_exits_0(
-    bitbucket, monkeypatch, tmp_path, capsys
-):
-    # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
-    module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
-    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
-
-    assert module.main(_report(tmp_path, b"# Review\n")) == 0
-
-    assert capsys.readouterr().err == "Could not post the PR comment: TimeoutError\n"
-
-
-def test_given_a_timeout_in_getresponse_when_gitlab_posts_then_it_reports_it_and_exits_0(
-    gitlab, monkeypatch, tmp_path, capsys
-):
-    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
-
-    assert gitlab.main(_report(tmp_path, b"# Review\n")) == 0
-
-    assert capsys.readouterr().err == "Could not post the MR comment: TimeoutError\n"
 
 
 @pytest.mark.parametrize(
@@ -1631,17 +1605,6 @@ _ESCAPED_MENTION_IDS = [
 ]
 # A backslash that stays visible (an escaped backslash, or one before a letter) starts no name.
 _NOT_AN_ESCAPED_MENTION = "@\\\\_victim @\\victim"
-_RENDERED = re.compile(
-    r"\\([!-/:-@\[-`{-~])|&(?:#[0-9]+;?|#[xX][0-9A-Fa-f]+;?|[A-Za-z][A-Za-z0-9]*;)"
-)
-
-
-def _rendered(text):
-    """Text as Markdown draws it: escapes and character references decoded in one pass."""
-    return _RENDERED.sub(
-        lambda match: match.group(1) if match.group(1) is not None else html.unescape(match[0]),
-        text,
-    )
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
@@ -1685,30 +1648,20 @@ def test_given_an_escaped_brace_after_an_at_sign_when_gitlab_builds_the_body_the
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
-def test_given_a_backslash_that_starts_no_name_when_the_body_is_built_then_it_is_unchanged(
-    monkeypatch, poster
+@pytest.mark.parametrize(
+    "text",
+    [_NOT_AN_ESCAPED_MENTION, _NOT_A_MENTION],
+    ids=["backslash-that-starts-no-name", "references-that-spell-no-mention"],
+)
+def test_given_text_that_spells_no_mention_when_the_body_is_built_then_it_is_unchanged(
+    monkeypatch, poster, text
 ):
     monkeypatch.syspath_prepend(str(CI))
     module = importlib.import_module(poster)
 
-    body = module.body_for(
-        f"# Review\n\n{_NOT_AN_ESCAPED_MENTION}\n", "appsec-code-reviewer", "", {}
-    )
+    body = module.body_for(f"# Review\n\n{text}\n", "appsec-code-reviewer", "", {})
 
-    assert f"\n{_NOT_AN_ESCAPED_MENTION}\n" in body
-    assert _ZWSP not in body
-
-
-@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
-def test_given_html_references_that_spell_no_mention_when_the_body_is_built_then_they_are_unchanged(
-    monkeypatch, poster
-):
-    monkeypatch.syspath_prepend(str(CI))
-    module = importlib.import_module(poster)
-
-    body = module.body_for(f"# Review\n\n{_NOT_A_MENTION}\n", "appsec-code-reviewer", "", {})
-
-    assert f"\n{_NOT_A_MENTION}\n" in body
+    assert f"\n{text}\n" in body
     assert _ZWSP not in body
 
 

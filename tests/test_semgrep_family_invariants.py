@@ -25,6 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers.fake_os import OsView
 
 from threatlint import avit_headless, avit_resolve, avit_semgrep, cli, dast
 from threatlint import semgrep_engine as engine
@@ -102,25 +103,6 @@ def https(monkeypatch):
     )
     monkeypatch.setattr(sp, "API", API)
     return script
-
-
-class OsView:
-    """The os module as a module under test sees it, with a chosen os.name and recorded writes."""
-
-    def __init__(self, name):
-        self.name = name
-        self.opened = []
-        self.chmods = []
-
-    def __getattr__(self, attribute):
-        return getattr(os, attribute)
-
-    def open(self, path, flags, mode=0o777):
-        self.opened.append((Path(path), flags, mode))
-        return os.open(path, flags, mode)
-
-    def chmod(self, path, mode):
-        self.chmods.append((Path(path), mode))
 
 
 @pytest.fixture
@@ -224,6 +206,8 @@ def test_given_a_saved_token_when_resolved_then_parameter_store_is_never_consult
     )
 
     assert sp.resolve_token("appsec") == ("synthetic-saved-token-123456", str(sp.store_path()))
+    monkeypatch.setenv("SEMGREP_APP_TOKEN", "synthetic-env-token-123456")
+    assert sp.resolve_token("appsec")[1] == "SEMGREP_APP_TOKEN"
 
 
 def test_given_no_token_anywhere_when_resolved_then_an_actionable_error_names_every_source(

@@ -14,6 +14,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { router } = require('./helpers/ui-router.cjs');
 const { SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
 const { loadOperations } = require('./helpers/operations-scripts.cjs');
 
@@ -99,17 +100,6 @@ const EMAIL_LABEL = 'Atlassian account email ';
 const EMAIL_LABEL_HINT = 'API tokens only';
 const EMAIL_NOTE = 'Leave empty for a workspace, project or repository access token.';
 const EMAIL_PLACEHOLDER = 'you@company.com';
-
-/** Answers a request from the first [pattern, reply] whose string or RegExp matches its URL. */
-function router(table) {
-  return request => {
-    for (const [pattern, reply] of table) {
-      const hit = typeof pattern === 'string' ? request.url === pattern : pattern.test(request.url);
-      if (hit) return typeof reply === 'function' ? reply(request) : reply;
-    }
-    return response({ error: `unexpected ${request.url}` }, { status: 404 });
-  };
-}
 
 /**
  * The email field's label and note have no id, so the fake page gets them as index.html writes

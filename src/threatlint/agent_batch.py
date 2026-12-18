@@ -100,7 +100,15 @@ def child_command(args, target: str, output: Path) -> tuple[list[str], dict[str,
         "--output-dir",
         str(output),
     ]
-    for name in ("provider", "model", "base_url", "bedrock_region", "base", "head"):
+    for name in (
+        "provider",
+        "model",
+        "base_url",
+        "bedrock_region",
+        "foundry_resource",
+        "base",
+        "head",
+    ):
         value = getattr(args, name, None)
         if value:
             command.extend(["--" + name.replace("_", "-"), str(value)])

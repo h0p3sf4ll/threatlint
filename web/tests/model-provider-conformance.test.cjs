@@ -44,7 +44,7 @@ const EXPECTED = {
     message: { model: 'm' },
   },
   'claude-code': {
-    sessionKeyField: null,
+    sessionKeyField: 'claudeCodeToken',
     protocol: 'claude-code',
     host: null,
     efforts: CLAUDE,
@@ -56,6 +56,13 @@ const EXPECTED = {
     host: /^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?$/,
     efforts: CLAUDE,
     message: { model: 'm' },
+  },
+  'foundry-claude': {
+    sessionKeyField: 'foundryApiKey',
+    protocol: 'messages',
+    host: /^my-foundry\.services\.ai\.azure\.com$/,
+    efforts: CLAUDE,
+    message: { model: 'm', foundryResource: 'my-foundry' },
   },
   daybreak: {
     sessionKeyField: 'openaiApiKey',
@@ -85,6 +92,27 @@ const EXPECTED = {
     efforts: BASIC,
     message: { model: 'm' },
   },
+  grok: {
+    sessionKeyField: 'xaiApiKey',
+    protocol: 'chat-completions',
+    host: /^api\.grok\.com$/,
+    efforts: OPENAI,
+    message: { model: 'm' },
+  },
+  'bedrock-models': {
+    sessionKeyField: 'bedrockApiKey',
+    protocol: 'chat-completions',
+    host: /^bedrock-mantle\.[a-z0-9-]+\.api\.aws$/,
+    efforts: BASIC,
+    message: { model: 'm' },
+  },
+  foundry: {
+    sessionKeyField: 'foundryApiKey',
+    protocol: 'chat-completions',
+    host: /^my-foundry\.services\.ai\.azure\.com$/,
+    efforts: BASIC,
+    message: { model: 'm', foundryResource: 'my-foundry' },
+  },
   copilot: {
     sessionKeyField: 'copilotToken',
     protocol: 'chat-completions',
@@ -110,9 +138,14 @@ const EXPECTED = {
 /** The only key fields and hosts two providers may share: the same vendor account behind two routes. */
 const SHARED_FIELDS = {
   openaiApiKey: ['daybreak', 'openai'],
-  bedrockApiKey: ['bedrock', 'daybreak-bedrock'],
+  bedrockApiKey: ['bedrock', 'bedrock-models', 'daybreak-bedrock'],
+  foundryApiKey: ['foundry', 'foundry-claude'],
 };
-const SHARED_HOSTS = { 'api.openai.com': ['daybreak', 'openai'] };
+const SHARED_HOSTS = {
+  'api.openai.com': ['daybreak', 'openai'],
+  // One Foundry resource serves its OpenAI-compatible API and Claude's Messages API.
+  'my-foundry.services.ai.azure.com': ['foundry', 'foundry-claude'],
+};
 /** The adapter each protocol must reach. */
 const PROTOCOL_ADAPTER = {
   messages: 'runClaude',
@@ -142,6 +175,11 @@ const CLEARED = [
   'GITHUB_TOKEN',
   'AWS_BEARER_TOKEN_BEDROCK',
   'BEDROCK_API_KEY',
+  'XAI_API_KEY',
+  'AZURE_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'AZURE_FOUNDRY_RESOURCE',
+  'ANTHROPIC_FOUNDRY_RESOURCE',
   'AWS_REGION',
   'AWS_DEFAULT_REGION',
   'THREATLINT_SCAN_MODEL',
@@ -251,7 +289,7 @@ describe('Feature: credential isolation', () => {
     }
   });
 
-  it('Scenario: Given no credential anywhere when each keyed provider is resolved then it is refused with its own message, and Daybreak uses Codex with no key and no base URL', () => {
+  it('Scenario: Given no credential anywhere when each keyed provider is resolved then it is refused with its own message, Daybreak uses Codex with no key and no base URL, and Claude Code uses its own login with no key', () => {
     for (const provider of MODEL_PROVIDERS) {
       const message = { ...EXPECTED[provider].message, provider };
       const descriptor = modelProvider(provider);
@@ -261,6 +299,12 @@ describe('Feature: credential isolation', () => {
         assert.deepEqual(
           [settings.key, settings.baseUrl, settings.transport],
           [null, null, 'codex'],
+        );
+      } else if (provider === 'claude-code') {
+        const settings = providerRequest(message);
+        assert.deepEqual(
+          [settings.key, settings.baseUrl, settings.transport],
+          [null, null, undefined],
         );
       } else
         assert.throws(

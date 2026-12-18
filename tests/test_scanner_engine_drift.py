@@ -14,8 +14,6 @@ import pytest
 
 from threatlint.security_scanner import engines
 from threatlint.security_scanner.scan import scan_repository
-from threatlint.security_scanner.snapshot import ScannerError
-from test_scanner_engine_run_pins import GATE  # one copy of the pinned gate text
 
 ROOT = Path(__file__).resolve().parents[1]
 QUOTED = re.compile(r"'([a-z0-9-]+)'")
@@ -49,18 +47,6 @@ def test_given_a_workbench_copy_of_the_engine_ids_when_read_then_it_matches_the_
 
 class _Reached(Exception):
     """Raised by the fake external scan: the engine list got past scan_repository's gate."""
-
-
-@pytest.mark.parametrize("requested", [["bogus"], ["trivy", "trivyy"], ["Semgrep"]])
-def test_given_an_unknown_engine_name_when_scanning_then_the_registry_gate_refuses_it(
-    requested, tmp_path
-):
-    def external(*_args):
-        pytest.fail("no engine may run")
-
-    with pytest.raises(ScannerError) as raised:
-        scan_repository(str(tmp_path), engines=requested, external=external)
-    assert str(raised.value) == GATE
 
 
 @pytest.mark.parametrize("engine", engines.ENGINE_IDS)

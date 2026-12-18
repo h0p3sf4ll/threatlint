@@ -8,6 +8,7 @@
  * description, tuning fingerprint and classification), so moving or changing a parser cannot change a
  * field unnoticed. A new source:format pair records its golden with extractGolden(scan, pair) from
  * helpers/scan-source-fixtures.cjs, the same expression this test compares.
+ * That there is exactly one golden per pair is checked in scan-source-golden.test.cjs.
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -27,10 +28,6 @@ const GOLDEN = JSON.parse(
 );
 
 describe('Feature: every scan-report source extracts exactly as recorded', () => {
-  it('Scenario: Given the extract goldens, when they are listed, then there is exactly one per supported source:format pair', () => {
-    assert.deepEqual(Object.keys(GOLDEN.pairs), PAIRS.map(pairKey));
-  });
-
   for (const pair of PAIRS) {
     const key = pairKey(pair);
     it(`Scenario: Given the synthetic ${key} upload, when it is extracted, then every field of the parsed report is the golden`, async () => {

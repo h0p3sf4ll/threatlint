@@ -128,7 +128,11 @@
   const EFFORT_LEVELS = {
     claude: CLAUDE_EFFORTS,
     bedrock: CLAUDE_EFFORTS,
+    'foundry-claude': CLAUDE_EFFORTS,
     'claude-code': CLAUDE_EFFORTS,
+    grok: OPENAI_EFFORTS,
+    'bedrock-models': BASIC_EFFORTS,
+    foundry: BASIC_EFFORTS,
     openai: OPENAI_EFFORTS,
     codex: OPENAI_EFFORTS,
     daybreak: OPENAI_EFFORTS,
@@ -152,16 +156,21 @@
       claude: '',
       'claude-code': '',
       bedrock: '',
+      'foundry-claude': '',
       daybreak: DAYBREAK_MODELS.daybreak,
       'daybreak-bedrock': DAYBREAK_MODELS['daybreak-bedrock'],
       openai: '',
       gemini: '',
+      grok: '',
+      'bedrock-models': '',
+      foundry: '',
       codex: '',
       copilot: '',
     },
     efforts: {},
     codexDaybreak: false,
     bedrockRegion: '',
+    foundryResource: '',
     lmstudioUrl: 'http://localhost:1234/v1',
     snowInstance: '',
   };
@@ -181,6 +190,7 @@
       efforts,
       codexDaybreak: source.codexDaybreak === true,
       bedrockRegion: typeof source.bedrockRegion === 'string' ? source.bedrockRegion : '',
+      foundryResource: typeof source.foundryResource === 'string' ? source.foundryResource : '',
       lmstudioUrl:
         typeof source.lmstudioUrl === 'string' ? source.lmstudioUrl : DEFAULTS.lmstudioUrl,
     };
@@ -219,11 +229,16 @@
     },
     credentials: {
       claude: '',
+      'claude-code': '',
       bedrock: '',
+      'foundry-claude': '',
       daybreak: '',
       'daybreak-bedrock': '',
       openai: '',
       gemini: '',
+      grok: '',
+      'bedrock-models': '',
+      foundry: '',
       copilot: '',
       snowClientId: '',
       snowClientSecret: '',
@@ -299,6 +314,8 @@
   const POLICY_FALLBACK = { scan: 'claude-opus-5-5', general: 'claude-opus-5-5' };
   // Providers that follow the Claude model policy when no model is picked.
   const CLAUDE_PROVIDERS = new Set(['claude', 'claude-code']);
+  // Microsoft Foundry routes: a resource name and an API key; the model is a deployment name typed in Settings.
+  const FOUNDRY_PROVIDERS = new Set(['foundry', 'foundry-claude']);
   function modelPolicy() {
     return { ...POLICY_FALLBACK, ...(state.config.modelPolicy || {}) };
   }
@@ -925,16 +942,26 @@
   function providerKeys(provider) {
     return {
       apiKey: provider === 'claude' ? state.credentials.claude || undefined : undefined,
+      // A token from `claude setup-token`; without one, Claude Code uses its own login on the server.
+      claudeCodeToken:
+        provider === 'claude-code' ? state.credentials['claude-code'] || undefined : undefined,
       openaiApiKey: ['openai', 'daybreak'].includes(provider)
         ? state.credentials[provider] || undefined
         : undefined,
       geminiApiKey: provider === 'gemini' ? state.credentials.gemini || undefined : undefined,
+      xaiApiKey: provider === 'grok' ? state.credentials.grok || undefined : undefined,
       copilotToken: provider === 'copilot' ? state.credentials.copilot || undefined : undefined,
-      bedrockApiKey: ['bedrock', 'daybreak-bedrock'].includes(provider)
+      bedrockApiKey: ['bedrock', 'bedrock-models', 'daybreak-bedrock'].includes(provider)
         ? state.credentials[provider] || undefined
         : undefined,
+      foundryApiKey: FOUNDRY_PROVIDERS.has(provider)
+        ? state.credentials[provider] || undefined
+        : undefined,
+      foundryResource: FOUNDRY_PROVIDERS.has(provider)
+        ? state.preferences.foundryResource || undefined
+        : undefined,
       bedrockRegion:
-        provider === 'bedrock'
+        provider === 'bedrock' || provider === 'bedrock-models'
           ? state.preferences.bedrockRegion || undefined
           : provider === 'daybreak-bedrock'
             ? 'us-east-2'
@@ -950,10 +977,14 @@
         claude: 'Claude',
         'claude-code': 'Claude Code',
         bedrock: 'Claude Bedrock',
+        'foundry-claude': 'Claude Foundry',
         daybreak: 'Daybreak Blue',
         'daybreak-bedrock': 'Daybreak Blue Bedrock',
         openai: 'OpenAI',
         gemini: 'Gemini',
+        grok: 'Grok',
+        'bedrock-models': 'Bedrock',
+        foundry: 'Foundry',
         codex: 'Codex',
         copilot: 'Copilot',
       }[state.preferences.provider] || 'Local';
@@ -1036,50 +1067,75 @@
   function updateSettingsFields(provider) {
     const local = provider === 'lmstudio',
       codex = provider === 'codex',
-      login = provider === 'claude-code' || codex,
+      claudeCode = provider === 'claude-code',
+      login = claudeCode || codex,
       bedrock = provider === 'bedrock',
+      bedrockModels = provider === 'bedrock-models',
       daybreakBedrock = provider === 'daybreak-bedrock',
+      foundry = FOUNDRY_PROVIDERS.has(provider),
       fixedModel = DAYBREAK_MODELS[provider];
     $('local-settings').classList.toggle('hidden', !local);
     $('cloud-settings').classList.toggle('hidden', local);
-    $('bedrock-settings').classList.toggle('hidden', !(bedrock || daybreakBedrock));
+    $('bedrock-settings').classList.toggle(
+      'hidden',
+      !(bedrock || bedrockModels || daybreakBedrock),
+    );
+    $('foundry-settings').classList.toggle('hidden', !foundry);
+    $('foundry-resource').value = state.preferences.foundryResource;
     $('bedrock-region').readOnly = daybreakBedrock;
     $('bedrock-region').value = daybreakBedrock ? 'us-east-2' : state.preferences.bedrockRegion;
     $('bedrock-region-note').textContent = daybreakBedrock
       ? 'AWS currently offers Daybreak Blue on Bedrock in us-east-2. Your AWS account also needs approved model access.'
       : 'Use the region where your Bedrock key was created. Leave empty to use your configured AWS region, or us-east-1 when none is configured.';
-    $('model-picker').classList.toggle('hidden', bedrock || !!fixedModel || codex);
+    $('model-picker').classList.toggle('hidden', bedrock || foundry || !!fixedModel || codex);
     document.querySelector('.model-manual').classList.toggle('hidden', !!fixedModel);
     document.querySelector('.model-manual summary').textContent = codex
       ? 'Codex model ID (optional)'
       : bedrock
         ? 'Bedrock model or inference profile ID'
-        : 'Enter a model ID manually';
-    if (bedrock || codex) document.querySelector('.model-manual').open = true;
+        : foundry
+          ? 'Foundry deployment name'
+          : 'Enter a model ID manually';
+    if (bedrock || foundry || codex) document.querySelector('.model-manual').open = true;
     $('model-id').placeholder = codex
       ? 'Leave empty for your Codex default'
       : bedrock
         ? 'Exact Bedrock model or inference profile ID'
-        : 'Exact provider model ID';
+        : foundry
+          ? 'The deployment name in your Foundry resource'
+          : 'Exact provider model ID';
     $('codex-daybreak-label').classList.toggle('hidden', !codex);
     fillEffortSelect(provider);
-    // Claude Code signs itself in; there is no key to enter.
-    $('api-key').classList.toggle('hidden', login);
-    $('api-key-label').classList.toggle('hidden', login);
-    $('api-key-label').firstChild.textContent =
-      provider === 'copilot'
+    // Codex signs itself in; there is no key to enter. Claude Code takes an optional token from
+    // `claude setup-token`, the web version's only way to sign it in.
+    $('api-key').classList.toggle('hidden', codex);
+    $('api-key-label').classList.toggle('hidden', codex);
+    $('api-key-label').firstChild.textContent = claudeCode
+      ? profile?.web
+        ? 'Claude Code token '
+        : 'Claude Code token (optional) '
+      : provider === 'copilot'
         ? 'GitHub token '
-        : bedrock || daybreakBedrock
+        : bedrock || bedrockModels || daybreakBedrock
           ? 'Bedrock API key '
-          : provider === 'daybreak'
-            ? 'OpenAI project API key '
-            : provider === 'gemini'
-              ? 'Gemini API key '
-              : 'API key ';
+          : foundry
+            ? 'Foundry API key '
+            : provider === 'daybreak'
+              ? 'OpenAI project API key '
+              : provider === 'gemini'
+                ? 'Gemini API key '
+                : provider === 'grok'
+                  ? 'xAI API key '
+                  : 'API key ';
     const source = state.config.providers[provider],
       where = {
         claude: 'ANTHROPIC_API_KEY or ~/.claude/settings.json',
         bedrock: 'AWS_BEARER_TOKEN_BEDROCK, BEDROCK_API_KEY, or ~/.claude/settings.json',
+        'bedrock-models': 'AWS_BEARER_TOKEN_BEDROCK, BEDROCK_API_KEY, or ~/.claude/settings.json',
+        grok: 'XAI_API_KEY',
+        foundry: 'AZURE_FOUNDRY_API_KEY',
+        'foundry-claude':
+          'AZURE_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_API_KEY, or ~/.claude/settings.json',
         daybreak: 'OPENAI_API_KEY from an approved Daybreak Blue project',
         'daybreak-bedrock':
           'AWS_BEARER_TOKEN_BEDROCK or BEDROCK_API_KEY with Daybreak Blue model access',
@@ -1095,7 +1151,7 @@
       : codex
         ? source
           ? `Using your ${source}. Agents run through Codex CLI in a read-only sandbox; no API key is copied into Threatlint.`
-          : 'Codex CLI is not installed or not signed in. Run `codex login` in a terminal, then reload Settings.'
+          : 'Codex CLI is not installed or not signed in. Press Sign in to Codex below, or run `codex login` in a terminal, then reload Settings.'
         : login
           ? source
             ? `Using your ${source}. Agents run through Claude Code in restricted, read-only mode.`
@@ -1112,7 +1168,12 @@
     if (fixedModel) $('model-id').value = fixedModel;
     if (bedrock)
       $('model-source').textContent =
-        'Enter the exact Claude model or inference profile ID from your AWS Bedrock console. Model availability depends on your AWS account and region.';
+        'Enter the exact Claude model or inference profile ID from your AWS Bedrock console. Model availability depends on your AWS account and region. For other Bedrock models, choose Amazon Bedrock under Other providers.';
+    if (foundry)
+      $('model-source').textContent =
+        provider === 'foundry-claude'
+          ? 'Enter the name of a Claude deployment in your Microsoft Foundry resource (by default the model ID, such as claude-opus-5-5).'
+          : 'Enter the name of a deployment in your Microsoft Foundry resource. Any model Foundry serves through its OpenAI-compatible API works: GPT, Grok, DeepSeek, Llama, Mistral and more. For Claude, choose Microsoft Foundry under Claude.';
     if (provider === 'daybreak') {
       $('api-key-label').firstChild.textContent = 'OpenAI project API key (optional) ';
       $('api-key').placeholder = 'Leave empty to use your configured key or Codex login';
@@ -1122,32 +1183,65 @@
           ? `Using ${source} for the OpenAI API. Leave this empty, or enter a key for this session only.`
           : state.config.providers.codex
             ? `Using your ${state.config.providers.codex} with Daybreak Blue enabled. No API key is needed. Agents run through Codex in a read-only sandbox.`
-            : 'Sign in with `codex login` and reload Settings, or enter an API key from a project with Daybreak Blue enabled.';
+            : 'Press Sign in to Codex below, or enter an API key from a project with Daybreak Blue enabled.';
       $('model-source').textContent =
         'GPT-6 Sol with Daybreak Blue. Requires approved access on your Codex account or OpenAI API project; a detected login does not verify Daybreak approval.';
     } else $('api-key').placeholder = 'Leave empty to use the configured key';
+    // Codex signs in from here (codex-login.js); Daybreak Blue does too when no API key is in use.
+    $('codex-login').hidden = !(
+      codex ||
+      (provider === 'daybreak' &&
+        !$('api-key').value.trim() &&
+        !(source && source !== state.config.providers.codex))
+    );
+    $('codex-sign-in').textContent = state.config.providers.codex
+      ? 'Sign in to Codex again'
+      : 'Sign in to Codex';
     if (daybreakBedrock)
       $('model-source').textContent =
         'GPT-5.6 Sol Daybreak Blue on Bedrock requires approved AWS model access in us-east-2. Selecting this option does not grant access.';
     if (codex)
       $('model-source').textContent =
         'Uses the Codex built-in default model. Enter an exact model ID only to override it.';
+    if (claudeCode) {
+      $('api-key').placeholder = 'Paste the token `claude setup-token` prints';
+      $('environment-key-note').textContent = $('api-key').value.trim()
+        ? 'Using the Claude Code token entered for this session. Agents run through Claude Code in restricted, read-only mode.'
+        : source
+          ? `Using your ${source}. Agents run through Claude Code in restricted, read-only mode. To use another account, paste the token \`claude setup-token\` prints.`
+          : 'Claude Code is not signed in. Run `claude` once in a terminal to sign in, or run `claude setup-token` and paste the token it prints here.';
+    }
     if (profile?.web && !local) {
-      if (login)
+      if (claudeCode)
+        $('environment-key-note').textContent = $('api-key').value.trim()
+          ? 'Using the Claude Code token entered for this browser session. It stays in memory and is not saved.'
+          : source
+            ? `Using ${source} configured inside your profile runtime on the server.`
+            : 'Run `claude setup-token` on your own computer (it signs in with your Claude subscription in your browser), then paste the token it prints here. It stays in memory for this browser session.';
+      else if (login)
         $('environment-key-note').textContent = source
           ? `Using ${source} configured inside your profile runtime on the server. Your laptop's CLI login is separate.`
-          : `${codex ? 'Codex' : 'Claude Code'} must be installed and signed in inside your profile runtime. Ask your administrator to provision it, or choose an API-key provider.`;
+          : codex
+            ? 'Codex is not signed in inside your profile runtime. Press Sign in to Codex below and approve the code with your ChatGPT account.'
+            : 'Claude Code must be installed and signed in inside your profile runtime. Ask your administrator to provision it, or choose an API-key provider.';
       else if (provider === 'daybreak')
         $('environment-key-note').textContent = $('api-key').value.trim()
           ? 'Using the OpenAI project API key entered for this session.'
-          : 'Use an API key from an approved Daybreak Blue project, or a Codex login provisioned inside your profile runtime.';
+          : 'Use an API key from an approved Daybreak Blue project, or press Sign in to Codex below.';
       else
         $('environment-key-note').textContent = source
           ? `Using ${source} configured in your profile runtime. Leave this empty, or enter a key for this session only.`
           : 'Enter a key for this browser session, or use a credential provisioned inside your profile runtime on the server.';
     }
     // Load even without a known key so the server can explain where to sign in (e.g. a ChatGPT-only Codex login).
-    if (!local && !bedrock && !fixedModel && !codex && !$('model-select').dataset.loaded)
+    if (
+      !local &&
+      !bedrock &&
+      !foundry &&
+      !fixedModel &&
+      !codex &&
+      !$('model-select').dataset.loaded
+    )
       void discoverModels();
   }
   function fillEffortSelect(provider) {
@@ -1171,7 +1265,9 @@
           ? 'Passed to Claude Code as --effort.'
           : provider === 'codex'
             ? 'Passed to Codex as model_reasoning_effort.'
-            : CLAUDE_PROVIDERS.has(provider) || provider === 'bedrock'
+            : CLAUDE_PROVIDERS.has(provider) ||
+                provider === 'bedrock' ||
+                provider === 'foundry-claude'
               ? 'Extra high and Max are available on models that support them.'
               : 'Sent only to models that support reasoning effort; others may reject it.'
       } Provider default sends nothing.`;
@@ -1185,12 +1281,24 @@
       $('settings-error').textContent =
         provider === 'bedrock'
           ? 'Enter a Bedrock model or inference profile ID.'
-          : 'Load models and choose one, or enter a model ID.';
+          : FOUNDRY_PROVIDERS.has(provider)
+            ? 'Enter the name of a deployment in your Foundry resource.'
+            : 'Load models and choose one, or enter a model ID.';
+      return;
+    }
+    const foundryResource = $('foundry-resource').value.trim().toLowerCase();
+    if (
+      FOUNDRY_PROVIDERS.has(provider) &&
+      foundryResource &&
+      !/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$/.test(foundryResource)
+    ) {
+      $('settings-error').textContent =
+        'Enter your Microsoft Foundry resource name, such as my-foundry (not a URL), or leave it empty to use AZURE_FOUNDRY_RESOURCE.';
       return;
     }
     const bedrockRegion = $('bedrock-region').value.trim();
     if (
-      provider === 'bedrock' &&
+      (provider === 'bedrock' || provider === 'bedrock-models') &&
       bedrockRegion &&
       !/^[a-z]{2,5}(?:-[a-z0-9]+)+-\d{1,2}$/.test(bedrockRegion)
     ) {
@@ -1231,7 +1339,9 @@
     if (EFFORT_LEVELS[provider]?.includes(effort)) preferences.efforts[provider] = effort;
     else delete preferences.efforts[provider];
     preferences.lmstudioUrl = url.toString().replace(/\/$/, '');
-    if (provider === 'bedrock') preferences.bedrockRegion = bedrockRegion;
+    if (provider === 'bedrock' || provider === 'bedrock-models')
+      preferences.bedrockRegion = bedrockRegion;
+    if (FOUNDRY_PROVIDERS.has(provider)) preferences.foundryResource = foundryResource;
     const key = $('api-key').value.trim();
     const submit = $('settings-form').querySelector('button[type=submit]');
     if (submit.disabled) return;
@@ -1242,8 +1352,7 @@
         body: JSON.stringify(preferences),
       });
       state.preferences = { ...state.preferences, ...modelPreferences(result.preferences), model };
-      if (provider !== 'lmstudio' && provider !== 'codex' && provider !== 'claude-code')
-        state.credentials[provider] = key;
+      if (provider !== 'lmstudio' && provider !== 'codex') state.credentials[provider] = key;
       cachePreferences();
       updateProviderDisplay();
       toast('Model settings saved for the next launch. Credentials remain in memory only.');
@@ -1254,8 +1363,16 @@
     }
   }
   function cachePreferences() {
-    const { provider, models, efforts, codexDaybreak, bedrockRegion, lmstudioUrl, snowInstance } =
-      state.preferences;
+    const {
+      provider,
+      models,
+      efforts,
+      codexDaybreak,
+      bedrockRegion,
+      foundryResource,
+      lmstudioUrl,
+      snowInstance,
+    } = state.preferences;
     try {
       preferencesStorage.setItem(
         'threatlint.preferences.v2',
@@ -1265,6 +1382,7 @@
           efforts,
           codexDaybreak,
           bedrockRegion,
+          foundryResource,
           lmstudioUrl,
           snowInstance,
         }),
@@ -1328,7 +1446,13 @@
   }
   async function discoverModels() {
     const provider = document.querySelector('input[name=provider]:checked').value;
-    if (provider === 'bedrock' || provider === 'codex' || DAYBREAK_MODELS[provider]) return;
+    if (
+      provider === 'bedrock' ||
+      provider === 'codex' ||
+      FOUNDRY_PROVIDERS.has(provider) ||
+      DAYBREAK_MODELS[provider]
+    )
+      return;
     $('discover-models').disabled = true;
     $('settings-error').textContent = '';
     $('model-source').textContent = 'Loading models…';
@@ -1351,6 +1475,11 @@
           body: JSON.stringify({
             provider,
             key: $('api-key').value.trim() || state.credentials[provider] || undefined,
+            // Bedrock's other models are listed in the region the key was made in.
+            bedrockRegion:
+              provider === 'bedrock-models'
+                ? $('bedrock-region').value.trim() || undefined
+                : undefined,
           }),
         }));
         if (!models.length)
@@ -1542,7 +1671,7 @@
       : 'Choose a model in Settings first.';
   }
   async function startAvitBatch(event) {
-    event.preventDefault();
+    event?.preventDefault();
     // One start at a time until it is sent: a second submit (a double-click, or Enter and then a
     // click) while the setup check below is awaited would start the same list again, as the start
     // button waits only once the start is sent, and the Workbench runs identical sets side by side.
@@ -2097,9 +2226,13 @@
         provider === 'copilot'
           ? 'Sign in with the GitHub CLI (gh auth login) or enter a GitHub token for Copilot.'
           : provider === 'claude-code'
-            ? 'Install Claude Code and run `claude` once in a terminal to sign in.'
+            ? profile?.web
+              ? 'Run `claude setup-token` on your own computer and paste the token it prints into Settings.'
+              : 'Install Claude Code and run `claude` once in a terminal to sign in, or paste the token `claude setup-token` prints into Settings.'
             : provider === 'codex'
-              ? 'Install Codex CLI and run `codex login` in a terminal, then reload Settings.'
+              ? profile?.web
+                ? 'Sign in to Codex in Settings, then start the review again.'
+                : 'Install Codex CLI and sign in (Settings > Sign in to Codex, or `codex login` in a terminal), then reload Settings.'
               : 'A provider API key is required for this review.',
         true,
       );
@@ -2426,6 +2559,24 @@
       );
     });
     document.addEventListener('threatlint:navigate', event => showView(event.detail.view));
+    // Open pull request in the Issue inbox (management-pull-requests.js): its AVITs start one
+    // Finding triage review set with fix PRs on, so each PR is opened, and its reviewers asked,
+    // exactly as any review set does. The set's own checks (model, ServiceNow, setup) still apply.
+    document.addEventListener('threatlint:open-fix-prs', event => {
+      const avits = Array.isArray(event.detail?.avits)
+        ? event.detail.avits.filter(avit => typeof avit === 'string' && /^AVIT\d{7,15}$/.test(avit))
+        : [];
+      if (!avits.length) return;
+      if (profile?.permissions?.review === false) {
+        toast('Your role cannot run reviews.', true);
+        return;
+      }
+      showView('fpreview');
+      $('fpreview-avits').value = [...new Set(avits)].join('\n');
+      $('fpreview-fix-pr').checked = true;
+      $('fpreview-error').textContent = '';
+      void startAvitBatch();
+    });
     // The in-page repository/branch picker (review-source.js) changes the selection without leaving the page.
     document.addEventListener('threatlint:review-targets', event => {
       if (state.running) {
@@ -2464,6 +2615,19 @@
       } catch {
         toast('Credentials loaded; reopen Settings to refresh connection status.', true);
       }
+    });
+    // A Codex sign-in in Settings ended (codex-login.js): read the login sources again. The form is
+    // only refreshed, so an unsaved provider choice stays (loadSettingsForm would reset it). Before
+    // Settings has been opened no provider is checked yet, and opening it reads the new config.
+    document.addEventListener('threatlint:codex-login', async () => {
+      try {
+        state.config = await request('/api/config');
+      } catch {
+        toast('Codex sign-in finished; reopen Settings to refresh its status.', true);
+        return;
+      }
+      const checked = document.querySelector('input[name=provider]:checked');
+      if (checked) updateSettingsFields(checked.value);
     });
     // Other views open a saved report in the Findings reader: by { reportId } through the report
     // library, or by its { previewUrl }, switching to its workspace when idle (workbench-reports.js

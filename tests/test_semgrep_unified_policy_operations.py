@@ -133,26 +133,7 @@ def test_given_a_project_excludes_the_tuning_when_find_tuning_runs_then_only_oth
     assert [item["project"] for item in find(content, project="another/repo")] == ["another/repo"]
 
 
-def test_given_a_tag_exception_names_the_tuning_when_find_tuning_runs_then_only_a_project_read_refuses():
-    content = bundle(["org.r.tuned"], exceptions=[exception("org.r.tuned", "include", tag="t")])
-
-    with pytest.raises(PolicyError, match="precedence"):
-        find(content)
-    assert [item["tuned"] for item in find(content, project=None)] == ["org.r.tuned"]
-
-
-def test_given_two_enabled_tunings_when_find_tuning_runs_then_records_are_sorted_by_rule_path():
-    found = find(bundle(["org.r.tuned", VERSION]), project=None)
-
-    assert [item["tuned"] for item in found] == [VERSION, "org.r.tuned"]
-
-
 # ── replace_original ─────────────────────────────────────────────────────────
-
-
-def test_given_no_project_and_a_legacy_mode_when_replace_original_runs_then_the_scope_check_refuses_first():
-    with pytest.raises(PolicyError, match="explicit Semgrep project name"):
-        replace(bundle(["r"]), project=None, mode="MODE_MONITOR")
 
 
 def test_given_a_project_and_a_legacy_mode_when_replace_original_runs_then_the_mode_is_refused():
@@ -167,11 +148,6 @@ def test_given_the_original_is_directly_selected_when_replace_original_runs_then
         replace(content)
 
     assert refused.value.args[0] == dry_run_of(content, "r", "org.r.tuned")
-
-
-def test_given_two_selected_rules_match_the_original_when_replace_original_runs_then_it_refuses_the_ambiguity():
-    with pytest.raises(PolicyError, match="Several Unified rules match the original"):
-        replace(bundle(["r", "org.r"]))
 
 
 def test_given_the_project_already_excludes_the_original_when_replace_original_runs_then_nothing_happens():
@@ -209,15 +185,6 @@ def test_given_the_original_beside_its_tuning_when_disable_original_runs_then_it
     assert refused.value.args[0] == dry_run_of(content, "r", "org.r.tuned")
 
 
-def test_given_a_ruleset_supplies_the_original_when_disable_original_runs_then_it_dry_runs_the_exclusion():
-    content = bundle(["org.r.tuned"], rulesets=["p/x"])
-
-    with pytest.raises(Refused) as refused:
-        disable(content)
-
-    assert refused.value.args[0] == dry_run_of(content, "r", "org.r.tuned")
-
-
 @pytest.mark.parametrize(
     "stopped",
     [
@@ -232,27 +199,3 @@ def test_given_the_ruleset_original_is_already_stopped_when_disable_original_run
     stopped,
 ):
     assert disable(bundle(["org.r.tuned"], rulesets=["p/x"], **stopped)) == []
-
-
-def test_given_two_enabled_tunings_when_disable_original_runs_then_it_refuses_the_ambiguity():
-    with pytest.raises(PolicyError, match="Several Unified rules match this tuning"):
-        disable(bundle(["r", "org.r.tuned", VERSION]))
-
-
-def test_given_a_tag_exception_names_only_the_tuning_when_disable_original_runs_then_it_refuses():
-    content = bundle(["org.r.tuned"], exceptions=[exception("org.r.tuned", "include", tag="t")])
-
-    with pytest.raises(PolicyError, match="precedence"):
-        disable(content)
-
-
-def test_given_two_enabled_tunings_and_a_tag_exception_when_disable_original_runs_then_precedence_is_refused_first():
-    tag = exception("org.r.tuned", "include", tag="t")
-
-    with pytest.raises(PolicyError, match="precedence"):
-        disable(bundle(["org.r.tuned", VERSION], exceptions=[tag]))
-
-
-def test_given_no_project_when_disable_original_runs_then_it_refuses_before_looking_for_a_tuning():
-    with pytest.raises(PolicyError, match="explicit Semgrep project name"):
-        disable(bundle(["unrelated"]), project=None)

@@ -26,6 +26,7 @@ const scanners = require('../lib/scanners.cjs');
 const tickets = require('../lib/ticket-ingestion.cjs');
 const semgrepCloud = require('../lib/semgrep-cloud.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
+const { withEnvironment } = require('./helpers/fs-env.cjs');
 
 after(() => {
   fs.rmSync(SANDBOX, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
@@ -42,18 +43,6 @@ function freshHome(t) {
     process.env.THREATLINT_HOME = previous;
   });
   return home;
-}
-
-function withEnvironment(t, values) {
-  const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
-  const apply = entries => {
-    for (const [name, value] of Object.entries(entries)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-  apply(values);
-  t.after(() => apply(previous));
 }
 
 const reply = (body, status = 200) => ({

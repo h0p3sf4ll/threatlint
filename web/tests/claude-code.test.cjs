@@ -341,3 +341,121 @@ describe('Claude Code provider', () => {
     assert.equal(settings.model, 'claude-opus-5-5');
   });
 });
+
+/**
+ * Feature: a Claude Code token signs the CLI in where no terminal can (the web version). A token from
+ * `claude setup-token`, typed for the session, reaches the CLI only as CLAUDE_CODE_OAUTH_TOKEN.
+ */
+describe('Feature: a Claude Code token from claude setup-token signs the CLI in', () => {
+  const TOKEN = 'sk-ant-oat01-synthetic-session-token';
+
+  it('Scenario: Given a session token and an inherited one, when Claude Code runs, then the child gets only the session token and still no API key', async () => {
+    const env = { ...fakeInstall(), CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-inherited' };
+    const { calls, spawnImpl } = fakeSpawn([RESULT]);
+    await claudeCode.runClaudeCode({
+      systemPrompt: 's',
+      userMessage: 'Model this',
+      repoPath: os.tmpdir(),
+      key: TOKEN,
+      env,
+      spawnImpl,
+    });
+    const childEnv = calls[0].options.env;
+    assert.equal(childEnv.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.equal(childEnv.ANTHROPIC_API_KEY, undefined);
+    assert.equal(childEnv.ANTHROPIC_AUTH_TOKEN, undefined);
+    assert.ok(!calls[0].args.includes(TOKEN), 'the token is never an argument');
+  });
+
+  it('Scenario: Given no session token, when Claude Code runs, then an inherited token is left for the CLI as before', async () => {
+    const env = { ...fakeInstall(), CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-inherited' };
+    const { calls, spawnImpl } = fakeSpawn([RESULT]);
+    await claudeCode.runClaudeCode({
+      systemPrompt: 's',
+      userMessage: 'Model this',
+      repoPath: os.tmpdir(),
+      key: null,
+      env,
+      spawnImpl,
+    });
+    assert.equal(calls[0].options.env.CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat01-inherited');
+  });
+
+  it('Scenario: Given Windows and an inherited token in another case, when the child environment is built with a session token, then only one variable holds it', () => {
+    const env = childEnvFor({ Claude_Code_OAuth_Token: 'sk-ant-oat01-inherited' }, 'win32');
+    assert.deepEqual(
+      Object.keys(env).filter(name => name.toUpperCase() === 'CLAUDE_CODE_OAUTH_TOKEN'),
+      ['CLAUDE_CODE_OAUTH_TOKEN'],
+    );
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+  });
+  function childEnvFor(env, platform) {
+    return claudeCode.childEnv(env, platform, TOKEN);
+  }
+
+  it('Scenario: Given a session token, when login status is checked, then the CLI sees the token and the source is the session', async () => {
+    let captured;
+    const status = await claudeCode.status({
+      env: fakeInstall(),
+      token: TOKEN,
+      execFileImpl: (_file, _args, options, callback) => {
+        captured = options.env;
+        callback(null, JSON.stringify({ loggedIn: true, authMethod: 'oauth_token' }));
+      },
+    });
+    assert.equal(captured.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.deepEqual([status.loggedIn, status.source], [true, 'session']);
+  });
+
+  it('Scenario: Given a claudeCodeToken, when the route is resolved, then it is the key; without one the key is null; an Anthropic API key there is refused', () => {
+    const message = { provider: 'claude-code', model: 'claude-opus-5-5' };
+    assert.equal(providerRequest({ ...message, claudeCodeToken: ` ${TOKEN} ` }).key, TOKEN);
+    assert.equal(providerRequest({ ...message, apiKey: 'sk-ant-api03-other' }).key, null);
+    assert.throws(
+      () => providerRequest({ ...message, claudeCodeToken: 'sk-ant-api03-synthetic' }),
+      /This is an Anthropic API key\. Choose the Claude provider/,
+    );
+    assert.throws(
+      () => providerRequest({ ...message, claudeCodeToken: 'two words' }),
+      /Paste the one token/,
+    );
+  });
+
+  it('Scenario: Given the web version and a token, when Load models runs for Claude Code, then the status check gets the token and the models are listed with the session as source', async () => {
+    const { listConfiguredModels } = require('../lib/model-discovery.cjs');
+    const seen = [];
+    const result = await listConfiguredModels(
+      { provider: 'claude-code', key: TOKEN },
+      {
+        env: { THREATLINT_PROFILE_WORKER: '1' },
+        claudeCodeStatus: async options => {
+          seen.push(options);
+          return { installed: true, loggedIn: true, source: 'session' };
+        },
+      },
+    );
+    assert.deepEqual(seen, [{ token: TOKEN }]);
+    assert.equal(result.source, 'session');
+    assert.ok(result.models.some(model => model.id === 'claude-opus-5-5'));
+  });
+
+  it('Scenario: Given the web version and no token, when Load models runs for Claude Code, then the error says to paste a claude setup-token token, not to open a terminal', async () => {
+    const { listConfiguredModels } = require('../lib/model-discovery.cjs');
+    await assert.rejects(
+      listConfiguredModels(
+        { provider: 'claude-code' },
+        {
+          env: { THREATLINT_PROFILE_WORKER: '1' },
+          claudeCodeStatus: async options => {
+            assert.equal(options, undefined);
+            return { installed: true, loggedIn: false, source: null };
+          },
+        },
+      ),
+      error =>
+        error.status === 401 &&
+        /claude setup-token/.test(error.message) &&
+        !/in a terminal/.test(error.message),
+    );
+  });
+});

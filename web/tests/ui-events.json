@@ -91,6 +91,17 @@
       "ipc": "A desktop IPC channel has the same name. The File menu sends it, and preload.cjs calls the shell's chooseRepository directly through onChooseRepository, never through this document event. Renaming one does not rename the other.",
       "pinnedBy": ["review-source-ui.test.cjs", "ui-shell-invariants.test.cjs"]
     },
+    "threatlint:codex-login": {
+      "kind": "notice",
+      "summary": "A Codex sign-in started in Settings ended. The shell reads /api/config again and refreshes the Settings fields, keeping an unsaved provider choice.",
+      "dispatchers": ["codex-login.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "state": "The sign-in state that ended the flow: ready, failed or cancelled. The shell re-reads /api/config and ignores it."
+      },
+      "bubbles": false,
+      "pinnedBy": ["ui-operations-satellites-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
     "threatlint:configure-review": {
       "kind": "command",
       "summary": "Specialist workflows set the review pipeline to these specialists, and the shell shows the Workbench.",
@@ -230,6 +241,32 @@
         }
       ],
       "pinnedBy": ["ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:open-fix-prs": {
+      "kind": "command",
+      "summary": "Open pull request in the Issue inbox hands these AVITs to the shell, which shows Finding triage and starts one ServiceNow review set for them with fix PRs on, so each PR is opened and its reviewers asked as in any review set.",
+      "dispatchers": ["management-pull-requests.js"],
+      "listeners": ["app.js"],
+      "detail": {
+        "avits": "AVIT numbers; anything else is dropped and duplicates are merged."
+      },
+      "bubbles": false,
+      "listenerChecks": [
+        {
+          "kind": "input-validation",
+          "check": "only AVIT numbers are kept; with none, no set starts",
+          "pinnedBy": {
+            "file": "management-pull-requests.test.cjs",
+            "scenario": "Given a handoff with no AVIT"
+          }
+        },
+        {
+          "kind": "ui-hint",
+          "check": "refused when profile.permissions.review is false",
+          "server": "The hosted gateway refuses the runner WebSocket upgrade without review permission (web/lib/gateway/worker-proxy.cjs)."
+        }
+      ],
+      "pinnedBy": ["management-pull-requests.test.cjs"]
     },
     "threatlint:open-report": {
       "kind": "command",
@@ -624,6 +661,7 @@
         "app.js",
         "aws-parameters.js",
         "chat.js",
+        "codex-login.js",
         "finding-intelligence.js",
         "insights.js",
         "management.js",

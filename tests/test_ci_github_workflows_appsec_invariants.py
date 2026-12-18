@@ -10,18 +10,30 @@ The scenarios that run step shell are skipped on Windows (the steps target Linux
 local Windows run covers only the text scenarios; the Ubuntu and macOS CI jobs run all of them.
 """
 
-import html
 import importlib.util
 import os
 import re
 import shutil
 import subprocess
 import sys
-import textwrap
 import zipfile
 from pathlib import Path
 
 import pytest
+from helpers.ci_workflows import (
+    read,
+    value,
+    jobs,
+    steps,
+    mapping,
+    triggers,
+    step_named,
+    flat,
+    run_shell,
+    fake_bin,
+    shell_env,
+    rendered as _rendered,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -38,76 +50,6 @@ READ_ONLY_TOOLS = '--allowedTools "Read,Grep,Glob,Bash"'
 NO_MODIFY = "Do not modify any repository source files."
 
 
-def read(name):
-    return (WORKFLOWS / name).read_text(encoding="utf-8")
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
-
-
-def _block_under(lines, start, column):
-    block = []
-    for line in lines[start + 1 :]:
-        if line.strip() and _indent(line) <= column:
-            break
-        block.append(line)
-    return block
-
-
-def value(text, name, column):
-    """`name:` at exactly `column`: its inline scalar, or its nested block dedented."""
-    lines = text.splitlines()
-    for number, line in enumerate(lines):
-        match = re.match(rf"^ {{{column}}}{re.escape(name)}:(?:[ \t]+(.*))?$", line)
-        if not match:
-            continue
-        inline = (match[1] or "").strip()
-        if inline and inline not in ("|", "|-", ">", ">-"):
-            return inline
-        block = "\n".join(_block_under(lines, number, column))
-        return textwrap.dedent(block).strip("\n") + "\n"
-    return None
-
-
-def jobs(text):
-    lines = text.splitlines()
-    start = lines.index("jobs:")
-    found = {}
-    for number in range(start + 1, len(lines)):
-        match = re.fullmatch(r"  ([\w-]+):", lines[number])
-        if match:
-            found[match[1]] = "\n".join(_block_under(lines, number, 2))
-    return found
-
-
-def steps(job):
-    """Each step of a job, with its leading `- ` turned into spaces so keys sit at column 8."""
-    found = []
-    inside = False
-    for line in job.splitlines():
-        if line == "    steps:":
-            inside = True
-            continue
-        if not inside:
-            continue
-        if line.strip() and _indent(line) <= 4:
-            break
-        if line.startswith("      - "):
-            found.append(["        " + line[8:]])
-        elif found and not line.lstrip().startswith("#"):
-            found[-1].append(line)
-    return ["\n".join(step) for step in found]
-
-
-def mapping(block):
-    return dict(re.findall(r"(?m)^([\w-]+):[ \t]*(.*?)[ \t]*$", block or ""))
-
-
-def flat(expression):
-    return " ".join(expression.split())
-
-
 def model_jobs(text):
     return {
         name: job
@@ -120,51 +62,11 @@ def claude_steps(job):
     return [step for step in steps(job) if "anthropics/claude-code-action" in step]
 
 
-def triggers(text):
-    return set(mapping(value(text, "on", 0)))
-
-
 def load_script(name):
     spec = importlib.util.spec_from_file_location(f"ci_gh_{name}", SCRIPTS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def step_named(text, job_name, prefix):
-    found = [step for step in steps(jobs(text)[job_name]) if value(step, "name", 8)]
-    return next(step for step in found if value(step, "name", 8).startswith(prefix))
-
-
-def run_shell(script, cwd, env, shell_bash=False):
-    path = Path(cwd) / "step.sh"
-    path.write_text(script, encoding="utf-8", newline="\n")
-    options = ["--noprofile", "--norc", "-eo", "pipefail"] if shell_bash else ["-e"]
-    return subprocess.run(
-        [BASH, *options, path.as_posix()],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-
-def fake_bin(tmp_path, name, body):
-    folder = tmp_path / "fakebin"
-    folder.mkdir(exist_ok=True)
-    tool = folder / name
-    tool.write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
-    tool.chmod(0o755)
-    return folder
-
-
-def shell_env(tmp_path, fakes=None, **variables):
-    path = os.environ.get("PATH", "")
-    if fakes:
-        path = f"{fakes}{os.pathsep}{path}"
-    return {"PATH": path, "HOME": tmp_path.as_posix(), "LC_ALL": "C", **variables}
 
 
 PR_TRIGGERED = [name for name in APPSEC if "pull_request" in triggers(read(name))]
@@ -483,19 +385,6 @@ ESCAPE_MENTION_IDS = ["escaped-underscore", "reference-before-escaped-underscore
 # A backslash that stays visible (an escaped backslash, or one before a letter) starts no name.
 NOT_AN_ESCAPED_MENTION = "@\\\\_alice @\\alice"
 
-# The characters CommonMark lets a backslash escape, and the character references it decodes.
-_RENDERED = re.compile(
-    r"\\([!-/:-@\[-`{-~])|&(?:#[0-9]+;?|#[xX][0-9A-Fa-f]+;?|[A-Za-z][A-Za-z0-9]*;)"
-)
-
-
-def _rendered(text):
-    """Text as Markdown draws it: escapes and character references decoded in one pass."""
-    return _RENDERED.sub(
-        lambda match: match.group(1) if match.group(1) is not None else html.unescape(match[0]),
-        text,
-    )
-
 
 def _mentions(text):
     """The at-signs before a name in text, as Markdown draws it."""
@@ -555,25 +444,18 @@ def test_given_a_finding_with_a_mention_when_its_issue_is_filed_then_no_mention_
     assert _mentions(title + body) == []
 
 
-def test_given_html_references_that_spell_no_mention_when_an_issue_is_filed_then_they_are_unchanged(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "text",
+    [NOT_A_MENTION, NOT_AN_ESCAPED_MENTION],
+    ids=["references-that-spell-no-mention", "backslash-that-starts-no-name"],
+)
+def test_given_text_that_spells_no_mention_when_an_issue_is_filed_then_it_is_unchanged(
+    monkeypatch, text
 ):
-    title, body = _filed_issue(monkeypatch, NOT_A_MENTION, f"Evidence: {NOT_A_MENTION}\n")
+    title, body = _filed_issue(monkeypatch, text, f"Evidence: {text}\n")
 
-    assert title == f"[HIGH] CR-001: {NOT_A_MENTION}"
-    assert body.endswith(f"\n\n---\n\nEvidence: {NOT_A_MENTION}\n")
-    assert ZERO_WIDTH_SPACE not in title + body
-
-
-def test_given_a_backslash_that_starts_no_name_when_an_issue_is_filed_then_the_text_is_unchanged(
-    monkeypatch,
-):
-    title, body = _filed_issue(
-        monkeypatch, NOT_AN_ESCAPED_MENTION, f"Evidence: {NOT_AN_ESCAPED_MENTION}\n"
-    )
-
-    assert title == f"[HIGH] CR-001: {NOT_AN_ESCAPED_MENTION}"
-    assert body.endswith(f"\n\n---\n\nEvidence: {NOT_AN_ESCAPED_MENTION}\n")
+    assert title == f"[HIGH] CR-001: {text}"
+    assert body.endswith(f"\n\n---\n\nEvidence: {text}\n")
     assert ZERO_WIDTH_SPACE not in title + body
     assert _mentions(title + body) == []
 
@@ -632,23 +514,18 @@ def test_given_a_top_issue_with_a_mention_when_the_pr_summary_is_built_then_no_m
     assert _mentions(comment) == []
 
 
-def test_given_html_references_that_spell_no_mention_when_the_pr_summary_is_built_then_they_are_unchanged():
+@pytest.mark.parametrize(
+    "text",
+    [NOT_A_MENTION, NOT_AN_ESCAPED_MENTION],
+    ids=["references-that-spell-no-mention", "backslash-that-starts-no-name"],
+)
+def test_given_text_that_spells_no_mention_when_the_pr_summary_is_built_then_it_is_unchanged(text):
     module = load_script("post_pr_comment")
-    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {NOT_A_MENTION}\n"
+    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {text}\n"
 
     comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
 
-    assert f"- **[CR-001]** Leak {NOT_A_MENTION}" in comment.split("\n")
-    assert ZERO_WIDTH_SPACE not in comment
-
-
-def test_given_a_backslash_that_starts_no_name_when_the_pr_summary_is_built_then_it_is_unchanged():
-    module = load_script("post_pr_comment")
-    report = f"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak {NOT_AN_ESCAPED_MENTION}\n"
-
-    comment = module.build_comment(module.extract_summary(report), "https://github.test/run/1")
-
-    assert f"- **[CR-001]** Leak {NOT_AN_ESCAPED_MENTION}" in comment.split("\n")
+    assert f"- **[CR-001]** Leak {text}" in comment.split("\n")
     assert ZERO_WIDTH_SPACE not in comment
 
 
