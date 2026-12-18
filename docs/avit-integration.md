@@ -3,7 +3,7 @@ title: "ServiceNow AVR (AVIT) workflows"
 description: "Fetch, review, and resolve ServiceNow AVIT findings with recorded evidence and explicit write actions."
 ---
 
-# AVIT triage integration: from finding to recorded decision
+# ServiceNow AVR triage integration: from finding to recorded decision
 
 :::info At a glance
 - **What it's for:** Review ServiceNow AVIT vulnerability records with evidence and write the outcome back after you confirm.
