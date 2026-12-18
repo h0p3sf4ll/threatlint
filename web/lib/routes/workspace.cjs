@@ -101,8 +101,10 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
     handle(async req => {
       const body = req.body || {};
       // Only the file's own secret is kept: a secret from the environment is used, never written.
-      const saved = threatlintConfig.readServiceNow({ environment: false });
-      const current = threatlintConfig.readServiceNow();
+      // The saved secret is opened only when it is kept or when it decides a refusal.
+      const saved = threatlintConfig.readServiceNow({ environment: false, secret: false });
+      const savedSecret = () =>
+        threatlintConfig.readServiceNow({ environment: false }).clientSecret;
       const instance = body.instance ? servicenow.validateInstanceUrl(body.instance) : '';
       const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
       const sent = await secretFromBody(body, 'clientSecret', secrets);
@@ -114,13 +116,13 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       const sameInstance = !!instance && instance === saved.instance;
       const environmentSecret =
         !!process.env.THREATLINT_SNOW_CLIENT_SECRET && environmentInstanceMatches(instance);
-      if (!typed && !environmentSecret && saved.clientSecret && instance && !sameInstance)
+      if (!typed && !environmentSecret && instance && !sameInstance && savedSecret())
         throw new HttpError(
           'Enter the client secret again, or choose its Parameter Store reference, to connect to a new instance.',
         );
+      const kept = !typed && sameInstance ? savedSecret() : '';
       const clientSecret =
-        typed ||
-        (environmentSecret ? current.clientSecret : sameInstance ? saved.clientSecret : '');
+        typed || (environmentSecret ? threatlintConfig.readServiceNow().clientSecret : kept);
       if (clientId.length > 500 || clientSecret.length > 2000)
         throw new HttpError('ServiceNow client ID or secret is too long');
       if ((clientId || clientSecret) && !(instance && clientId && clientSecret))
@@ -135,7 +137,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       threatlintConfig.writeServiceNow({
         instance,
         clientId,
-        clientSecret: typed || (sameInstance ? saved.clientSecret : ''),
+        clientSecret: typed || kept,
       });
       return threatlintConfig.publicServiceNow();
     }),
@@ -164,7 +166,7 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
     handle(async req => {
       // The token is typed or read from one Parameter Store reference (tokenParameter).
       const token = ((await secretFromBody(req.body, 'token', secrets)) || '').trim();
-      const current = threatlintConfig.readSemgrep();
+      const current = threatlintConfig.readSemgrep({ secret: false });
       if (!token) return threatlintConfig.publicSemgrep();
       if (!/^[A-Za-z0-9._~+/=-]{20,200}$/.test(token))
         throw new HttpError('That does not look like a Semgrep API token');

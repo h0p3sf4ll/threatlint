@@ -9,6 +9,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-home-'));
 process.env.THREATLINT_HOME = home;
 const { createWorkbench } = require('../server.js');
 const { validateCredentials } = require('../lib/servicenow.cjs');
+const { readServiceNow } = require('../lib/threatlint-config.cjs');
 
 describe('Saved ServiceNow settings', () => {
   let instance, base;
@@ -62,7 +63,8 @@ describe('Saved ServiceNow settings', () => {
     const file = path.join(home, 'servicenow.json');
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     await call('POST', { instance: 'https://example.service-now.com', clientId: 'client-id-2' });
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).clientSecret, 'super-secret');
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /super-secret/);
+    assert.equal(readServiceNow({ environment: false }).clientSecret, 'super-secret');
     // Runs send blanks; the saved values fill them in.
     assert.deepEqual(validateCredentials({}), {
       instance: 'https://example.service-now.com',
@@ -154,10 +156,11 @@ describe('Saved ServiceNow settings', () => {
     );
     assert.doesNotMatch(JSON.stringify(saved.body), /fixture-parameter-secret/);
     assert.doesNotMatch(JSON.stringify((await call('GET')).body), /fixture-parameter-secret/);
-    assert.equal(
-      JSON.parse(fs.readFileSync(path.join(home, 'servicenow.json'), 'utf8')).clientSecret,
-      'fixture-parameter-secret',
+    assert.doesNotMatch(
+      fs.readFileSync(path.join(home, 'servicenow.json'), 'utf8'),
+      /fixture-parameter-secret/,
     );
+    assert.equal(readServiceNow({ environment: false }).clientSecret, 'fixture-parameter-secret');
   });
   it('Scenario: Given a client secret from the environment and no saved one, when a masked save runs, then it is used for the token but never written to servicenow.json', async () => {
     const file = path.join(home, 'servicenow.json');

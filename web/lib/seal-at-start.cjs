@@ -7,8 +7,8 @@
  *
  * - Node seals the files it writes itself, synchronously: servicenow.json and semgrep.json
  *   (threatlint-config.cjs), defectdojo.json and sonarqube.json (scanners.cjs), and the legacy
- *   tracker-<id>.json (ticket-ingestion.cjs sealLegacyTrackers, once that module offers it). Each is a
- *   no-op when nothing is in plaintext.
+ *   tracker-<id>.json (ticket-ingestion.cjs sealLegacyTrackers, which returns the ids it sealed). Each
+ *   is a no-op when nothing is in plaintext.
  * - The CLI seals the files only Python writes (ado.json, gitlab.json, bitbucket.json):
  *   `threatlint setup --seal-secrets --json` runs once in the background and is not awaited.
  *
@@ -26,7 +26,7 @@ const STEPS = Object.freeze([
   ['semgrep.json', () => threatlintConfig.sealSavedSemgrep()],
   ['defectdojo.json', () => scanners.sealSaved('dojo')],
   ['sonarqube.json', () => scanners.sealSaved('sonar')],
-  ['tracker-<id>.json', () => require('./ticket-ingestion.cjs').sealLegacyTrackers?.()],
+  ['tracker-<id>.json', () => require('./ticket-ingestion.cjs').sealLegacyTrackers().length > 0],
 ]);
 const SEAL_SECRETS = Object.freeze(['setup', '--seal-secrets', '--json']);
 
