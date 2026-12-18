@@ -148,11 +148,15 @@ RULES: list[Rule] = [
         "TL-SECRET-PRIVATE-KEY",
         "critical",
         (ANY,),
-        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----",
+        # The header alone is UI copy or a redaction fixture; a key has a base64 body after it, on the
+        # same line (an escaped \n, a concatenation) or on the lines below (past any Proc-Type/DEK-Info).
+        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
+        r"(?:\s|\\[rn]|['\"`+,]|(?:Proc-Type|DEK-Info):[^\n]*)*[A-Za-z0-9+/]{40,}",
         "A private key is embedded in source.",
         "Remove and rotate the key; mount it from a secrets manager or a file outside the repository.",
         "CWE-321",
         0,
+        context_lines=4,
     ),
     Rule(
         "TL-SECRET-GENERIC",

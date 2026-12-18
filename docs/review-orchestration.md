@@ -114,7 +114,7 @@ This fragment replaces the outer single-provider configuration for a run:
         "settings": {
           "provider": "claude",
           "model": "your-selected-claude-model",
-          "apiKey": "session-only-provider-key"
+          "apiKey": "your-session-only-provider-key"
         }
       },
       {
@@ -123,7 +123,7 @@ This fragment replaces the outer single-provider configuration for a run:
         "settings": {
           "provider": "openai",
           "model": "your-selected-openai-model",
-          "openaiApiKey": "session-only-provider-key"
+          "openaiApiKey": "your-session-only-provider-key"
         }
       }
     ]

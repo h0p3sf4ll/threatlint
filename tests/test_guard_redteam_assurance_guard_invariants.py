@@ -16,7 +16,7 @@ from threatlint.guard import scanning
 
 AWS = "AKIA" + "IOSFODNN7EXAMPLE"
 GH = "ghp_" + "b" * 36
-PEM_BODY = "MIIEowIBAAKCAQEAsyntheticbodyvalue"
+PEM_BODY = "MIIEowIBAAKCAQEAsyntheticbodyvalue" + "A" * 30
 GENERIC = "s3cr3tV4lu3XYZ123"
 EVAL_LINE = "result = eval(user_input)"
 
@@ -244,6 +244,38 @@ def test_given_a_private_key_header_when_scanned_then_the_snippet_keeps_only_the
     assert finding.rule_id == "TL-SECRET-PRIVATE-KEY"
     assert finding.snippet == "pem = ' [redacted]"
     assert PEM_BODY not in guard.to_json([finding])
+
+
+HEADER = "-----BEGIN " + "PRIVATE KEY-----"
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        (f"{HEADER}\n{PEM_BODY}\n-----END PRIVATE KEY-----", 1),
+        (f"const k = '{HEADER}\\n{PEM_BODY}';", 1),
+        (f"k = (\n    '{HEADER}\\n'\n    '{PEM_BODY}'\n)", 2),
+        (f"{HEADER.replace('PRIVATE', 'RSA PRIVATE')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n{PEM_BODY}", 1),
+    ],
+)
+def test_given_a_header_with_a_key_body_when_scanned_then_the_header_line_is_reported(text, line):
+    assert [(f.rule_id, f.line) for f in scan_text(text, language="javascript")] == [
+        ("TL-SECRET-PRIVATE-KEY", line)
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"placeholder: '{HEADER}',\nsecret: true,",
+        f"key: '{HEADER}\\nx',",
+        f"const key = ['{HEADER}', ...body, '-----END PRIVATE KEY-----'];",
+        f"{HEADER}\n\n\n\n\n{PEM_BODY}",
+    ],
+    ids=["form-placeholder", "stub-body", "header-in-array", "body-beyond-context"],
+)
+def test_given_a_header_without_a_key_body_when_scanned_then_no_private_key_is_reported(text):
+    assert "TL-SECRET-PRIVATE-KEY" not in _ids(scan_text(text, language="javascript"))
 
 
 def test_given_a_rule_id_without_the_secret_prefix_when_it_matches_a_secret_then_the_line_is_kept(
