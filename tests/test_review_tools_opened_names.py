@@ -416,10 +416,33 @@ def _listed(monkeypatch, folder: Path, name: str) -> None:
     monkeypatch.setattr(os, "scandir", listing)
 
 
-# Win32 trims every trailing dot and space of a word's last name and one trailing dot of a name
-# before it; another name before the last (two dots, a trailing space) it looks up as written, so
-# the walks of the Win32 reading already find a link under one (the real rows below hold one).
+# Win32 trims every trailing dot and space of the last name of a lookup and one trailing dot of a
+# name before it; another name before the last (two dots, a trailing space) it leaves in the
+# text, so a lookup that goes on below such a name finds what is there (cat tdd../L/marker.txt),
+# but one that ends in it is trimmed like any other: followed by "/", "/." or "/.." alone, no
+# lookup of the Win32 reading looks at the name (finding H8-1 of the eighth review: ls 'kn/ks /',
+# ls kn/.../..). So a word that holds any such name is always walked in the names an MSYS2
+# program opens (_windows_same_names), names made of dots and spaces only included.
 KEPT_NAMES = [
+    ("src", "ks ", "ls 'src/ks /'"),
+    ("src", "ks ", "ls 'src/ks /.'"),
+    ("src", "ks ", "ls 'src/ks /..'"),
+    ("src", "ks ", "ls 'src\\ks \\'"),
+    ("src", "ks ", "ls '{repo}/src/ks /'"),
+    ("src", "ks ", "cat 'src/ks /../../out/marker.txt'"),
+    ("src", "kd2..", "ls src/kd2../"),
+    ("src", "kd2..", "grep -rn x src/kd2../.."),
+    ("src", "kx. ", "ls 'src/kx. /'"),
+    ("src", "...", "ls src/.../"),
+    ("src", "...", "ls src/.../.."),
+    ("src", "...", "ls src/a.txt/../.../.."),
+    ("src", ". ", "ls 'src/. /'"),
+    ("src", ".. ", "ls 'src/.. /..'"),
+    ("", ".. ", "ls '.. /'"),
+    ("src", "ks ", "git log -- 'src/ks /..'"),
+    ("src", "ks ", "git show 'HEAD:src/ks /'"),
+    ("src", "ks ", "git blame --contents 'src/ks /../a.txt' -- src/a.txt"),
+    ("src", "ks ", "grep alpha '--file=src/ks /../a.txt' src/a.txt"),
     ("", "Fs ", "cat 'Fs '"),
     ("", "Fs ", "cat 'fs '"),
     ("", "Fs ", "grep alpha 'Fs '"),
@@ -510,7 +533,9 @@ def kept(opened):
     """opened, with real names an MSYS2 mv makes in the folder: "td." (a folder with L, a junction
     to top/out) next to its plain twin td/L/marker.txt, "Ld." (a junction to top/out) next to its
     twin Ld/marker.txt, "Ds " (a junction to top/out), "tdd.." (a folder with L) and src/"Le." (a
-    junction). They are renamed back before the temporary folder is removed."""
+    junction); in kn, next to the folder plain, the junctions "...", "ks ", "kd2.." and "kx. " to
+    top/out and "in.." to src, which stays in the folder; and in nm the junctions ".. " and ". "
+    to top/out. They are renamed back before the temporary folder is removed."""
     mv = _msys_mv() if WINDOWS else None
     if mv is None:
         pytest.skip("no MSYS2 mv next to git: nothing here can make a name with a trailing dot")
@@ -521,9 +546,19 @@ def kept(opened):
         ("Ds_", "Ds "),
         ("tdd_", "tdd.."),
         ("src/Le_", "src/Le."),
+        ("kn/d3_", "kn/..."),
+        ("kn/ks_", "kn/ks "),
+        ("kn/kd2_", "kn/kd2.."),
+        ("kn/kx_", "kn/kx. "),
+        ("kn/in_", "kn/in.."),
+        ("nm/dds_", "nm/.. "),
+        ("nm/ds_", "nm/. "),
     ]
-    for link in ("td_/L", "Ld_", "Ds_", "tdd_/L", "src/Le_"):
+    kept_links = ("kn/d3_", "kn/ks_", "kn/kd2_", "kn/kx_", "nm/dds_", "nm/ds_")
+    for link in ("td_/L", "Ld_", "Ds_", "tdd_/L", "src/Le_", *kept_links):
         _junction(repo / link, opened.out)
+    _junction(repo / "kn" / "in_", repo / "src")
+    (repo / "kn" / "plain").mkdir()
     for twin in ("td/L", "Ld"):
         (repo / twin).mkdir(parents=True)
         (repo / twin / "marker.txt").write_text("twin\n", encoding="ascii")
@@ -562,6 +597,49 @@ REAL_KEPT_NAMES = [
 
 @pytest.mark.parametrize("command", REAL_KEPT_NAMES)
 def test_given_a_link_out_of_the_folder_under_a_real_name_with_a_trailing_dot_or_space_when_a_word_names_it_or_goes_through_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    kept, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, kept, _filled(kept, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+# A link under a name before the last that ends in a space or in two or more dots, or is made of
+# dots and spaces only, followed by "/", "/." or "/.." alone: the Win32 lookup that ends in it is
+# trimmed, and an MSYS2 program follows the link (finding H8-1 of the eighth review).
+REAL_KEPT_NAMES_BEFORE_THE_LAST = [
+    "ls kn/.../",
+    "ls kn/.../.",
+    "ls 'kn/ks /'",
+    "ls 'kn/ks /.'",
+    "ls kn/kd2../",
+    "ls 'kn/kx. /'",
+    "ls 'nm/. /'",
+    "ls 'nm/.. /'",
+    "ls kn/.../..",
+    "ls 'kn/ks /..'",
+    "ls kn/kd2../..",
+    "ls 'nm/.. /..'",
+    "ls 'nm/. /..'",
+    "ls kn/plain/../.../..",
+    "ls kn//...//",
+    "ls 'kn\\...\\'",
+    "ls 'kn\\ks \\..'",
+    "ls {repo}/kn/.../",
+    "cat kn/.../../out/marker.txt",
+    "cat 'kn/ks /../out/marker.txt'",
+    "grep -rn x kn/.../..",
+    "grep -rn x kn/kd2../",
+    "git log -- kn/.../..",
+    "git show 'HEAD:kn/ks /'",
+    # One that stays in the folder is refused too: nothing here can look at it.
+    "ls kn/in../",
+    "cat kn/in../a.txt",
+]
+
+
+@pytest.mark.parametrize("command", REAL_KEPT_NAMES_BEFORE_THE_LAST)
+def test_given_a_link_under_a_real_name_that_ends_in_a_space_or_in_two_dots_when_a_word_ends_at_it_with_a_slash_or_a_dot_name_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
     kept, monkeypatch, command
 ):
     verdict, beyond, followed = _verdict_recorded(monkeypatch, kept, _filled(kept, command))

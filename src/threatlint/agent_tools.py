@@ -1012,8 +1012,15 @@ def _windows_tried_names(folder: str, name: str) -> list[str]:
 
 def _windows_same_names(word: str) -> bool:
     """Whether a program built on the MSYS2 runtime opens a word under the names Win32 opens:
-    decided on the text, nothing asked."""
+    decided on the text, nothing asked. Never for a word that holds a name, other than "." and
+    "..", that ends in a dot or a space: Win32 trims such a name wherever a lookup ends in it,
+    also where it leaves it in the text (a name before the last that ends in a space or in two
+    dots, "kn/ks /", "kn/.../.."), so no lookup of the checks can look at it, while such a
+    program opens it as it is written. The walk in the names it opens compares the name with its
+    folder's listing (_windows_lists)."""
     opened, written = _windows_word_names(word, True)[2], _windows_word_names(word)[2]
+    if any(name not in (".", "..") and name.endswith((".", " ")) for name in opened):
+        return False
     return [name for name in opened if name not in ("", ".")] == [
         name for name in written if name not in ("", ".")
     ]
