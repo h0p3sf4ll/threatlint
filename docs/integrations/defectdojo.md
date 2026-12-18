@@ -95,8 +95,10 @@ CLI: `THREATLINT_DOJO_URL` / `THREATLINT_DOJO_TOKEN` → saved `~/.threatlint/de
 `GET /api/v2/findings/?limit=1` before saving, with POSIX mode `0600`; protect Windows ACLs too.
 
 Parameter Store: `THREATLINT_DOJO_TOKEN_PARAMETER` or `dojoTokenParameter` in `~/.threatlint/org.json`,
-using your AWS session (`--aws-profile`). Workbench shares the file; direct connections prefer
-saved values over environment. Tokens are masked/not returned to the page. Redirects are refused;
+using your AWS session (`--aws-profile`). The Workbench does not share this file: it keeps DefectDojo
+as an encrypted connection (Settings → DefectDojo), moves a plaintext file into it once, and passes the
+URL and token to the `threatlint dojo` runs it starts ([Issue management](../integrations.md)). A later
+`login` saves a command-line token only. Tokens are masked/not returned to the page. Redirects are refused;
 pagination stays on the validated base URL.
 
 ## Resolve

@@ -1,6 +1,9 @@
 'use strict';
 
-/** Read-only DefectDojo findings snapshot for the Metrics view. */
+/**
+ * Read-only DefectDojo findings snapshot for the Metrics view, with the Settings → DefectDojo connection
+ * (scanners.connection) and its address-checked, pinned requests (scanners.dojoFetch).
+ */
 
 const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
@@ -68,19 +71,27 @@ async function readPage(fetchImpl, conn, offset, signal) {
   const url = `${conn.url}/api/v2/findings/?${query}`;
   let response;
   try {
-    response = await fetchImpl(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json', Authorization: `Token ${conn.token}` },
-      redirect: 'error',
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
-        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch {
+    response = await scanners.dojoFetch(
+      url,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json', Authorization: `Token ${conn.token}` },
+        redirect: 'error',
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+          : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+      { fetchImpl },
+    );
+  } catch (error) {
+    // The address rule's private-network refusal names what to change; anything else stays generic.
+    if (error instanceof HttpError) throw error;
     throw new HttpError('DefectDojo findings request failed', 502);
   }
-  if (!response.ok)
+  if (!response.ok) {
+    Promise.resolve(response.body?.cancel?.()).catch(() => {});
     throw new HttpError(`DefectDojo returned HTTP ${response.status} while reading findings`, 502);
+  }
   let text;
   try {
     text = await response.text();
@@ -112,7 +123,7 @@ async function readPage(fetchImpl, conn, offset, signal) {
  * mid-sync fails the whole sync so the dashboard never shows a partial total.
  * We construct each page URL ourselves rather than following an upstream `next` URL.
  */
-async function fetchMetrics({ fetchImpl = fetch, signal } = {}) {
+async function fetchMetrics({ fetchImpl, signal } = {}) {
   const conn = scanners.connection('dojo');
   const first = await readPage(fetchImpl, conn, 0, signal);
   const rows = [...first.results];

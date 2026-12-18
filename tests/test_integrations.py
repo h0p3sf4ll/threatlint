@@ -507,8 +507,20 @@ def test_dojo_fetch_cli_writes_the_findings_artifact(monkeypatch, tmp_path):
     assert "## DOJO-123" in output.read_text(encoding="utf-8")
 
 
-def test_dojo_login_validates_then_saves_owner_only(monkeypatch, tmp_path):
+TOMBSTONE = {
+    "url": DOJO,
+    "token": "",
+    "deletedAt": "2026-12-18T00:00:00.000Z",
+    "deletedBy": "workbench-migration",
+    "migratedTo": "integration-management.json",
+}
+
+
+@pytest.mark.parametrize("saved", [None, TOMBSTONE], ids=["fresh", "over-workbench-tombstone"])
+def test_dojo_login_validates_then_saves_owner_only(monkeypatch, tmp_path, saved):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
+    if saved:
+        (tmp_path / "defectdojo.json").write_text(json.dumps(saved), encoding="utf-8")
     fake = Fake({("GET", "/api/v2/findings/"): {"count": 0, "results": []}})
     monkeypatch.setattr(defectdojo, "request", fake)
     monkeypatch.setattr("sys.stdin", io.StringIO("new-token\n"))

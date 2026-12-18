@@ -443,6 +443,75 @@ test('Azure DevOps ticket triage accepts the canonical tracker ID and forwards n
   assert.equal(fetches.length, 1);
 });
 
+test('DefectDojo ticket triage takes the Settings → DefectDojo connection and forwards its findings to imports as the HTTP route does', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-mcp-dojo-')),
+    names = [
+      'THREATLINT_HOME',
+      'THREATLINT_STATE_DIR',
+      'THREATLINT_DOJO_URL',
+      'THREATLINT_DOJO_TOKEN',
+    ],
+    previous = names.map(name => process.env[name]);
+  for (const name of names) delete process.env[name];
+  process.env.THREATLINT_HOME = root;
+  t.after(() => {
+    names.forEach((name, n) => {
+      if (previous[n] === undefined) delete process.env[name];
+      else process.env[name] = previous[n];
+    });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  require('../lib/scanners.cjs').writeConfig('dojo', {
+    url: 'https://dojo.example.test',
+    token: 'synthetic-dojo-token',
+  });
+  const fetches = [],
+    uploads = [];
+  const { call, rejected } = await fixture(t, {
+    integrations: {
+      fetchImpl: async (url, options) => {
+        fetches.push({ url, authorization: options.headers.Authorization });
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ id: 41, title: 'Synthetic finding', severity: 'Low' }),
+        };
+      },
+    },
+    scanImports: {
+      create: async upload => {
+        uploads.push(upload);
+        return { accepted: { id: 'dojo-import' } };
+      },
+      list: () => [],
+      get: () => ({}),
+    },
+  });
+  const accepted = await call('triage_tickets', {
+    tracker: 'defectdojo',
+    references: 'DOJO-41',
+    confirm: true,
+  });
+  assert.equal(accepted.id, 'dojo-import');
+  assert.deepEqual(fetches, [
+    {
+      url: 'https://dojo.example.test/api/v2/findings/41/',
+      authorization: 'Token synthetic-dojo-token',
+    },
+  ]);
+  const artifact = JSON.parse(uploads[0].content.toString());
+  assert.deepEqual(
+    [uploads[0].filename, artifact.tracker, artifact.target, artifact.threatlintFindings[0].id],
+    ['defectdojo-tickets.json', 'defectdojo', 'DefectDojo', 'DOJO-41'],
+  );
+  await rejected(
+    'triage_tickets',
+    { tracker: 'defectdojo', references: 'SEC-1', confirm: true },
+    /Not a DefectDojo finding id/,
+  );
+  assert.equal(fetches.length, 1);
+});
+
 test('runtime adapters preserve authorization and authentication configuration while requiring explicit action confirmation', async t => {
   const requests = [],
     added = [],

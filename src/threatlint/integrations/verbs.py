@@ -290,6 +290,9 @@ def cmd_resolve(integration, args) -> int:
     return 0
 
 
+_TOMBSTONE_KEYS = frozenset({"deletedAt", "deletedBy", "migratedTo"})
+
+
 def cmd_login(integration, args) -> int:
     url = args.url or integration.default_url()
     if not url and sys.stdin.isatty():
@@ -306,10 +309,14 @@ def cmd_login(integration, args) -> int:
     if not token or len(token) > 400 or any(ch.isspace() for ch in token):
         raise IntegrationError("Enter the API token (one line, no spaces)")
     integration.validate_token(url, token)
-    path = save_config(
-        integration.config_file,
-        {**saved_config(integration.config_file), "url": url, "token": token},
-    )
+    # A record the Workbench moved into its encrypted store is kept only as a soft-deleted
+    # tombstone; a new login starts a live record rather than reviving the tombstone's keys.
+    kept = {
+        key: value
+        for key, value in saved_config(integration.config_file).items()
+        if key not in _TOMBSTONE_KEYS
+    }
+    path = save_config(integration.config_file, {**kept, "url": url, "token": token})
     print(f"✓ {integration.label} token accepted and saved to {path} (readable only by you)")
     return 0
 

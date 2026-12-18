@@ -21,7 +21,12 @@
 }) {
   function trackerConnections() {
     return state.connections.filter(
-      c => c.kind === 'tracker' && c.enabled !== false && !pullOnly(c),
+      c =>
+        c.kind === 'tracker' &&
+        c.enabled !== false &&
+        !pullOnly(c) &&
+        // A DefectDojo connection takes tickets only once it names a test (the server refuses it otherwise).
+        !(c.provider === 'defectdojo' && !c.test),
     );
   }
   function selectedConnectionLabel(c) {

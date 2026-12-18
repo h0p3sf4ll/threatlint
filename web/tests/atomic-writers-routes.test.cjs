@@ -145,7 +145,7 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assert.deepEqual(leftovers(state, 'reviewed-scanner-policies.json'), []);
   });
 
-  it('Scenario: Given a GitHub tracker connection when its settings are saved then the token file is compact JSON with the token, written through an exclusive UUID sibling with mode 0600', async t => {
+  it('Scenario: Given a GitHub tracker connection when its settings are saved then the token file is compact JSON with the sealed token, written through an exclusive UUID sibling with mode 0600', async t => {
     const harness = await startWorkbench(t, { integrations: { fetchImpl: trackerFetch } });
     const file = path.join(harness.home, 'tracker-github.json');
     const calls = await recordWrites(t, file, async () => {
@@ -158,7 +158,8 @@ describe('Feature: route-level settings are replaced through a temporary file', 
     assertOneTemporaryWrite(calls, file, { mode: 0o600, flag: 'wx' }, 'tracker settings');
     const raw = fs.readFileSync(file, 'utf8');
     assert.equal(raw, JSON.stringify(JSON.parse(raw)));
-    assert.equal(JSON.parse(raw).token, TRACKER_TOKEN);
+    assert.equal(typeof JSON.parse(raw).encryptedToken, 'string');
+    assert.equal(raw.includes(TRACKER_TOKEN), false);
     assert.deepEqual(leftovers(harness.home, 'tracker-github.json'), []);
   });
 

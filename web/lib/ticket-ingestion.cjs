@@ -1,33 +1,140 @@
 'use strict';
 
-/** Ticket ingestion shared by Finding triage and Metrics. Secrets never leave settings responses. */
+/**
+ * Ticket ingestion shared by Finding triage and Metrics. Secrets never leave settings responses.
+ *
+ * Each tracker's settings are ~/.threatlint/tracker-<id>.json. Its token is sealed as encryptedToken with the
+ * Issue-management registry's AES-256-GCM envelope (./integration-management.cjs), under its own key file
+ * tracker-settings.key (32 bytes, mode 0600) and bound to the tracker id and its saved scope, so a token
+ * pasted under another tracker or scope does not decrypt. A file saved by an older build with a plaintext
+ * token is re-saved sealed the first time it is read. Removing a tracker is a soft delete: the record keeps
+ * its scope and deletedAt (ISO time), loses its token, and reads as not configured until it is saved again.
+ * Triage also takes DefectDojo findings (TRIAGE_LABELS), with the Settings → DefectDojo connection of
+ * ./scanners.cjs.
+ */
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const { HttpError, handle } = require('./http.cjs');
 const { redactText } = require('./scan-import/redaction.cjs');
+const { loadKey, sealSecret, openSecret } = require('./integration-management.cjs');
+const scanners = require('./scanners.cjs');
 
 const LABELS = { github: 'GitHub Issues', jira: 'Jira', 'azure-devops': 'Azure DevOps Boards' };
+/** Every tracker a triage takes tickets from, in the Workbench's order: DefectDojo, then LABELS. */
+const TRIAGE_LABELS = Object.freeze({
+  defectdojo: scanners.TOOLS.dojo.label,
+  jira: LABELS.jira,
+  'azure-devops': LABELS['azure-devops'],
+  github: LABELS.github,
+});
+/** The saved fields each tracker's token is bound to, besides the tracker id. */
+const SCOPE = {
+  github: ['repository'],
+  'azure-devops': ['organization', 'project'],
+  jira: ['url', 'email', 'query'],
+};
 const MAX_ITEMS = 10000;
+const MAX_TRIAGE = 200;
 const E = encodeURIComponent;
 function spec(id) {
   if (!Object.hasOwn(LABELS, id)) throw new HttpError('Unknown issue tracker');
   return LABELS[id];
 }
+function home() {
+  return process.env.THREATLINT_HOME || path.join(os.homedir(), '.threatlint');
+}
 function configFile(id) {
   spec(id);
-  return path.join(
-    process.env.THREATLINT_HOME || path.join(os.homedir(), '.threatlint'),
-    `tracker-${id}.json`,
+  return path.join(home(), `tracker-${id}.json`);
+}
+/**
+ * The tracker settings key; made on the first save, never for a read (a missing key leaves a token sealed).
+ * A save that would make it while another tracker's file still holds a sealed token is refused, as the
+ * registry refuses it, so that token is not left under a key that no longer exists.
+ */
+function trackerKey({ create = false, saving = null } = {}) {
+  if (create) fs.mkdirSync(home(), { recursive: true, mode: 0o700 });
+  const sealed = Object.keys(LABELS).some(
+    id => id !== saving && typeof readStored(id)?.encryptedToken === 'string',
+  );
+  return loadKey(path.join(home(), 'tracker-settings.key'), { saved: !create || sealed });
+}
+function tokenBinding(id, config) {
+  return Buffer.from(
+    JSON.stringify([
+      'threatlint-tracker-settings-token-v1',
+      id,
+      ...SCOPE[id].map(field => [field, config[field] ?? null]),
+    ]),
+    'utf8',
   );
 }
-function readConfig(id) {
+/** Saves a live record with its token sealed; any deletedAt is dropped, so a removed tracker is saved again. */
+function writeConfig(id, conn) {
+  const { token, encryptedToken, deletedAt, ...config } = conn;
+  const file = configFile(id);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileAtomic(
+    file,
+    JSON.stringify({
+      ...config,
+      encryptedToken: sealSecret(
+        trackerKey({ create: true, saving: id }),
+        token,
+        tokenBinding(id, config),
+      ),
+    }),
+    { ifModeRefused: 'continue' },
+  );
+}
+function readStored(id) {
   try {
-    return JSON.parse(fs.readFileSync(configFile(id), 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(configFile(id), 'utf8'));
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
   } catch {
-    return {};
+    return null;
   }
+}
+/**
+ * The saved settings with the token opened; {} when none are saved, the record is soft-deleted, or its token
+ * cannot be opened. A plaintext token from an older build is sealed in place first (best effort: if that
+ * write fails the settings still read).
+ */
+function readConfig(id) {
+  const saved = readStored(id);
+  if (!saved || saved.deletedAt) return {};
+  if (typeof saved.encryptedToken === 'string') {
+    const { encryptedToken, ...config } = saved;
+    try {
+      return {
+        ...config,
+        token: openSecret(trackerKey(), encryptedToken, tokenBinding(id, config)),
+      };
+    } catch {
+      return {};
+    }
+  }
+  if (typeof saved.token === 'string' && saved.token) {
+    try {
+      writeConfig(id, saved);
+    } catch {
+      /* Sealed on a later read or save. */
+    }
+  }
+  return saved;
+}
+/** Soft delete: the record keeps its scope with deletedAt, and its token (sealed or plaintext) is dropped. */
+function removeConfig(id) {
+  const saved = readStored(id);
+  if (!saved || saved.deletedAt) return;
+  const { token, encryptedToken, ...config } = saved;
+  writeFileAtomic(
+    configFile(id),
+    JSON.stringify({ ...config, deletedAt: new Date().toISOString() }),
+    { ifModeRefused: 'continue' },
+  );
 }
 function publicConfig(id) {
   const { token, ...config } = readConfig(id);
@@ -199,6 +306,42 @@ async function request(id, conn, route, { fetchImpl = fetch, signal, method = 'G
     );
   }
 }
+/** Explicit triage references for one of TRIAGE_LABELS, at most 200; DefectDojo's are parsed by scanners.cjs. */
+function triageReferences(id, value) {
+  if (id !== 'defectdojo') return references(id, value);
+  const refs = scanners.parseReferences('dojo', value);
+  if (refs.length > MAX_TRIAGE)
+    throw new HttpError(`Review at most ${MAX_TRIAGE} explicit tickets per batch`);
+  return refs;
+}
+/** Whether one of TRIAGE_LABELS has its connection saved in Settings (DefectDojo needs its URL as well). */
+function triageConfigured(id) {
+  if (id !== 'defectdojo') return publicConfig(id).hasToken;
+  const config = scanners.publicConfig('dojo');
+  return config.hasToken && !!config.url;
+}
+/** One tracker's tickets as review items: DefectDojo findings by id, or fetchItems. */
+function triageItems(id, refs, options = {}) {
+  return id === 'defectdojo'
+    ? scanners.fetchDojoFindings(refs, options)
+    : fetchItems(id, { refs: Array.isArray(refs) ? refs.join(' ') : refs, ...options });
+}
+/**
+ * The scan-import upload of one triage: the tickets of one of TRIAGE_LABELS, as the HTTP triage route and the
+ * triage_tickets MCP tool send them.
+ */
+async function triageUpload(id, refs, { fetchImpl, signal } = {}) {
+  if (!Object.hasOwn(TRIAGE_LABELS, id)) throw new HttpError('Unknown issue tracker');
+  // fetchItems checks the saved connection, then the references; DefectDojo's are bounded here first.
+  const selected = id === 'defectdojo' ? triageReferences(id, refs) : refs;
+  const items = await triageItems(id, selected, { fetchImpl, signal });
+  return {
+    filename: `${id}-tickets.json`,
+    content: Buffer.from(
+      JSON.stringify({ threatlintFindings: items, target: TRIAGE_LABELS[id], tracker: id }),
+    ),
+  };
+}
 function references(id, value) {
   const refs = [
     ...new Set(
@@ -207,7 +350,8 @@ function references(id, value) {
         .filter(Boolean),
     ),
   ];
-  if (refs.length > 200) throw new HttpError('Review at most 200 explicit tickets per batch');
+  if (refs.length > MAX_TRIAGE)
+    throw new HttpError(`Review at most ${MAX_TRIAGE} explicit tickets per batch`);
   const pattern =
     id === 'jira'
       ? /^[A-Z][A-Z0-9_]*-\d{1,12}$/
@@ -347,16 +491,14 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
             ? '/rest/api/3/myself'
             : '/_apis/wit/workitemtypes?api-version=7.1';
       await request(id, conn, route, { fetchImpl: integrations.fetchImpl || fetch });
-      const file = configFile(id);
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      writeFileAtomic(file, JSON.stringify(conn), { ifModeRefused: 'continue' });
+      writeConfig(id, conn);
       return publicConfig(id);
     }),
   );
   app.delete(
     '/api/issue-trackers/:id/settings',
     handle(req => {
-      fs.rmSync(configFile(req.params.id), { force: true });
+      removeConfig(req.params.id);
       return publicConfig(req.params.id);
     }),
   );
@@ -365,18 +507,14 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
     handle(
       async req => {
         const id = req.params.id;
-        spec(id);
+        if (!Object.hasOwn(TRIAGE_LABELS, id)) throw new HttpError('Unknown issue tracker');
         if (!String(req.body?.references || '').trim())
           throw new HttpError('Enter the ticket IDs to triage');
-        const items = await fetchItems(id, {
-          refs: req.body.references,
-          fetchImpl: integrations.fetchImpl || fetch,
+        const upload = await triageUpload(id, req.body.references, {
+          fetchImpl: integrations.fetchImpl,
         });
         const { accepted } = await scanImports.create({
-          filename: `${id}-tickets.json`,
-          content: Buffer.from(
-            JSON.stringify({ threatlintFindings: items, target: LABELS[id], tracker: id }),
-          ),
+          ...upload,
           fields: { ...(req.body || {}), source: 'tickets' },
         });
         return accepted;
@@ -387,11 +525,18 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {} }) {
 }
 module.exports = {
   LABELS,
+  TRIAGE_LABELS,
   readConfig,
+  writeConfig,
+  removeConfig,
   publicConfig,
   validate,
   normalize,
   fetchItems,
   references,
+  triageReferences,
+  triageConfigured,
+  triageItems,
+  triageUpload,
   registerIssueTrackerRoutes,
 };

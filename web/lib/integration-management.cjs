@@ -9,6 +9,12 @@
  * integration-management.json keeps its unbound ciphertexts until its first change is saved, and until
  * then a row can be edited on disk, with its own current ciphertext left alone, and still load through
  * the fallback. Both stay so until the owner decides on a one-way key migration.
+ *
+ * Removing a connection is a soft delete: the row stays as a tombstone with deletedAt (ISO time) and
+ * deletedBy, disabled and without its token or ciphertext, and every lookup, list and limit skips it, so a
+ * connection of the same name (or, for a fixed id such as DEFECTDOJO_SETTINGS_ID, the same id) can be added
+ * again. Settings → DefectDojo keeps its url and token here too, as the row DEFECTDOJO_SETTINGS_ID
+ * (./scanners.cjs), so the registry is the only store of a DefectDojo token.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -23,7 +29,24 @@ const {
 } = require('./issue-trackers.cjs');
 
 const MAX_CONNECTIONS = 100,
+  MAX_REMOVED_CONNECTIONS = 1000,
   MAX_FINDINGS = 10000;
+/** The DefectDojo connection Settings → DefectDojo saves: a url and token, and no test until one is added. */
+const DEFECTDOJO_SETTINGS_ID = 'defectdojo-settings';
+/** A row that has not been removed (soft-deleted). */
+const live = connection => !connection.deletedAt;
+/**
+ * Settings → DefectDojo's row before a test ID is added to it in Issue management: a url and token only, so
+ * not a ticket destination or issue source.
+ */
+function requireTicketTarget(connection) {
+  if (connection.provider === 'defectdojo' && !connection.test)
+    throw new HttpError(
+      'Add a DefectDojo test ID to this connection in Issue management before using it for tickets',
+      409,
+    );
+  return connection;
+}
 /**
  * The saved fields that name a connection's ticket destination: a connection with ticket history may not
  * change them. Literal on purpose; every tracker adapter's scopeFields must be listed here.
@@ -90,6 +113,42 @@ function tokenBinding(connection) {
     'utf8',
   );
 }
+/**
+ * The integration key file: 32 random bytes, mode 0600, made on first use. When saved data already exists
+ * (saved) a missing key is refused, never replaced, so the data is not re-keyed out of reach.
+ * ./ticket-ingestion.cjs keeps its tracker tokens under its own key file with the same rules: a save that
+ * would make it while another tracker's file holds a sealed token passes saved and is refused.
+ */
+function loadKey(keyFile, { saved = false } = {}) {
+  if (!fs.existsSync(keyFile)) {
+    if (saved)
+      throw new Error('The integration encryption key is unavailable; existing data was preserved');
+    try {
+      fs.writeFileSync(keyFile, crypto.randomBytes(32), { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
+  const key = fs.readFileSync(keyFile);
+  if (key.length !== 32) throw new Error('The integration encryption key is invalid');
+  return key;
+}
+/** AES-256-GCM: base64 of a random 12-byte IV, the 16-byte tag and the ciphertext; binding is the AAD. */
+function sealSecret(key, value, binding) {
+  const iv = crypto.randomBytes(12),
+    cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  if (binding) cipher.setAAD(binding);
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
+}
+function openSecret(key, value, binding) {
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length < 29) throw new Error('Invalid encrypted token');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
+  if (binding) decipher.setAAD(binding);
+  decipher.setAuthTag(bytes.subarray(12, 28));
+  return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+}
 function publicConnection(connection) {
   // descriptorFor never throws, so an unknown saved row is still listed (without field keys).
   const provider = descriptorFor(connection.provider);
@@ -140,20 +199,9 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     } catch {
       unreadable = true;
     }
-    const keyFile = path.join(directory, 'integration-management.key');
-    if (!fs.existsSync(keyFile)) {
-      if (text !== null || unreadable)
-        throw new Error(
-          'The integration encryption key is unavailable; existing data was preserved',
-        );
-      try {
-        fs.writeFileSync(keyFile, crypto.randomBytes(32), { mode: 0o600, flag: 'wx' });
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-      }
-    }
-    key = fs.readFileSync(keyFile);
-    if (key.length !== 32) throw new Error('The integration encryption key is invalid');
+    key = loadKey(path.join(directory, 'integration-management.key'), {
+      saved: text !== null || unreadable,
+    });
     if (text !== null || unreadable) {
       try {
         if (unreadable) throw new Error('Unreadable registry');
@@ -164,7 +212,8 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
           !Array.isArray(saved.findings) ||
           !Array.isArray(saved.operations) ||
           !Array.isArray(saved.audit) ||
-          saved.connections.length > MAX_CONNECTIONS ||
+          saved.connections.length > MAX_CONNECTIONS + MAX_REMOVED_CONNECTIONS ||
+          saved.connections.filter(live).length > MAX_CONNECTIONS ||
           saved.findings.length > MAX_FINDINGS ||
           saved.operations.length > MAX_FINDINGS ||
           saved.audit.length > 2000
@@ -174,6 +223,17 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
           ...state,
           ...saved,
           connections: saved.connections.map(connection => {
+            // A removed row keeps no token: one that still holds a token or ciphertext is refused.
+            if (connection.deletedAt !== undefined) {
+              if (
+                typeof connection.deletedAt !== 'string' ||
+                Number.isNaN(Date.parse(connection.deletedAt)) ||
+                Object.hasOwn(connection, 'encryptedToken') ||
+                Object.hasOwn(connection, 'token')
+              )
+                throw new Error('Invalid removed connection');
+              return { ...connection };
+            }
             if (connection.provider === 'servicenow-avit') {
               if (
                 saved.version !== 2 ||
@@ -196,19 +256,10 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     }
   }
   function encrypt(token, connection) {
-    const iv = crypto.randomBytes(12),
-      cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    cipher.setAAD(tokenBinding(connection));
-    const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
+    return sealSecret(key, token, tokenBinding(connection));
   }
   function open(value, binding) {
-    const bytes = Buffer.from(value, 'base64');
-    if (bytes.length < 29) throw new Error('Invalid encrypted token');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-    if (binding) decipher.setAAD(binding);
-    decipher.setAuthTag(bytes.subarray(12, 28));
-    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+    return openSecret(key, value, binding);
   }
   function decrypt(value, connection) {
     try {
@@ -224,7 +275,7 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     if (!file) return;
     const connections = state.connections.map(connection => {
       const { token, encryptedToken, ...safe } = connection;
-      return connection.provider === 'servicenow-avit'
+      return connection.provider === 'servicenow-avit' || !live(connection)
         ? safe
         : { ...safe, encryptedToken: encrypt(token, connection) };
     });
@@ -232,24 +283,30 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
       ifModeRefused: 'continue',
     });
   }
+  function liveCount() {
+    return state.connections.filter(live).length;
+  }
+  function hasHistory(id) {
+    return (
+      state.findings.some(item => item.connectionId === id) ||
+      state.operations.some(item => item.connectionId === id)
+    );
+  }
   function connection(id, { enabled = true, kind } = {}) {
-    const value = typeof id === 'string' && state.connections.find(item => item.id === id);
+    const value =
+      typeof id === 'string' && state.connections.find(item => live(item) && item.id === id);
     if (!value) throw new HttpError('Connection not found', 404);
     if (kind && value.kind !== kind) throw new HttpError(`Choose a ${kind} connection`);
     if (enabled && value.enabled === false)
       throw new HttpError('Enable this connection in Settings before using it', 409);
-    return value;
+    return kind === 'tracker' ? requireTicketTarget(value) : value;
   }
   function upsert(raw) {
     const previous = raw?.id ? connection(raw.id, { enabled: false }) : null;
-    if (!previous && state.connections.length >= MAX_CONNECTIONS)
+    if (!previous && liveCount() >= MAX_CONNECTIONS)
       throw new HttpError('At most 100 saved connections are supported', 409);
     const candidate = validateConnection(raw, previous);
-    if (
-      previous &&
-      (state.findings.some(item => item.connectionId === previous.id) ||
-        state.operations.some(item => item.connectionId === previous.id))
-    ) {
+    if (previous && hasHistory(previous.id)) {
       for (const field of DESTINATION_FIELDS) {
         if ((candidate[field] || '') !== (previous[field] || ''))
           throw new HttpError(
@@ -272,13 +329,13 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
   function serviceNowConnection(instance, { create = true } = {}) {
     const normalized = require('./servicenow.cjs').validateInstanceUrl(instance),
       id = serviceNowId(normalized);
-    const previous = state.connections.find(item => item.id === id);
+    const previous = state.connections.find(item => live(item) && item.id === id);
     if (previous) {
       if (previous.enabled === false)
         throw new HttpError('This ServiceNow issue source is disabled', 409);
       return previous;
     }
-    if (create && state.connections.length >= MAX_CONNECTIONS)
+    if (create && liveCount() >= MAX_CONNECTIONS)
       throw new HttpError('At most 100 saved connections are supported', 409);
     const value = {
       id,
@@ -297,17 +354,70 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     }
     return value;
   }
-  function remove(id) {
+  /**
+   * A soft delete: the row stays, disabled, with deletedAt and deletedBy, and its token is dropped (a
+   * removed row is saved without a ciphertext). Every lookup and list skips it from then on.
+   */
+  function remove(id, actor = 'local') {
     const value = connection(id, { enabled: false });
-    if (
-      state.findings.some(item => item.connectionId === id) ||
-      state.operations.some(item => item.connectionId === id)
-    )
+    if (hasHistory(id))
       throw new HttpError(
         'This connection has tracked findings or ticket operations. Disable it to preserve ticket history.',
         409,
       );
-    state.connections = state.connections.filter(item => item !== value);
+    if (state.connections.length - liveCount() >= MAX_REMOVED_CONNECTIONS)
+      throw new HttpError(
+        'At most 1,000 removed connections are kept. Disable this connection instead.',
+        409,
+      );
+    const { token, ...kept } = value;
+    state.connections[state.connections.indexOf(value)] = {
+      ...kept,
+      enabled: false,
+      isDefault: false,
+      updatedAt: Date.now(),
+      deletedAt: new Date().toISOString(),
+      deletedBy: text(actor || 'local', 200),
+    };
+  }
+  /** The live Settings → DefectDojo row, or null; with removed, a soft-deleted row counts too. */
+  function defectDojoSettings({ removed = false } = {}) {
+    return (
+      state.connections.find(
+        item => (removed || live(item)) && item.id === DEFECTDOJO_SETTINGS_ID,
+      ) || null
+    );
+  }
+  /**
+   * Saves Settings → DefectDojo's url and token into its row, made on first save. The caller has checked
+   * both (scanners.validateBaseUrl and validateToken); a row with ticket history keeps its url.
+   */
+  function saveDefectDojoSettings({ baseUrl, token }) {
+    if (typeof baseUrl !== 'string' || !baseUrl || typeof token !== 'string' || !token)
+      throw new HttpError('Enter the DefectDojo URL and API token');
+    const previous = defectDojoSettings();
+    if (!previous && liveCount() >= MAX_CONNECTIONS)
+      throw new HttpError('At most 100 saved connections are supported', 409);
+    if (previous && previous.baseUrl !== baseUrl && hasHistory(previous.id))
+      throw new HttpError(
+        'This connection has ticket history. Add a new named connection to change its destination.',
+        409,
+      );
+    const value = {
+      name: 'DefectDojo (Settings)',
+      isDefault: false,
+      ...previous,
+      id: DEFECTDOJO_SETTINGS_ID,
+      provider: 'defectdojo',
+      kind: 'tracker',
+      baseUrl,
+      token,
+      enabled: true,
+      updatedAt: Date.now(),
+    };
+    if (previous) state.connections[state.connections.indexOf(previous)] = value;
+    else state.connections.push(value);
+    return value;
   }
   function audit(actor, action, target, outcome = 'success') {
     state.audit.push({
@@ -430,18 +540,42 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     connection,
     upsert,
     remove,
+    hasHistory,
+    defectDojoSettings,
+    saveDefectDojoSettings,
     audit,
     putFinding,
     serviceNowConnection,
     pullCursor,
     readPullCursor,
-    listConnections: () => state.connections.map(publicConnection),
+    listConnections: () => state.connections.filter(live).map(publicConnection),
     listFindings: () => state.findings.map(publicFinding),
   };
 }
 
+const sharedStores = new Map();
+/**
+ * The one store of a saved directory in this process. The management routes and Settings → DefectDojo
+ * (./scanners.cjs) open integration-management.json through it, so they share its state, its mutate()
+ * queue and its saves: two stores of one file would each save over the other's changes. Each documents
+ * adapter keeps its own stores.
+ */
+function sharedManagementStore(directory, { documents } = {}) {
+  if (!sharedStores.has(documents || null)) sharedStores.set(documents || null, new Map());
+  const stores = sharedStores.get(documents || null),
+    key = path.resolve(directory);
+  if (!stores.has(key)) stores.set(key, createManagementStore(directory, { documents }));
+  return stores.get(key);
+}
+
 module.exports = {
   createManagementStore,
+  sharedManagementStore,
+  loadKey,
+  sealSecret,
+  openSecret,
+  DEFECTDOJO_SETTINGS_ID,
+  requireTicketTarget,
   publicConnection,
   publicFinding,
   reviewReference,
@@ -449,5 +583,6 @@ module.exports = {
   CURSOR_SCOPE_FIELDS,
   TOKEN_BINDING_FIELDS,
   MAX_CONNECTIONS,
+  MAX_REMOVED_CONNECTIONS,
   MAX_FINDINGS,
 };

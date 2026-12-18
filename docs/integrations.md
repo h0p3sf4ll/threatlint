@@ -39,6 +39,8 @@ For Jira false-positive closure, set a transition ID available from the ticket's
 
 When editing a connection, a blank token preserves the saved credential. Enter a replacement to rotate it. A connection with ticket history cannot change destination or be deleted while referenced. Disable it and add another named connection instead.
 
+Deleting a connection is a soft delete: the Workbench keeps the record, marked with when and by whom it was deleted, and erases its token. A deleted connection no longer appears or counts toward the 100-connection limit, so you can add a connection with the same name again.
+
 ## Work with tickets
 
 ### Pull existing issues
@@ -107,7 +109,9 @@ A ticket closed externally is not automatically reclassified as a false positive
 
 ## Review findings and report progress
 
-Named connections and the issue inbox are separate from the credentials used by **Finding triage** and **Metrics**. Configure the relevant source under **Settings → Scanning & triage** before using those views. A DefectDojo connection here has its own token, separate from **Settings → DefectDojo**. Pulling issues does not automatically add them to Metrics or publish reports.
+Configure the source **Finding triage** and **Metrics** use under **Settings → Scanning & triage** before using those views. Jira, Azure DevOps Boards and GitHub Issues keep their own triage connections there, with their tokens encrypted; deleting one erases its token and keeps the rest of the record until you save it again. Pulling issues does not automatically add them to Metrics or publish reports.
+
+DefectDojo has one credential store. **Settings → DefectDojo** saves its URL and token as an encrypted connection named **DefectDojo (Settings)** in this list, and Finding triage, Metrics, scan-import posting and DefectDojo review sets all use it. Its URL passes the same address check as any DefectDojo connection, when you save a new URL or token and on every request. To pull or create issues with it, edit it here and add a test ID; until then it is not offered as an issue source, and creating, importing or testing tickets with it is refused. Once it has ticket history, clear it by disabling it here, not from Settings → DefectDojo. If an earlier version saved a DefectDojo token in plain text in `~/.threatlint/defectdojo.json`, and Settings → DefectDojo has never been saved, the Workbench moves it into this connection the first time it needs DefectDojo, then keeps the file only as a deleted record with the token erased. This happens once: after that, the Workbench never reads or changes the file again. A URL whose host is a loopback name such as `localhost` is not moved, as every DefectDojo request to it would be refused. The `threatlint dojo` commands a Workbench review runs get the URL and token from the Workbench. Running `threatlint dojo` yourself needs `THREATLINT_DOJO_URL` and `THREATLINT_DOJO_TOKEN`, a Parameter Store token, or `threatlint dojo login`. A later `threatlint dojo login` saves a token for the command line only.
 
 - [Finding triage](workbench.md#triaging-a-scan-report) reviews ticket evidence or an uploaded scan report with the selected model and source context.
 - [DefectDojo](integrations/defectdojo.md) and [SonarQube](integrations/sonarqube.md) have dedicated review and confirmed posting workflows.

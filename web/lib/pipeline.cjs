@@ -15,7 +15,6 @@ const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
 const servicenow = require('./servicenow.cjs');
 const tickets = require('./ticket-ingestion.cjs');
-const scanners = require('./scanners.cjs');
 const { configuredKey, copilotProtocol } = require('./model-catalog.cjs');
 const { HTTP_PROTOCOLS, modelProvider, modelRule } = require('./model-providers.cjs');
 const { resolveModelRoute, NO_ADDRESS } = require('./model-route.cjs');
@@ -264,16 +263,11 @@ const hasAvits = message =>
 
 /**
  * The configured issue trackers a review takes tickets from in message.tickets, in the Workbench's order:
- * DefectDojo findings (scanners.cjs) and the lib/ticket-ingestion.cjs trackers. ServiceNow, the first configured
- * issue tracker, keeps its own field, message.avits, with its session credentials (validateAvitRequest).
+ * DefectDojo findings (scanners.cjs) and the lib/ticket-ingestion.cjs trackers, as the HTTP triage route and the
+ * triage_tickets MCP tool take them (tickets.TRIAGE_LABELS). ServiceNow, the first configured issue tracker, keeps
+ * its own field, message.avits, with its session credentials (validateAvitRequest).
  */
-const TICKET_TRACKERS = {
-  defectdojo: scanners.TOOLS.dojo.label,
-  jira: tickets.LABELS.jira,
-  'azure-devops': tickets.LABELS['azure-devops'],
-  github: tickets.LABELS.github,
-};
-const MAX_TICKETS = 200;
+const TICKET_TRACKERS = tickets.TRIAGE_LABELS;
 
 /** ServiceNow AVIT request: FP review only, with session credentials; null when no AVITs were entered. */
 function validateAvitRequest(message) {
@@ -325,25 +319,17 @@ function validateTicketRequest(message) {
     : request.references;
   if (typeof value !== 'string' || !value.trim() || value.length > MAX_SCOPE)
     throw new HttpError('Enter the ticket IDs to triage');
-  const dojo = tracker === 'defectdojo';
-  // DOJO-123 or 123 (scanners.cjs), as DefectDojo review sets and scan-import write-back name findings.
-  const references = dojo
-    ? scanners.parseReferences('dojo', value)
-    : tickets.references(tracker, value);
-  if (references.length > MAX_TICKETS)
-    throw new HttpError(`Review at most ${MAX_TICKETS} explicit tickets per batch`);
-  const config = dojo ? scanners.publicConfig('dojo') : tickets.publicConfig(tracker);
-  if (!config.hasToken || (dojo && !config.url))
+  // At most 200; DOJO-123 or 123 for DefectDojo (scanners.cjs), as DefectDojo review sets and scan-import
+  // write-back name findings.
+  const references = tickets.triageReferences(tracker, value);
+  if (!tickets.triageConfigured(tracker))
     throw new HttpError(`Connect ${label} in Settings before triaging its tickets`, 412);
   return { tracker, label, references };
 }
 
-/** One tracker's tickets as review items: DefectDojo findings by id, or the ticket-ingestion.cjs fetch. */
+/** One tracker's tickets as review items: the same fetch and shape as POST /api/issue-trackers/:id/triage. */
 function fetchTickets(tracker, references, options) {
-  return tracker === 'defectdojo'
-    ? scanners.fetchDojoFindings(references, options)
-    : // The same fetch and findings shape as POST /api/issue-trackers/:id/triage.
-      tickets.fetchItems(tracker, { refs: references.join(' '), ...options });
+  return tickets.triageItems(tracker, references, options);
 }
 
 /** options.integrations: { semgrepVersion, fetchImpl } test seams; defaults call the real CLI and network. */

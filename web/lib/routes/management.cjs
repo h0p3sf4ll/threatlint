@@ -3,10 +3,13 @@
 const { HttpError } = require('../http.cjs');
 const { canonicalAgentId } = require('../agents.cjs');
 const trackers = require('../issue-trackers.cjs');
+const { privateHostsAllowed } = require('../trackers/transport.cjs');
 const {
   createManagementStore,
+  sharedManagementStore,
   publicConnection,
   publicFinding,
+  requireTicketTarget,
   MAX_FINDINGS,
 } = require('../integration-management.cjs');
 const { hasFpEvidence, structure } = require('../finding-disposition.cjs');
@@ -30,18 +33,25 @@ function registerManagementRoutes(app, options = {}) {
     integrations = options.integrations || {};
   // A self-hosted tracker on a private network is allowed in the local Workbench; a profile worker or the
   // multi-tenant gateway (allowPrivateHosts: false) keeps the public-only rule unless its operator opts in.
-  const allowPrivateHosts =
-    process.env.THREATLINT_SCM_ALLOW_PRIVATE_HOSTS === '1' ||
-    (options.allowPrivateHosts ?? !process.env.THREATLINT_PROFILE_WORKER);
+  const allowPrivateHosts = privateHostsAllowed(options.allowPrivateHosts);
   const adapter = { fetchImpl: integrations.fetchImpl, allowPrivateHosts };
   const actor = req => (options.actor ? options.actor(req) : 'local');
+  // The local Workbench's registry is the one Settings → DefectDojo saves into (../scanners.cjs).
+  if (options.directory && !options.scopeDirectory)
+    require('../scanners.cjs').useRegistryDirectory(options.directory);
   async function storeFor(req) {
     const directory = options.scopeDirectory
       ? await options.scopeDirectory(req)
       : options.directory || null;
     const key = directory || 'memory';
+    // A saved directory's store is the process-wide one Settings → DefectDojo (../scanners.cjs) uses too.
     if (!stores.has(key))
-      stores.set(key, createManagementStore(directory, { documents: options.documents }));
+      stores.set(
+        key,
+        directory
+          ? sharedManagementStore(directory, { documents: options.documents })
+          : createManagementStore(null),
+      );
     return stores.get(key);
   }
   function route(work) {
@@ -159,7 +169,12 @@ function registerManagementRoutes(app, options = {}) {
       const sources = store
         .listConnections()
         .filter(
-          item => item.kind === 'tracker' && item.provider !== 'servicenow-avit' && item.enabled,
+          item =>
+            item.kind === 'tracker' &&
+            item.provider !== 'servicenow-avit' &&
+            item.enabled &&
+            // Settings → DefectDojo's row is an issue source once a test ID is added to it.
+            !(item.provider === 'defectdojo' && !item.test),
         )
         .map(item => ({ ...item, available: true }));
       let snow;
@@ -296,7 +311,7 @@ function registerManagementRoutes(app, options = {}) {
     route((req, store) =>
       store.mutate(async () => {
         store.transaction(() => {
-          store.remove(req.params.id);
+          store.remove(req.params.id, actor(req));
           store.audit(actor(req), 'connection.removed', req.params.id);
         });
         return { ok: true, connections: store.listConnections() };
@@ -308,6 +323,7 @@ function registerManagementRoutes(app, options = {}) {
     route((req, store) =>
       store.mutate(async () => {
         const connection = store.connection(req.params.id, { enabled: false });
+        if (connection.kind === 'tracker') requireTicketTarget(connection);
         const result = await trackers.testConnection(connection, adapter);
         store.audit(actor(req), 'connection.tested', connection.id);
         store.save();

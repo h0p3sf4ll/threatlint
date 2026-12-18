@@ -88,16 +88,28 @@ async function checkedAddresses(lookup, hostname, allowPrivate) {
       : new HttpError(PRIVATE_HOST_MESSAGE);
   return results.map(({ address, family }) => ({ address, family }));
 }
-/** fetch for a checked host: HTTPS to the pinned addresses only, no redirects, proxy or agent reuse. */
+/**
+ * fetch for a checked host: HTTPS to the pinned addresses only, no redirects, proxy or agent reuse. A
+ * FormData body (a DefectDojo file upload) is encoded first, with its multipart boundary header; the answer
+ * can be read once, through body or text().
+ */
 function pinnedFetch(addresses) {
-  return (urlString, init) =>
-    new Promise((resolve, reject) => {
+  return async (urlString, init) => {
+    let { body, headers } = init;
+    if (body instanceof FormData) {
+      const encoded = new Response(body);
+      headers = { ...headers, 'Content-Type': encoded.headers.get('content-type') };
+      body = Buffer.from(await encoded.arrayBuffer());
+    }
+    // A sized body, not a chunked one, as fetch would send it.
+    if (body != null) headers = { ...headers, 'Content-Length': Buffer.byteLength(body) };
+    return new Promise((resolve, reject) => {
       const url = new URL(urlString);
       const upstream = https.request(
         url,
         {
           method: init.method,
-          headers: init.headers,
+          headers,
           signal: init.signal,
           agent: false,
           maxHeaderSize: 16 * 1024,
@@ -108,17 +120,48 @@ function pinnedFetch(addresses) {
             else callback(null, addresses[0].address, addresses[0].family);
           },
         },
-        answer =>
+        answer => {
+          const stream = Readable.toWeb(answer);
           resolve({
             ok: answer.statusCode >= 200 && answer.statusCode < 300,
             status: answer.statusCode,
             headers: { get: name => answer.headers[name.toLowerCase()] ?? null },
-            body: Readable.toWeb(answer),
-          }),
+            body: stream,
+            text: () => new Response(stream).text(),
+          });
+        },
       );
       upstream.once('error', reject);
-      upstream.end(init.body);
+      upstream.end(body);
     });
+  };
+}
+/**
+ * One request to a self-hosted host: every address its name resolves to passes the address rule above, and
+ * the request goes to those addresses only (pinnedFetch). The tracker transport below and the Settings →
+ * DefectDojo connection (../scanners.cjs) both send through it. An injected fetchImpl is the test seam
+ * described at the top: a literal address, and the answers of an injected lookup, are still checked first.
+ */
+async function selfHostedFetch(url, init, { fetchImpl, lookup, allowPrivate = false } = {}) {
+  const { hostname } = new URL(url);
+  let send = fetchImpl || fetch;
+  // A literal address needs no lookup, so it is checked even behind an injected fetchImpl.
+  if (lookup || !fetchImpl || isIP(hostname.replace(/^\[|\]$/g, ''))) {
+    const addresses = await checkedAddresses(lookup || nativeLookup, hostname, allowPrivate);
+    if (!fetchImpl) send = pinnedFetch(addresses);
+  }
+  return send(url, init);
+}
+/**
+ * Whether a self-hosted host may be on a private network here: always when the operator sets
+ * THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1; otherwise the caller's decision, and by default only in the local
+ * Workbench (not in a profile worker of the multi-tenant gateway).
+ */
+function privateHostsAllowed(override) {
+  return (
+    process.env.THREATLINT_SCM_ALLOW_PRIVATE_HOSTS === '1' ||
+    (override ?? !process.env.THREATLINT_PROFILE_WORKER)
+  );
 }
 async function request(
   prepare,
@@ -131,13 +174,9 @@ async function request(
     const { url, headers, allows } = prepare();
     if (typeof allows !== 'function' || !allows(new URL(url)))
       throw new Error('Outside the host policy');
-    let send = fetchImpl || fetch;
-    const { hostname } = new URL(url);
-    // A literal address needs no lookup, so it is checked even behind an injected fetchImpl.
-    if (selfHosted && (lookup || !fetchImpl || isIP(hostname.replace(/^\[|\]$/g, '')))) {
-      const addresses = await checkedAddresses(lookup || nativeLookup, hostname, allowPrivate);
-      if (!fetchImpl) send = pinnedFetch(addresses);
-    }
+    const send = selfHosted
+      ? (target, init) => selfHostedFetch(target, init, { fetchImpl, lookup, allowPrivate })
+      : fetchImpl || fetch;
     response = await send(url, {
       method: options.method || 'GET',
       headers: {
@@ -205,4 +244,11 @@ function contextFor(adapter, connection, fetchImpl, { lookup, allowPrivate } = {
   });
 }
 
-module.exports = { MAX_RESPONSE, PRIVATE_HOST_MESSAGE, request, contextFor };
+module.exports = {
+  MAX_RESPONSE,
+  PRIVATE_HOST_MESSAGE,
+  request,
+  contextFor,
+  selfHostedFetch,
+  privateHostsAllowed,
+};

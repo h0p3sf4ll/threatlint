@@ -123,15 +123,16 @@ describe('Feature: scanner base URLs and saved connections', () => {
     },
   );
 
+  // DefectDojo's connection is the encrypted registry row instead (integration-credential-stores.test.cjs).
   it(
-    'Scenario: Given a saved connection, when it is written, then the file is the ' +
+    'Scenario: Given a saved SonarQube connection, when it is written, then the file is the ' +
       'two-space JSON the Python CLI reads, with no temporary file left behind',
     t => {
       const home = freshHome(t);
       const writes = t.mock.method(fs, 'writeFileSync');
       const renames = t.mock.method(fs, 'renameSync');
-      scanners.writeConfig('dojo', { url: DOJO, token: 'dojo-token-0123' });
-      const file = path.join(home, 'defectdojo.json');
+      scanners.writeConfig('sonar', { url: SONAR, token: 'sonar-token-0123' });
+      const file = path.join(home, 'sonarqube.json');
       const written = writes.mock.calls.map(call => path.resolve(String(call.arguments[0])));
       assert.ok(!written.includes(path.resolve(file)), 'the saved file is never written in place');
       const renamed = renames.mock.calls.map(call => call.arguments.map(item => String(item)));
@@ -143,13 +144,13 @@ describe('Feature: scanner base URLs and saved connections', () => {
         written.includes(path.resolve(from)),
         'the temporary file is written, then renamed',
       );
-      assert.equal(scanners.configPath('dojo'), file);
-      const expected = `${JSON.stringify({ url: DOJO, token: 'dojo-token-0123' }, null, 2)}\n`;
+      assert.equal(scanners.configPath('sonar'), file);
+      const expected = `${JSON.stringify({ url: SONAR, token: 'sonar-token-0123' }, null, 2)}\n`;
       assert.equal(fs.readFileSync(file, 'utf8'), expected);
-      assert.deepEqual(fs.readdirSync(home), ['defectdojo.json']);
-      assert.deepEqual(scanners.readConfig('dojo'), { url: DOJO, token: 'dojo-token-0123' });
-      assert.equal(scanners.clearConfig('dojo'), true);
-      assert.deepEqual(scanners.readConfig('dojo'), { url: '', token: '' });
+      assert.deepEqual(fs.readdirSync(home), ['sonarqube.json']);
+      assert.deepEqual(scanners.readConfig('sonar'), { url: SONAR, token: 'sonar-token-0123' });
+      assert.equal(scanners.clearConfig('sonar'), true);
+      assert.deepEqual(scanners.readConfig('sonar'), { url: '', token: '' });
     },
   );
 
@@ -394,7 +395,9 @@ describe('Feature: tracker connection settings', () => {
       assert.equal(calls[0].options.redirect, 'error');
       const stored = fs.readFileSync(path.join(harness.home, 'tracker-github.json'), 'utf8');
       const file = JSON.parse(stored);
-      assert.equal(file.token, 'ghp_settingsRouteSecret0001');
+      // Sealed (ticket-ingestion.cjs); integration-credential-stores.test.cjs covers the envelope.
+      assert.equal(typeof file.encryptedToken, 'string');
+      assert.doesNotMatch(stored, /settingsRouteSecret/);
       const read = await harness.api('/api/issue-trackers/github/settings');
       assert.doesNotMatch(JSON.stringify(read.body), /settingsRouteSecret/);
       const jira = await harness.api('/api/issue-trackers/jira/settings', {

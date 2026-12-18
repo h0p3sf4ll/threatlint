@@ -4,11 +4,18 @@
  * DefectDojo (findings management) and SonarQube (scanning tool) connections for the Workbench, mirroring
  * src/threatlint/integrations/. The Workbench reviews
  * findings through the Python CLI (`threatlint dojo|sonar fetch/checkout/resolve`) so it behaves exactly like the CLI;
- * this module holds what Node needs itself: the saved connection (~/.threatlint/defectdojo.json and sonarqube.json,
- * mode 0600, shared with `threatlint dojo|sonar login`), URL validation, reference parsing, the token check, and the
- * write-back used when an imported scan report is posted (attach/note/status for DefectDojo, comment/transition for
- * SonarQube), and the DefectDojo findings a Workbench review triages as issue tracker tickets. Tokens are never
- * returned to the page and every request refuses redirects.
+ * this module holds what Node needs itself: the saved connection, URL validation, reference parsing, the token check,
+ * and the write-back used when an imported scan report is posted (attach/note/status for DefectDojo,
+ * comment/transition for SonarQube), and the DefectDojo findings a Workbench review triages as issue tracker
+ * tickets. Tokens are never returned to the page and every request refuses redirects.
+ *
+ * SonarQube's connection is ~/.threatlint/sonarqube.json (mode 0600, shared with `threatlint sonar login`).
+ * DefectDojo's is the encrypted Settings row of the Issue-management registry (DEFECTDOJO_SETTINGS_ID in
+ * ./integration-management.cjs), the only store of a DefectDojo token: a plaintext ~/.threatlint/defectdojo.json
+ * (from `threatlint dojo login` or an older Workbench) is moved into it once and then kept only as a
+ * soft-deleted record without its token (migrateLegacyDojo). The CLI the Workbench runs gets the url and token
+ * in its environment (cliEnvironment). DefectDojo is self-hosted, so its URL passes the tracker adapter's save
+ * rule and every request the address rule and pinned connection of ./trackers/transport.cjs.
  */
 
 const fs = require('node:fs');
@@ -20,6 +27,13 @@ const { CLOSING_COMMENT, TRUE_POSITIVE_COMMENT } = require('./servicenow.cjs');
 
 const { dispositionState, CONSERVATIVE_NOTE } = require('./finding-disposition.cjs');
 const { redactText } = require('./scan-import/redaction.cjs');
+const {
+  createManagementStore,
+  sharedManagementStore,
+  DEFECTDOJO_SETTINGS_ID,
+} = require('./integration-management.cjs');
+const { adapterById } = require('./trackers/registry.cjs');
+const { selfHostedFetch, privateHostsAllowed } = require('./trackers/transport.cjs');
 
 const HTTP_TIMEOUT_MS = 30_000;
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -72,7 +86,98 @@ function configPath(id) {
   return path.join(home(), tool(id).file);
 }
 
+let registryDirectory = null;
+/**
+ * Called by the Issue-management routes of the local Workbench (./routes/management.cjs) with the directory
+ * their registry is kept in (server.js store.directory), so Settings → DefectDojo saves into that same store.
+ */
+function useRegistryDirectory(directory) {
+  registryDirectory = directory || null;
+}
+/**
+ * The Workbench state directory integration-management.json is kept in: the one the Issue-management routes
+ * registered, else server.js's default (THREATLINT_STATE_DIR, which the desktop app and every profile worker
+ * set, else ~/.threatlint/workbench). Under node --test without either it is null, a store in memory:
+ * nothing of the developer's own is read or migrated.
+ */
+function storeDirectory() {
+  if (registryDirectory) return registryDirectory;
+  if (process.env.THREATLINT_STATE_DIR) return process.env.THREATLINT_STATE_DIR;
+  return process.env.NODE_TEST_CONTEXT ? null : path.join(os.homedir(), '.threatlint', 'workbench');
+}
+let memoryStore = null;
+/** The registry holding Settings → DefectDojo, after the one-time move of a plaintext defectdojo.json. */
+function dojoStore() {
+  const directory = storeDirectory();
+  if (!directory) return (memoryStore ||= createManagementStore(null));
+  const store = sharedManagementStore(directory);
+  migrateLegacyDojo(store);
+  return store;
+}
+/**
+ * Moves a plaintext ~/.threatlint/defectdojo.json into the encrypted Settings row, then rewrites the file as a
+ * soft-deleted record (deletedAt, deletedBy, the url kept, the token cleared). Strictly once: once the registry
+ * holds a Settings row, live or removed, the file is never read or changed again, so a later `threatlint dojo
+ * login` keeps its token for the command line. A record already soft-deleted, without a token, or whose url
+ * the Settings rule or the request-time address rule refuses (a loopback name such as localhost) is left as
+ * it is. The registry is saved first; if the file cannot be rewritten after it, the file keeps its token as
+ * the CLI's own and the move is not repeated.
+ */
+function migrateLegacyDojo(store) {
+  if (store.defectDojoSettings({ removed: true })) return;
+  const file = configPath('dojo');
+  let legacy;
+  try {
+    legacy = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return;
+  }
+  if (!legacy || typeof legacy !== 'object' || legacy.deletedAt || !legacy.token) return;
+  const token = String(legacy.token);
+  let baseUrl;
+  try {
+    baseUrl = validateBaseUrl(legacy.url, 'dojo');
+    if (!/^[\x21-\x7e]{8,400}$/.test(token) || LOOPBACK_NAME.test(new URL(baseUrl).hostname))
+      return;
+    store.transaction(() => {
+      store.saveDefectDojoSettings({ baseUrl, token });
+      store.audit('workbench-migration', 'connection.migrated', DEFECTDOJO_SETTINGS_ID);
+    });
+  } catch {
+    return;
+  }
+  try {
+    writeFileAtomic(
+      file,
+      `${JSON.stringify(
+        {
+          url: baseUrl,
+          token: '',
+          deletedAt: new Date().toISOString(),
+          deletedBy: 'workbench-migration',
+          migratedTo: 'integration-management.json',
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  } catch {
+    /* The file stays the CLI's own; the Settings row is already saved. */
+  }
+}
+/** Names that resolve to this machine, which every DefectDojo request refuses (./trackers/transport.cjs). */
+const LOOPBACK_NAME = /^(?:localhost|.+\.localhost)\.?$/i;
+/** The live Settings row, enabled; null when DefectDojo is not saved in Settings. */
+function dojoSettings() {
+  const row = dojoStore().defectDojoSettings();
+  return row && row.enabled !== false ? row : null;
+}
+
 function readConfig(id) {
+  if (tool(id).id === 'dojo') {
+    const row = dojoSettings();
+    return { url: row?.baseUrl || '', token: row?.token || '' };
+  }
   try {
     const value = JSON.parse(fs.readFileSync(configPath(id), 'utf8'));
     return { url: String(value.url || ''), token: String(value.token || '') };
@@ -81,11 +186,34 @@ function readConfig(id) {
   }
 }
 function writeConfig(id, values) {
+  if (tool(id).id === 'dojo') {
+    const store = dojoStore();
+    store.transaction(() => {
+      store.saveDefectDojoSettings({ baseUrl: values.url, token: values.token });
+      store.audit('local', 'connection.saved', DEFECTDOJO_SETTINGS_ID);
+    });
+    return;
+  }
   const file = configPath(id);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeFileAtomic(file, `${JSON.stringify(values, null, 2)}\n`);
 }
+/** Removes the saved connection: DefectDojo's Settings row is soft-deleted (the registry keeps no token). */
 function clearConfig(id) {
+  if (tool(id).id === 'dojo') {
+    const store = dojoStore();
+    if (!store.defectDojoSettings()) return false;
+    if (store.hasHistory(DEFECTDOJO_SETTINGS_ID))
+      throw new HttpError(
+        'This DefectDojo connection has ticket history in Issue management. Disable it there instead of clearing it here.',
+        409,
+      );
+    store.transaction(() => {
+      store.remove(DEFECTDOJO_SETTINGS_ID, 'local');
+      store.audit('local', 'connection.removed', DEFECTDOJO_SETTINGS_ID);
+    });
+    return true;
+  }
   try {
     fs.unlinkSync(configPath(id));
     return true;
@@ -97,6 +225,8 @@ function clearConfig(id) {
 function publicConfig(id) {
   const { url, token } = readConfig(id);
   const spec = tool(id);
+  const dojo = spec.id === 'dojo',
+    directory = dojo && storeDirectory();
   return {
     tool: spec.id,
     kind: spec.kind,
@@ -104,7 +234,12 @@ function publicConfig(id) {
     url: url || process.env[spec.urlEnv] || '',
     hasToken: !!token || !!process.env[spec.tokenEnv],
     tokenSource: token ? 'saved' : process.env[spec.tokenEnv] ? 'environment' : null,
-    path: configPath(id),
+    path: dojo
+      ? directory
+        ? path.join(directory, 'integration-management.json')
+        : ''
+      : configPath(id),
+    ...(dojo ? { encrypted: true } : {}),
   };
 }
 
@@ -122,7 +257,12 @@ function validateBaseUrl(value, id) {
   const pathname = url.pathname.replace(/\/api(?:\/v2)?(?:\/.*)?$/, '').replace(/\/+$/, '');
   if (pathname && !/^(?:\/[A-Za-z0-9._~-]+){1,4}$/.test(pathname))
     throw new HttpError(`The ${label} URL path is not a plain context path`);
-  return `${url.origin}${pathname}`;
+  if (tool(id).id !== 'dojo') return `${url.origin}${pathname}`;
+  // The DefectDojo tracker adapter's save rule as well (no loopback, link-local or unspecified literal,
+  // no other tracker family's host). Its test ID is not a Settings field, so a placeholder stands in.
+  const checked = { baseUrl: `${url.origin}${pathname}`, test: '1' };
+  adapterById('defectdojo').validate(checked);
+  return checked.baseUrl;
 }
 
 /** Connection for a request: saved settings, then the environment. */
@@ -133,7 +273,9 @@ function connection(id) {
   const token = saved.token || process.env[spec.tokenEnv] || '';
   if (!url || !token)
     throw new HttpError(
-      `Add the ${spec.label} URL and API token in Settings → ${spec.label} (or run \`threatlint ${spec.id} login\`).`,
+      spec.id === 'dojo'
+        ? `Add the ${spec.label} URL and API token in Settings → ${spec.label}.`
+        : `Add the ${spec.label} URL and API token in Settings → ${spec.label} (or run \`threatlint ${spec.id} login\`).`,
       412,
     );
   return { tool: spec.id, url: validateBaseUrl(url, id), token };
@@ -145,21 +287,41 @@ function authHeaders(id, token) {
     : { Authorization: `Basic ${Buffer.from(`${token}:`).toString('base64')}` };
 }
 
+/**
+ * fetch for a DefectDojo URL: every address its host resolves to passes the self-hosted address rule of
+ * ./trackers/transport.cjs (private networks as the deployment allows them), and the request goes to those
+ * addresses only, so a name cannot rebind between the check and the connect. The global fetch is not a test
+ * seam, so a caller passing it still gets the pinned connection.
+ */
+function dojoFetch(url, init, { fetchImpl } = {}) {
+  return selfHostedFetch(url, init, {
+    fetchImpl: fetchImpl === globalThis.fetch ? undefined : fetchImpl,
+    allowPrivate: privateHostsAllowed(),
+  });
+}
+
 async function requestJson(fetchImpl, id, url, options = {}) {
   const { label } = tool(id);
   let response;
   try {
-    // redirect: 'error' keeps the token on the validated host.
-    response = await fetchImpl(url, {
+    const init = {
       ...options,
       headers: { Accept: 'application/json', ...options.headers },
+      // redirect: 'error' keeps the token on the validated host.
       redirect: 'error',
       signal: options.signal || AbortSignal.timeout(HTTP_TIMEOUT_MS),
-    });
+    };
+    response =
+      tool(id).id === 'dojo'
+        ? await dojoFetch(url, init, { fetchImpl })
+        : await fetchImpl(url, init);
   } catch (error) {
+    if (error instanceof HttpError) throw error;
     throw new HttpError(`${label} request failed: ${error.cause?.message || error.message}`, 502);
   }
   if (!response.ok) {
+    // An unread pinned answer would hold its socket until the time budget ends.
+    Promise.resolve(response.body?.cancel?.()).catch(() => {});
     const hint =
       {
         401: ' Check the API token.',
@@ -308,7 +470,7 @@ function dojoItem(row, test, engagement) {
  * fetch` adds it. A test or engagement that cannot be read is left out; a finding that cannot be read stops the
  * fetch. Titles, descriptions and the repository URI are redacted, and the token is only ever sent to the saved host.
  */
-async function fetchDojoFindings(references, { fetchImpl = fetch, signal } = {}) {
+async function fetchDojoFindings(references, { fetchImpl, signal } = {}) {
   const conn = connection('dojo');
   const headers = authHeaders('dojo', conn.token);
   const get = route =>
@@ -362,7 +524,7 @@ async function resolveDojo(
   conn,
   reference,
   { disposition, unverified = false, files = [] },
-  { fetchImpl = fetch } = {},
+  { fetchImpl } = {},
 ) {
   const [ref] = parseReferences('dojo', reference);
   if (!LEGACY_DISPOSITIONS.includes(disposition))
@@ -545,6 +707,17 @@ async function resolveSonar(
   }
 }
 
+/**
+ * The environment of a `threatlint dojo …` run: the Settings url and token, which the CLI reads before
+ * ~/.threatlint/defectdojo.json. Empty for every other command, and when DefectDojo is not saved in Settings
+ * (the CLI then uses its own environment, as before).
+ */
+function cliEnvironment(args) {
+  if (args?.[0] !== 'dojo') return {};
+  const row = dojoSettings();
+  return row ? { [TOOLS.dojo.urlEnv]: row.baseUrl, [TOOLS.dojo.tokenEnv]: row.token } : {};
+}
+
 module.exports = {
   TOOLS,
   tool,
@@ -556,6 +729,9 @@ module.exports = {
   validateBaseUrl,
   connection,
   validateToken,
+  dojoFetch,
+  cliEnvironment,
+  useRegistryDirectory,
   parseReferences,
   mentions,
   fetchDojoFindings,

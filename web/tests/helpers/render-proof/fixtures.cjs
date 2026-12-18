@@ -746,7 +746,8 @@ const API = Object.freeze({
     kind: 'findings-management',
     label: 'DefectDojo',
     ...NO_TOKEN,
-    path: '/home/render-proof/.threatlint/defectdojo.json',
+    path: '/home/render-proof/.threatlint/workbench/integration-management.json',
+    encrypted: true,
   },
   'GET /api/scanners/sonar/settings': {
     tool: 'sonar',

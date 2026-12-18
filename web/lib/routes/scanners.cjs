@@ -2,7 +2,10 @@
 
 /**
  * DefectDojo and SonarQube from the Workbench:
- *   GET/POST /api/scanners/:tool/settings   saved URL + token (shared with `threatlint dojo|sonar login`); GET never returns the token
+ *   GET/POST /api/scanners/:tool/settings   saved URL + token; GET never returns the token. SonarQube's is shared with
+ *                                           `threatlint sonar login`; DefectDojo's is the encrypted Settings row of
+ *                                           the Issue-management registry (scanners.cjs), and an empty save
+ *                                           soft-deletes it
  *   POST     /api/scanners/:tool/resolve    post one reviewed finding's verdict, only with {confirm: true}; with the
  *                                           runId of the review set it was posted from, the set's log records it
  * :tool is "dojo" (DefectDojo) or "sonar" (SonarQube).

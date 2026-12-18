@@ -461,9 +461,9 @@ function registerWorkflowTools({
     );
     tool(
       'triage_tickets',
-      'Pull explicit Jira, Azure Boards or GitHub issue references into the shared background findings-triage workflow.',
+      'Pull explicit Jira, Azure Boards, GitHub issue or DefectDojo finding references into the shared background findings-triage workflow.',
       {
-        tracker: z.enum(['github', 'jira', 'azure-devops']),
+        tracker: z.enum(['github', 'jira', 'azure-devops', 'defectdojo']),
         references: z.string().min(1).max(12000),
         sessionId: id.optional(),
         ...model,
@@ -471,21 +471,13 @@ function registerWorkflowTools({
       },
       async ({ tracker, references, sessionId, options, confirm, ...input }) => {
         if (sessionId) workspace(sessionId);
-        const tickets = require('./ticket-ingestion.cjs');
-        const items = await tickets.fetchItems(tracker, {
-          refs: references,
-          fetchImpl: integrations.fetchImpl || fetch,
+        // The same references, connection and upload as POST /api/issue-trackers/:id/triage.
+        const upload = await require('./ticket-ingestion.cjs').triageUpload(tracker, references, {
+          fetchImpl: integrations.fetchImpl,
         });
         return (
           await scanImports.create({
-            filename: `${tracker}-tickets.json`,
-            content: Buffer.from(
-              JSON.stringify({
-                threatlintFindings: items,
-                target: tickets.LABELS[tracker],
-                tracker,
-              }),
-            ),
+            ...upload,
             fields: {
               ...options,
               ...input,

@@ -247,7 +247,7 @@ in the Workbench's **Review sets** and does not count toward `THREATLINT_REVIEW_
 finding reviews do take the Workbench's shared review slots, and a reference already in
 review in a running DefectDojo or SonarQube set, or in another such job, is reviewed once
 and both report that result.
-`triage_tickets` pulls explicit Jira, Azure Boards, or GitHub references into an import job;
+`triage_tickets` pulls explicit Jira, Azure Boards, GitHub or DefectDojo references into an import job;
 poll `get_import`. Configure the relevant integrations through the existing CLI before use.
 `post_import_review` performs a separate confirmed write to ServiceNow, DefectDojo, or
 SonarQube. `post_scanner_review` posts a completed workspace Finding Review to its exact

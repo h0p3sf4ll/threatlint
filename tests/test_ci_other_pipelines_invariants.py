@@ -307,8 +307,42 @@ git() { [ -n "$FAKE_HEAD" ] && printf '%s\\n' "$FAKE_HEAD"; }
 python3() { printf '%s\\n' "$*" >> "$CALLS"; }
 """
 
+RETIRED_AGENT = "appsec-fp-reviewer"
+RESOLVED_AGENT = "appsec-findings-reviewer"
+# ci/threatlint-run.sh names the reports after the id a retired id maps to, so the steps after it
+# map the caller's id the same way. The agent can write to threatlint-reports/ during its run, so a
+# file there naming another agent must not choose the report or the note marker: a run could then
+# overwrite another Threatlint job's MR note or PR comment.
+CALLER_AGENTS = pytest.mark.parametrize(
+    "caller, used",
+    [(AGENT, AGENT), (RETIRED_AGENT, RESOLVED_AGENT)],
+    ids=["current", "retired"],
+)
+OTHER_JOB_AGENT = "appsec-secrets-scanner"
 
-def _gitlab_after_script(tmp_path, head, comment):
+
+def _plant_agent_file(folder):
+    reports = folder / "threatlint-reports"
+    reports.mkdir(exist_ok=True)
+    (reports / "threatlint-agent.txt").write_text(
+        f"{OTHER_JOB_AGENT}\n", encoding="utf-8", newline="\n"
+    )
+
+
+def _gitlab_calls(agent, comment):
+    quality = (
+        "-E .threatlint/ci/sarif_to_gitlab_codequality.py"
+        f" --sarif threatlint-reports/threatlint-{agent}.sarif"
+        " --output threatlint-reports/gl-code-quality-report.json --root /builds/acme/app"
+    )
+    note = (
+        "-E .threatlint/ci/gitlab_mr_comment.py"
+        f" --report threatlint-reports/threatlint-{agent}.md --agent {agent}"
+    )
+    return [quality, note] if comment == "true" else [quality]
+
+
+def _gitlab_after_script(tmp_path, head, comment, agent=AGENT):
     body = _gitlab_item("rev-parse HEAD")
     assert body.count("$[[ inputs.comment ]]") == 1
     # GitLab replaces the boolean input before the job runs.
@@ -317,7 +351,7 @@ def _gitlab_after_script(tmp_path, head, comment):
     calls.write_text("", encoding="utf-8")
     env = {
         "THREATLINT_REF": SHA,
-        "TL_AGENT": AGENT,
+        "TL_AGENT": agent,
         "CI_PROJECT_DIR": "/builds/acme/app",
         "FAKE_HEAD": head,
         "CALLS": calls.as_posix(),
@@ -346,17 +380,21 @@ def test_given_threatlint_at_the_pinned_ref_when_after_script_runs_then_the_help
 ):
     result, calls = _gitlab_after_script(tmp_path, SHA, comment)
 
-    quality = (
-        "-E .threatlint/ci/sarif_to_gitlab_codequality.py"
-        f" --sarif threatlint-reports/threatlint-{AGENT}.sarif"
-        " --output threatlint-reports/gl-code-quality-report.json --root /builds/acme/app"
-    )
-    note = (
-        "-E .threatlint/ci/gitlab_mr_comment.py"
-        f" --report threatlint-reports/threatlint-{AGENT}.md --agent {AGENT}"
-    )
     assert result.returncode == 0, result.stderr
-    assert calls == ([quality, note] if comment == "true" else [quality])
+    assert calls == _gitlab_calls(AGENT, comment)
+
+
+@NEEDS_BASH
+@CALLER_AGENTS
+def test_given_a_caller_agent_id_when_after_script_runs_then_the_helpers_use_its_mapped_id(
+    tmp_path, caller, used
+):
+    _plant_agent_file(tmp_path)
+
+    result, calls = _gitlab_after_script(tmp_path, SHA, "true", agent=caller)
+
+    assert result.returncode == 0, result.stderr
+    assert calls == _gitlab_calls(used, "true")
 
 
 def test_given_the_gitlab_job_when_read_then_only_exit_3_is_an_allowed_failure():
@@ -1466,10 +1504,53 @@ def test_given_the_threatlint_fetch_fails_when_the_bitbucket_after_script_runs_t
     assert step.returncode == 128
     assert "could not fetch" in step.stderr
     assert after.returncode == 0, after.stderr
-    assert calls.read_text(encoding="utf-8").splitlines() == [
+    assert calls.read_text(encoding="utf-8").splitlines() == [_bitbucket_call(AGENT)]
+
+
+def _bitbucket_call(agent):
+    return (
         "-E .threatlint/ci/bitbucket_pr_comment.py"
-        f" --report threatlint-reports/threatlint-{AGENT}.md --agent {AGENT}"
-    ]
+        f" --report threatlint-reports/threatlint-{agent}.md --agent {agent}"
+    )
+
+
+@NEEDS_BASH
+@pytest.mark.parametrize("path", BITBUCKET_FILES, ids=BITBUCKET_IDS)
+@CALLER_AGENTS
+def test_given_a_caller_agent_id_when_the_bitbucket_after_script_runs_then_the_poster_uses_its_mapped_id(
+    tmp_path, path, caller, used
+):
+    clone = _clone(tmp_path)
+    _plant_agent_file(clone)
+    calls = tmp_path / "python-calls.txt"
+    env = {"CALLS": calls.as_posix(), "TL_AGENT": caller, "BITBUCKET_ACCESS_TOKEN": BB_TOKEN}
+
+    result = _run_bash(
+        tmp_path,
+        FAKE_GIT_AND_PYTHON + _bitbucket_step(_bitbucket_items(path, "after-script")),
+        env,
+        clone,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text(encoding="utf-8").splitlines() == [_bitbucket_call(used)]
+
+
+# The after-scripts copy appsec_api.py's alias table into a `case` so they need no Python of their
+# own to find the reports; a new retired id must be added to each of them.
+@pytest.mark.parametrize("path", [GITLAB, *BITBUCKET_FILES], ids=["gitlab", *BITBUCKET_IDS])
+def test_given_an_after_script_when_read_then_its_agent_aliases_match_the_runner(path):
+    api = (ROOT / ".github" / "scripts" / "appsec_api.py").read_text(encoding="utf-8")
+    table = re.search(r"^_AGENT_ALIASES = (\{.*\})$", api, re.MULTILINE).group(1)
+    aliases = dict(
+        re.findall(r"""['"](appsec-[a-z0-9-]+)['"]:\s*['"](appsec-[a-z0-9-]+)['"]""", table)
+    )
+    mapped = re.findall(
+        r'case "\$TL_AGENT" in (appsec-[a-z0-9-]+)\) TL_AGENT=(appsec-[a-z0-9-]+) ;; esac',
+        path.read_text(encoding="utf-8"),
+    )
+
+    assert aliases and dict(mapped) == aliases and len(mapped) == len(aliases)
 
 
 # Stands in for git: init makes the repository folder, every other command does nothing.

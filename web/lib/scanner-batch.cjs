@@ -179,7 +179,14 @@ function createScannerBatch({
   claims = createClaims(),
   updateLane = createUpdateLane(),
 }) {
-  const cli = integrations.threatlintCli || runCli;
+  const runThreatlint = integrations.threatlintCli || runCli;
+  // A `threatlint dojo …` run gets the Settings → DefectDojo url and token in its environment: the
+  // encrypted registry is their only store, so the CLI has no saved file to read them from.
+  const cli = (args, options = {}) =>
+    runThreatlint(args, {
+      ...options,
+      env: { ...scanners.cliEnvironment(args), ...options.env },
+    });
   const manualWrites = createManualWrites({ claims, lane: updateLane });
 
   /** The session that holds scanner-review reports (the checkouts themselves are deleted). */

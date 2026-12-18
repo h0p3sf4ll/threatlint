@@ -169,4 +169,31 @@ describe('Feature: Tracker transport', () => {
       assert.equal(calls.length, refusal ? 0 : 1, `${url} ${address}`);
     }
   });
+
+  it('Scenario: Given the deployment and a caller decision, when privateHostsAllowed is asked, then the operator opt-in always allows, and otherwise the caller decides, by default only outside a profile worker', t => {
+    const names = ['THREATLINT_SCM_ALLOW_PRIVATE_HOSTS', 'THREATLINT_PROFILE_WORKER'];
+    const set = values =>
+      names.forEach((name, n) => {
+        if (values[n] === undefined) delete process.env[name];
+        else process.env[name] = values[n];
+      });
+    const previous = names.map(name => process.env[name]);
+    t.after(() => set(previous));
+    // [THREATLINT_SCM_ALLOW_PRIVATE_HOSTS, THREATLINT_PROFILE_WORKER, the caller's override, allowed]
+    for (const [optIn, worker, override, allowed] of [
+      [undefined, undefined, undefined, true],
+      [undefined, '1', undefined, false],
+      ['1', '1', undefined, true],
+      ['1', '1', false, true],
+      [undefined, undefined, false, false],
+      [undefined, '1', true, true],
+    ]) {
+      set([optIn, worker]);
+      assert.equal(
+        transport.privateHostsAllowed(override),
+        allowed,
+        JSON.stringify([optIn, worker, override]),
+      );
+    }
+  });
 });

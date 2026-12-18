@@ -112,7 +112,7 @@
       $(`${tool}-url`).value = saved.url || '';
       $(`${tool}-token`).value = saved.hasToken ? MASK : '';
       $(`${tool}-status`).textContent = saved.hasToken
-        ? `Configured (${saved.tokenSource === 'environment' ? 'token from the environment' : `saved in ${saved.path}`}). The token is never shown again.`
+        ? `Configured (${saved.tokenSource === 'environment' ? 'token from the environment' : `saved ${saved.encrypted ? 'encrypted ' : ''}in ${saved.path}`}). The token is never shown again.`
         : 'Not configured.';
     } catch (error) {
       $(`${tool}-status`).textContent = `Settings are unavailable: ${error.message}`;

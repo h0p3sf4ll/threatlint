@@ -336,7 +336,8 @@ function parseTickets(document) {
         severity: SEVERITIES.includes(item.severity) ? item.severity : 'MEDIUM',
         scannerSeverity: item.severity,
         description: item.description,
-        file: item.file,
+        // A DefectDojo finding (scanners.cjs dojoItem) names its file as file_path.
+        file: item.file ?? item.file_path,
         line: item.line,
       }),
       scanner: item.scanner || 'unknown',

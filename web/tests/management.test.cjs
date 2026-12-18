@@ -6,7 +6,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
-const { createManagementStore } = require('../lib/integration-management.cjs');
+const {
+  createManagementStore,
+  sharedManagementStore,
+  DEFECTDOJO_SETTINGS_ID,
+} = require('../lib/integration-management.cjs');
 const trackers = require('../lib/issue-trackers.cjs');
 const { registerManagementRoutes } = require('../lib/routes/management.cjs');
 const { parseReport } = require('../lib/reports.cjs');
@@ -652,4 +656,115 @@ test('a rejected close mutation creates no acknowledgement and observing an open
   assert.equal(store.state.findings[0].closureAcknowledgement, undefined);
   provider.setClosed();
   assert.equal((await fixture.call(`/findings/${row.id}/close`, proof)).status, 409);
+});
+
+test('removing a connection soft-deletes it: the row stays without its token, every lookup skips it, and the same name can be added again', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-soft-delete-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const fixture = await createFixture(t, { directory, actor: () => 'analyst@example.test' });
+  const first = (await fixture.call('/connections', github)).body.connection;
+  const removed = await fixture.call(`/connections/${first.id}`, undefined, 'DELETE');
+  assert.equal(removed.status, 200);
+  assert.deepEqual(removed.body.connections, []);
+  const file = path.join(directory, 'integration-management.json');
+  const [tombstone] = JSON.parse(fs.readFileSync(file, 'utf8')).connections;
+  assert.equal(tombstone.id, first.id);
+  assert.equal(tombstone.deletedBy, 'analyst@example.test');
+  assert.equal(new Date(tombstone.deletedAt).toISOString(), tombstone.deletedAt);
+  assert.equal(tombstone.enabled, false);
+  for (const key of ['token', 'encryptedToken']) assert.equal(Object.hasOwn(tombstone, key), false);
+  assert.equal(fs.readFileSync(file, 'utf8').includes(github.token), false);
+  // [route, body, method]: every read, update and second delete of the removed id is refused as not found.
+  for (const [route, body, method] of [
+    [`/connections/${first.id}/test`, {}, 'POST'],
+    ['/connections', { ...github, id: first.id }, 'POST'],
+    [`/connections/${first.id}`, undefined, 'DELETE'],
+    ['/findings/import', { connectionId: first.id, ids: ['7'] }, 'POST'],
+  ])
+    assert.equal((await fixture.call(route, body, method)).status, 404, route);
+  const again = (await fixture.call('/connections', github)).body;
+  assert.notEqual(again.connection.id, first.id);
+  assert.deepEqual(
+    again.connections.map(item => item.name),
+    [github.name],
+  );
+  const restored = createManagementStore(directory);
+  assert.equal(restored.state.connections.length, 2);
+  assert.deepEqual(
+    restored.listConnections().map(item => item.id),
+    [again.connection.id],
+  );
+});
+
+test('a saved registry is refused when a removed row keeps a token, and removed rows do not count toward the limit', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-soft-delete-load-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const store = createManagementStore(directory);
+  const saved = store.upsert(github);
+  store.transaction(() => store.remove(saved.id));
+  const file = path.join(directory, 'integration-management.json');
+  const valid = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const removed = valid.connections[0];
+  for (const connections of [
+    [{ ...removed, encryptedToken: 'AAAA' }],
+    [{ ...removed, token: github.token }],
+    [{ ...removed, deletedAt: 'not a time' }],
+  ]) {
+    fs.writeFileSync(file, JSON.stringify({ ...valid, connections }));
+    assert.throws(() => createManagementStore(directory), /could not be read/);
+  }
+  // Removed rows do not count toward the live limit.
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...valid,
+      connections: Array.from({ length: 150 }, (_, n) => ({ ...removed, id: `removed-${n}` })),
+    }),
+  );
+  const reopened = createManagementStore(directory);
+  assert.deepEqual(reopened.listConnections(), []);
+  assert.equal(reopened.upsert(github).name, github.name);
+});
+
+test('Settings → DefectDojo is one registry row: saved encrypted without a test, left out of issue sources until a test is added, and soft-deleted with its token erased', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-dojo-settings-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const store = sharedManagementStore(directory);
+  assert.equal(sharedManagementStore(directory), store, 'one store per directory in a process');
+  const fixture = await createFixture(t, { directory });
+  assert.equal(await fixture.management.storeFor({}), store, 'the routes open the same store');
+  const dojo = { baseUrl: 'https://dojo.example.test', token: 'dojo-settings-secret' };
+  store.transaction(() => store.saveDefectDojoSettings(dojo));
+  const file = path.join(directory, 'integration-management.json');
+  assert.equal(fs.readFileSync(file, 'utf8').includes(dojo.token), false);
+  assert.equal(createManagementStore(directory).defectDojoSettings().token, dojo.token);
+  const [listed] = (await fixture.call('/connections')).body.connections;
+  assert.deepEqual(
+    [listed.id, listed.provider, listed.baseUrl, listed.test, listed.hasToken],
+    [DEFECTDOJO_SETTINGS_ID, 'defectdojo', dojo.baseUrl, '', true],
+  );
+  const sources = async () =>
+    (await fixture.call('/issue-sources')).body.sources.map(item => item.id);
+  assert.deepEqual(await sources(), ['servicenow-avit']);
+  const named = await fixture.call('/connections', {
+    id: DEFECTDOJO_SETTINGS_ID,
+    provider: 'defectdojo',
+    kind: 'tracker',
+    name: listed.name,
+    baseUrl: dojo.baseUrl,
+    test: '42',
+  });
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  assert.equal(store.defectDojoSettings().token, dojo.token, 'a blank token keeps the saved one');
+  assert.deepEqual(await sources(), [DEFECTDOJO_SETTINGS_ID, 'servicenow-avit']);
+  store.transaction(() =>
+    store.saveDefectDojoSettings({ ...dojo, token: 'dojo-settings-rotated' }),
+  );
+  assert.equal(store.defectDojoSettings().test, '42', 'a Settings save keeps the test');
+  store.transaction(() => store.remove(DEFECTDOJO_SETTINGS_ID, 'local'));
+  assert.equal(store.defectDojoSettings(), null);
+  assert.equal(fs.readFileSync(file, 'utf8').includes('dojo-settings-rotated'), false);
+  store.transaction(() => store.saveDefectDojoSettings(dojo));
+  assert.equal(store.defectDojoSettings().test, undefined, 'saved again from scratch');
+  assert.equal(store.state.connections.length, 2);
 });

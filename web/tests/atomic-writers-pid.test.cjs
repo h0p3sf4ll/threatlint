@@ -143,12 +143,14 @@ function pidWriters(t) {
       marker: n => `semgrep-token-${n}`,
     },
     {
+      // SonarQube: DefectDojo's connection is the encrypted Issue-management registry row instead.
       name: 'scanners',
       strict: true,
-      file: path.join(home, 'defectdojo.json'),
+      file: path.join(home, 'sonarqube.json'),
       newline: true,
-      write: async n => writeConfig('dojo', { url: 'https://dojo.test', token: `dojo-token-${n}` }),
-      marker: n => `dojo-token-${n}`,
+      write: async n =>
+        writeConfig('sonar', { url: 'https://sonar.test', token: `sonar-token-${n}` }),
+      marker: n => `sonar-token-${n}`,
     },
     {
       name: 'github-app',
