@@ -846,7 +846,12 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   command line's reading of git's bytes (`_as_read`) is now this reading of
   the bytes git is given for the folder (`os.fsencode`): the folder's own
   name, except a POSIX name holding a byte that is not UTF-8, which reads
-  with U+FFFD as the reply holds it. Before, the tools read in the locale's
+  with U+FFFD as the reply holds it. The tool's own git directory is never
+  below such a name: its builder writes a configuration that names it as
+  UTF-8 (`git_shadow.config_text`), so below a temporary folder whose name
+  is not UTF-8 (a POSIX byte such as 0x81, a lone surrogate on Windows)
+  nothing is built and every git command gets the outside refusal, as on
+  main. Before, the tools read in the locale's
   encoding: on Windows, under cp1252, a byte it leaves undefined (0x81,
   0x8D, 0x8F, 0x90, 0x9D: A-acute, most Cyrillic and Japanese text) failed
   the thread that reads the output, the output was lost and a TypeError
