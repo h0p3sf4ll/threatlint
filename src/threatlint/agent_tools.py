@@ -1752,8 +1752,22 @@ def _check_bash_command(args: list[str]) -> None:
                 word == "-printf" and _FIND_TARGET_KIND.search(value.replace("%%", ""))
             ):
                 raise ValueError(_UNSAFE_OPTION)
+        # GNU find -readable, -writable and -executable ask the system whether the name can be
+        # opened so, which follows a link: true for a link to a name that is there, false for one
+        # that leads nowhere.
+        if any(word in ("-readable", "-writable", "-executable") for word in args[1:]):
+            raise ValueError(_UNSAFE_OPTION)
     if args[0] == "ls" and _ls_tells_of_targets(args):
         raise ValueError(_UNSAFE_OPTION)
+    # GNU ls --hyperlink prints, for every name, a file:// address with the host's name and the
+    # resolved path, which for a link is where it leads; --group-directories-first puts a link to
+    # a folder before the files, which tells the kind of what it leads to. Under any abbreviation,
+    # with a value or without.
+    if args[0] == "ls":
+        for word in itertools.takewhile(lambda w: w != "--", args[1:]):
+            name = word.split("=", 1)[0]
+            if _abbreviates(name, "--hyperlink") or _abbreviates(name, "--group-directories-first"):
+                raise ValueError(_UNSAFE_OPTION)
     # tail -f, -F and --follow wait for the file to grow until the tool's time limit, and so does a
     # cluster or an obsolete form (-2f, -nf, +2f) that holds an f or F, before a "--"; getopt takes
     # any unique abbreviation of --follow (the Workbench refuses the same words).
