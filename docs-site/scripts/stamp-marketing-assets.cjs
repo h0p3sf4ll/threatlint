@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const MARKETING = path.resolve(__dirname, '../../marketing');
-const ASSETS = ['/styles.css', '/blog/blog.css'];
+const ASSETS = ['/styles.css'];
 
 function version(asset) {
   return crypto

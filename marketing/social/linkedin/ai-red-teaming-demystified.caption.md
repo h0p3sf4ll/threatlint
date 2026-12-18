@@ -12,6 +12,6 @@ I wrote a guide for defenders: the one idea behind most AI vulnerabilities, four
 
 No PhD required.
 
-https://threatlint.dev/blog/ai-red-teaming-demystified/
+https://ameli0xaiconsulting.com/blog/ai-red-teaming-demystified/
 
 #AISecurity #AppSec #RedTeam

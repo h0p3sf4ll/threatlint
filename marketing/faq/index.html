@@ -40,7 +40,7 @@
           </div>
         </div>
         <a href="/#download">Download</a>
-        <a href="/blog/">Blog</a>
+        <a href="https://ameli0xaiconsulting.com/blog/">Blog</a>
         <a href="/docs/">Docs</a>
         <div class="nav-group">
           <button class="nav-trigger" type="button" popovertarget="nav-open-source">Open source <span class="nav-caret" aria-hidden="true"></span></button>
@@ -96,7 +96,7 @@
         <details class="faq-item"><summary>Do I need an AI model to use it?</summary><div class="faq-answer"><p>No. Scans need no AI model, and the <code>threatlint guard</code> pre-commit check is deterministic and offline. Add a model provider when you want AI reviews, threat models and finding triage.</p></div></details>
         <details class="faq-item"><summary>What does a finding look like?</summary><div class="faq-answer"><p>An engineering handoff: an ID, severity and confidence, the file and line, why it matters, the next action, a suggested owner and effort, and an acceptance check that stays marked <strong>NOT RUN</strong> until someone runs it. When evidence is missing, the finding says so instead of guessing.</p></div></details>
         <details class="faq-item"><summary>What do CONFIRMED, PLAUSIBLE and THEORETICAL mean?</summary><div class="faq-answer"><p>They say how strong the evidence is. <strong>CONFIRMED</strong>: the evidence establishes the claim with no unverified prerequisite. <strong>PLAUSIBLE</strong>: likely, with one unverified runtime condition or caller behavior between it and confirmed. <strong>THEORETICAL</strong>: possible given the pattern, but it depends on configuration or runtime behavior the source doesn't show. None of them is proof of exploitability.</p></div></details>
-        <details class="faq-item"><summary>What is an attack chain, and why can it rate higher?</summary><div class="faq-answer"><p>Two or more findings where what one gives an attacker is what the next one needs: an SSRF that reaches a metadata endpoint that hands over keys to an over-broad role, for example. A chain rates above its worst finding only when every link is CONFIRMED or PLAUSIBLE. One unverified link caps it, and each chain names the cheapest change that breaks it. <a href="/blog/attack-chain-prioritization/">Read the chain briefing</a>.</p></div></details>
+        <details class="faq-item"><summary>What is an attack chain, and why can it rate higher?</summary><div class="faq-answer"><p>Two or more findings where what one gives an attacker is what the next one needs: an SSRF that reaches a metadata endpoint that hands over keys to an over-broad role, for example. A chain rates above its worst finding only when every link is CONFIRMED or PLAUSIBLE. One unverified link caps it, and each chain names the cheapest change that breaks it. <a href="https://ameli0xaiconsulting.com/blog/attack-chain-prioritization/">Read the chain briefing</a>.</p></div></details>
         <details class="faq-item"><summary>Are the 26 specialists separate AI models?</summary><div class="faq-answer"><p>No. They are 26 roles, each with its own instructions, skills and boundaries, running on the model you choose. That keeps them consistent and auditable, and it means output quality tracks the model. <a href="/capabilities/#specialists">See all 26</a>.</p></div></details>
     </section>
 
@@ -117,6 +117,6 @@
     </section>
   </main>
 
-  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="/why/">Why ThreatLint</a><a href="/capabilities/">Capabilities</a><a href="/faq/">FAQ</a><a href="/contact/">Contact</a><a href="/#download">Download</a><a href="/blog/">Blog</a><a href="/contribute/">Contribute</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
+  <footer class="footer"><div class="container footer-inner"><div class="footer-brand"><img src="/assets/mark.svg" width="30" height="34" alt=""><div><strong>threatlint</strong><span>Find. Explain. Act.</span></div></div><div class="footer-links"><a href="/why/">Why ThreatLint</a><a href="/capabilities/">Capabilities</a><a href="/faq/">FAQ</a><a href="/contact/">Contact</a><a href="/#download">Download</a><a href="https://ameli0xaiconsulting.com/blog/">Blog</a><a href="/contribute/">Contribute</a><a href="https://github.com/h0p3sf4ll/threatlint" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a></div><small>© 2026 ThreatLint. Evidence first.</small></div></footer>
 </body>
 </html>

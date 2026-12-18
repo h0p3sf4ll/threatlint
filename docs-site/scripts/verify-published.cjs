@@ -13,6 +13,26 @@ const ATTEMPTS = 3;
 const RETRY_MS = 5000;
 const TIMEOUT_MS = 30000;
 
+const BLOG = 'https://ameli0xaiconsulting.com/blog/';
+const MOVED_BLOG = [
+  ['/blog', BLOG],
+  ['/blog/react2shell-fleet-scanning', BLOG + '2shell-code-scanning/'],
+  ...[
+    'ai-red-teaming-demystified',
+    'product-tour',
+    'board-ready-security-metrics',
+    'agent-excess-access',
+    'artex-agentic-attacks',
+    'sample-report',
+    'attack-chain-prioritization',
+    '2shell-code-scanning',
+  ].map(slug => ['/blog/' + slug, BLOG + slug + '/']),
+  ...['threatlint-sample-report.pdf', 'page-1.png', 'page-2.png'].map(name => [
+    '/blog/sample-report/' + name,
+    BLOG + 'sample-report/' + name,
+  ]),
+];
+
 class VerificationError extends Error {}
 const check = (condition, message) => {
   if (!condition) throw new VerificationError(message);
@@ -97,17 +117,7 @@ function collectTargets(base) {
     'contribute/index.html',
     'assets/why/decision-problem.png',
     'assets/why/trust-boundaries.png',
-    'blog/index.html',
-    'blog/blog.css',
-    'blog/2shell-code-scanning/index.html',
-    'blog/attack-chain-prioritization/index.html',
-    'blog/sample-report/index.html',
-    'blog/sample-report/threatlint-sample-report.pdf',
-    'blog/sample-report/page-1.png',
-    'blog/sample-report/page-2.png',
-    'blog/product-tour/index.html',
     'assets/blog/product-tour-map.svg',
-    'blog/ai-red-teaming-demystified/index.html',
     'assets/blog/ai-red-teaming-one-channel.svg',
     'assets/blog/chain-medium-low-critical.svg',
     'assets/blog/chain-priority-matrix.svg',
@@ -187,15 +197,15 @@ function collectTargets(base) {
       });
     }
   }
-  // Moved blog posts (marketing/.htaccess) must redirect permanently to their new location.
-  for (const [from, to] of [['/blog/react2shell-fleet-scanning', '/blog/2shell-code-scanning/']]) {
-    for (const suffix of ['', '/', '/index.html']) {
+  // The blog moved to another site (marketing/.htaccess): every old address redirects permanently to its new one.
+  for (const [from, to] of MOVED_BLOG) {
+    for (const suffix of path.extname(from) ? [''] : ['', '/', '/index.html']) {
       check(!targets.has(from + suffix), 'An active and moved blog route overlap');
       targets.set(from + suffix, {
         resource: from + suffix,
         kind: 'moved',
         status: 301,
-        destination: new URL(to, base),
+        destination: new URL(to),
       });
     }
   }
@@ -235,7 +245,8 @@ async function verifyTarget(target, base, deployment) {
       check(location, 'Retired-page redirect has no destination');
       const destination = new URL(location, url);
       check(
-        destination.origin === base.origin && destination.pathname === target.destination.pathname,
+        destination.origin === target.destination.origin &&
+          destination.pathname === target.destination.pathname,
         'Retired-page redirect has an unexpected destination',
       );
     }
@@ -253,7 +264,7 @@ async function verifyTarget(target, base, deployment) {
 async function verifyPublished(base, deployment) {
   const targets = collectTargets(base);
   const failures = [];
-  const counts = { root: 0, docs: 0, asset: 0, retired: 0 };
+  const counts = { root: 0, docs: 0, asset: 0, retired: 0, moved: 0 };
   for (const target of targets) counts[target.kind]++;
   let next = 0,
     verified = 0,
