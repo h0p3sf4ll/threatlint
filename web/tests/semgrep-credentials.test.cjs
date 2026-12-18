@@ -44,3 +44,31 @@ test('Semgrep native login is read without copying and follows explicit credenti
     assert.equal(nativeToken(), '');
   }
 });
+
+test('Scenario: Given no Semgrep token anywhere, when one is needed, then the 412 names the Semgrep row of Settings → Integrations', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'semgrep-missing-test-'));
+  const names = [
+    'SEMGREP_SETTINGS_FILE',
+    'SEMGREP_APP_TOKEN',
+    'THREATLINT_HOME',
+    'THREATLINT_SEMGREP_TOKEN_PARAMETER',
+    'THREATLINT_BUNDLED_ORG',
+  ];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const name of names)
+      previous[name] === undefined
+        ? delete process.env[name]
+        : (process.env[name] = previous[name]);
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  process.env.SEMGREP_SETTINGS_FILE = path.join(directory, 'settings.yml');
+  process.env.THREATLINT_HOME = directory;
+  for (const name of names.slice(1).filter(name => name !== 'THREATLINT_HOME'))
+    delete process.env[name];
+  await assert.rejects(semgrepToken(), {
+    status: 412,
+    message:
+      'No Semgrep token is configured. Save one in Settings → Integrations → Semgrep AppSec Platform, run `threatlint semgrep login`, or set THREATLINT_SEMGREP_TOKEN_PARAMETER to read it from Parameter Store.',
+  });
+});
