@@ -76,7 +76,8 @@ def extract_findings(report_path):
     findings = []
 
     # Split on finding headings; keep the heading in the block
-    heading_re = re.compile(r"(?m)^#{4}\s+\[((?:TM|CR|DA|IC|CI|AR|AU|SS)-\d+)\]\s+[—\-–—]+\s+(.+)$")
+    # Any capital-letter ID prefix, as gate_report.py reads, so a finding that fails the gate is filed.
+    heading_re = re.compile(r"(?m)^#{4}\s+\[([A-Z][A-Z0-9]*-\d+)\]\s+[—\-–—]+\s+(.+)$")
     positions = [(m.start(), m.group(1), m.group(2).strip()) for m in heading_re.finditer(content)]
 
     for i, (start, fid, title) in enumerate(positions):

@@ -152,6 +152,8 @@ the API provider uses `appsec_api.py` and its sibling modules.
 `create_issues.py` files one issue per qualifying report finding:
 
 **What gets filed:**
+- A `#### [ID] — Title` finding with any capital-letter ID prefix (`TM-001`, `FC-001`,
+  threat-delta's `DELTA-001`), the headings the gate reads; `to_sarif.py` reads the same ones
 - Severity at or above the configured threshold (default: HIGH)
 - THEORETICAL skipped unless `--include-theoretical` is passed. The script does
   not reject UNKNOWN confidence, so check report fields before trusting issue counts.

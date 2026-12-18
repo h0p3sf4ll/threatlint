@@ -33,8 +33,9 @@ SECURITY_SEVERITY = {
     "INFORMATIONAL": "1.0",
 }
 
-# The finding ID prefixes of the reports this converter reads; SA is the architecture review's.
-PREFIXES = "TM|CR|DA|IC|CI|AR|AU|SS|TS|FC|SA"
+# Any capital-letter finding ID prefix (TM, CR, SA, threat-delta's DELTA and NEW, ...), the same
+# form gate_report.py's HEADING_RE reads, so every finding that can fail the gate gets a result.
+PREFIXES = "[A-Z][A-Z0-9]*"
 
 FINDING_PATTERN = re.compile(
     rf"^#### \[((?:{PREFIXES})-\d+)\] — (.+)$",

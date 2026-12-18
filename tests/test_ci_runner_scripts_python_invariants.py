@@ -1982,3 +1982,34 @@ def test_given_a_report_that_cannot_be_opened_when_converted_to_sarif_then_it_wa
     assert code in (0, None)
     assert "WARNING:" in capsys.readouterr().err
     assert not output.exists()
+
+
+# ── Every ID the gate can block on reaches Code Scanning and the issue filer ───────────────────
+#
+# gate_report.py reads any capital-letter ID prefix (threat-delta's DELTA-001 and NEW-001,
+# privacy's PD-001, ...). A finding that fails the gate also gets a SARIF result and an issue.
+
+DELTA_REPORT = (
+    "#### [DELTA-001] — Token leak returns\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n\n"
+    "#### [TM-002] — Prior finding\n**Severity**: LOW\n**Confidence**: PLAUSIBLE\n"
+)
+
+
+def test_given_a_delta_finding_when_converted_to_sarif_then_it_is_a_result():
+    module = _load("to_sarif", MIRRORED / "to_sarif.py")
+    gate = _load("gate_report", MIRRORED / "gate_report.py")
+
+    found = [(f["id"], f["severity"]) for f in module.extract_findings(DELTA_REPORT)]
+
+    assert found == [("DELTA-001", "HIGH"), ("TM-002", "LOW")]
+    assert [m.group(1) for m in gate.HEADING_RE.finditer(DELTA_REPORT)] == ["DELTA-001", "TM-002"]
+
+
+def test_given_a_delta_finding_when_issues_are_extracted_then_it_is_filed(tmp_path):
+    module = _load("create_issues", MIRRORED / "create_issues.py")
+    report = tmp_path / "report.md"
+    report.write_text(DELTA_REPORT, encoding="utf-8")
+
+    found = [(f["id"], f["severity"]) for f in module.extract_findings(str(report))]
+
+    assert found == [("DELTA-001", "HIGH"), ("TM-002", "LOW")]

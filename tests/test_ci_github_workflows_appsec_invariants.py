@@ -416,11 +416,10 @@ def test_given_a_prompted_heading_when_the_gate_and_sarif_parse_it_then_the_find
     assert [item["id"] for item in sarif] == [f"{prefix}-001"]
 
 
-# Defect, pinned as it is today: create_issues.py recognises only TM, CR, DA, IC, CI, AR, AU and
-# SS headings, so the chain (FC) and *-Shell (TS) workflows run it on reports whose findings never
-# become issues.
+# create_issues.py reads any capital-letter ID prefix, as gate_report.py does, so the chain (FC)
+# and *-Shell (TS) workflows file their findings too (they were dropped before).
 @pytest.mark.parametrize("name,prefix", sorted(_prompt_prefixes().items()))
-def test_given_a_prompted_heading_when_issues_are_extracted_then_fc_and_ts_are_dropped(
+def test_given_a_prompted_heading_when_issues_are_extracted_then_the_finding_is_filed(
     tmp_path, name, prefix
 ):
     report = tmp_path / "report.md"
@@ -430,8 +429,7 @@ def test_given_a_prompted_heading_when_issues_are_extracted_then_fc_and_ts_are_d
     found = load_script("create_issues").extract_findings(str(report))
 
     assert "create_issues.py" in text
-    expected = [] if prefix in ("FC", "TS") else [f"{prefix}-001"]
-    assert [item["id"] for item in found] == expected
+    assert [item["id"] for item in found] == [f"{prefix}-001"]
 
 
 # The issue creator files a model's finding text as a GitHub issue, so a name with an at-sign in
