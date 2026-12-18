@@ -19,7 +19,9 @@ holds a sealed value, so a lost key is reported and never replaced: 32 random by
 "secrets.key.<random>.tmp" opened with O_BINARY (Windows would otherwise turn 0x0A into 0x0D 0x0A),
 mode 0600, fsynced, then published with a hard link; a racing creator either wins or reads the
 winner's key. A volume without hard links falls back to an exclusive create of secrets.key, and a
-reader that finds it still empty waits 50 ms and reads it once more.
+reader that finds it still empty waits 50 ms and reads it once more. On Windows that is any link
+failure but an existing key: CPython reports FAT, exFAT and link-less shares as EINVAL
+(ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED), which POSIX volumes use for other faults.
 
 The one third-party package, cryptography, is imported only inside _aesgcm and _hkdf, so importing
 this module, reading legacy plaintext and the keyring paths never load it; a missing package raises
@@ -71,7 +73,7 @@ NO_CRYPTOGRAPHY = (
     "Reinstall Threatlint: python -m pip install --upgrade threatlint"
 )
 _BASE64 = re.compile(r"[A-Za-z0-9+/]+={0,2}")
-# The errors with which a volume says it cannot make a hard link.
+# The errors with which a POSIX volume says it cannot make a hard link (Windows: see the module docs).
 _NO_LINK = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV}
 
 
@@ -172,7 +174,7 @@ def _create_key(directory: Path, path: Path) -> None:
     except FileExistsError:
         pass
     except OSError as error:
-        if error.errno not in _NO_LINK:
+        if os.name != "nt" and error.errno not in _NO_LINK:
             raise
         try:
             _write_exclusive(path, temporary.read_bytes())

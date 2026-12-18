@@ -10,6 +10,7 @@ fake os views only.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -118,9 +119,18 @@ def test_given_an_empty_directory_when_a_key_is_created_then_it_is_exclusive_bin
     assert all(mode == stat.S_IRUSR | stat.S_IWUSR for _path, mode in view.chmods)
 
 
-@pytest.mark.parametrize("error", ["EPERM", "EEXIST"])
+@pytest.mark.parametrize(
+    ("name", "error"),
+    [
+        ("posix", "EPERM"),
+        ("posix", "EEXIST"),
+        # CPython maps ERROR_INVALID_FUNCTION (FAT, exFAT) and ERROR_NOT_SUPPORTED (link-less shares) to EINVAL.
+        ("nt", "EINVAL"),
+        ("nt", "EEXIST"),
+    ],
+)
 def test_given_the_hard_link_fails_when_a_key_is_created_then_it_falls_back_or_reads_the_winner(
-    monkeypatch, tmp_path, error
+    monkeypatch, tmp_path, name, error
 ):
     winner = bytes([7]) * 32
 
@@ -129,12 +139,25 @@ def test_given_the_hard_link_fails_when_a_key_is_created_then_it_falls_back_or_r
             if error == "EEXIST":
                 Path(target).write_bytes(winner)
                 raise FileExistsError(target)
-            raise PermissionError(1, "no hard links")
+            raise OSError(getattr(errno, error), "no hard links")
 
-    monkeypatch.setattr(secret_box, "os", NoLink(os.name))
+    monkeypatch.setattr(secret_box, "os", NoLink(name))
     key = secret_box.load_key(tmp_path, create=True)
     assert sorted(path.name for path in tmp_path.iterdir()) == ["secrets.key"]
     assert len(key) == 32 and (key == winner) is (error == "EEXIST")
+
+
+def test_given_a_posix_link_fault_that_is_not_a_missing_feature_when_a_key_is_created_then_it_is_raised(
+    monkeypatch, tmp_path
+):
+    class BadLink(OsView):
+        def link(self, source, target):
+            raise OSError(errno.EINVAL, "invalid argument")
+
+    monkeypatch.setattr(secret_box, "os", BadLink("posix"))
+    with pytest.raises(OSError, match="invalid argument"):
+        secret_box.load_key(tmp_path, create=True)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_given_an_existing_key_when_two_seals_run_then_it_is_reused(keyed):
