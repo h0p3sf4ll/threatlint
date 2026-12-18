@@ -822,12 +822,13 @@ describe('Feature: createConnections owns the saved connections and the connecti
 });
 
 describe('Feature: createIntegrations owns the Integrations rows and the connect sub-card', () => {
-  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two dialogs to wire them, sends no request, adds no document listener and returns the six functions the page calls', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it only looks up its two dialogs to wire them, sends no request, adds no document listener and returns the seven functions the page calls', () => {
     const { part, calls, listeners } = construct(
       'createIntegrations',
       { state: { connections: [], providers: [] }, profile: null },
       [
         '$',
+        'api',
         'node',
         'toast',
         'can',
@@ -835,6 +836,7 @@ describe('Feature: createIntegrations owns the Integrations rows and the connect
         'openConnection',
         'connectionCard',
         'connectionsLoaded',
+        'reloadConnections',
       ],
     );
     assert.deepEqual(Object.keys(part), [
@@ -844,6 +846,7 @@ describe('Feature: createIntegrations owns the Integrations rows and the connect
       'integrationStatus',
       'integrationConnected',
       'wireSecretSource',
+      'loadImports',
     ]);
     assert.deepEqual(calls, Array(2).fill('$'));
     assert.deepEqual(listeners, []);

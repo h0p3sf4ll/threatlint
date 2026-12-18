@@ -914,7 +914,10 @@
       item.classList.toggle('active', item.dataset.settingsCategory === category);
       item.setAttribute('aria-pressed', String(item.dataset.settingsCategory === category));
     }
-    if (category === 'integrations') connectionsLoading = loadConnections();
+    if (category === 'integrations') {
+      connectionsLoading = loadConnections();
+      void connectionsLoading.then(loadImports);
+    }
     if (category === 'access') void loadAccess();
   }
   const {
@@ -923,11 +926,13 @@
     integrationStatus,
     integrationConnected,
     wireSecretSource,
+    loadImports,
   } = parts.createIntegrations({
     $,
     document,
     profile,
     state,
+    api,
     node,
     toast,
     can,
@@ -935,6 +940,7 @@
     openConnection: (...args) => openConnection(...args),
     connectionCard: connection => connectionCard(connection),
     connectionsLoaded: () => connectionsLoading,
+    reloadConnections: () => loadConnections(),
   });
   const { loadConnections, connectionCard, openConnection } = parts.createConnections({
     $,

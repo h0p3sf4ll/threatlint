@@ -15,6 +15,7 @@
   document,
   profile,
   state,
+  api,
   node,
   toast,
   can,
@@ -22,6 +23,7 @@
   openConnection,
   connectionCard,
   connectionsLoaded,
+  reloadConnections,
 }) {
   // The client catalog. providers: the saved-connection providers of a row (any number of named
   // connections each; the first is the one a new connection starts with); form: the id of the one
@@ -162,6 +164,14 @@
   // The sub-card's fields the user changed since it opened, with what they typed, so a status
   // load that finishes while the sub-card is open does not overwrite them.
   const edited = new Map();
+  // Settings the standalone CLI saved that a local Workbench can import as saved connections, by
+  // the row that offers them: the Azure DevOps organizations of `threatlint ado login` and the
+  // App of `threatlint github login`. Only their names reach the page, never a secret.
+  const IMPORTS = new Map([
+    ['azure-devops', 'ado'],
+    ['github-app', 'github-app'],
+  ]);
+  const importable = new Map();
 
   function groupOf(item) {
     return GROUPS.find(group => group.items.includes(item));
@@ -249,6 +259,8 @@
     action.disabled = !can('manageSettings');
     const controls = node('div', 'integration-row-actions');
     controls.append(badge, action);
+    const names = importable.get(IMPORTS.get(item.id)) || [];
+    if (names.length) controls.append(importButton(item, names));
     summary.append(info, controls);
     entry.append(summary);
     if (item.providers && saved.length) {
@@ -279,6 +291,67 @@
       entry.append(details);
     } else action.addEventListener('click', () => openIntegration(item.id));
     return entry;
+  }
+  /** Import from the CLI: tests and saves what the CLI saved for this row, then reloads the list. */
+  function importButton(item, names) {
+    const source = IMPORTS.get(item.id);
+    const control = node('button', 'button secondary small-button integration-import', 'Import');
+    control.type = 'button';
+    control.setAttribute(
+      'aria-label',
+      `Import ${item.name} settings saved by the Threatlint CLI: ${names.join(', ')}`,
+    );
+    control.title = `Saved by the Threatlint CLI: ${names.join(', ')}`;
+    control.dataset.managementAdmin = '';
+    control.disabled = !can('manageSettings');
+    control.addEventListener('click', async () => {
+      control.disabled = true;
+      try {
+        const result = await api(`/api/management/connections/import/${source}`, {
+          method: 'POST',
+          body: {},
+        });
+        importable.delete(source);
+        await reloadConnections();
+        const imported = Array.isArray(result?.imported) ? result.imported : [];
+        const failed = Array.isArray(result?.failed) ? result.failed : [];
+        toast(
+          imported.length
+            ? `Imported ${imported.map(entry => entry?.name ?? entry).join(', ')}.`
+            : `${item.name} settings imported.`,
+        );
+        for (const entry of failed)
+          toast(`${entry?.organization ?? entry?.name ?? item.name}: ${entry?.reason}`, true);
+        renderConnections();
+      } catch (error) {
+        toast(error.message, true);
+        control.disabled = !can('manageSettings');
+      }
+    });
+    return control;
+  }
+  /**
+   * Asks which CLI settings can be imported, on a local Workbench only (a hosted workspace has no
+   * CLI settings to read), and shows Import on the rows that have some. A failed or empty answer
+   * offers nothing.
+   */
+  async function loadImports() {
+    importable.clear();
+    if (profile?.web || !can('manageSettings')) return;
+    await Promise.all(
+      [...IMPORTS.values()].map(async source => {
+        try {
+          const listed = await api(`/api/management/connections/import/${source}`);
+          const names = (Array.isArray(listed?.items) ? listed.items : [])
+            .map(entry => (typeof entry === 'string' ? entry : entry?.name))
+            .filter(name => typeof name === 'string' && name);
+          if (names.length) importable.set(source, names);
+        } catch {
+          // Nothing to import.
+        }
+      }),
+    );
+    if (importable.size) renderConnections();
   }
   /** The sub-card's heading and submit wording for a single-configuration integration. */
   function nameSubCard(item) {
@@ -439,5 +512,6 @@
     integrationStatus,
     integrationConnected,
     wireSecretSource,
+    loadImports,
   };
 };

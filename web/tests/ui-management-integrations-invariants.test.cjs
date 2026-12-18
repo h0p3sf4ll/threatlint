@@ -740,3 +740,64 @@ describe('Feature: the keyboard focus survives the rows being rebuilt', () => {
     },
   );
 });
+
+describe('Feature: settings the CLI saved are imported only when asked, on a local Workbench', () => {
+  for (const [row, source, listed, imported] of [
+    ['azure-devops', 'ado', ['your-organization'], ['your-organization']],
+    ['github-app', 'github-app', [{ name: 'App 12345' }], []],
+  ]) {
+    it(
+      `Scenario: Given ${source} settings the CLI saved, when Integrations loads locally and ` +
+        'Import is chosen, then the row offers Import, which posts once, reloads the ' +
+        'connections, toasts the result and is gone; a hosted workspace is never asked',
+      async () => {
+        const url = `/api/management/connections/import/${source}`;
+        let done = false;
+        const routes = {
+          [url]: ({ body }) => {
+            if (!body) return response({ items: done ? [] : listed });
+            done = true;
+            return response({ imported });
+          },
+        };
+        const hosted = page({ web: true, routes });
+        await hosted.ready();
+        await settle(5);
+        assert.equal(
+          hosted.requests.some(request =>
+            request.url.startsWith('/api/management/connections/import'),
+          ),
+          false,
+        );
+        const f = page({ routes });
+        await f.ready();
+        const offered = () => f.row(row).querySelector('.integration-import');
+        await until(offered);
+        assert.equal(offered().textContent, 'Import');
+        const before = f.requests.length;
+        offered().click();
+        await until(() => f.toasts().length === 1);
+        assert.deepEqual(
+          plain(f.requests.slice(before)).map(request => [
+            request.method,
+            request.url,
+            request.body,
+          ]),
+          [
+            ['POST', url, {}],
+            ['GET', '/api/management/connections', undefined],
+          ],
+        );
+        assert.deepEqual(f.toasts(), [
+          {
+            message: imported.length
+              ? 'Imported your-organization.'
+              : 'GitHub App settings imported.',
+            error: false,
+          },
+        ]);
+        assert.equal(offered(), null);
+      },
+    );
+  }
+});
