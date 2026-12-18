@@ -1175,7 +1175,11 @@ async function readDirectoryAsync(directory) {
 /**
  * The one set of inventory rules: depth first from a last-in-first-out stack, symlinks and SKIP_DIRS never
  * followed, at most `limit` files, sorted by code unit. It yields each directory to read and is resumed with
- * that directory's entries, so the synchronous and asynchronous walks cannot drift apart.
+ * that directory's entries, so the synchronous and asynchronous walks cannot drift apart. On Windows
+ * an entry whose name is a reserved device name (isWindowsDevice) is passed by as a link is: a
+ * folder named so would be listed by a path that ends in that name, and a file named so would be
+ * asked for its size and handed to the Grep tool's git, which opens names the Win32 way. No Win32
+ * program and no checkout can make such a name, so an honest folder holds none.
  */
 function* inventory(root, limit) {
   const files = [];
@@ -1185,6 +1189,7 @@ function* inventory(root, limit) {
     for (const entry of yield path.join(root, relative)) {
       if (files.length >= limit) break;
       if (entry.isSymbolicLink()) continue;
+      if (process.platform === 'win32' && isWindowsDevice(entry.name)) continue;
       const candidate = path.join(relative, entry.name);
       if (entry.isDirectory() && !SKIP_DIRS.has(entry.name)) stack.push(candidate);
       else if (entry.isFile()) files.push(candidate.split(path.sep).join('/'));

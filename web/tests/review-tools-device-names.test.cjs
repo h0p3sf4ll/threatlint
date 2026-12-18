@@ -13,11 +13,14 @@
  */
 
 const { describe, it } = require('node:test');
+// On Windows the Grep tool's git builder reads the profile folder: a made-up one (private-home.cjs).
+require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isWindowsDevice } = require('../lib/windows-paths.cjs');
 const {
+  RUNS,
   VERDICTS,
   WINDOWS,
   loadToolsWithFakeExecFile,
@@ -75,15 +78,22 @@ describe('Feature: on Windows the walks look up a path of more than 260 characte
  * What `tool` answers `input` in `repo`, and the calls whose path ends in a device name, none of
  * which is made (the recorder answers "missing"). `links` maps a path to the target text of a
  * stand-in link there: lstat finds a link, readlink reads the text and nothing follows it.
- * `listings` maps a folder to the names the recorder lists there in place of the file system.
+ * `listings` maps a folder to the names the recorder lists there in place of the file system, and
+ * `entries` a folder to the entries the inventory of Glob and Grep is given for it.
  */
-async function withDevicesRecorded(repo, tool, input, { links = new Map(), listings = new Map() }) {
+async function withDevicesRecorded(
+  repo,
+  tool,
+  input,
+  { links = new Map(), listings = new Map(), entries = new Map() },
+) {
   const { tools } = loadToolsWithFakeExecFile();
   const { result, calls } = await recorded(
     () => tools.executeTool(tool, input, repo),
     (name, file) => {
       if (isWindowsDevice(path.basename(file))) return missing(name);
       if (name === 'readdirSync' && listings.has(file)) return listings.get(file);
+      if (name === 'readdir' && entries.has(file)) return entries.get(file);
       if (!links.has(file)) return undefined;
       const no = () => false;
       if (name === 'lstatSync') return { isSymbolicLink: () => true, isFile: no, isDirectory: no };
@@ -222,6 +232,43 @@ describe('Feature: on Windows Glob and Grep and a reserved device name', () => {
           pattern,
         );
       }
+    },
+  );
+
+  it(
+    'Scenario: Given src, which a recorder lists as holding a folder con, a file NUL and a ' +
+      'file com1.txt beside a.txt (only the NT interface can make such names), when the Glob ' +
+      'tool is given **/* and src/con/*, and the Grep tool src, on Windows, then Glob prints ' +
+      'src/a.txt and none of them, and neither tool makes a call on a path that ends in a ' +
+      'device name or lies below one: the inventory passes by a reserved device name as it ' +
+      'passes by a link',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      const entry = (name, folder) => ({
+        name,
+        isSymbolicLink: () => false,
+        isDirectory: () => folder,
+        isFile: () => !folder,
+      });
+      const listed = ['a.txt', 'NUL', 'com1.txt'].map(name => entry(name, false));
+      const entries = new Map([[path.join(repo, 'src'), [...listed, entry('con', true)]]]);
+      const below = seen =>
+        seen.calls
+          .filter(call => path.relative(repo, call.file).split(path.sep).some(isWindowsDevice))
+          .map(call => `${call.name} ${path.relative(repo, call.file)}`);
+      for (const [pattern, printed] of [
+        ['**/*', 'marker.txt\nsrc/a.txt'],
+        ['src/con/*', '(no matches within the 20,000-file inventory limit)'],
+      ]) {
+        const seen = await withDevicesRecorded(repo, 'Glob', { pattern }, { entries });
+        assert.equal(seen.result, printed, pattern);
+        assert.deepEqual(below(seen), [], pattern);
+      }
+      const input = { pattern: 'alpha', path: 'src' };
+      const grep = await withDevicesRecorded(repo, 'Grep', input, { entries });
+      assert.equal(grep.result, RUNS);
+      assert.deepEqual(below(grep), []);
     },
   );
 });
