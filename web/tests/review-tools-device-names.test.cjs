@@ -26,6 +26,7 @@ const {
   recorded,
   scratch,
   verdict,
+  within,
 } = require('./helpers/review-tool-words.cjs');
 
 const ONLY_WINDOWS = 'only Windows reserves device names and limits a path to 260 characters';
@@ -92,7 +93,7 @@ async function withDevicesRecorded(repo, tool, input, { links = new Map(), listi
   const onDevices = calls
     .filter(call => isWindowsDevice(path.basename(call.file)))
     .map(call => `${call.name} ${path.relative(repo, call.file)}`);
-  return { result, onDevices };
+  return { result, onDevices, calls };
 }
 
 /** Commands whose words hold a reserved device name before their last name, in src or in repo. */
@@ -197,6 +198,37 @@ describe('Feature: on Windows no walk looks up a path that ends in a reserved de
       const grep = await withDevicesRecorded(repo, 'Grep', input, {});
       assert.equal(grep.result, 'Error: search path is outside the repository');
       assert.deepEqual([...read.onDevices, ...grep.onDevices], []);
+    },
+  );
+});
+
+describe('Feature: on Windows Read and Grep list no folder outside the repository', () => {
+  it(
+    'Scenario: Given DL2, a link whose target a recorder gives as ..\\out\\NUL\\z, and DL3, one ' +
+      'given as ..\\NUL\\z, when the Read and Grep tools are given each on Windows, then each ' +
+      'refuses with its own sentence, no folder that is not in the repository is listed, and no ' +
+      'call is made on a path that ends in a device name',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      const links = new Map([
+        [path.join(repo, 'DL2'), '..\\out\\NUL\\z'],
+        [path.join(repo, 'DL3'), '..\\NUL\\z'],
+      ]);
+      for (const word of ['DL2', 'DL3']) {
+        const read = await withDevicesRecorded(repo, 'Read', { file_path: word }, { links });
+        assert.equal(read.result, 'Error: file not found or access outside the repository denied');
+        const input = { pattern: 'a', path: word };
+        const grep = await withDevicesRecorded(repo, 'Grep', input, { links });
+        assert.equal(grep.result, 'Error: search path is outside the repository');
+        for (const seen of [read, grep]) {
+          const listed = seen.calls
+            .filter(call => call.name === 'readdirSync' && !within(repo, call.file))
+            .map(call => path.relative(repo, call.file));
+          assert.deepEqual(listed, [], word);
+          assert.deepEqual(seen.onDevices, [], word);
+        }
+      }
     },
   );
 });

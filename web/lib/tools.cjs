@@ -742,7 +742,8 @@ const WINDOWS_LINK_HOPS = 32;
  * name before the last ('cat src/COM1/../a.txt', 'grep x http://con.example.com/x') would be the
  * last name of that lookup's path: no walk makes that lookup. No Win32 program can make such a
  * name, so an honest folder holds none and the walk goes on as at a missing name; one that is
- * there (made through the NT interface, and so possibly a link) refuses the path unread.
+ * there (made through the NT interface, and so possibly a link) refuses the path unread. Asked
+ * only of a folder in the root (shareWalk): a walk that stands outside it refuses the path instead.
  */
 function holdsDeviceName(budget, folder) {
   lookUp(budget, 1, folder);
@@ -846,8 +847,9 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     if (budget && !inside(root, next)) return hops > 0;
     // A reserved device name is never the last name of a lookup: the folder is listed instead, and
     // the path is refused when a device name is there, and ends here, as at a missing name, when
-    // none is (holdsDeviceName).
-    if (isWindowsDevice(part)) return holdsDeviceName(budget, current);
+    // none is (holdsDeviceName). A folder that is not in the root is never listed: without a
+    // budget the walk can stand in one (Read and Grep), and the path is refused there unlisted.
+    if (isWindowsDevice(part)) return !inside(root, current) || holdsDeviceName(budget, current);
     let link = next;
     let stats;
     try {
