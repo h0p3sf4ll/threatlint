@@ -456,38 +456,20 @@ describe('Feature: create() refuses a bad upload before any job exists', () => {
   const NO_CHECKOUT = { status: 503, message: 'Source checkout is unavailable' };
   const LINK = 'https://github.com/example/repository';
 
+  // A row naming two faults pins create()'s order: the first fault's refusal wins, which also
+  // pins that fault's own status and message.
   for (const [name, options, expected] of [
-    ['a closed runner', { close: true }, SHUTTING_DOWN],
-    ['an execution that is not JSON', { fields: { execution: 'not json' } }, BAD_EXECUTION],
-    ['supporting evidence that is not text', { fields: { supportingEvidence: 7 } }, BAD_EVIDENCE],
     [
       'supporting evidence one character over 16,000',
       { fields: { supportingEvidence: 'x'.repeat(16_001) } },
       BAD_EVIDENCE,
     ],
     [
-      'content that is no scan report',
-      { content: Buffer.from('garbage') },
-      { status: 400, message: UNRECOGNISED },
-    ],
-    [
-      'both a ticket number and an AVIT mapping',
-      { fields: { number: 'ISST0012345', avit: 'AVIT0042599' } },
-      BOTH_TICKETS,
-    ],
-    ['an unknown workspace', { fields: { workspaceId: 'missing' } }, NO_WORKSPACE],
-    [
       'a workspace and a source link',
       { workspace: true, fields: { sourceUrl: LINK } },
       BOTH_SOURCES,
     ],
     ['a source link and no checkout integration', { fields: { sourceUrl: LINK } }, NO_CHECKOUT],
-  ])
-    it(`Scenario: Given ${name}, when the upload is created, then it is refused with ${expected.status} and the recorded message`, async t => {
-      assert.deepEqual(await refused(t, options), expected);
-    });
-
-  for (const [name, options, expected] of [
     [
       'a closed runner and an execution that is not JSON',
       { close: true, fields: { execution: 'not json' } },
@@ -527,7 +509,7 @@ describe('Feature: create() refuses a bad upload before any job exists', () => {
       },
     ],
   ])
-    it(`Scenario: Given ${name}, when the upload is created, then the first refusal in create() order wins`, async t => {
+    it(`Scenario: Given ${name}, when the upload is created, then it is refused with the first refusal in create() order`, async t => {
       assert.deepEqual(await refused(t, options), expected);
     });
 

@@ -246,3 +246,16 @@ def _no_user_git_configuration(monkeypatch, _private_git_shadow_places):
     yield
     if agent_tools._shadow_builder is not None:
         agent_tools._shadow_builder.close()
+
+
+@pytest.fixture
+def cli(monkeypatch):
+    """threatlint.cli with plugin discovery off and the integration registry reloaded around the test.
+    Not autouse; a file that needs a different cli fixture defines its own."""
+    from threatlint import cli as module
+    from threatlint import integrations as registry
+
+    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
+    registry.reload()
+    yield module
+    registry.reload()

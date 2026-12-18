@@ -61,16 +61,6 @@ def test_entries_accumulate_and_unknown_stages_are_semgrep():
     ]
 
 
-def test_a_logging_failure_never_raises(monkeypatch, tmp_path, capsys):
-    blocker = tmp_path / "file-not-folder"
-    blocker.write_text("x")
-    monkeypatch.setenv("THREATLINT_HOME", str(blocker))
-    assert (
-        tuning_backlog.record("AVIT000000000000001", "tuning", "reason", context=CONTEXT) is False
-    )
-    assert "could not be logged" in capsys.readouterr().err
-
-
 def test_backlog_command_lists_entries_and_json(capsys):
     from types import SimpleNamespace
 

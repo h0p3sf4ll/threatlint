@@ -3301,7 +3301,7 @@
      "flags": [
       "--model"
      ],
-     "help": "Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; claude-opus-5-5 for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
+     "help": "Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; grok-4.7 for grok; claude-opus-5-5 for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID, required, for bedrock and bedrock-models; deployment name, required, for foundry and foundry-claude; gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "MODEL",
@@ -3312,13 +3312,17 @@
     {
      "choices": [
       "bedrock",
+      "bedrock-models",
       "claude",
       "claude-code",
       "codex",
       "copilot",
       "daybreak",
       "daybreak-bedrock",
+      "foundry",
+      "foundry-claude",
       "gemini",
+      "grok",
       "lmstudio",
       "openai"
      ],
@@ -3327,7 +3331,7 @@
      "flags": [
       "--provider"
      ],
-     "help": "LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
+     "help": "LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), grok (xAI API key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), bedrock-models (Bedrock's other models), foundry-claude (Claude in Microsoft Foundry), foundry (other Microsoft Foundry models), daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "PROVIDER",
@@ -3357,7 +3361,7 @@
      "flags": [
       "--api-key"
      ],
-     "help": "API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)",
+     "help": "API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / XAI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY / AZURE_FOUNDRY_API_KEY; foundry-claude also reads ANTHROPIC_FOUNDRY_API_KEY)",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "KEY",
@@ -3376,6 +3380,21 @@
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "REGION",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": null,
+     "dest": "foundry_resource",
+     "flags": [
+      "--foundry-resource"
+     ],
+     "help": "Microsoft Foundry resource name for foundry and foundry-claude, such as my-foundry (default: AZURE_FOUNDRY_RESOURCE, then ANTHROPIC_FOUNDRY_RESOURCE)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "RESOURCE",
      "nargs": null,
      "required": false,
      "type": null
@@ -6163,7 +6182,7 @@
      "flags": [
       "--model"
      ],
-     "help": "Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; claude-opus-5-5 for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID for bedrock; gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
+     "help": "Model ID (default: auto-detect for lmstudio; gpt-5.6 for openai; gemini-3.8-flash for gemini; grok-4.7 for grok; claude-opus-5-5 for claude, or THREATLINT_SCAN_MODEL; exact Bedrock ID, required, for bedrock and bedrock-models; deployment name, required, for foundry and foundry-claude; gpt-6-sol for daybreak; fixed Bedrock Daybreak Blue ID for daybreak-bedrock)",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "MODEL",
@@ -6174,13 +6193,17 @@
     {
      "choices": [
       "bedrock",
+      "bedrock-models",
       "claude",
       "claude-code",
       "codex",
       "copilot",
       "daybreak",
       "daybreak-bedrock",
+      "foundry",
+      "foundry-claude",
       "gemini",
+      "grok",
       "lmstudio",
       "openai"
      ],
@@ -6189,7 +6212,7 @@
      "flags": [
       "--provider"
      ],
-     "help": "LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
+     "help": "LLM provider: lmstudio (default), openai, gemini (Google AI Studio key), grok (xAI API key), claude, claude-code, codex, copilot (signed-in CLI), bedrock (Claude), bedrock-models (Bedrock's other models), foundry-claude (Claude in Microsoft Foundry), foundry (other Microsoft Foundry models), daybreak (OpenAI API), or daybreak-bedrock (Amazon Bedrock)",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "PROVIDER",
@@ -6219,7 +6242,7 @@
      "flags": [
       "--api-key"
      ],
-     "help": "API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY)",
+     "help": "API key for the provider (or set OPENAI_API_KEY / GEMINI_API_KEY / XAI_API_KEY / ANTHROPIC_API_KEY / AWS_BEARER_TOKEN_BEDROCK / BEDROCK_API_KEY / AZURE_FOUNDRY_API_KEY; foundry-claude also reads ANTHROPIC_FOUNDRY_API_KEY)",
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "KEY",
@@ -6238,6 +6261,21 @@
      "hidden": false,
      "kind": "StoreAction",
      "metavar": "REGION",
+     "nargs": null,
+     "required": false,
+     "type": null
+    },
+    {
+     "choices": null,
+     "default": null,
+     "dest": "foundry_resource",
+     "flags": [
+      "--foundry-resource"
+     ],
+     "help": "Microsoft Foundry resource name for foundry and foundry-claude, such as my-foundry (default: AZURE_FOUNDRY_RESOURCE, then ANTHROPIC_FOUNDRY_RESOURCE)",
+     "hidden": false,
+     "kind": "StoreAction",
+     "metavar": "RESOURCE",
      "nargs": null,
      "required": false,
      "type": null

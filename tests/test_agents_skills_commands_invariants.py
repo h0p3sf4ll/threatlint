@@ -547,8 +547,10 @@ def test_given_a_shell_block_without_a_raw_placeholder_when_scanned_then_nothing
     assert not RAW_ARGUMENTS.search(block)
 
 
-@pytest.mark.parametrize("command", _cloud_commands())
-def test_given_a_cloud_command_when_read_then_no_shell_block_holds_the_raw_arguments(command):
+@pytest.mark.parametrize("command", sorted({*_cloud_commands(), *LOCAL_COMMAND_MODES}))
+def test_given_a_cloud_or_local_command_when_read_then_no_shell_block_holds_the_raw_arguments(
+    command,
+):
     text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
     assert [block for block in _fenced_blocks(text) if RAW_ARGUMENTS.search(block)] == []
 
@@ -560,12 +562,6 @@ ARGUMENT_AS_DATA = (
     "single quote in it written as `'\\''`, never inside double quotes, and write `''` when there "
     "is no argument. The argument is: $ARGUMENTS"
 )
-
-
-@pytest.mark.parametrize("command", sorted(LOCAL_COMMAND_MODES))
-def test_given_a_local_command_when_read_then_no_shell_block_holds_the_raw_arguments(command):
-    text = (COMMANDS / f"{command}.md").read_text(encoding="utf-8")
-    assert [block for block in _fenced_blocks(text) if RAW_ARGUMENTS.search(block)] == []
 
 
 @pytest.mark.parametrize("command", sorted(set(LOCAL_COMMAND_MODES) - {"security-review-local"}))
@@ -980,11 +976,6 @@ def test_given_a_command_that_names_a_finding_prefix_when_read_then_it_is_its_ag
         assert own and found <= own, (path.stem, found, own)
     specialists = {name.removesuffix("-local") for name in LOCAL_NO_SERVICE_COMMANDS}
     assert naming == specialists | LOCAL_NO_SERVICE_COMMANDS
-
-
-def test_given_the_repository_attributes_when_read_then_text_files_are_checked_out_with_lf():
-    lines = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
-    assert "* text=auto eol=lf" in lines
 
 
 def test_given_the_prompt_material_when_read_as_bytes_then_no_file_holds_a_carriage_return():

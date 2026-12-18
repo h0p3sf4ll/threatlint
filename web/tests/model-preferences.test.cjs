@@ -237,7 +237,7 @@ it('preserves the prior file and removes temporary files when atomic replacement
   }
 });
 
-describe('Feature: Model preferences accept exactly the ten model providers', () => {
+describe('Feature: Model preferences accept exactly the fourteen model providers', () => {
   const MODEL_PROVIDERS = [
     'claude',
     'claude-code',
@@ -252,7 +252,7 @@ describe('Feature: Model preferences accept exactly the ten model providers', ()
   ];
   const base = { codexDaybreak: false, bedrockRegion: '', lmstudioUrl: 'http://localhost:1234/v1' };
 
-  it('Scenario: Given each of the ten model providers when saved as the provider and as a models and efforts key then each round-trips', t => {
+  it('Scenario: Given each of the fourteen model providers when saved as the provider and as a models and efforts key then each round-trips', t => {
     const root = directory(t);
     const preferences = createModelPreferences(root);
     for (const provider of MODEL_PROVIDERS) {

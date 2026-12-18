@@ -250,3 +250,23 @@ for (const installed of [true, false])
     assert.match(result.payload.error, installed ? /codex login/ : /Install Codex/);
     assert.match(result.payload.error, /API key/);
   });
+
+for (const provider of ['codex', 'daybreak'])
+  for (const installed of [true, false])
+    test(`Given the web version and ${installed ? 'a signed-out' : 'no'} Codex, when ${provider} models are loaded, then the error points to Settings and not to a terminal`, async () => {
+      const result = await modelRoute(
+        {
+          env: { THREATLINT_PROFILE_WORKER: '1' },
+          resolveKey: async () => ({ key: '', source: null }),
+          codexStatus: async () => ({ installed, loggedIn: false, source: null }),
+        },
+        { provider },
+      );
+      assert.equal(result.status, 401);
+      assert.match(
+        result.payload.error,
+        installed ? /Sign in to Codex in Settings/ : /profile runtime/,
+      );
+      assert.doesNotMatch(result.payload.error, /codex login/);
+      if (provider === 'daybreak') assert.match(result.payload.error, /API key/);
+    });

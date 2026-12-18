@@ -5,7 +5,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const fs = require('node:fs');
 const os = require('node:os');
-const { superviseChild, awakeTimer } = require('../lib/child-lifecycle.cjs');
+const { superviseChild, awakeTimer, withTreeKill } = require('../lib/child-lifecycle.cjs');
 const { runCodex } = require('../lib/codex.cjs');
 const { runClaudeCode } = require('../lib/claude-code.cjs');
 const avit = require('../lib/python-cli.cjs');
@@ -184,4 +184,39 @@ test('an awake limit still expires on time', t => {
   awake(t, 100, 100);
   assert.equal(expired, 1);
   cancel();
+});
+
+/** Runs action with process.platform reading as `platform`, then restores it. */
+function onPlatform(platform, action) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return action();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
+test('Given a POSIX child with a tree kill, when it is killed, then its process group is signalled, and when that fails its own kill runs', t => {
+  const process_ = child();
+  withTreeKill(process_);
+  const kill = t.mock.method(process, 'kill', () => true);
+  onPlatform('linux', () => process_.kill('SIGTERM'));
+  assert.deepEqual(kill.mock.calls[0].arguments, [-12345, 'SIGTERM']);
+  assert.deepEqual(process_.signals, []);
+  kill.mock.mockImplementation(() => {
+    throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+  });
+  onPlatform('linux', () => process_.kill('SIGKILL'));
+  assert.deepEqual(process_.signals, ['SIGKILL']);
+});
+
+test('Given a child with no process id, when its tree kill runs, then only its own kill is used', t => {
+  const process_ = child();
+  process_.pid = undefined;
+  withTreeKill(process_);
+  const kill = t.mock.method(process, 'kill', () => assert.fail('process.kill was called'));
+  process_.kill('SIGTERM');
+  assert.equal(kill.mock.callCount(), 0);
+  assert.deepEqual(process_.signals, ['SIGTERM']);
 });

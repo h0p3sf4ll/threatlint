@@ -18,6 +18,7 @@ after(() => fs.rmSync(bootstrap, { recursive: true, force: true }));
 const { createWebApp } = require('../web-server.cjs');
 const { createUiPreferences } = require('../lib/ui-preferences.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
+const { closedPort: availablePort } = require('./helpers/ports.cjs');
 
 const MODEL_PREFERENCES = {
   provider: 'codex',
@@ -82,13 +83,6 @@ async function local(directory, active) {
   };
   active.add(fixture);
   return fixture;
-}
-async function availablePort() {
-  const reserve = net.createServer();
-  await new Promise(resolve => reserve.listen(0, '127.0.0.1', resolve));
-  const port = reserve.address().port;
-  await new Promise(resolve => reserve.close(resolve));
-  return port;
 }
 
 it('persists Experience across a different desktop port and keeps local profiles and model choices separate', async t => {

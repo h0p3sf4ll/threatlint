@@ -3,10 +3,10 @@
 /*
  * Feature: what the servers and app.js do with the static markup and stylesheets.
  *
- * Characterization pins for the web gateway's pre-sign-in asset allow-list, the image, font and
- * style sources both Content-Security-Policies allow for the stylesheets, and the deep-link
+ * Characterization pins for the web gateway's pre-sign-in asset allow-list and the deep-link
  * redirect of the retired DefectDojo and SonarQube review views. The gateway listens on loopback
- * only and its identity provider fetch refuses every call; app.js runs in the fake DOM.
+ * only and its identity provider fetch refuses every call; app.js runs in the fake DOM. The image,
+ * font and style sources both Content-Security-Policies allow are pinned in markup-policy.test.cjs.
  */
 
 const { describe, it } = require('node:test');
@@ -15,7 +15,6 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { securityHeaders } = require('../lib/http.cjs');
 const { createWebApp } = require('../web-server.cjs');
 const {
   DetailEvent,
@@ -80,40 +79,6 @@ async function signedOutGateway(t) {
   return route => get(port, route);
 }
 
-function sources(policy, directive) {
-  const part = String(policy)
-    .split(';')
-    .map(entry => entry.trim().split(/\s+/))
-    .find(([name]) => name === directive);
-  return part ? part.slice(1) : undefined;
-}
-
-function desktopPolicy() {
-  const sent = new Map();
-  const server = { address: () => ({ port: 4321 }) };
-  const request = { headers: { host: '127.0.0.1:4321' }, path: '/' };
-  const response = { setHeader: (name, value) => sent.set(name.toLowerCase(), value) };
-  const worker = process.env.THREATLINT_PROFILE_WORKER;
-  delete process.env.THREATLINT_PROFILE_WORKER;
-  let passed = false;
-  try {
-    securityHeaders(server)(request, response, () => {
-      passed = true;
-    });
-  } finally {
-    if (worker !== undefined) process.env.THREATLINT_PROFILE_WORKER = worker;
-  }
-  assert.equal(passed, true);
-  return sent.get('content-security-policy');
-}
-
-function assertStylesheetSources(policy) {
-  assert.deepEqual(sources(policy, 'style-src'), ["'self'"]);
-  // controls.css draws its select chevron from a data: SVG; nothing else needs data:.
-  assert.deepEqual(sources(policy, 'img-src'), ["'self'", 'data:']);
-  assert.deepEqual(sources(policy, 'font-src'), ["'self'"]);
-}
-
 describe('Feature: before sign-in the gateway serves only the login page and its assets', () => {
   const PRE_AUTH = ['login.html', 'login.js', 'auth0-client.js', 'login.css', 'mark.svg'];
 
@@ -172,19 +137,6 @@ describe('Feature: before sign-in the gateway serves only the login page and its
     const allowed = new Set([...PRE_AUTH.map(file => `/${file}`), '/vendor/auth0-spa-js.js']);
     assert.ok(assets.length >= 5);
     for (const asset of assets) assert.ok(allowed.has(asset), `${asset} loads before sign-in`);
-  });
-});
-
-describe('Feature: both servers allow exactly the sources the stylesheets use', () => {
-  it('Scenario: Given the desktop runner when it answers then only images add data:', () => {
-    assertStylesheetSources(desktopPolicy());
-  });
-
-  it('Scenario: Given the web gateway when it serves login then the same sources hold', async t => {
-    const call = await signedOutGateway(t);
-    const response = await call('/login.css');
-    assert.equal(response.status, 200);
-    assertStylesheetSources(response.headers['content-security-policy']);
   });
 });
 

@@ -13,11 +13,12 @@ function registerProviderTools({ tool, z, integrations = {} }) {
   );
   tool(
     'list_models',
-    'List models available to a provider using existing environment/CLI credentials or an optional session-only key. Codex and Bedrock allow explicit model entry; LM Studio uses a validated model-server URL.',
+    'List models available to a provider using existing environment/CLI credentials or an optional session-only key. Codex, Claude on Bedrock and Microsoft Foundry (deployment names) allow explicit model entry; LM Studio uses a validated model-server URL.',
     {
       provider: z.enum(MODEL_PROVIDERS),
       key: z.string().max(4096).optional(),
       bedrockRegion: z.string().max(40).optional(),
+      foundryResource: z.string().max(64).optional(),
       baseUrl: z.string().min(1).max(2048).optional(),
     },
     input => listConfiguredModels(input, integrations),

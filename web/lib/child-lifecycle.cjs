@@ -1,5 +1,8 @@
 'use strict';
 
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
 /** Supervise one native CLI. Termination is a request; only close confirms its resources are released. */
 /**
  * Calls onExpire after `ms` of time the computer was awake. Time asleep is not counted: on wake, a gap between ticks
@@ -109,4 +112,35 @@ function superviseChild(
   };
 }
 
-module.exports = { superviseChild, awakeTimer };
+/**
+ * Makes child.kill end the child's whole process tree: its process group on POSIX (the child must be
+ * spawned detached), taskkill /T /F on Windows, falling back to the child's own kill. Call it only for
+ * a child the real spawn started; a child from an injected spawnImpl is a stand-in that is ended
+ * through its own kill(), so its made-up process id never reaches process.kill or taskkill. taskkill
+ * is started with `spawn`, the caller's own spawn (the one that started the child).
+ */
+function withTreeKill(child, { env = process.env, spawn: start = spawn } = {}) {
+  const originalKill = child.kill.bind(child);
+  child.kill = signal => {
+    try {
+      if (child.pid && process.platform !== 'win32') {
+        process.kill(-child.pid, signal);
+        return true;
+      }
+      if (child.pid && process.platform === 'win32') {
+        start(
+          path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
+          ['/PID', String(child.pid), '/T', '/F'],
+          { windowsHide: true, stdio: 'ignore' },
+        ).on('error', () => originalKill(signal));
+        return true;
+      }
+    } catch {
+      /* exited */
+    }
+    return originalKill(signal);
+  };
+  return child;
+}
+
+module.exports = { superviseChild, awakeTimer, withTreeKill };

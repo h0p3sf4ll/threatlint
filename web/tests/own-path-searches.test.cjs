@@ -16,23 +16,11 @@ const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { fresh } = require('./helpers/fresh-module.cjs');
 
 const WINDOWS = process.platform === 'win32';
 const RELATIVE_PATH = ['', '.'].join(path.delimiter);
 const HOME = path.resolve('/made-up-threatlint-home');
-
-/** A fresh copy of a module (its own cached state), leaving the shared copy in place. */
-function fresh(specifier) {
-  const resolved = require.resolve(specifier);
-  const cached = require.cache[resolved];
-  delete require.cache[resolved];
-  try {
-    return require(resolved);
-  } finally {
-    if (cached) require.cache[resolved] = cached;
-    else delete require.cache[resolved];
-  }
-}
 
 /** The error python() raises when no absolute PATH folder holds an interpreter. */
 function assertNotFound(error) {

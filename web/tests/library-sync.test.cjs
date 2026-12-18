@@ -886,7 +886,9 @@ describe('Feature: one slow worker cannot hold the sync of everyone else', () =>
     });
     t.after(() => sync.close());
     sync.start();
-    await sleep(700);
+    // Stops as soon as Bob's third pass is read, and never waits past the 700 ms window.
+    const windowEnd = Date.now() + 700;
+    while (reads.get('bob') < 3 && Date.now() < windowEnd) await sleep(10);
     assert.equal(reads.get('alice'), 1, "Alice's first pass still holds one lane");
     assert.ok(reads.get('bob') >= 3, `Bob was synced ${reads.get('bob')} times in 700 ms`);
   });

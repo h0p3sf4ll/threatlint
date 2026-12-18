@@ -7084,6 +7084,17 @@
 .management-finding > .button {
   flex-shrink: 0;
 }
+/* An AVIT that can open a pull request: its selection checkbox sits before its details. */
+.management-finding > .management-pr-select {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.management-finding > .management-pr-select + .management-finding-info {
+  flex: 1;
+}
 .management-finding-meta {
   display: flex;
   align-items: center;

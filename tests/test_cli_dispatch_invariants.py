@@ -8,7 +8,6 @@ child processes get a private THREATLINT_HOME, so nothing real runs.
 
 from __future__ import annotations
 
-import argparse
 import importlib
 import io
 import os
@@ -18,6 +17,8 @@ import types
 from pathlib import Path
 
 import pytest
+from helpers.cli import main as _main
+from helpers.cli import top_level as _top_level
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -122,17 +123,6 @@ DISPATCH = {
 
 
 @pytest.fixture
-def cli(monkeypatch):
-    from threatlint import cli as module
-    from threatlint import integrations as registry
-
-    monkeypatch.setenv("THREATLINT_DISABLE_PLUGINS", "1")
-    registry.reload()
-    yield module
-    registry.reload()
-
-
-@pytest.fixture
 def plugin(monkeypatch):
     """Install one synthetic entry point: an integration claiming a command, or a load that raises."""
     import importlib.metadata as metadata
@@ -166,18 +156,6 @@ def plugin(monkeypatch):
 
     yield install
     registry.reload()
-
-
-def _top_level(parser) -> list[str]:
-    subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-    return list(subparsers.choices)
-
-
-def _main(cli, monkeypatch, argv) -> int:
-    monkeypatch.setattr(sys, "argv", ["threatlint", *argv])
-    with pytest.raises(SystemExit) as exit_info:
-        cli.main()
-    return exit_info.value.code
 
 
 def test_given_plugins_are_disabled_when_the_parser_builds_then_the_top_level_names_keep_their_order(
@@ -366,10 +344,8 @@ def _child_help(tmp_path: Path, home: Path, *argv: str) -> subprocess.CompletedP
     )
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [[], ["--help"], ["-h"], ["-h", "list", "--bogus"], ["--help", "--version"], ["--he"]],
-)
+# [] and --help run in a fresh process in the unreadable-settings test below; -h runs through main above.
+@pytest.mark.parametrize("argv", [["-h", "list", "--bogus"], ["--help", "--version"], ["--he"]])
 def test_given_a_fresh_process_when_top_level_help_is_asked_for_then_it_is_the_full_parsers_help(
     cli, monkeypatch, tmp_path, argv
 ):

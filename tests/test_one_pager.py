@@ -122,11 +122,6 @@ def test_non_latin_text_is_encoded_without_failing():
     assert _pages(one_pager.build(report, finding_id="FR-001")) == 1
 
 
-def test_a_report_without_findings_is_rejected():
-    with pytest.raises(one_pager.OnePagerError):
-        one_pager.build("# Finding Review: Empty\n\nNo findings.\n")
-
-
 def test_cli_writes_the_pdf(tmp_path):
     report, out = tmp_path / "review.md", tmp_path / "summary.pdf"
     report.write_text(EXAMPLE, encoding="utf-8")

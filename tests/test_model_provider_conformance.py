@@ -34,6 +34,7 @@ from threatlint import (
     cli,
     codex_cli,
     copilot_cli,
+    foundry,
     models,
     run_context,
 )
@@ -44,19 +45,32 @@ ROOT = Path(__file__).resolve().parents[1]
 LMSTUDIO_URL = "http://127.0.0.1:9/v1"
 BEDROCK_MODEL = "anthropic.claude-synthetic-v1"
 BEDROCK_KEYS = ("AWS_BEARER_TOKEN_BEDROCK", "BEDROCK_API_KEY")
+FOUNDRY_RESOURCE = "synthetic-foundry"
+FOUNDRY_HOST = f"{FOUNDRY_RESOURCE}.services.ai.azure.com"
+# The rows with no default model: each run names one (a Bedrock model ID or a Foundry deployment).
+RUN_MODELS = {
+    "bedrock": BEDROCK_MODEL,
+    "bedrock-models": "mistral.synthetic-model-v1:0",
+    "foundry-claude": "synthetic-claude-deployment",
+    "foundry": "synthetic-deployment",
+}
 
 # provider -> (environment variables its key may come from, in precedence order; the one host that may
 # receive it, None when the provider sends no key over HTTP). lmstudio reads no key variable; its host is
-# whatever --base-url names, here LMSTUDIO_URL.
+# whatever --base-url names, here LMSTUDIO_URL. The Foundry rows' host is the --foundry-resource the run names.
 EXPECTED = {
     "lmstudio": ((), "127.0.0.1"),
     "openai": (("OPENAI_API_KEY",), "api.openai.com"),
     "gemini": (("GEMINI_API_KEY", "GOOGLE_API_KEY"), "generativelanguage.googleapis.com"),
+    "grok": (("XAI_API_KEY",), "api.grok.com"),
     "claude": (("ANTHROPIC_API_KEY",), "api.anthropic.com"),
     "claude-code": ((), None),
     "codex": ((), None),
     "copilot": ((), None),
     "bedrock": (BEDROCK_KEYS, "bedrock-runtime.us-east-1.amazonaws.com"),
+    "bedrock-models": (BEDROCK_KEYS, "bedrock-mantle.us-east-1.api.aws"),
+    "foundry-claude": (("AZURE_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY"), FOUNDRY_HOST),
+    "foundry": (("AZURE_FOUNDRY_API_KEY",), FOUNDRY_HOST),
     "daybreak": (("OPENAI_API_KEY",), "api.openai.com"),
     "daybreak-bedrock": (BEDROCK_KEYS, "bedrock-mantle.us-east-2.api.aws"),
 }
@@ -75,6 +89,7 @@ def isolated(monkeypatch, tmp_path):
         *KEY_ENVS,
         "AWS_REGION",
         "AWS_DEFAULT_REGION",
+        *foundry.RESOURCE_ENV_NAMES,
         "THREATLINT_SCAN_MODEL",
         "THREATLINT_GENERAL_MODEL",
         "_THREATLINT_BATCH_API_KEY",
@@ -96,13 +111,17 @@ def test_given_the_reviewed_expectation_table_when_compared_then_its_keys_are_th
     assert list(model_providers.REGISTRY) == list(run_context._RUN_PROVIDERS)
 
 
-# host -> the provider that runs it. A Bedrock API key serves both the Messages runtime and Mantle on AWS.
+# host -> the provider that runs it. A Bedrock API key serves both the Messages runtime and Mantle on AWS; a
+# Foundry key serves both the OpenAI-compatible and the Anthropic APIs of one Microsoft Foundry resource.
 HOST_OWNER = {
     "api.openai.com": "OpenAI",
     "generativelanguage.googleapis.com": "Google",
+    "api.grok.com": "xAI",
     "api.anthropic.com": "Anthropic",
     "bedrock-runtime.us-east-1.amazonaws.com": "AWS",
+    "bedrock-mantle.us-east-1.api.aws": "AWS",
     "bedrock-mantle.us-east-2.api.aws": "AWS",
+    FOUNDRY_HOST: "Microsoft",
 }
 
 
@@ -115,9 +134,12 @@ def test_given_the_expectation_table_when_each_key_variable_is_traced_then_it_re
         "OPENAI_API_KEY": {"OpenAI"},
         "GEMINI_API_KEY": {"Google"},
         "GOOGLE_API_KEY": {"Google"},
+        "XAI_API_KEY": {"xAI"},
         "ANTHROPIC_API_KEY": {"Anthropic"},
         "AWS_BEARER_TOKEN_BEDROCK": {"AWS"},
         "BEDROCK_API_KEY": {"AWS"},
+        "AZURE_FOUNDRY_API_KEY": {"Microsoft"},
+        "ANTHROPIC_FOUNDRY_API_KEY": {"Microsoft"},
     }
 
 
@@ -131,10 +153,16 @@ def test_given_a_row_when_compared_with_the_expectation_table_then_its_key_varia
         assert spec.key_envs == envs
         assert spec.api_base_url.startswith("https://")
         assert urlsplit(spec.api_base_url).hostname == host
-    elif name in ("bedrock", "daybreak-bedrock"):
+    elif name in ("bedrock", "bedrock-models", "daybreak-bedrock"):
         # bedrock.configuration owns these rows' key variables; the row declares none of its own.
         assert spec.key_envs == ()
         assert envs == bedrock.KEY_ENV_NAMES
+    elif name in ("foundry", "foundry-claude"):
+        # foundry.configuration owns these rows' key variables; the row declares none of its own.
+        assert spec.key_envs == ()
+        assert envs == (
+            foundry.CLAUDE_KEY_ENV_NAMES if name == "foundry-claude" else foundry.KEY_ENV_NAMES
+        )
     else:
         assert spec.key_envs == envs == ()
 
@@ -435,7 +463,8 @@ def test_given_a_row_when_the_frozen_run_help_is_read_then_it_names_the_provider
     if spec.key_envs:
         assert spec.key_envs[0] in _run_help("--api-key")
     elif EXPECTED[name][0]:
-        assert all(variable in _run_help("--api-key") for variable in bedrock.KEY_ENV_NAMES)
+        # A row whose module owns its key variables: every one of them is named.
+        assert all(variable in _run_help("--api-key") for variable in EXPECTED[name][0])
     if spec.default_model:
         assert f"{spec.default_model} for {name}" in _run_help("--model")
     if spec.default_model_source == "scan-policy":
@@ -570,7 +599,10 @@ def wire(monkeypatch, tmp_path):
 def _cmd_run(name, tmp_path):
     argv = ["run", "secrets-scan", "--provider", name, "--output-dir", str(tmp_path)]
     argv += ["--base-url", LMSTUDIO_URL] if name == "lmstudio" else []
-    argv += ["--model", BEDROCK_MODEL] if name == "bedrock" else []
+    argv += ["--model", RUN_MODELS[name]] if name in RUN_MODELS else []
+    argv += (
+        ["--foundry-resource", FOUNDRY_RESOURCE] if name in ("foundry", "foundry-claude") else []
+    )
     return cli.cmd_run(cli.build_parser().parse_args(argv))
 
 

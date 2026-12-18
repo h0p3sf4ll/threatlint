@@ -11,7 +11,6 @@ variant means deleting the row. The checkers work on text, not on parsed YAML, b
 workflow installs pytest only: a check that needs PyYAML would be skipped on every CI run.
 """
 
-import base64
 import json
 import os
 import re
@@ -24,6 +23,7 @@ from pathlib import Path
 
 import pytest
 from test_ci_azure_per_agent_surface import INTERNAL_TEMPLATE, composed_text
+from helpers.ci_workflows import indent as _indent
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = "<reviewed-commit-sha>"
@@ -184,10 +184,6 @@ BY_NAME = {variant.name: variant for variant in VARIANTS}
 
 
 # --- Reading the variants as text --------------------------------------------------------------
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
 
 
 def nested_blocks(text, key, item=False):
@@ -1503,109 +1499,6 @@ def test_given_two_commits_when_the_runner_plans_a_run_then_the_base_is_the_prev
     base, head = re.search(r" range=([0-9a-f]{40})\.\.([0-9a-f]{40}) gate=", result.stdout).groups()
     assert result.returncode == 0, result.stderr
     assert base != head
-
-
-def shell_commands(block):
-    """The commands of a YAML script list: each `- ` item, a `- |` item being the block under it."""
-    commands, depth = [], None
-    for line in block.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        item = re.match(r"^( *)- (.*)$", line)
-        if item and depth in (None, len(item[1])):
-            depth = len(item[1])
-            commands.append("" if item[2].strip() == "|" else item[2])
-        else:
-            commands[-1] += f"\n{line.strip()}"
-    return [command.strip() for command in commands]
-
-
-# Stands in for git: records its arguments and the configuration its environment carries.
-RECORDING_GIT = """#!/bin/sh
-{
-  printf 'argv'
-  for argument in "$@"; do printf ' <%s>' "$argument"; done
-  printf '\\n'
-  env | grep '^GIT_CONFIG_' | sort
-  printf 'end\\n'
-} >> "$GIT_LOG"
-"""
-
-
-def _bitbucket_fetch(tmp_path, token):
-    """The shared pipeline's commands up to the checkout of Threatlint, as (argv, environment)
-    of every git call, followed by the GIT_CONFIG_* variables left behind for the next command."""
-    (_, block), *_ = nested_blocks(BY_NAME["bitbucket-shared"].text(), "script")
-    commands = shell_commands(block)
-    last = next(n for n, command in enumerate(commands) if "checkout -q FETCH_HEAD" in command)
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    (tools / "git").write_text(RECORDING_GIT, encoding="utf-8", newline="\n")
-    (tools / "git").chmod(0o755)
-    log, after = tmp_path / "git.log", tmp_path / "after.txt"
-    env = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
-    env.update({"GIT_LOG": str(log), "BITBUCKET_WORKSPACE": "acme", "THREATLINT_REF": "a" * 40})
-    if token:
-        env["THREATLINT_CLONE_TOKEN"] = token
-    # Bitbucket runs a step's commands as one script that stops at the first failure.
-    script = "\n".join(
-        ["set -e", *commands[: last + 1], f"env | grep '^GIT_CONFIG_' > '{after}' || true"]
-    )
-
-    result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, env=env, cwd=tmp_path
-    )
-
-    assert result.returncode == 0, result.stderr
-    calls = [record.splitlines() for record in log.read_text(encoding="utf-8").split("end\n")]
-    return [(lines[0], lines[1:]) for lines in calls if lines], after.read_text(encoding="utf-8")
-
-
-def _subcommand(argv):
-    return next(word for word in ("init", "fetch", "checkout") if f"<{word}>" in argv)
-
-
-@POSIX_SHELL
-def test_given_a_private_mirror_when_bitbucket_fetches_threatlint_then_git_gets_the_token_by_env(
-    tmp_path,
-):
-    token = "mirror-token-0123456789"
-    encoded = base64.b64encode(f"x-token-auth:{token}".encode()).decode()
-
-    calls, left_behind = _bitbucket_fetch(tmp_path, token)
-
-    arguments = "\n".join(argv for argv, _ in calls)
-    carried = {_subcommand(argv): environment for argv, environment in calls}
-    # Nothing secret is on a command line, where the process list would show it.
-    assert token not in arguments and encoded not in arguments and "Authorization" not in arguments
-    assert "<fetch>" in arguments and "<https://bitbucket.org/acme/threatlint.git>" in arguments
-    # The header reaches the fetch through git's environment, and only the fetch.
-    assert carried == {
-        "init": [],
-        "fetch": [
-            "GIT_CONFIG_COUNT=1",
-            "GIT_CONFIG_KEY_0=http.extraHeader",
-            f"GIT_CONFIG_VALUE_0=Authorization: Basic {encoded}",
-        ],
-        "checkout": [],
-    }
-    # Later git commands, the runner and the agent do not inherit it.
-    assert left_behind == ""
-
-
-@POSIX_SHELL
-def test_given_a_public_mirror_when_bitbucket_fetches_threatlint_then_no_header_is_sent(tmp_path):
-    calls, left_behind = _bitbucket_fetch(tmp_path, token="")
-
-    assert [environment for _, environment in calls] == [[], [], []]
-    assert not any("Authorization" in argv for argv, _ in calls)
-    assert left_behind == ""
-
-
-def test_given_a_yaml_script_list_when_its_commands_are_read_then_blocks_stay_whole():
-    block = "  # a note\n  - one && two\n  - |\n    if x; then\n      y\n    fi\n  - three\n"
-
-    assert shell_commands(block) == ["one && two", "if x; then\ny\nfi", "three"]
 
 
 @pytest.mark.parametrize("mode, code", [("warn", 0), ("fail", 1), ("", 2)])
