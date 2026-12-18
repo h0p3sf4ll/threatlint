@@ -1,0 +1,161 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { describe, it } = require('node:test');
+const tickets = require('../lib/ticket-ingestion.cjs');
+const { startWorkbench } = require('./helpers/workbench.cjs');
+
+const JIRA = {
+  id: 'jira-1',
+  provider: 'jira',
+  kind: 'tracker',
+  name: 'Jira security',
+  baseUrl: 'https://team.atlassian.net',
+  username: 'analyst@example.test',
+  project: 'SEC',
+  enabled: true,
+  isDefault: false,
+  token: 'fixture-jira-token',
+};
+const GITHUB = {
+  id: 'github-1',
+  provider: 'github-issues',
+  kind: 'tracker',
+  name: 'Application issues',
+  repository: 'owner/first',
+  enabled: true,
+  isDefault: false,
+  token: 'fixture-github-first',
+};
+
+/** A private THREATLINT_HOME for legacy tracker files, restored after the test. */
+function privateHome(t) {
+  const previous = process.env.THREATLINT_HOME;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-ticket-connections-'));
+  process.env.THREATLINT_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.THREATLINT_HOME;
+    else process.env.THREATLINT_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  return home;
+}
+
+describe('Feature: ticket triage and Metrics use the Integrations connection of their provider', () => {
+  it('Scenario: Given several GitHub Issues connections, when the GitHub tracker connection is chosen, then the enabled default wins over the first and disabled or other providers are skipped', async t => {
+    privateHome(t);
+    const rows = [
+      { ...GITHUB, id: 'disabled', enabled: false, isDefault: true, repository: 'owner/off' },
+      JIRA,
+      GITHUB,
+      {
+        ...GITHUB,
+        id: 'default',
+        isDefault: true,
+        repository: 'owner/default',
+        token: 'fixture-default-token',
+      },
+    ];
+    const saved = await tickets.savedConnection('github', async () => rows);
+    assert.deepEqual(saved, {
+      source: 'integrations',
+      connection: { token: 'fixture-default-token', repository: 'owner/default' },
+    });
+    const first = await tickets.savedConnection('github', async () => rows.slice(0, 3));
+    assert.equal(first.connection.repository, 'owner/first');
+  });
+
+  it('Scenario: Given a Jira and an Azure Boards connection, when their tracker connections are chosen, then the fields map to the triage shape and Jira syncs its own project', async t => {
+    privateHome(t);
+    const azure = {
+      ...GITHUB,
+      provider: 'azure-boards',
+      organization: 'example',
+      project: 'Application',
+      token: 'fixture-azure-token',
+    };
+    const rows = async () => [JIRA, azure];
+    assert.deepEqual((await tickets.savedConnection('jira', rows)).connection, {
+      token: 'fixture-jira-token',
+      url: 'https://team.atlassian.net',
+      email: 'analyst@example.test',
+      query: 'project = "SEC" ORDER BY created ASC',
+    });
+    assert.deepEqual((await tickets.savedConnection('azure-devops', rows)).connection, {
+      token: 'fixture-azure-token',
+      organization: 'example',
+      project: 'Application',
+    });
+  });
+
+  it('Scenario: Given no Integrations connection, when a legacy tracker file exists, then it is read as a fallback; with neither the tracker is not connected', async t => {
+    const home = privateHome(t);
+    assert.equal(await tickets.savedConnection('github', async () => []), null);
+    assert.equal(await tickets.isConnected('github', async () => []), false);
+    fs.writeFileSync(
+      path.join(home, 'tracker-github.json'),
+      JSON.stringify({ token: 'fixture-legacy-token', repository: 'owner/legacy' }),
+    );
+    const legacy = await tickets.savedConnection('github', async () => []);
+    assert.equal(legacy.source, 'legacy');
+    assert.equal(legacy.connection.repository, 'owner/legacy');
+    // An Integrations connection takes precedence over the legacy file.
+    assert.equal(
+      (await tickets.savedConnection('github', async () => [GITHUB])).connection.repository,
+      'owner/first',
+    );
+  });
+
+  it('Scenario: Given a stored connection that no longer validates, when it is chosen, then it is refused before any request and counts as not connected', async t => {
+    privateHome(t);
+    const edited = async () => [{ ...JIRA, baseUrl: 'https://evil.example' }];
+    await assert.rejects(tickets.savedConnection('jira', edited), error => error.status === 400);
+    assert.equal(await tickets.isConnected('jira', edited), false);
+    await assert.rejects(
+      tickets.fetchItems('jira', {
+        refs: 'SEC-1',
+        connections: edited,
+        fetchImpl: async () => assert.fail('no request may be sent'),
+      }),
+      error => error.status === 400,
+    );
+  });
+
+  it('Scenario: Given a Jira connection saved through Connect, when its tickets are triaged in the Workbench, then the request uses that connection and nothing is written to a tracker file', async t => {
+    const calls = [];
+    const harness = await startWorkbench(t, {
+      integrations: {
+        fetchImpl: async (url, options = {}) => {
+          calls.push({ url: String(url), options });
+          if (String(url).endsWith('/rest/api/3/issue/SEC-7'))
+            return Response.json({
+              key: 'SEC-7',
+              fields: { summary: 'Injection', status: { statusCategory: { key: 'new' } } },
+            });
+          return Response.json({});
+        },
+      },
+    });
+    const { id: _id, ...jira } = JIRA;
+    const connected = await harness.api('/api/management/connections/connect', jira);
+    assert.equal(connected.status, 200, JSON.stringify(connected.body));
+    const settings = await harness.api('/api/issue-trackers/jira/settings');
+    assert.equal(settings.body.source, 'integrations');
+    assert.equal(settings.body.hasToken, true);
+    assert.doesNotMatch(JSON.stringify(settings.body), /fixture-jira-token/);
+    const accepted = await harness.api('/api/issue-trackers/jira/triage', { references: 'SEC-7' });
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    const read = calls.find(call => call.url.endsWith('/rest/api/3/issue/SEC-7'));
+    assert.equal(read.options.redirect, 'error');
+    assert.equal(
+      read.options.headers.Authorization,
+      `Basic ${Buffer.from('analyst@example.test:fixture-jira-token').toString('base64')}`,
+    );
+    assert.equal(fs.existsSync(path.join(harness.home, 'tracker-jira.json')), false);
+    const trackers = await harness.api('/api/trackers');
+    assert.equal(trackers.body.trackers.find(item => item.id === 'jira').connected, true);
+  });
+});

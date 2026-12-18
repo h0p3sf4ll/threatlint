@@ -247,30 +247,18 @@ const START = {
   },
 
   awsSignIn(t) {
-    const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
-    const directory = temporary(t, 'threatlint-module-path-aws-');
+    const { createAwsLogin } = require('../lib/aws-login.cjs');
     const starts = [];
-    const manager = createAwsParameters({
-      directory,
+    const manager = createAwsLogin({
       env: { ...process.env },
       cli: async () => ({ code: 0, stdout: '{}' }),
       spawnImpl: (file, args, options) => {
         starts.push({ file, args, options });
         return fakeChild();
       },
-      readParameters: async () => ({}),
     });
     t.after(() => manager.close());
-    manager.save({
-      profile: 'fixture',
-      region: 'us-east-2',
-      autoLoad: false,
-      parameters: {
-        ...Object.fromEntries(FIELDS.map(field => [field.key, ''])),
-        OPENAI_API_KEY: '/fixture/key',
-      },
-    });
-    manager.login();
+    manager.login({ profile: 'fixture' });
     assert.equal(starts.length, 1);
     return starts[0];
   },

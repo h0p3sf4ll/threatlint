@@ -77,7 +77,7 @@ function buildInfo() {
 /**
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
- * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToPdf } for external I/O).
+ * integrations ({ semgrepVersion, fetchImpl, readParameters, semgrepToken, threatlintCli, convertToPdf } for external I/O).
  */
 function createWorkbench(options = {}) {
   // OS certificate store and the user's PATH, so gateways behind TLS inspection and CLIs like `gh` work from the Dock.
@@ -196,17 +196,23 @@ function createWorkbench(options = {}) {
     build: buildInfo(),
     integrations: options.integrations,
   });
-  const awsParameters = require('./lib/aws-parameters.cjs').registerAwsParameterRoutes(
+  // AWS SSO sign-in for connect forms that read a Parameter Store reference (secret-source.cjs).
+  const awsLogin = require('./lib/aws-login.cjs').registerAwsLoginRoutes(
     app,
-    options.integrations?.awsParameters || {},
+    options.integrations?.awsLogin || {},
   );
-  server.once('listening', () => {
-    if (awsParameters.autoLoad()) void awsParameters.pull().catch(() => {});
-  });
   registerModelPreferenceRoutes(app, { store });
   registerUiPreferenceRoutes(app, { store });
   const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
   registerRuntimeRoutes(app, { runtime, history });
+  // Ticket triage and Metrics use the encrypted Integrations connections (routes/management.cjs,
+  // registered below). A hosted profile worker cannot reach them: its organization's registry is kept
+  // by the gateway, so there only a legacy tracker-<id>.json is read.
+  let management = null;
+  const trackerConnections = async () =>
+    process.env.THREATLINT_PROFILE_WORKER === '1' || !management
+      ? []
+      : (await management.storeFor({})).state.connections;
   registerInsightRoutes(app, {
     store,
     history,
@@ -215,6 +221,7 @@ function createWorkbench(options = {}) {
     trackerMetrics,
     avitAggregate,
     integrations: options.integrations,
+    trackerConnections,
   });
   registerTriageRoutes(app, { reports, scannerPolicies, integrations: options.integrations });
   const sidekick = registerSidekickRoutes(app, { integrations: options.integrations });
@@ -222,6 +229,7 @@ function createWorkbench(options = {}) {
   issueTrackers.registerIssueTrackerRoutes(app, {
     scanImports,
     integrations: options.integrations,
+    connections: trackerConnections,
   });
   registerDesignInputRoutes(app, { designInputs });
   registerScannerRoutes(app, { scannerBatch, integrations: options.integrations });
@@ -254,6 +262,7 @@ function createWorkbench(options = {}) {
     avitRuns,
     twoShellFleet,
     integrations: options.integrations,
+    trackerConnections,
   };
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
@@ -274,7 +283,7 @@ function createWorkbench(options = {}) {
       local: true,
     }),
   );
-  registerManagementRoutes(app, {
+  management = registerManagementRoutes(app, {
     directory: store.directory,
     reports,
     integrations: options.integrations,
@@ -390,7 +399,7 @@ function createWorkbench(options = {}) {
   });
 
   async function close() {
-    awsParameters.close();
+    awsLogin.close();
     pipeline.abortAll();
     const avitClosing = avitRuns.close();
     unsubscribe();

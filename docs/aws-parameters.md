@@ -39,11 +39,9 @@ The flow uses AWS CLI [device-code authorization](https://docs.aws.amazon.com/cl
 
 ## Reuse an AWS session
 
-**Load with current AWS session** reuses an existing sign-in. **Reload configured values when the app starts** is optional and requires an unexpired session; leave it off unless you want that behavior. AWS CLI manages its SSO cache.
+Threatlint reads a Parameter Store reference with your current AWS CLI session when you connect the integration that names it. If the session has expired, sign in again and connect once more; the sign-in saves nothing, and AWS CLI manages its SSO cache. Threatlint no longer loads values when the app starts and no longer uses `~/.threatlint/aws-parameters.json`; an existing file is ignored.
 
-Threatlint stores references, profile, region, and this optional startup setting in `~/.threatlint/aws-parameters.json`. Decrypted values stay in the runner's environment until it exits. They are not returned to the UI, saved to browser storage, or included in reports. Loading model keys does not authorize model requests or change the model-sharing checkbox.
-
-If a configured parameter is missing or inaccessible, no new values are applied. Check the profile, region, parameter name, and SSM/KMS permissions, then retry. A failed refresh retains the previously loaded session values.
+The decrypted value is tested and saved the way a typed secret for that integration is. It is not returned to the UI, put in the runner's environment, saved to browser storage, or included in reports. If the parameter is missing or inaccessible, nothing is saved and the form shows a fixed message without AWS output: check the profile, region, parameter name, and SSM/KMS permissions, then retry. Hosted web profiles cannot read Parameter Store; enter the secret instead.
 
 ## Import shared settings with the CLI
 

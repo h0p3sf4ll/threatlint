@@ -121,6 +121,7 @@ it('covers existing settings, integration writes and reviews with route-specific
     '/api/management/connections',
     '/api/management/connections/one',
     '/api/management/connections/one/test',
+    '/api/management/connections/connect',
     '/API/GITHUB/SETTINGS',
   ]) {
     assert.equal(requiredPermission('POST', route), 'manageSettings', route);

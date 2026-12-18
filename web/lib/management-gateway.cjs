@@ -82,6 +82,7 @@ function registerGatewayManagement(
   return registerManagementRoutes(app, {
     scopeDirectory,
     integrations,
+    hosted: true,
     actor: req => userForRequest(req).id,
     serviceNowSource: req =>
       workerCall(workers, userForRequest(req), '/internal/management/servicenow/source'),

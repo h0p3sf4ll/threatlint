@@ -1,8 +1,8 @@
 """Feature: Parameter Store references are validated the same way in the CLI and the Workbench.
 
 This test reads no JavaScript file, only the shared corpus (CORPUS below). The JavaScript side, the
-reference rules in web/lib/parameter-store.cjs (re-exported by web/lib/servicenow.cjs) and
-web/lib/aws-parameters.cjs, is checked against the same corpus in
+reference rules in web/lib/parameter-store.cjs (re-exported by web/lib/servicenow.cjs and used by
+web/lib/secret-source.cjs), is checked against the same corpus in
 web/tests/servicenow-trackers-invariants.test.cjs.
 """
 

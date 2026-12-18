@@ -570,6 +570,12 @@ test('the actual desktop server pulls ServiceNow using its existing isolated Set
       ).status,
       200,
     );
+    // Saving the settings first proved the credentials with one token request.
+    assert.deepEqual(
+      requests.map(row => [row.method, new URL(row.url).pathname]),
+      [['POST', '/oauth_token.do']],
+    );
+    requests.length = 0;
     const sources = await call('/api/management/issue-sources');
     assert.equal(sources.status, 200);
     assert.equal(sources.body.sources[0].available, true);

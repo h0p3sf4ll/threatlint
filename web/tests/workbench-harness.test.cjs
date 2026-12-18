@@ -817,7 +817,11 @@ describe('Feature: Workbench test harness keeps to a private home', () => {
     async t => {
       const outside = process.env.THREATLINT_HOME;
       const scrubbed = Object.fromEntries(SERVICENOW.map(name => [name, undefined]));
-      const harness = await startWorkbench(t, { env: scrubbed });
+      const harness = await startWorkbench(t, {
+        env: scrubbed,
+        // A save first gets an OAuth token from the instance.
+        integrations: { fetchImpl: async () => Response.json({ access_token: 'fixture-token' }) },
+      });
       const file = path.join(harness.home, 'servicenow.json');
 
       const before = await harness.api('/api/servicenow/settings');

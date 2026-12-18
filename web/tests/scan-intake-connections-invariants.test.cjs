@@ -384,38 +384,30 @@ describe('Feature: tracker connection settings', () => {
   );
 
   it(
-    'Scenario: Given the settings route, when a GitHub connection is saved, then it is checked ' +
-      'on api.github.com first and the response never carries the token',
+    'Scenario: Given the settings route, when a tracker connection is posted, then nothing is ' +
+      'contacted or written there, and a legacy file is reported by source without its token',
     async t => {
       const calls = [];
       const harness = await startWorkbench(t, {
         integrations: { fetchImpl: recordingFetch(calls, () => reply({ id: 1 })) },
       });
-      const saved = await harness.api('/api/issue-trackers/github/settings', {
+      const posted = await harness.api('/api/issue-trackers/github/settings', {
         token: 'ghp_settingsRouteSecret0001',
         repository: 'owner/repo',
       });
-      assert.equal(saved.status, 200, JSON.stringify(saved.body));
-      assert.doesNotMatch(JSON.stringify(saved.body), /settingsRouteSecret/);
-      assert.equal(saved.body.hasToken, true);
-      assert.deepEqual(
-        calls.map(call => call.url),
-        ['https://api.github.com/repos/owner/repo'],
+      assert.equal(posted.status, 404);
+      assert.equal(calls.length, 0);
+      const file = path.join(harness.home, 'tracker-github.json');
+      assert.equal(fs.existsSync(file), false);
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ token: 'ghp_legacyRouteSecret0001', repository: 'owner/repo' }),
       );
-      assert.equal(calls[0].options.redirect, 'error');
-      const stored = fs.readFileSync(path.join(harness.home, 'tracker-github.json'), 'utf8');
-      const file = JSON.parse(stored);
-      assert.equal(file.token, 'ghp_settingsRouteSecret0001');
       const read = await harness.api('/api/issue-trackers/github/settings');
-      assert.doesNotMatch(JSON.stringify(read.body), /settingsRouteSecret/);
-      const jira = await harness.api('/api/issue-trackers/jira/settings', {
-        token: 'jira-token-0123',
-        url: 'https://jira.example.test/',
-        email: 'analyst@example.test',
-        query: 'project = SEC',
-      });
-      assert.equal(jira.status, 400);
-      assert.equal(calls.length, 1, 'a refused URL is never contacted');
+      assert.equal(read.status, 200);
+      assert.equal(read.body.source, 'legacy');
+      assert.equal(read.body.hasToken, true);
+      assert.doesNotMatch(JSON.stringify(read.body), /legacyRouteSecret/);
     },
   );
 });

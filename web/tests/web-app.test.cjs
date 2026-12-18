@@ -292,11 +292,14 @@ it('keeps settings, integration secrets, sessions and reports separate and persi
     clientId: 'alice-fixture-client',
     clientSecret: 'alice-fixture-secret',
   };
-  const saved = await fixture.call('/api/servicenow/settings', {
-    method: 'POST',
-    cookie: alice.cookie,
-    json: snow,
-  });
+  // A save proves the credentials against the instance first, and a worker has no fake transport,
+  // so Alice's saved settings are written where her worker keeps them.
+  fs.writeFileSync(
+    path.join(root, 'profiles', alice.body.user.id, '.threatlint', 'servicenow.json'),
+    JSON.stringify(snow),
+    { mode: 0o600 },
+  );
+  const saved = await fixture.call('/api/servicenow/settings', { cookie: alice.cookie });
   assert.equal(saved.status, 200);
   assert.equal(saved.body.hasSecret, true);
   assert.equal(JSON.stringify(saved.body).includes(snow.clientSecret), false);

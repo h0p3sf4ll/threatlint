@@ -31,7 +31,7 @@ installExecFileFake(async (file, args, options) => {
 });
 const sn = require('../lib/servicenow.cjs');
 const trackers = require('../lib/issue-trackers.cjs');
-const { createAwsParameters, FIELDS } = require('../lib/aws-parameters.cjs');
+const { resolveSecret } = require('../lib/secret-source.cjs');
 
 const removeTree = target =>
   fs.rmSync(target, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
@@ -791,22 +791,10 @@ describe('Feature: Parameter Store reads run the AWS CLI without a shell', () =>
   );
 
   it(
-    'Scenario: Given the shared reference corpus, when servicenow and aws-parameters validate ' +
-      'it, then both accept and refuse the same values',
-    async t => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-aws-parity-'));
-      const manager = createAwsParameters({
-        directory: dir,
-        env: {},
-        cli: async () => ({ code: 0, stdout: '{}' }),
-        readParameters: async () => ({}),
-      });
-      t.after(() => {
-        manager.close();
-        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-      });
+    'Scenario: Given the shared reference corpus, when servicenow and a connect form secret ' +
+      'source validate it, then both accept and refuse the same values',
+    async () => {
       awsReply = async () => ({ stdout: JSON.stringify({ Parameters: [] }), stderr: '' });
-      const blank = Object.fromEntries(FIELDS.map(field => [field.key, '']));
       const pick = ({ profile = 'appsec', region = 'us-west-2', parameter = name }) => ({
         profile,
         region,
@@ -819,16 +807,15 @@ describe('Feature: Parameter Store reads run the AWS CLI without a shell', () =>
           () => false,
         );
       };
-      const workbench = input => {
-        const { profile, region, parameter } = pick(input);
-        const parameters = { ...blank, [FIELDS[0].key]: parameter };
-        try {
-          manager.save({ profile, region, autoLoad: false, parameters });
-          return true;
-        } catch {
-          return false;
-        }
-      };
+      // secret-source.cjs validates before it reads; this reader answers every accepted name.
+      const connectForm = input =>
+        resolveSecret(
+          { parameter: pick(input) },
+          { env: {}, readParameters: async names => ({ [names[0]]: 'fixture-value' }) },
+        ).then(
+          () => true,
+          () => false,
+        );
       const cases = [
         ...CORPUS.names.accept.map(parameter => [{ parameter }, true]),
         ...CORPUS.names.reject.map(parameter => [{ parameter }, false]),
@@ -843,9 +830,7 @@ describe('Feature: Parameter Store reads run the AWS CLI without a shell', () =>
       ];
       for (const [input, accepted] of cases) {
         assert.equal(await snow(input), accepted, `servicenow ${JSON.stringify(input)}`);
-        // An empty binding means "not configured" in Settings, so only servicenow refuses it.
-        if (input.parameter === '') continue;
-        assert.equal(workbench(input), accepted, `aws-parameters ${JSON.stringify(input)}`);
+        assert.equal(await connectForm(input), accepted, `secret-source ${JSON.stringify(input)}`);
       }
     },
   );
@@ -884,40 +869,24 @@ describe('Feature: the Semgrep preflight asks the installed CLI for its version'
   );
 });
 
-describe('Feature: the AWS parameters manager reads Parameter Store through the real reader by default', () => {
+describe('Feature: a connect form secret source reads Parameter Store through the real reader by default', () => {
   it(
-    'Scenario: Given saved references and no injected reader, when pull runs, then aws ' +
-      'get-parameters runs with the saved profile and region and the value is applied',
-    async t => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-aws-default-'));
-      const env = {};
-      const manager = createAwsParameters({
-        directory: dir,
-        env,
-        cli: async () => ({ code: 0, stdout: '{}' }),
-      });
-      t.after(() => {
-        manager.close();
-        removeTree(dir);
-      });
-      const blank = Object.fromEntries(FIELDS.map(field => [field.key, '']));
-      const reference = '/threatlint/fixture/client-id';
-      manager.save({
-        profile: 'work-sso',
-        region: 'eu-west-1',
-        autoLoad: false,
-        parameters: { ...blank, THREATLINT_SNOW_CLIENT_ID: reference },
-      });
+    'Scenario: Given a reference and no injected reader, when resolveSecret runs, then aws ' +
+      'get-parameters runs with its profile and region and only the value is returned',
+    async () => {
+      const reference = '/threatlint/fixture/client-secret';
       awsCalls.length = 0;
       awsReply = async () => ({
-        stdout: JSON.stringify({ Parameters: [{ Name: reference, Value: 'fixture-loaded-id' }] }),
+        stdout: JSON.stringify({ Parameters: [{ Name: reference, Value: 'fixture-read-secret' }] }),
         stderr: '',
       });
 
-      const view = await manager.pull();
+      const secret = await resolveSecret(
+        { parameter: { parameter: reference, profile: 'work-sso', region: 'eu-west-1' } },
+        { env: {} },
+      );
 
-      assert.equal(view.state, 'ready');
-      assert.equal(env.THREATLINT_SNOW_CLIENT_ID, 'fixture-loaded-id');
+      assert.equal(secret, 'fixture-read-secret');
       assert.equal(awsCalls.length, 1);
       assert.equal(awsCalls[0].file, 'aws');
       assert.deepEqual(awsCalls[0].args, [
