@@ -348,6 +348,43 @@ describe('Feature: Bash find refuses the leading option clusters BSD find reads'
   scenarios(fixture, ['find . -follow', 'find -follow'], NOT_PERMITTED, REFUSED);
 });
 
+describe('Feature: Bash ls and find forms that ask for nothing a link points at', () => {
+  // ls -l prints a link's own text and no more; an indicator style without the long format marks
+  // the link itself (@), and --indicator-style=slash and -p mark folders only. find's -lname and
+  // %l read a link's text, %y its own kind, -samefile and -newer look at the file a word names,
+  // which the path checks judge; %TY is the year of a time and %%Y a literal.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'ls -l src',
+      'ls -F src',
+      'ls --file-type src',
+      'ls --classify src',
+      'ls -1F src',
+      'ls -lp src',
+      'ls -l --indicator-style=slash src',
+      'ls -l --indicator-style none src',
+      'ls -l --color src',
+      'ls -lH src',
+      'ls -H src',
+      'find . -lname x',
+      'find . -samefile src/a.txt',
+      'find . -newer src/a.txt',
+      'find . -printf %y',
+      "find . -printf '%p %l'",
+      "find . -printf '%TY %AY %CY'",
+      'find . -printf %%Y',
+      'find . -printf %5%Y',
+      'find . -name -xtypes',
+    ],
+    RUNS,
+    'the program starts',
+  );
+  // -executable was refused already: every word that starts with -exec is.
+  scenarios(fixture, ['find . -executable', 'find . -type f -executable'], NOT_PERMITTED, REFUSED);
+});
+
 describe('Feature: Bash rg starts no decompressor, prints no debug paths and reads no outside list', () => {
   // rg -z / --search-zip starts a decompressor for each compressed file, found through PATH;
   // --debug and --trace print the paths of ignore files above the root. rg 13 (clap 2) drops every

@@ -380,6 +380,32 @@ describe('Feature: on Windows a word is judged also with the trailing dots and s
   );
 });
 
+describe('Feature: on Windows a link whose name ends in a space or in dots, with a separator after it', () => {
+  it(
+    'Scenario: Given the junctions out of the folder kn/..., kn/ks (a space after it), ' +
+      'kn/kd2.. and nm/.. (a space after it), made with Node, which keeps the names as ' +
+      "written, when Bash runs ls with each followed by '/', '/.' and '/..', and cat with a " +
+      'file through each, then each gets the refusal of a link that escapes: the walks look at ' +
+      "every name as written, also where Win32's trimming leaves the name as it is, and no " +
+      'reading is skipped because two spellings compare equal',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, out } = scratch(t, 'msys-names');
+      const links = ['kn/...', 'kn/ks ', 'kn/kd2..', 'nm/.. '];
+      for (const link of links) plant(out, path.join(repo, ...link.split('/')));
+      const listed = ['kn', 'nm'].flatMap(folder => fs.readdirSync(path.join(repo, folder)));
+      if (!['...', 'ks ', 'kd2..', '.. '].every(name => listed.includes(name)))
+        return t.skip('this folder keeps no trailing dot or space');
+      for (const link of links) {
+        for (const tail of ['/', '/.', '/..', '/../out/marker.txt'])
+          assert.equal(await verdict(repo, `ls ${quoted(link + tail)}`), 'escapes', link + tail);
+        assert.equal(await verdict(repo, `cat ${quoted(`${link}/marker.txt`)}`), 'escapes', link);
+      }
+      assert.equal(await verdict(repo, 'ls kn/'), 'runs');
+    },
+  );
+});
+
 describe('Feature: a word that leaves the folder on its text to a name only an MSYS2 program opens', () => {
   it(
     'Scenario: Given, beside the repository, a folder and a file under the names an MSYS2 ' +

@@ -202,6 +202,30 @@ describe('Feature: on Windows no walk looks up a path that ends in a reserved de
   );
 });
 
+describe('Feature: on Windows Glob and Grep and a reserved device name', () => {
+  it(
+    'Scenario: Given the patterns con/*, src/con/*, NUL/*, src/com1/**/x and **/nul in a ' +
+      'folder that holds no such name, when the Glob tool is given each on Windows with every ' +
+      'call recorded, then it answers that nothing matches and makes no call on a path that ' +
+      'ends in a device name: Glob matches a pattern against its inventory of the folder and ' +
+      'looks up no name of the pattern',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      for (const pattern of ['con/*', 'src/con/*', 'NUL/*', 'src/com1/**/x', '**/nul']) {
+        const seen = await withDevicesRecorded(repo, 'Glob', { pattern }, {});
+        assert.equal(seen.result, '(no matches within the 20,000-file inventory limit)', pattern);
+        assert.deepEqual(seen.onDevices, [], pattern);
+        assert.deepEqual(
+          seen.calls.filter(call => call.name !== 'realpathSync').map(call => call.name),
+          ['readdir', 'readdir'],
+          pattern,
+        );
+      }
+    },
+  );
+});
+
 describe('Feature: on Windows Read and Grep list no folder outside the repository', () => {
   it(
     'Scenario: Given DL2, a link whose target a recorder gives as ..\\out\\NUL\\z, and DL3, one ' +

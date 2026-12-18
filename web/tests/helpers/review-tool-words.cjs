@@ -128,13 +128,18 @@ const LOOKUPS = [
   'openSync',
 ];
 
+/** The calls of fs.promises with which Glob and Grep list a folder and ask a file's size. */
+const INVENTORY_LOOKUPS = ['readdir', 'stat'];
+
 /**
- * Runs action (which may return a promise) with the file-system calls of the checks recorded
- * ({ name, file }, the file resolved) and returns { result, calls }. A call that `answer(name,
- * file)` answers (anything but undefined: a value to return, or an Error to throw) is never made.
+ * Runs action (which may return a promise) with the file-system calls of the checks, and of the
+ * inventory of Glob and Grep (INVENTORY_LOOKUPS), recorded ({ name, file }, the file resolved) and
+ * returns { result, calls }. A call that `answer(name, file)` answers (anything but undefined: a
+ * value to return, or an Error to throw) is never made.
  */
 async function recorded(action, answer = () => undefined) {
   const originals = Object.fromEntries(LOOKUPS.map(name => [name, fs[name]]));
+  const promised = Object.fromEntries(INVENTORY_LOOKUPS.map(name => [name, fs.promises[name]]));
   const nativeRealpath = fs.realpathSync.native;
   const calls = [];
   const recorder =
@@ -147,11 +152,15 @@ async function recorded(action, answer = () => undefined) {
       return answered === undefined ? original(file, ...rest) : answered;
     };
   for (const name of LOOKUPS) fs[name] = recorder(name, originals[name]);
+  // An async function, so an Error the recorder throws is the call's rejection.
+  for (const name of INVENTORY_LOOKUPS)
+    fs.promises[name] = async (...given) => recorder(name, promised[name])(...given);
   fs.realpathSync.native = recorder('realpathSync', nativeRealpath);
   try {
     return { result: await action(), calls };
   } finally {
     Object.assign(fs, originals);
+    Object.assign(fs.promises, promised);
     fs.realpathSync.native = nativeRealpath;
   }
 }

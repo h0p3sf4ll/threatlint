@@ -307,4 +307,65 @@ describe('Feature: on Windows Read and Grep look up nothing beyond a link that l
       }
     },
   );
+
+  it(
+    'Scenario: Given back, a junction beside the folder that leads into its src, when the Read ' +
+      'tool is given ../out/back/a.txt, a path written outside the folder that leads back into ' +
+      'it, and Read and Grep are given ../out/marker.txt, ../out/mis and ../out/dir, then the ' +
+      'first is read as before and the others are refused: a path written outside the folder ' +
+      'is still resolved, since it may be the folder under another spelling, so the answer ' +
+      'still tells whether a name out there leads back into the folder',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, out } = scratch(t, 'dotted-targets');
+      plant(path.join(repo, 'src'), path.join(out, 'back'));
+      const { tools, calls } = loadToolsWithFakeExecFile();
+      const read = word => tools.executeTool('Read', { file_path: word }, repo);
+      const grep = word => tools.executeTool('Grep', { pattern: 'alpha', path: word }, repo);
+      assert.equal(await read('../out/back/a.txt'), '1\talpha\n2\t');
+      for (const word of ['../out/marker.txt', '../out/mis', '../out/dir']) {
+        assert.equal(
+          await read(word),
+          'Error: file not found or access outside the repository denied',
+          word,
+        );
+        assert.equal(await grep(word), 'Error: search path is outside the repository', word);
+      }
+      assert.equal(calls.length, 0);
+    },
+  );
+
+  it(
+    'Scenario: Given in the folder L, a junction to a folder outside it, Lb, a junction to a ' +
+      'junction outside the folder that leads back into it, and in, a junction to its src, ' +
+      'when the Glob tool is given **/*.txt, L/*, Lb/* and in/* with every call recorded, then ' +
+      'it prints the folder\u2019s own files alone, none through a link, and looks up the ' +
+      'folder itself and lists it and its src, nothing outside the folder and nothing through ' +
+      'a link: the inventory passes by every link',
+    async t => {
+      const { repo, out } = scratch(t, 'dotted-targets');
+      plant(out, path.join(repo, 'L'));
+      plant(path.join(repo, 'src'), path.join(out, 'back'));
+      plant(path.join(out, 'back'), path.join(repo, 'Lb'));
+      plant(path.join(repo, 'src'), path.join(repo, 'in'));
+      const none = '(no matches within the 20,000-file inventory limit)';
+      for (const [pattern, printed] of [
+        ['**/*.txt', 'marker.txt\nsrc/a.txt'],
+        ['L/*', none],
+        ['Lb/*', none],
+        ['in/*', none],
+      ]) {
+        const { tools } = loadToolsWithFakeExecFile();
+        const { result, calls } = await recorded(() =>
+          tools.executeTool('Glob', { pattern }, repo),
+        );
+        assert.equal(result, printed, pattern);
+        assert.deepEqual(
+          calls.map(call => `${call.name} ${path.relative(repo, call.file)}`).sort(),
+          ['readdir ', 'readdir src', 'realpathSync '],
+          pattern,
+        );
+      }
+    },
+  );
 });

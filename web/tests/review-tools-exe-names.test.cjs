@@ -143,6 +143,102 @@ describe('Feature: words the .exe reading leaves alone', () => {
   );
 });
 
+/**
+ * The scratch folder with, in repo: the plain file notes.lnk and the folder Dd.lnk, and, where
+ * symbolic links can be made (`links`), the file links that stay in repo: Ll.lnk (to src\a.txt),
+ * Sin.lnk (to the folder src) and Tin (to Ll); and the file links out of repo: Fl.lnk, Z.exe.lnk,
+ * W.lnk.lnk, Fz.exe.lnk, Fv..lnk, 'Fw .lnk' and the mapped name of Um:x with .lnk (to the
+ * marker.txt above repo), src/Gl.lnk (the same from src), Xfl.lnk and Xm..lnk (to the folder out),
+ * Tl (to Fl), Tzl (to Z.exe), Tv (to Fv.) and Txf (to Xfl\marker.txt); and beside repo Fol.lnk (to
+ * marker.txt) and Xo.lnk (to out).
+ */
+function lnkFixture(t) {
+  const made = scratch(t, 'lnk-names');
+  const { repo, top } = made;
+  const at = (...names) => path.join(repo, ...names);
+  fs.writeFileSync(at('notes.lnk'), 'notes\n');
+  fs.mkdirSync(at('Dd.lnk'));
+  const up = '..\\marker.txt';
+  made.links = [
+    ['src\\a.txt', at('Ll.lnk')],
+    ['src', at('Sin.lnk')],
+    ['Ll', at('Tin')],
+    [up, at('Fl.lnk')],
+    [up, at('Z.exe.lnk')],
+    [up, at('W.lnk.lnk')],
+    [up, at('Fz.exe.lnk')],
+    [up, at('Fv..lnk')],
+    [up, at('Fw .lnk')],
+    [up, at(`Um${COLON}x.lnk`)],
+    ['..\\..\\marker.txt', at('src', 'Gl.lnk')],
+    ['..\\out', at('Xfl.lnk')],
+    ['..\\out', at('Xm..lnk')],
+    ['Fl', at('Tl')],
+    ['Z.exe', at('Tzl')],
+    ['Fv.', at('Tv')],
+    ['Xfl\\marker.txt', at('Txf')],
+    ['marker.txt', path.join(top, 'Fol.lnk')],
+    ['out', path.join(top, 'Xo.lnk')],
+  ].every(([target, link]) => plant(target, link, 'file'));
+  return made;
+}
+
+describe('Feature: words the .lnk reading leaves alone', () => {
+  it(
+    'Scenario: Given a folder with the plain file notes.lnk and the folder Dd.lnk, when Bash ' +
+      'runs cat notes, cat notes/x, cat Dd, ls Dd and cat Hn. (no name Hn is there under any ' +
+      'spelling), then each runs: a program opens name.lnk for name only when it is a symbolic ' +
+      'link',
+    async t => {
+      const { repo } = lnkFixture(t);
+      for (const command of ['cat notes', 'cat notes/x', 'cat Dd', 'ls Dd', 'cat Hn.'])
+        assert.equal(await verdict(repo, command), 'runs', command);
+    },
+  );
+
+  it(
+    'Scenario: Given the links Ll.lnk to a file in the folder, Sin.lnk to the folder src, Tin ' +
+      'to Ll, and Fz.exe.lnk and Fl.lnk out of the folder, when Bash runs cat Ll, cat Tin, cat ' +
+      'Sin/a.txt, ls Sin and cat Fz on Windows, then each runs: a name.lnk that stays in the ' +
+      'folder is the folder\u2019s own, and no program opens Fz.exe.lnk for Fz; and cat Fl.lnk, ' +
+      'the link out of the folder under its own name, gets the refusal of a link that escapes ' +
+      'as before',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const command of ['cat Ll', 'cat Tin', 'cat Sin/a.txt', 'ls Sin', 'cat Fz'])
+        assert.equal(await verdict(made.repo, command), 'runs', command);
+      assert.equal(await verdict(made.repo, 'cat Fl.lnk'), 'escapes');
+    },
+  );
+
+  it(
+    'Scenario: Given the links Fl.lnk and src/Gl.lnk out of the folder and Tl, a link to Fl, ' +
+      'when the Read and Grep tools are given Fl, src/Gl, Tl and Xfl/marker.txt on Windows, ' +
+      'then each refuses with its own sentence as before: Node\u2019s own calls add no .lnk',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const word of ['Fl', 'src/Gl', 'Tl', 'Xfl/marker.txt']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Read', { file_path: word }, made.repo),
+          'Error: file not found or access outside the repository denied',
+          word,
+        );
+        assert.equal(
+          await tools.executeTool('Grep', { pattern: 'm', path: word }, made.repo),
+          'Error: search path is outside the repository',
+          word,
+        );
+        assert.equal(calls.length, 0, word);
+      }
+    },
+  );
+});
+
 /** The commands of each program that opens `word`, as a word, an attached value or a git part. */
 const programsWith = word => [
   `cat ${word}`,
