@@ -735,11 +735,22 @@ async function scannerFlows(page) {
     url: 'https://dojo.example.test',
     token: 'synthetic-dojo-token-0000',
   });
+  // Closing the sub-card clears its secret inputs, so the masked state is read with it open again:
+  // Manage shows an empty token field whose placeholder is the mask, never the saved token.
+  await page
+    .locator('[data-integration=defectdojo] .integration-row-actions button', { hasText: 'Manage' })
+    .click();
+  await page.locator('#dojo-form').waitFor({ state: 'visible' });
+  await page.waitForFunction(
+    () => document.getElementById('dojo-token').placeholder === '••••••••••••',
+  );
   assert.equal(
-    (await page.locator('#dojo-token').inputValue()) === 'synthetic-dojo-token-0000',
-    false,
+    await page.locator('#dojo-token').inputValue(),
+    '',
     'the token is masked after saving',
   );
+  await page.locator('#integration-connect-dialog .close-dialog').click();
+  await page.locator('#integration-connect-dialog').waitFor({ state: 'hidden' });
   await page.locator('[data-integration=sonarqube] .integration-row-actions button').click();
   assert.equal(
     await page.locator('#sonar-form').isVisible(),
