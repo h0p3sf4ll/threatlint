@@ -9,6 +9,7 @@ const { minimatch } = require('minimatch');
 const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
 const {
   WINDOWS_DRIVE,
+  isWindowsDevice,
   msysName,
   windowsReading,
   windowsReadings,
@@ -351,6 +352,12 @@ function safeResolvePath(repoPath, filePath, budget = undefined) {
     if (!inside(base, full) || windowsReading(base, path.relative(base, full)) === null)
       return null;
   }
+  // So is a path with a reserved device name before its last name: realpath looks up each name in
+  // turn, and that name would be the last of its lookup's path (holdsDeviceName).
+  if (reading !== undefined) {
+    const names = path.relative(repoPath, path.resolve(repoPath, filePath)).split(path.sep);
+    if (names.some(isWindowsDevice)) return null;
+  }
   // So is a path through a link that leads to a share, before realpath could follow it: walked in
   // the form Win32 reads ('lnk:x' is a stream of what lnk points at, and realpath follows lnk where
   // lstat of 'lnk:x' finds nothing), and as written, which is what realpath looks up.
@@ -597,6 +604,8 @@ function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined
     budget && process.platform === 'win32' ? firstOutsideName(repoPath, file) : undefined;
   if (outside === undefined) return exists(budget, file, repoPath);
   lookUp(budget, 1, outside);
+  // A reserved device name is never the last name of a lookup: it counts as there, unasked.
+  if (isWindowsDevice(path.basename(outside))) return true;
   try {
     fs.lstatSync(outside);
     return true;
@@ -657,6 +666,9 @@ function openedPath(root, arg, budget = undefined) {
       continue;
     }
     if (budget && !inside(root, next)) return next;
+    // On Windows a reserved device name is not looked up: the share walk listed its folder and
+    // found none there (holdsDeviceName), so the walk ends as at a missing name.
+    if (process.platform === 'win32' && isWindowsDevice(part)) return rest();
     let link;
     try {
       link = fs.lstatSync(next).isSymbolicLink();
@@ -700,6 +712,24 @@ function throughRoot(root, anchor, parts) {
 }
 
 const WINDOWS_LINK_HOPS = 32;
+
+/**
+ * Whether `folder` holds a name that is a reserved device name (isWindowsDevice), asked by listing
+ * the folder, which counts one lookup and the folder's text. Win32 opens a device name only as the
+ * last name of a path, and a walk looks up each name of a word or of a link's target in turn, so a
+ * name before the last ('cat src/COM1/../a.txt', 'grep x http://con.example.com/x') would be the
+ * last name of that lookup's path: no walk makes that lookup. No Win32 program can make such a
+ * name, so an honest folder holds none and the walk goes on as at a missing name; one that is
+ * there (made through the NT interface, and so possibly a link) refuses the path unread.
+ */
+function holdsDeviceName(budget, folder) {
+  lookUp(budget, 1, folder);
+  try {
+    return fs.readdirSync(folder).some(isWindowsDevice);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * On Windows, whether the links on the way to `arg`, read from `root` the way openedPath reads it
@@ -768,6 +798,10 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     // The first name outside the root: reached through a link, the word is refused; on the word's
     // own text, the walk ends there.
     if (budget && !inside(root, next)) return hops > 0;
+    // A reserved device name is never the last name of a lookup: the folder is listed instead, and
+    // the path is refused when a device name is there, and ends here, as at a missing name, when
+    // none is (holdsDeviceName).
+    if (isWindowsDevice(part)) return holdsDeviceName(budget, current);
     let stats;
     try {
       stats = fs.lstatSync(next);

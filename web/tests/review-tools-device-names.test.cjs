@@ -16,7 +16,17 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { WINDOWS, plant, scratch, verdict } = require('./helpers/review-tool-words.cjs');
+const { isWindowsDevice } = require('../lib/windows-paths.cjs');
+const {
+  VERDICTS,
+  WINDOWS,
+  loadToolsWithFakeExecFile,
+  missing,
+  plant,
+  recorded,
+  scratch,
+  verdict,
+} = require('./helpers/review-tool-words.cjs');
 
 const ONLY_WINDOWS = 'only Windows reserves device names and limits a path to 260 characters';
 
@@ -56,6 +66,137 @@ describe('Feature: on Windows the walks look up a path of more than 260 characte
       assert.equal(await verdict(repo, `cat ${names.join('/')}/a.txt`), 'runs');
       assert.equal(await verdict(repo, `cat ${names.join('/')}/L/marker.txt`), 'escapes');
       assert.equal(await verdict(repo, `cat ${names.join('/')}/L/../marker.txt`), 'escapes');
+    },
+  );
+});
+
+/**
+ * What `tool` answers `input` in `repo`, and the calls whose path ends in a device name, none of
+ * which is made (the recorder answers "missing"). `links` maps a path to the target text of a
+ * stand-in link there: lstat finds a link, readlink reads the text and nothing follows it.
+ * `listings` maps a folder to the names the recorder lists there in place of the file system.
+ */
+async function withDevicesRecorded(repo, tool, input, { links = new Map(), listings = new Map() }) {
+  const { tools } = loadToolsWithFakeExecFile();
+  const { result, calls } = await recorded(
+    () => tools.executeTool(tool, input, repo),
+    (name, file) => {
+      if (isWindowsDevice(path.basename(file))) return missing(name);
+      if (name === 'readdirSync' && listings.has(file)) return listings.get(file);
+      if (!links.has(file)) return undefined;
+      const no = () => false;
+      if (name === 'lstatSync') return { isSymbolicLink: () => true, isFile: no, isDirectory: no };
+      return name === 'readlinkSync' ? links.get(file) : missing(name);
+    },
+  );
+  const onDevices = calls
+    .filter(call => isWindowsDevice(path.basename(call.file)))
+    .map(call => `${call.name} ${path.relative(repo, call.file)}`);
+  return { result, onDevices };
+}
+
+/** Commands whose words hold a reserved device name before their last name, in src or in repo. */
+const DEVICE_WORDS = [
+  'cat src/COM1/../a.txt',
+  'cat src/CON/../a.txt',
+  'ls src/NUL/..',
+  'cat src/AUX/x/../../a.txt',
+  'cat src/LPT1.txt/../a.txt',
+  'cat src/nul/x',
+  "cat 'src\\nul\\x'",
+  'cat ../repo/src/COM1/../a.txt',
+  'cat src/con:x/../a.txt',
+  "cat 'src/prn /../a.txt'",
+  "grep 'src/con/x' src",
+  'grep -n a --file=src/COM1/../a.txt src/a.txt',
+  'git log -- src/CON/../a.txt',
+  'git show HEAD:src/COM1/../a.txt',
+];
+
+describe('Feature: on Windows no walk looks up a path that ends in a reserved device name', () => {
+  it(
+    'Scenario: Given words that hold a reserved device name before their last name ' +
+      '(src/COM1/../a.txt, src/CON/../a.txt, src/NUL/.., src/AUX/x/../../a.txt, ' +
+      'src/LPT1.txt/../a.txt, src/nul/x, a name cut at a colon or ending in a space, as a word, ' +
+      'a value of grep --file=, a git word and a part after a colon) in a folder that holds no ' +
+      'such name, when Bash runs each on Windows with every call on a device name recorded, ' +
+      'then each runs as before, and no call is made on a path that ends in a device name: the ' +
+      'walk lists the folder instead and ends there as at a missing name',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      for (const command of DEVICE_WORDS) {
+        const { result, onDevices } = await withDevicesRecorded(repo, 'Bash', { command }, {});
+        assert.equal(VERDICTS.get(result), 'runs', `${command}: ${result}`);
+        assert.deepEqual(onDevices, [], command);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given the same words in a folder a recorder lists as holding a device name ' +
+      '(COM1 in src), when Bash runs each on Windows, then each gets the refusal of a link that ' +
+      'escapes, unread: only the NT interface can make such a name, and it may be a link',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      const listings = new Map([[path.join(repo, 'src'), ['a.txt', 'COM1']]]);
+      for (const command of DEVICE_WORDS) {
+        const seen = await withDevicesRecorded(repo, 'Bash', { command }, { listings });
+        assert.equal(VERDICTS.get(seen.result), 'escapes', `${command}: ${seen.result}`);
+        assert.deepEqual(seen.onDevices, [], command);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given DL, a link whose target a recorder gives as a\\NUL\\..\\marker.txt, where ' +
+      'a is a folder, when Bash runs cat DL on Windows, then no call is made on a path that ends ' +
+      'in a device name, and the word is refused as a link that escapes exactly when the ' +
+      'recorder lists a device name in a',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      fs.mkdirSync(path.join(repo, 'a'));
+      const links = new Map([[path.join(repo, 'DL'), 'a\\NUL\\..\\marker.txt']]);
+      const input = { command: 'cat DL' };
+      const none = await withDevicesRecorded(repo, 'Bash', input, { links });
+      const listings = new Map([[path.join(repo, 'a'), ['NUL']]]);
+      const there = await withDevicesRecorded(repo, 'Bash', input, { links, listings });
+      assert.equal(VERDICTS.get(none.result), 'runs', none.result);
+      assert.equal(VERDICTS.get(there.result), 'escapes', there.result);
+      assert.deepEqual([...none.onDevices, ...there.onDevices], []);
+    },
+  );
+
+  it(
+    'Scenario: Given src\\..\\..\\nul.x\\zz, a word without a slash whose first name outside ' +
+      'the folder is a device name, when Bash runs cat with it on Windows, then it gets the ' +
+      'outside refusal, the name counted as there, and no call is made on a path that ends in a ' +
+      'device name',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      const input = { command: "cat 'src\\..\\..\\nul.x\\zz'" };
+      const seen = await withDevicesRecorded(repo, 'Bash', input, {});
+      assert.equal(VERDICTS.get(seen.result), 'outside', seen.result);
+      assert.deepEqual(seen.onDevices, []);
+    },
+  );
+
+  it(
+    'Scenario: Given the path src/COM1/a.txt, when the Read and Grep tools are given it on ' +
+      'Windows, then each refuses with its own sentence as before, and no call is made on a path ' +
+      'that ends in a device name',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = scratch(t, 'device-names');
+      const read = await withDevicesRecorded(repo, 'Read', { file_path: 'src/COM1/a.txt' }, {});
+      assert.equal(read.result, 'Error: file not found or access outside the repository denied');
+      const input = { pattern: 'a', path: 'src/COM1/a.txt' };
+      const grep = await withDevicesRecorded(repo, 'Grep', input, {});
+      assert.equal(grep.result, 'Error: search path is outside the repository');
+      assert.deepEqual([...read.onDevices, ...grep.onDevices], []);
     },
   );
 });
