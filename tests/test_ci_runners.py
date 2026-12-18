@@ -59,15 +59,27 @@ def _run(tmp_path, repo_env=None, **variables):
     return subprocess.run(["bash", str(RUNNER)], capture_output=True, text=True, env=env, cwd=repo)
 
 
+# A retired id runs the agent that replaced it, and the reports are named after the new id.
+@pytest.mark.parametrize(
+    "agent, resolved, mode",
+    [
+        ("appsec-code-reviewer", "appsec-code-reviewer", "pr-review"),
+        ("appsec-fp-reviewer", "appsec-findings-reviewer", "fp-review"),
+    ],
+    ids=["current", "retired"],
+)
 @POSIX_SHELL
-def test_runner_resolves_agent_mode_and_commit_range_without_calling_a_model(tmp_path):
-    result = _run(tmp_path, TL_AGENT="appsec-code-reviewer")
+def test_runner_resolves_agent_mode_and_commit_range_without_calling_a_model(
+    tmp_path, agent, resolved, mode
+):
+    result = _run(tmp_path, TL_AGENT=agent)
     assert result.returncode == 0, result.stderr
-    assert "agent=appsec-code-reviewer mode=pr-review provider=claude" in result.stdout
+    assert f"agent={resolved} mode={mode} provider=claude" in result.stdout
     assert (
         "gate=high/warn" in result.stdout
-        and f"report={tmp_path / 'out'}/threatlint-appsec-code-reviewer.md" in result.stdout
+        and f"report={tmp_path / 'out'}/threatlint-{resolved}.md" in result.stdout
     )
+    assert "threatlint:" not in result.stderr
 
 
 # The other unsafe inputs are refused in test_ci_runner_scripts_shell_invariants.py (REFUSED);

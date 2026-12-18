@@ -30,19 +30,87 @@ def test_native_agent_install_includes_canonical_handoff_contracts(
         codex=False,
         copilot=provider == "copilot",
     )
-    # A file installed under a retired agent id is the user's to remove (docs/agents.md); install
-    # writes the current id beside it and never deletes it.
-    retired = tmp_path / directory / f"appsec-fp-reviewer{suffix}"
-    retired.parent.mkdir(parents=True)
-    retired.write_text("installed before the rename", encoding="utf-8")
     assert installation.cmd_install(args) == 0
-    assert retired.read_text(encoding="utf-8") == "installed before the rename"
     if provider == "claude":
         assert (tmp_path / ".claude/agent-contracts.json").is_file()
     for agent, contract in agent_contracts().items():
         text = (tmp_path / directory / f"{agent}{suffix}").read_text(encoding="utf-8")
         assert contract["inputs"] in text
         assert contract["boundaries"] in text
+
+
+def _retired_agent(description, extra=""):
+    return f"---\nname: appsec-fp-reviewer\ndescription: {description}\n{extra}---\n\nbody\n"
+
+
+# A copy installed under the retired id appsec-fp-reviewer, as each installer wrote it: the
+# description Threatlint shipped is kept, and the Codex installer adds its generated-file marker.
+RETIRED_OWNED = _retired_agent(
+    '"Use to adjudicate SARIF, Semgrep JSON, and security-report findings. Produces a professional'
+    " evidence-based findings report with prioritized proposed code fixes, safe scanner tuning,"
+    ' regression tests, and an engineering remediation plan."',
+    "skills: [threatlint-finding-triage]\n",
+)
+# The first packaged release names no threatlint-* skill; its description still identifies it.
+RETIRED_FIRST_RELEASE = _retired_agent(
+    '"Use proactively to triage security scanner findings as true or false positives and generate'
+    " precise Semgrep rule tuning. Accepts SARIF files, Semgrep JSON output, or findings from"
+    ' threatlint reports."'
+)
+RETIRED_CODEX = f"---\nname: appsec-fp-reviewer\n---\n\n{installation._CODEX_MARKER}\n\nbody\n"
+# A user-authored file of the same name that uses Threatlint skills: its description is not one
+# Threatlint shipped, so neither command touches it.
+RETIRED_USER = (
+    "---\nname: appsec-fp-reviewer\ndescription: Our own triage agent\n"
+    "skills: [threatlint-finding-triage]\n---\n\nteam instructions\n"
+)
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=["threatlint-copy", "user-file"])
+@pytest.mark.parametrize(
+    "client,local,path,installed",
+    [
+        ("claude", True, ".claude/agents/appsec-fp-reviewer.md", RETIRED_OWNED),
+        ("claude", False, "home/.claude/agents/appsec-fp-reviewer.md", RETIRED_OWNED),
+        ("copilot", True, ".github/agents/appsec-fp-reviewer.agent.md", RETIRED_OWNED),
+        ("copilot", False, "home/.copilot/agents/appsec-fp-reviewer.agent.md", RETIRED_OWNED),
+        ("codex", True, ".codex/skills/appsec-fp-reviewer/SKILL.md", RETIRED_CODEX),
+        ("codex", False, "codex-home/skills/appsec-fp-reviewer/SKILL.md", RETIRED_CODEX),
+        ("lmstudio", False, "home/.lmstudio/agents/appsec-fp-reviewer/SKILL.md", RETIRED_OWNED),
+    ],
+)
+def test_install_and_uninstall_remove_only_threatlint_copies_under_a_retired_agent_id(
+    tmp_path, monkeypatch, capsys, client, local, path, installed, owned
+):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    args = argparse.Namespace(
+        local=local,
+        directory=str(tmp_path),
+        yes=True,
+        quiet=False,
+        **{name: name == client for name in ("codex", "copilot", "lmstudio")},
+    )
+    retired = tmp_path / path
+    content = installed if owned else RETIRED_USER
+
+    def plant():
+        retired.parent.mkdir(parents=True, exist_ok=True)
+        retired.write_text(content, encoding="utf-8")
+
+    plant()
+    assert installation.cmd_install(args) == 0
+    assert retired.exists() is not owned
+    assert ("(retired id, now appsec-findings-reviewer)" in capsys.readouterr().out) is owned
+    if owned and path.endswith("SKILL.md"):
+        assert not retired.parent.exists()
+    if client == "lmstudio":  # LM Studio has no uninstall
+        return
+    plant()
+    assert installation.cmd_uninstall(args) == 0
+    assert retired.exists() is not owned
+    if not owned:
+        assert retired.read_text(encoding="utf-8") == RETIRED_USER
 
 
 def test_uninstall_removes_bundled_scripts_and_preserves_custom_content(tmp_path):
@@ -281,11 +349,23 @@ def test_given_a_declined_install_when_it_prints_its_plan_then_it_counts_every_c
         codex=False,
         copilot=False,
     )
+    retired = tmp_path / ".claude" / "agents" / "appsec-fp-reviewer.md"
+    retired.parent.mkdir(parents=True)
+    retired.write_text(RETIRED_FIRST_RELEASE, encoding="utf-8")
     assert installation.cmd_install(args) == 1
     lines = capsys.readouterr().out.splitlines()
     assert f"  Commands    : {len(COMMAND_STEMS)} files" in lines
     assert len(COMMAND_STEMS) == 50
-    assert not (tmp_path / ".claude").exists()
+    # The plan names the retired copy it would remove; declining leaves everything in place.
+    assert (
+        "  Removes     : agents/appsec-fp-reviewer.md (retired id, now appsec-findings-reviewer)"
+        in lines
+    )
+    assert retired.read_text(encoding="utf-8") == RETIRED_FIRST_RELEASE
+    assert {path.name for path in (tmp_path / ".claude").rglob("*")} == {
+        "agents",
+        "appsec-fp-reviewer.md",
+    }
 
 
 def test_given_the_list_command_when_run_then_it_names_each_slash_command_once(capsys):

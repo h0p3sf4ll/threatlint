@@ -75,8 +75,6 @@ print(modes[agent], agent)
 PY
 )" || die "could not resolve the mode of agent $TL_AGENT"
 mode="${resolved%% *}"
-# A caller's steps after the run (MR or PR comment, Code Quality) still name the reports after the id they set.
-[ "${resolved#* }" = "$TL_AGENT" ] || echo "threatlint: agent $TL_AGENT is now ${resolved#* }; the reports are named after ${resolved#* }, so set TL_AGENT to it" >&2
 TL_AGENT="${resolved#* }"
 
 cd "$TL_SOURCE" || die "cannot enter TL_SOURCE=$TL_SOURCE"

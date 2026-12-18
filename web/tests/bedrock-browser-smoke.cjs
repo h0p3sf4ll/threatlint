@@ -120,9 +120,9 @@ async function filesBelow(directory) {
       await claudeChoices
         .locator('input[name=provider]')
         .evaluateAll(inputs => inputs.map(input => input.value)),
-      ['claude', 'claude-code', 'bedrock'],
+      ['claude', 'claude-code', 'bedrock', 'foundry-claude'],
     );
-    for (const label of ['Anthropic API', 'Claude Code', 'Amazon Bedrock']) {
+    for (const label of ['Anthropic API', 'Claude Code', 'Amazon Bedrock', 'Microsoft Foundry']) {
       assert.equal(
         await claudeChoices.getByText(label, { exact: true }).isVisible(),
         true,

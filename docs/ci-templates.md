@@ -207,7 +207,7 @@ Bitbucket Pipelines, Jenkins and [GitLab CI/CD](#gitlab-cicd) run the same share
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TL_AGENT` | `appsec-code-reviewer` | Agent to run. A retired ID (`appsec-fp-reviewer`) runs the agent that replaced it, but the reports are named after the new ID (`threatlint-appsec-findings-reviewer.md`), so the GitLab MR note and Code Quality report and the Bitbucket PR comment, which look for the ID you set, are skipped: set the new ID. |
+| `TL_AGENT` | `appsec-code-reviewer` | Agent to run. A retired ID (`appsec-fp-reviewer`) is still accepted and mapped to the agent that replaced it (`appsec-findings-reviewer`). The reports are named after the new ID (`threatlint-appsec-findings-reviewer.md`); the GitLab MR note and Code Quality report and the Bitbucket PR comment map the retired ID the same way, so they work with either ID. |
 | `TL_PROVIDER` | `claude` | `claude`, `openai` or `github-models` |
 | `TL_FAIL_ON` | `high` | `none`, `low`, `medium`, `high` or `critical` |
 | `TL_GATE_MODE` | `warn` | `warn` reports qualifying findings; `fail` fails the step |
@@ -511,6 +511,9 @@ Comments by the build service, system comments, and Threatlint's own replies are
   before they fetch Threatlint, and the shared runner removes its report and SARIF paths before
   any step that can fail on the checkout's content. A report the change under review plants is
   never posted as the Threatlint note, Code Quality report or PR comment, nor kept as an artifact.
+  The GitLab and Bitbucket steps after the run take the agent ID only from the caller's `TL_AGENT`
+  (a retired ID mapped to its replacement), never from a file the agent could write, so a run cannot
+  choose which report is posted or overwrite another Threatlint job's MR note or PR comment.
 - Review which source/report content the selected provider receives. Claude can
   inspect repository files; prompt-based providers receive a bounded snapshot.
   Read-only agent instructions are not an execution sandbox.
