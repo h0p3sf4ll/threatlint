@@ -55,6 +55,12 @@
           label: 'False-positive close transition ID',
           placeholder: 'e.g. 31',
         },
+        {
+          name: 'triageQuery',
+          label: 'Security findings JQL',
+          placeholder: 'project = SEC AND labels = security',
+          maxLength: 1000,
+        },
       ],
     },
     {
