@@ -775,6 +775,36 @@ describe('Feature: administrators invite members by email and the invitee joins 
     assert.equal(company.body.role, 'viewer');
   });
 
+  it('Scenario: Given an administrator still signed in, when they open an invitation addressed to someone else, then the answer is member with the organization, their role and the invitation are unchanged, and the invitee can still accept it', async t => {
+    const { app, admin } = await acme(t);
+    assert.equal(
+      (await app.invite(admin.cookie, { email: 'work@example.test', role: 'viewer' })).status,
+      201,
+    );
+    const token = app.mail.token('work@example.test');
+    const own = await app.personal('github|admin', {
+      email: 'admin@example.test',
+      email_verified: true,
+    });
+    const opened = await app.accept(own, token);
+    assert.equal(opened.status, 200);
+    assert.equal(opened.body.status, 'member');
+    assert.equal(opened.body.company.organizationId, 'org_Acme');
+    assert.deepEqual(
+      (await app.call('/api/access/invitations', { cookie: admin.cookie })).body.invitations.map(
+        value => [value.email, value.status, value.claimedBy],
+      ),
+      [['work@example.test', 'pending', undefined]],
+    );
+    assert.equal((await app.login('github|admin', 'org_Acme')).body.role, 'administrator');
+    const invitee = await app.personal('github|invitee', {
+      email: 'work@example.test',
+      email_verified: true,
+    });
+    assert.equal((await app.accept(invitee, token)).body.status, 'accepted');
+    assert.equal((await app.login('github|invitee', 'org_Acme')).body.role, 'viewer');
+  });
+
   it('Scenario: Given an administrator invitation, when the invitee accepts with the invited verified email, then it still waits for approval, and a declined claim grants nothing', async t => {
     const { app, admin } = await acme(t);
     assert.equal(

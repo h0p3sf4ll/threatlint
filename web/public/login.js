@@ -197,6 +197,7 @@
     $('organization-create').hidden = true;
     $('organizations-retry').hidden = true;
     $('invitation-retry').hidden = true;
+    $('invitation-workspaces').hidden = true;
     $('invitation-hint').hidden = true;
     $('organization-list').replaceChildren();
     $('login-error').textContent = '';
@@ -259,6 +260,7 @@
     $('organization-create').hidden = true;
     $('organizations-retry').hidden = true;
     $('invitation-hint').hidden = true;
+    $('invitation-workspaces').hidden = true;
     $('workspace-description').textContent = description;
   }
   /** Accepts the pending invitation with the access token of the account that just signed in. */
@@ -293,20 +295,29 @@
       setPending(false);
       return;
     }
-    if (response.ok && result.status === 'accepted' && result.company) {
+    // An account that already belongs to the organization opens it; the invitation stays for its invitee.
+    if (response.ok && ['accepted', 'member'].includes(result.status) && result.company) {
       clearInvitation();
-      $('login-title').textContent = 'Invitation accepted';
-      invitationOptions(`You’ve joined ${result.company.name}. Opening it now.`);
+      const joined = result.status === 'accepted';
+      $('login-title').textContent = joined ? 'Invitation accepted' : 'Already a member';
+      invitationOptions(
+        joined
+          ? `You’ve joined ${result.company.name}. Opening it now.`
+          : `You’re already a member of ${result.company.name}. Opening it now.`,
+      );
       renderOrganizations([result.company]);
       await openOrganization(result.company);
       return;
     }
     if (response.ok && result.status === 'awaiting_approval') {
-      // The token stays in this tab, so signing in again here opens the organization once approved.
+      // The token is no longer needed: once approved, the organization is among this account's
+      // workspaces. Keeping it would bring every later sign-in in this tab back to this screen.
+      clearInvitation();
       $('login-title').textContent = 'Waiting for approval';
       invitationOptions(
-        'An administrator of this organization needs to confirm this account. You’ll be able to open it once they do.',
+        'An administrator of this organization needs to confirm this account. Once they do, it’s among your workspaces. To accept with another account, use another account and open the link from your email again.',
       );
+      $('invitation-workspaces').hidden = false;
       setPending(false);
       return;
     }
@@ -328,6 +339,9 @@
   }
   $('invitation-retry')?.addEventListener('click', () => {
     if (!pending) void acceptInvitation();
+  });
+  $('invitation-workspaces')?.addEventListener('click', () => {
+    if (!pending) void loadWorkspaces();
   });
   $('personal-workspace')?.addEventListener('click', () => {
     if (!pending) personal();

@@ -48,6 +48,7 @@ function loginPage() {
     nodes['organization-list'],
     nodes['organization-create'],
     nodes['organizations-retry'],
+    nodes['invitation-workspaces'],
     nodes['personal-workspace'],
     nodes['use-another-account'],
   );
@@ -547,50 +548,77 @@ describe('Feature: an invitation link joins its organization after sign-in', () 
   );
 
   it(
-    'Scenario: Given a pending invitation, when sign-in completes and the invitation is ' +
-      'accepted, then accept is called with the personal access token instead of discovery, ' +
-      'the token is cleared and the organization opens',
+    'Scenario Outline: Given a pending invitation, when sign-in completes and the invitation is ' +
+      'accepted, or the account is already a member, then accept is called with the personal ' +
+      'access token instead of discovery, the token is cleared and the organization opens',
     async () => {
-      const bodies = [];
-      const ui = await returned({
-        accept: body => {
-          bodies.push(body);
-          return response({ status: 'accepted', company: acme });
-        },
-      });
-      assert.deepEqual(urls(ui), ['/auth/invitations/accept']);
-      const sent = ui.requests[0].options;
-      assert.equal(sent.method, 'POST');
-      assert.equal(sent.headers.Authorization, 'Bearer personal-access-token');
-      assert.equal(sent.headers['X-Threatlint-Profile'], 'personal-profile');
-      assert.deepEqual(bodies, [{ token: TOKEN }]);
-      assert.deepEqual(ui.tokens, ['personal']);
-      assert.equal(ui.values.has(INVITATION_KEY), false);
-      assert.deepEqual(ui.openings, [acme]);
-      assert.equal(ui.nodes['organization-create'].hidden, true);
-      assert.equal(ui.nodes['organization-list'].children.length, 1);
-      assert.equal(text(ui, 'workspace-description'), 'You’ve joined Acme. Opening it now.');
+      for (const [status, description] of [
+        ['accepted', 'You’ve joined Acme. Opening it now.'],
+        ['member', 'You’re already a member of Acme. Opening it now.'],
+      ]) {
+        const bodies = [];
+        const ui = await returned({
+          accept: body => {
+            bodies.push(body);
+            return response({ status, company: acme });
+          },
+        });
+        assert.deepEqual(urls(ui), ['/auth/invitations/accept'], status);
+        const sent = ui.requests[0].options;
+        assert.equal(sent.method, 'POST', status);
+        assert.equal(sent.headers.Authorization, 'Bearer personal-access-token', status);
+        assert.equal(sent.headers['X-Threatlint-Profile'], 'personal-profile', status);
+        assert.deepEqual(bodies, [{ token: TOKEN }], status);
+        assert.deepEqual(ui.tokens, ['personal'], status);
+        assert.equal(ui.values.has(INVITATION_KEY), false, status);
+        assert.deepEqual(ui.openings, [acme], status);
+        assert.equal(ui.nodes['organization-create'].hidden, true, status);
+        assert.equal(ui.nodes['organization-list'].children.length, 1, status);
+        assert.equal(text(ui, 'workspace-description'), description, status);
+      }
     },
   );
 
   it(
     'Scenario: Given an account the administrator must confirm, when the invitation is ' +
-      'accepted, then the page says so, keeps the token for a later sign-in in this tab and ' +
-      'offers no organization to create',
+      'accepted, then the page says so, clears the token, offers the workspaces or another ' +
+      'account and no organization to create, and the next sign-in in this tab finds the ' +
+      'workspaces instead of this screen',
     async () => {
-      const ui = await returned({ accept: () => response({ status: 'awaiting_approval' }) });
+      const ui = await returned({
+        organizations: [acme],
+        accept: () => response({ status: 'awaiting_approval' }),
+      });
       assert.equal(text(ui, 'login-title'), 'Waiting for approval');
       assert.equal(
         text(ui, 'workspace-description'),
-        'An administrator of this organization needs to confirm this account. You’ll be able to open it once they do.',
+        'An administrator of this organization needs to confirm this account. Once they do, it’s among your workspaces. To accept with another account, use another account and open the link from your email again.',
       );
-      assert.equal(ui.values.get(INVITATION_KEY), TOKEN);
+      assert.equal(ui.values.has(INVITATION_KEY), false);
       assert.deepEqual(ui.openings, []);
       assert.equal(ui.nodes['organization-create'].hidden, true);
       assert.equal(ui.nodes['workspace-options'].hidden, false);
       assert.equal(ui.nodes['invitation-retry'].hidden, true);
-      assert.equal(ui.nodes['personal-workspace'].disabled, false);
+      for (const id of ['invitation-workspaces', 'personal-workspace', 'use-another-account'])
+        assert.equal(ui.nodes[id].hidden || ui.nodes[id].disabled, false, id);
       assert.deepEqual(urls(ui), ['/auth/invitations/accept']);
+      await ui.nodes['invitation-workspaces'].trigger('click');
+      assert.deepEqual(urls(ui), ['/auth/invitations/accept', '/auth/organizations']);
+      assert.equal(ui.nodes['invitation-workspaces'].hidden, true);
+      assert.deepEqual(ui.openings, [], 'a deliberate choice');
+      await ui.nodes['organization-list'].children[0].trigger('click');
+      assert.deepEqual(ui.openings, [acme]);
+      const other = await returned({ accept: () => response({ status: 'awaiting_approval' }) });
+      await other.nodes['use-another-account'].trigger('click');
+      assert.deepEqual(urls(other), ['/auth/invitations/accept', '/auth/logout']);
+      const again = await returned({
+        storedInvitation: ui.values.get(INVITATION_KEY),
+        organizations: [acme],
+        accept: () => response({ status: 'awaiting_approval' }),
+      });
+      assert.deepEqual(urls(again), ['/auth/organizations']);
+      assert.notEqual(text(again, 'login-title'), 'Waiting for approval');
+      assert.deepEqual(again.openings, [acme]);
     },
   );
 

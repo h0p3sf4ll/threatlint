@@ -10,10 +10,14 @@
  * at most 200 open invitations and sends at most 20 invitation emails (new or resent) in a rolling
  * 24 hours. Email addresses and names are encrypted before they are stored (organization-records/codec.cjs).
  *
- * Accepting needs a signed-in federated identity. When the account's email is verified and is the
- * invited address, or a sub-address of its mailbox (name+tag@ for name@, see sameMailbox), the role
- * is saved first, then Auth0 adds the membership, then the invitation is accepted; a retry by the
- * same identity repeats nothing harmful. Any other account, and every administrator invitation, is
+ * Accepting needs a signed-in federated identity. An identity Auth0 already lists as a member of the
+ * organization (for example the administrator who sent the invitation, still signed in) only opens
+ * it, as status member: no claim is held, no role changes and the invitation stays open for its
+ * invitee; an approval of a claim by a member is refused as well, so no member's role is replaced.
+ * When the account's email is verified and is the invited address, or a sub-address of its mailbox
+ * (name+tag@ for name@, see sameMailbox), the role is saved first, then Auth0 adds the membership,
+ * then the invitation is accepted; a retry by the same identity repeats nothing harmful (after a
+ * failure that left it a member, it opens the organization). Any other account, and every administrator invitation, is
  * held as awaiting_approval for that exact issuer and subject until an administrator approves or
  * declines it. A later claim replaces the held one, and approve and decline name the subject they
  * were shown, so a replaced claim is never approved by mistake. An identity an administrator
@@ -235,6 +239,14 @@ function createInvitationService({
       return '';
     }
   }
+  /** Whether Auth0 lists member in company's organization; an identity an administrator removed never is. */
+  async function isMember(member, company) {
+    if (access.wasRemoved(member, company)) return false;
+    if (!management) throw managementUnavailable();
+    const values = await management.listUserOrganizations(member.subject);
+    if (!Array.isArray(values)) throw managementUnavailable();
+    return values.some(value => value?.id === company.organizationId);
+  }
   async function message(actor, { email, role, expiresAt }, token) {
     return invitationMessage({
       organization: actor.company.name,
@@ -414,6 +426,8 @@ function createInvitationService({
       throw fail(INVALID, 410);
     }
     if (found.tokenStatus !== 'active' || !OPEN.has(item.status)) throw fail(INVALID, 410);
+    // A member opening a link meant for someone else changes nothing and opens the organization.
+    if (await isMember(member, company)) return { status: 'member', company };
     const email = emailValue(details.email),
       verified = details.emailVerified === true;
     // A removed identity is never admitted by its own email: an administrator decides.
@@ -470,6 +484,9 @@ function createInvitationService({
     const member = { issuer: item.claimedBy.issuer, subject: item.claimedBy.subject };
     if (!permittedSubject(member.subject))
       throw fail('This account can no longer sign in. Decline it instead.', 409);
+    // Admitting a member would replace its role with the invited one, perhaps an administrator's.
+    if (await isMember(member, actor.company))
+      throw fail('This account is already a member of this organization. Decline it instead.', 409);
     // Approving an identity that was removed restores it; the list showed it as previously removed.
     const restore = access.wasRemoved(member, actor.company);
     return publicInvitation(

@@ -34,8 +34,9 @@ function signInClaimsAccepted(claims, { issuer, clientId }) {
  * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, logout,
  * organization discovery and creation, invitation acceptance, the /auth 404, the vendor SPA SDK, the
  * sign-in pages (including /invite, where an invitation link lands), the OAuth callback at / and the
- * /c/:slug company entry pages. POST /auth/invitations/accept answers { status: 'accepted', company }
- * or { status: 'awaiting_approval' } (lib/invitation-service.cjs); it is limited per profile.
+ * /c/:slug company entry pages. POST /auth/invitations/accept answers { status: 'accepted', company },
+ * { status: 'member', company } for an identity that already belongs to the organization, or
+ * { status: 'awaiting_approval' } (lib/invitation-service.cjs); it is limited per profile.
  * createWebApp registers them after /healthz and the /internal block and before the session and RBAC
  * gate. webRoot is the install's web/ folder. A sign-out waits for saved(inEffect, { signOut: true })
  * (web-server.cjs): once the database has it the answer is { ok: true }; otherwise it is still a success, { ok: true, saved: false, warning }, because
@@ -359,9 +360,10 @@ function registerAccountRoutes(
             displayName: identity.name || identity.nickname,
           }),
         );
-        if (result.status !== 'accepted') return res.json({ status: result.status });
+        if (result.status === 'awaiting_approval') return res.json({ status: result.status });
+        // Either answer opens the organization next, so no cached refusal may stand in its way.
         forgetMemberships();
-        res.json({ status: 'accepted', company: result.company });
+        res.json({ status: result.status, company: result.company });
       } catch (error) {
         if (error.code === 'userinfo_error' || error.name === 'UserInfoError')
           return res

@@ -49,7 +49,8 @@ async function fixture(t, open, { company = ACME } = {}) {
   });
   const accessFile = () =>
     path.join(access.scopeDirectory({ id: crypto.randomUUID(), company }), 'access.json');
-  const members = new Map(),
+  // Auth0 organization members by organization id; Alice already belongs to hers.
+  const members = new Map([[company.organizationId, new Set(['github|admin'])]]),
     calls = [];
   // Auth0 users, read for the inviter's email address and whether it is verified.
   const users = new Map([
@@ -58,6 +59,9 @@ async function fixture(t, open, { company = ACME } = {}) {
   const management = {
     async getUser(subject) {
       return users.get(subject) || null;
+    },
+    async listUserOrganizations(subject) {
+      return [...members].filter(([, set]) => set.has(subject)).map(([id]) => ({ id }));
     },
     async addMember(organizationId, subject) {
       // The role is saved before the membership exists.
@@ -439,6 +443,27 @@ for (const [name, open, options] of STORES)
         );
       });
 
+      it('Scenario: Given a member of the organization, when it opens an invitation with any email, then it only opens the organization: no claim, no role change, and the invitee can still accept', async t => {
+        const { service, admin, mail, calls, access, store } = await fixture(t, open);
+        await service.create(admin, { email: 'bob@acme.test' });
+        const token = mail.token('bob@acme.test');
+        for (const details of [verified('alice@acme.test'), verified('bob@acme.test'), {}])
+          assert.deepEqual(await service.accept(identity('github|admin'), token, details), {
+            status: 'member',
+            company: ACME,
+          });
+        const [kept] = (await service.list(admin)).invitations;
+        assert.equal(kept.status, 'pending');
+        assert.equal(kept.claimedBy, undefined);
+        assert.deepEqual(await store.rows('claims'), []);
+        assert.deepEqual(calls, []);
+        assert.equal(access.role(admin), 'administrator');
+        assert.equal(
+          (await service.accept(identity('github|bob'), token, verified('bob@acme.test'))).status,
+          'accepted',
+        );
+      });
+
       it('Scenario: Given a removed identity, when it accepts with the verified invited email, then it waits for approval as previously removed and is not admitted', async t => {
         const { service, admin, mail, access, calls } = await fixture(t, open);
         access.assignIdentity(admin, { issuer: ISSUER, subject: 'github|bob', role: 'analyst' });
@@ -605,6 +630,29 @@ for (const [name, open, options] of STORES)
           { status: 409, message: 'This account can no longer sign in. Decline it instead.' },
         );
         assert.deepEqual(calls, []);
+      });
+
+      it('Scenario: Given a claim held for an account that is now a member, when an administrator approves it, then it is refused, its role is unchanged, and declining it still works', async t => {
+        const { service, admin, mail, calls, access, members } = await fixture(t, open);
+        const created = await service.create(admin, { email: 'bob@acme.test' });
+        // As stored before members were recognized: the administrator's own claim on the link.
+        members.get(ACME.organizationId).delete('github|admin');
+        await service.accept(
+          identity('github|admin'),
+          mail.token('bob@acme.test'),
+          verified('alice@acme.test'),
+        );
+        members.get(ACME.organizationId).add('github|admin');
+        await assert.rejects(service.approve(admin, created.id, { subject: 'github|admin' }), {
+          status: 409,
+          message: 'This account is already a member of this organization. Decline it instead.',
+        });
+        assert.deepEqual(calls, []);
+        assert.equal(access.role(admin), 'administrator');
+        assert.equal(
+          (await service.decline(admin, created.id, { subject: 'github|admin' })).status,
+          'declined',
+        );
       });
 
       it('Scenario: Given a held claim, when an administrator declines it, then the link stops working and nothing is granted', async t => {
