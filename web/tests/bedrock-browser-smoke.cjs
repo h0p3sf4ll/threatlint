@@ -120,9 +120,9 @@ async function filesBelow(directory) {
       await claudeChoices
         .locator('input[name=provider]')
         .evaluateAll(inputs => inputs.map(input => input.value)),
-      ['claude', 'claude-code', 'bedrock'],
+      ['claude', 'claude-code', 'bedrock', 'foundry-claude'],
     );
-    for (const label of ['Anthropic API', 'Claude Code', 'Amazon Bedrock']) {
+    for (const label of ['Anthropic API', 'Claude Code', 'Amazon Bedrock', 'Microsoft Foundry']) {
       assert.equal(
         await claudeChoices.getByText(label, { exact: true }).isVisible(),
         true,
@@ -192,10 +192,16 @@ async function filesBelow(directory) {
     );
     await page.locator('#api-key').fill(ANTHROPIC_KEY);
     await page.locator('input[name=provider][value=claude-code]').check();
+    // Claude Code's field takes the optional token `claude setup-token` prints, never the Anthropic key.
+    assert.match(
+      await page.locator('#api-key-label').innerText(),
+      /^Claude Code token \(optional\)/,
+      'Claude Code asks for its optional setup token, not an API key',
+    );
     assert.equal(
-      await page.locator('#api-key').isVisible(),
-      false,
-      'Claude Code login has no API key field',
+      await page.locator('#api-key').inputValue(),
+      '',
+      'The Anthropic key does not populate the Claude Code token',
     );
     assert.equal(await page.locator('#bedrock-settings').isVisible(), false);
     await page.locator('input[name=provider][value=bedrock]').check();
