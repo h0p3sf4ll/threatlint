@@ -1620,7 +1620,10 @@ describe('Feature: the suite policy names what a test may start and how it decla
       'out.found = judge([empty, own.dir]);',
       'out.otherFirst = judge([other.dir, own.dir]);',
       'out.none = judge([empty]);',
+      'const before = process.env.NoDefaultCurrentDirectoryInExePath;',
+      'delete process.env.NoDefaultCurrentDirectoryInExePath;',
       'out.otherInWorkingFolder = judge([own.dir], other.dir);',
+      'if (before !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = before;',
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
@@ -1628,7 +1631,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
     assert.deepEqual(run.result.found, []);
     assert.deepEqual(run.result.otherFirst, ['made-up-tool']);
     assert.deepEqual(run.result.none, ['made-up-tool']);
-    // Windows searches the working folder first; macOS and Linux search only PATH.
+    // Windows searches the working folder first while this process lacks
+    // NoDefaultCurrentDirectoryInExePath (cleared above); macOS and Linux search only PATH.
     assert.deepEqual(run.result.otherInWorkingFolder, windows ? ['made-up-tool'] : []);
   });
 
@@ -1690,7 +1694,8 @@ describe('Feature: the suite policy names what a test may start and how it decla
   it('Scenario: Given a permitted stub when a call spells only its name with an env that has no PATH, or on Windows with the folder of a stand-in real program quoted earlier on PATH, then it is refused where Node would look elsewhere first, and allowed where Node finds the stub first', t => {
     // verdict() only. Without PATH, Node (libuv) searches its default folders on macOS and Linux
     // (/usr/bin and /bin), so the guard finds no stub there; on Windows it searches the working
-    // folder first, where the stub is. On Windows libuv also reads a quoted PATH folder without its
+    // folder first while this process lacks NoDefaultCurrentDirectoryInExePath (cleared for that
+    // call), where the stub is. On Windows libuv also reads a quoted PATH folder without its
     // quotes, so the stand-in real program in it comes first; elsewhere the quotes are part of the
     // folder's name, which does not exist, and the stub comes first.
     const windows = process.platform === 'win32';
@@ -1707,7 +1712,10 @@ describe('Feature: the suite policy names what a test may start and how it decla
       `const base = ${JSON.stringify(base)};`,
       `guard.permit([${JSON.stringify(stub)}]);`,
       "const p = require('node:path');",
+      'const before = process.env.NoDefaultCurrentDirectoryInExePath;',
+      'delete process.env.NoDefaultCurrentDirectoryInExePath;',
       "out.noPath = guard.verdict('made-up-tool', [], false, {}, p.join(base, 'own')).refused;",
+      'if (before !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = before;',
       "const quoted = '\"' + p.join(base, 'real') + '\"' + p.delimiter + p.join(base, 'own');",
       "out.quoted = guard.verdict('made-up-tool', [], false, { PATH: quoted }, base).refused;",
       'console.log(JSON.stringify(out));',
@@ -1717,6 +1725,63 @@ describe('Feature: the suite policy names what a test may start and how it decla
       noPath: windows ? [] : ['made-up-tool'],
       quoted: windows ? ['made-up-tool'] : [],
     });
+  });
+
+  it("Scenario: Given a permitted stub in a folder of this process's PATH when a call spells only its name with an env that has no PATH, then it is allowed on Windows, where libuv searches this process's PATH then, and refused elsewhere", t => {
+    // verdict() only. A child env without PATH makes libuv on Windows look the name up in its own
+    // process's PATH (and hand that PATH to the child); on macOS and Linux libuv searches its
+    // default folders (/usr/bin and /bin), where no stub is.
+    const windows = process.platform === 'win32';
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-lookup-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const stub = path.join(base, 'own', windows ? 'made-up-tool.exe' : 'made-up-tool');
+    fs.mkdirSync(path.dirname(stub));
+    fs.writeFileSync(stub, '');
+    fs.chmodSync(stub, 0o755);
+    const run = runGuarded([
+      `guard.permit([${JSON.stringify(stub)}]);`,
+      `process.env.PATH = ${JSON.stringify(path.dirname(stub))};`,
+      `out.noPath = guard.verdict('made-up-tool', [], false, {}, ${JSON.stringify(base)}).refused;`,
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.result, { noPath: windows ? [] : ['made-up-tool'] });
+  });
+
+  it("Scenario: Given a permitted stub find in the call's working folder and the System32 folder as the call's PATH when a call spells only find, then on Windows it is refused while this process carries NoDefaultCurrentDirectoryInExePath and allowed while it does not, and refused elsewhere", t => {
+    // verdict() only: nothing starts. libuv on Windows searches the working folder only while this
+    // process's own environment lacks the variable, whatever its value (the call's env plays no
+    // part), so with it set Node would start System32's find.exe, not the stub (CR-204).
+    const windows = process.platform === 'win32';
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'no-child-process-lookup-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const stub = path.join(base, windows ? 'find.exe' : 'find');
+    fs.writeFileSync(stub, '');
+    fs.chmodSync(stub, 0o755);
+    const system32 = windows
+      ? path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+      : '/usr/bin';
+    const run = runGuarded([
+      `guard.permit([${JSON.stringify(stub)}]);`,
+      "const NAME = 'NoDefaultCurrentDirectoryInExePath';",
+      `const judge = () => guard.verdict('find', ['x'], false, { PATH: ${JSON.stringify(system32)} }, ${JSON.stringify(base)}).refused;`,
+      'const before = process.env[NAME];',
+      'try {',
+      "  process.env[NAME] = '1';",
+      '  out.set = judge();',
+      '  delete process.env[NAME];',
+      '  out.unset = judge();',
+      '} finally {',
+      '  if (before === undefined) delete process.env[NAME];',
+      '  else process.env[NAME] = before;',
+      '}',
+      'console.log(JSON.stringify(out));',
+    ]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(
+      run.result,
+      windows ? { set: ['find'], unset: [] } : { set: ['find'], unset: ['find'] },
+    );
   });
 
   it('Scenario: Given a Python-named file in the temporary folder when it is a stub it is permitted by path, and when it is or becomes larger than a stub then the Python rule judges it', t => {

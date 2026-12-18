@@ -1105,8 +1105,9 @@ def _link_leads_outside(root: str, folder: str, name: str) -> bool:
 
 def _git_env(generation: str) -> dict[str, str]:
     """The environment of the builder's own git: the generation alone, no system or global
-    configuration, no transport (git's whole configuration is the generation's own)."""
-    from threatlint.kernel.program_search import with_program_search
+    configuration, no transport (git's whole configuration is the generation's own), and only the
+    absolute PATH entries (kernel/program_search.py keep_absolute_path)."""
+    from threatlint.kernel.program_search import keep_absolute_path, with_program_search
 
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
     env.update(
@@ -1118,24 +1119,29 @@ def _git_env(generation: str) -> dict[str, str]:
         GIT_TERMINAL_PROMPT="0",
         LANG="C",
     )
-    return with_program_search(env)
+    return keep_absolute_path(with_program_search(env))
 
 
 def _run_git(generation: str, args: list[str], stdin: bytes | None = None) -> bytes | None:
     """git started for the generation alone (its working folder is the generation, so git can reach
-    nothing else), with the given input or none, a timeout and an output cap; its output, or None
-    when it cannot start, times out, fails or answers more than the cap."""
+    nothing else) by the full name executable_for finds in absolute folders only, with the given
+    input or none, a timeout and an output cap; its output, or None when it cannot start, times
+    out, fails or answers more than the cap."""
     import subprocess
     import tempfile
+
+    from threatlint.kernel.program_search import executable_for
 
     with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as answer:
         given.write(stdin or b"")
         given.seek(0)
         try:
+            env = _git_env(generation)
             done = subprocess.run(
                 ["git", "--no-optional-locks", *args],
+                executable=executable_for("git", env),
                 cwd=generation,
-                env=_git_env(generation),
+                env=env,
                 stdin=given if stdin is not None else subprocess.DEVNULL,
                 stdout=answer,
                 stderr=subprocess.DEVNULL,
@@ -1376,9 +1382,9 @@ ON_THE_ENTRY = "/L"
 
 
 def protect_folder(folder: str) -> None:
-    """Gives folder the owner-only access list with icacls, started by its bare name through the
-    program-search rule (never from a working folder), closed input, a time limit; raises when
-    icacls cannot start or fails. Windows with a Python older than 3.12.4 only. First /reset
+    """Gives folder the owner-only access list with icacls, started by the full path that the
+    program-search rule finds (never through a working folder), closed input, a time limit; raises
+    when icacls cannot start or fails. Windows with a Python older than 3.12.4 only. First /reset
     removes every explicit entry (the folder then inherits its parent's): /inheritance:r removes
     only inherited entries and /grant:r replaces only the SIDs it names, and GitHub's Windows
     runner gives a new folder explicit copies of its parent's entries (CI run 47473613699), one of
@@ -1386,14 +1392,20 @@ def protect_folder(folder: str) -> None:
     call ends with ON_THE_ENTRY, so neither ever acts on the folder a link leads to."""
     import subprocess
 
-    from threatlint.kernel.program_search import with_program_search
+    from threatlint.kernel.program_search import (
+        executable_for,
+        keep_absolute_path,
+        with_program_search,
+    )
 
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
+    env = keep_absolute_path(with_program_search(env))
     for words in (("/reset",), OWNER_ONLY_GRANT):
         subprocess.run(
             ["icacls", folder, *words, ON_THE_ENTRY],
+            executable=executable_for("icacls", env),
             cwd=folder,
-            env=with_program_search(env),
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

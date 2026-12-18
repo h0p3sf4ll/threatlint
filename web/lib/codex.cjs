@@ -98,14 +98,20 @@ function executable({
 // spells them Path, SystemRoot, windir and ComSpec. Elsewhere a name matches only as spelled.
 const WINDOWS_CHILD_ENV_NAMES = new Set([...CHILD_ENV_NAMES].map(name => name.toUpperCase()));
 
+// The CLI starts in the reviewed repository and starts programs there by their bare names, so its
+// env holds only the absolute PATH entries (program-search.cjs keepAbsolutePath).
 function childEnv(env = process.env, platform = process.platform) {
+  const { keepAbsolutePath } = require('./program-search.cjs');
   const allowed =
     platform === 'win32'
       ? name => WINDOWS_CHILD_ENV_NAMES.has(name.toUpperCase())
       : name => CHILD_ENV_NAMES.has(name);
-  return withProgramSearch(
-    Object.fromEntries(
-      Object.entries(env).filter(([name, value]) => allowed(name) && typeof value === 'string'),
+  return keepAbsolutePath(
+    withProgramSearch(
+      Object.fromEntries(
+        Object.entries(env).filter(([name, value]) => allowed(name) && typeof value === 'string'),
+      ),
+      platform,
     ),
     platform,
   );

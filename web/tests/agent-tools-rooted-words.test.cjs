@@ -27,8 +27,11 @@ const loadToolsWithFakeExecFile = () => loadRecordedTools({ stdout: 'fake-output
  * Runs fn with every file-system call the tools make answered on the text alone and never made:
  * existsSync is true only for a path in `present` (compared resolved and in lower case) once the
  * stand-in links in `links` (such a key mapped to an absolute target) are followed, lstat finds
- * such a link and nothing else, stat finds nothing, realpath gives the resolved text with the links
- * followed, and readlink gives a link's target and fails the test for anything else.
+ * such a link, a path in `present` and every folder that holds one (as no link), and nothing else,
+ * stat finds nothing, realpath gives the resolved text with the links followed, readlink gives a
+ * link's target and fails the test for anything else, and a folder lists (fs.promises.readdir, the
+ * walk for a link out of the folder that git status, git ls-files and git grep wait for) the names
+ * in it that lead to a path in `present` or are such a link, so no row lists a real drive.
  */
 async function withTextFileSystem(present, fn, links = new Map()) {
   const names = ['existsSync', 'realpathSync', 'statSync', 'lstatSync', 'readlinkSync'];
@@ -53,12 +56,33 @@ async function withTextFileSystem(present, fn, links = new Map()) {
   fs.realpathSync = realpath;
   fs.realpathSync.native = fs.realpathSync;
   fs.statSync = missing;
-  fs.lstatSync = p => (links.has(key(p)) ? { isSymbolicLink: () => true } : missing(p));
+  const holds = folded =>
+    [...present].some(
+      file =>
+        file === folded || file.startsWith(folded.endsWith(path.sep) ? folded : folded + path.sep),
+    );
+  fs.lstatSync = p => {
+    if (links.has(key(p))) return { isSymbolicLink: () => true };
+    return holds(key(p)) ? { isSymbolicLink: () => false } : missing(p);
+  };
   fs.readlinkSync = p => (links.has(key(p)) ? links.get(key(p)) : assert.fail(`readlink ${p}`));
+  const readdir = fs.promises.readdir;
+  fs.promises.readdir = async folder => {
+    const start = key(folder).replace(/[\\/]$/, '') + path.sep;
+    const listed = [...present, ...links.keys()].filter(file => file.startsWith(start));
+    return [...new Set(listed.map(file => file.slice(start.length).split(path.sep)[0]))].map(
+      name => ({
+        name,
+        isSymbolicLink: () => links.has(start + name),
+        isDirectory: () => !links.has(start + name) && holds(start + name + path.sep),
+      }),
+    );
+  };
   try {
     return await fn();
   } finally {
     Object.assign(fs, originals);
+    fs.promises.readdir = readdir;
   }
 }
 
@@ -152,7 +176,8 @@ const CORPUS = [
   [String.raw`cat '\c\Windows\win.ini'`, 'runs', 'runs', 'runs'],
   [String.raw`grep '\d+' src/a.js`, 'runs', 'runs', 'runs'],
   [String.raw`grep '\bfoo' src`, 'runs', 'runs', 'runs'],
-  ["find . -name '*.py'", 'runs', 'runs', 'runs'],
+  // find.exe expands the wildcard itself, so no find word may hold one on Windows.
+  ["find . -name '*.py'", 'denied', 'denied', 'denied'],
   ['cat src/a.js', 'runs', 'runs', 'runs'],
   ['cat ./src/a.js', 'runs', 'runs', 'runs'],
   ['cat {other}/Windows/win.ini', 'outside', 'outside', 'runs'],
@@ -162,7 +187,14 @@ const CORPUS = [
   [String.raw`cat '\\host.invalid\share\x'`, 'outside', 'outside', 'outside'],
   // git reads a rooted word the Win32 way, as the containment check does (the measurement).
   ['git log -- /src/a.js', 'outside', 'runs', 'escapes'],
-  ['git show HEAD:/x', 'runs', 'runs', 'runs'],
+  // A rooted part right after a letter and its colon is judged as that drive's path, where git
+  // reads it (colonPathParts): HEAD:/x as D:/x, inside the root only at the root of drive D:, so
+  // the verdict there follows the drive of the process's folder (C: on most machines, D: on
+  // GitHub's Windows runner). After any other character the part is rooted and refused everywhere.
+  ['git show HEAD:/x', 'outside', DRIVE === 'D:' ? 'runs' : 'outside', 'outside'],
+  ['git show HEAD~0:/x', 'outside', 'outside', 'outside'],
+  ['git show x{drive}/x', 'outside', 'runs', 'outside'],
+  ['git show x{other}/x', 'outside', 'outside', 'runs'],
   ['git ls-files /c/x', 'outside', 'runs', 'escapes'],
   ['git status /', 'outside', 'runs', 'escapes'],
   ['git diff -- /tl-fake/repo/src/a.js', 'runs', 'runs', 'escapes'],
@@ -219,7 +251,7 @@ const CORPUS = [
   ["find . -name 'x:y'", 'outside', 'outside', 'outside'],
   ["grep -rn '[a]:hover' src", 'runs', 'runs', 'runs'],
   // git reads a drive-relative word the Win32 way, as the checks do (the measurement).
-  ['git log -- {drive}../c/x', 'outside', 'runs', 'outside'],
+  ['git log -- {drive}../c/x', 'outside', 'outside', 'outside'],
   // A value attached to an option is judged as a path too, the climbing rule included: at the
   // drive's root this one's walk is ..\c\x (the root's own drive dropped).
   ['grep --file={drive}../c/x x src', 'outside', 'outside', 'outside'],

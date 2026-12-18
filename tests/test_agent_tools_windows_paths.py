@@ -46,10 +46,19 @@ def repo(tmp_path):
         # Unquoted, the backslash escapes the next letter (shlex): the word is srcapp.py.
         ("cat src\\app.py", ["cat", "srcapp.py"]),
         ("cut -d: -f2 src/app.py", ["cut", "-d:", "-f2", "src/app.py"]),
-        ("find . -name '*.py'", ["find", ".", "-name", "*.py"]),
+        # On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+        pytest.param(
+            "find . -name '*.py'",
+            ["find", ".", "-name", "*.py"],
+            marks=pytest.mark.skipif(WINDOWS, reason="a find wildcard on Windows"),
+        ),
         ("git log -- 'src/*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "src/*.py"]),
         ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
-        ("find src -name '*.py' -type f", ["find", "src", "-name", "*.py", "-type", "f"]),
+        pytest.param(
+            "find src -name '*.py' -type f",
+            ["find", "src", "-name", "*.py", "-type", "f"],
+            marks=pytest.mark.skipif(WINDOWS, reason="a find wildcard on Windows"),
+        ),
         ("grep -rn token src", ["grep", "-rn", "token", "src"]),
         ("git log -p", ["log", "--no-ext-diff", "--no-textconv", "-p"]),
         ("git rev-list --all", ["rev-list", "--all"]),
@@ -284,8 +293,8 @@ def recorded_file_system(monkeypatch, repo):
     """Every stat and realpath the validator makes, recorded. A call on the repository reaches
     the real file system; any other is answered without being made: "present" (a path the test
     adds to .present) or "missing" for stat, its own text for realpath. So a share or device word
-    never opens a connection, even on code that would try. subprocess.run is a recorder too: no
-    program starts."""
+    never opens a connection, even on code that would try. subprocess.run is a recorder too, and
+    the program search (executable_for) is not made: no program is looked for or starts."""
     calls = []
     started = []
     present = set()
@@ -321,6 +330,7 @@ def recorded_file_system(monkeypatch, repo):
         monkeypatch.setattr(os, "lstat", recorded_stat)
         monkeypatch.setattr(os.path, "realpath", recorded_realpath)
         monkeypatch.setattr(agent_tools.subprocess, "run", run)
+        monkeypatch.setattr(agent_tools, "executable_for", lambda name, env=None: None)
 
     return SimpleNamespace(
         install=install, calls=calls, started=started, present=present, undo=monkeypatch.undo
@@ -676,7 +686,16 @@ def test_given_a_find_argument_with_a_double_quote_when_bash_runs_on_windows_the
     assert started == []
 
 
-@pytest.mark.parametrize("command", ["find . -name '*.py'", "find src -type f"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(
+            "find . -name '*.py'",
+            marks=pytest.mark.skipif(WINDOWS, reason="a find wildcard on Windows"),
+        ),
+        "find src -type f",
+    ],
+)
 def test_given_a_find_command_without_a_double_quote_when_validated_then_it_runs(repo, command):
     assert agent_tools._validate_bash(str(repo), command) == shlex.split(command)
 
@@ -722,14 +741,23 @@ def _msys2_reading(quoted: str) -> str:
 def test_given_a_search_path_under_a_share_root_when_the_grep_tool_builds_its_windows_command_line_then_an_msys2_grep_reads_the_same_path(
     monkeypatch, root, operand
 ):
-    # Nothing is looked up: the containment check answers with the text of the made-up root, and
-    # the command line is recorded, not started.
+    # Nothing is looked up: the containment check and the root the checks use answer with the text
+    # of the made-up root, the walk of the names grep opens (_windows_grep_leaves, whose own rows
+    # are in test_review_tools_opened_names.py) is recorded and answers that nothing leaves, and
+    # the command line is recorded, not started. So the row reads the same on every system, and
+    # no share or drive is asked for anything.
     from pathlib import PureWindowsPath
 
-    started = []
+    started, walked = [], []
     monkeypatch.setattr(agent_tools, "_WINDOWS", True)
     monkeypatch.setattr(
         agent_tools, "_repository_path", lambda repo_root, path: PureWindowsPath(root) / path
+    )
+    monkeypatch.setattr(agent_tools, "_root_of", lambda repo_root: PureWindowsPath(repo_root))
+    monkeypatch.setattr(
+        agent_tools,
+        "_windows_walk_names",
+        lambda repo_root, start, names, *rest: walked.append((start, names)) or (None, False),
     )
     monkeypatch.setattr(
         agent_tools.subprocess,
@@ -739,6 +767,7 @@ def test_given_a_search_path_under_a_share_root_when_the_grep_tool_builds_its_wi
         ),
     )
     agent_tools._tool_grep(root, "TODO", "src")
+    assert walked == [(root, ["src"])]
     assert started == [
         agent_tools._windows_command_line(["grep", "-rnE", "-e", "TODO", "--", operand])
     ]

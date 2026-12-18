@@ -513,7 +513,8 @@ describe('Feature: tests never spawn a login shell to extend PATH', () => {
     const env = { PATH: joined('win-a', 'win-b'), SHELL: '/bin/sh' };
     outsideTestContext(() => systemEnv.extendPath(env, 'win32'));
     assert.deepEqual(shell.probes, []);
-    assert.equal(env.PATH, joined('win-a', 'win-b', ...existingExtras(systemEnv, env, 'win32')));
+    // Neither entry is absolute, so PATH is the System32 folder (web/lib/program-search.cjs).
+    assert.equal(env.PATH, require('../lib/program-search.cjs').windowsSystemFolder());
   });
 
   it(

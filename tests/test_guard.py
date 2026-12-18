@@ -59,7 +59,7 @@ CASES = {
     ),
     "TL-SECRET-AWS": ("python", f'key = "{AWS}"', 'key = os.environ["AWS_ACCESS_KEY_ID"]'),
     "TL-SECRET-GITHUB": ("javascript", f"const t = '{GH}';", "const t = process.env.GITHUB_TOKEN;"),
-    "TL-SECRET-PRIVATE-KEY": ("python", PEM, "key = load_key_from_vault()"),
+    "TL-SECRET-PRIVATE-KEY": ("python", PEM + "\n" + "MIIEow" * 11, "key = load_key_from_vault()"),
     "TL-SECRET-GENERIC": (
         "python",
         'api_key = "s3cr3tV4lu3XYZ123"',

@@ -116,9 +116,13 @@ function loginShellPath({
 /**
  * The user's PATH: login shell entries first, then the inherited ones and common install dirs, without duplicates.
  * On macOS and Linux, onLoginShell(found) learns what the login shell answered ('' when it failed or timed out).
+ * Only its absolute entries, by lib/program-search.cjs's rule (absolutePath): a login shell's or the registry's
+ * PATH can hold a relative entry (node_modules/.bin, ., or a %VARIABLE% folder that never expands), which names
+ * a folder below the working folder of whatever reads it, a reviewed repository for the tools the Workbench starts.
  */
 function userPath({ env = process.env, platform = process.platform, onLoginShell, ...probe } = {}) {
-  if (platform === 'win32') return windowsUserPath({ env, ...probe });
+  const { absolutePath } = require('../lib/program-search.cjs');
+  if (platform === 'win32') return absolutePath(windowsUserPath({ env, ...probe }), platform);
   // The supplied platform owns PATH syntax; it may differ from this process's host in tests.
   const delimiter = path.posix.delimiter;
   const login = loginShellPath(probe);
@@ -126,7 +130,7 @@ function userPath({ env = process.env, platform = process.platform, onLoginShell
   const entries = [login, env.PATH, ...COMMON_DIRS]
     .filter(Boolean)
     .flatMap(value => value.split(delimiter));
-  return [...new Set(entries.filter(Boolean))].join(delimiter);
+  return absolutePath([...new Set(entries.filter(Boolean))].join(delimiter), platform);
 }
 
 /** Adopts the user's PATH for this process and everything it starts. */

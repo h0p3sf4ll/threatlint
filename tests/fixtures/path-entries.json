@@ -1,0 +1,65 @@
+{
+  "about": "The PATH entries both runtimes keep (web/lib/program-search.cjs absolutePath, threatlint.kernel.program_search.absolute_path), read as the system named reads PATH: split at every ';' on Windows and every ':' elsewhere, inside quotes too. An entry is kept when it names the same folder whatever the reader's working folder: on Windows a drive letter, a colon and a separator, or a share (two separators and a host name), once a double quote at either end is set aside (libuv reads the entry without it), never when it opens a double quote it does not close (libuv reads such an entry on across every ';' up to the closing quote or the end of the value, so the entries after it would be lost), and never when it starts with a single quote, which libuv reads as a quote at either end too ('C:\\quoted' is dropped although libuv would read an absolute folder there; an entry that only ends with one keeps the drive or share it starts with), so no kept entry starts with a single quote and libuv reads none as relative; elsewhere a leading '/'. Kept entries stay as written and in order; a value whose entries are all kept is returned as it is. When no entry is kept the value is '' elsewhere, and on Windows, where it is never empty, the System32 folder, written <system folder> here (the Workbench's is System32 below SystemRoot, else windir, else C:\\Windows; the command line's what GetSystemDirectoryW answers). %USERPOFILE% is a misspelt variable that never expands, as a user PATH can hold it. Hosts are under .invalid and are only text.",
+  "rows": [
+    {
+      "system": "win32",
+      "path": ";%USERPOFILE%\\AppData\\Local\\Programs\\Python\\Python313\\;C:\\Windows\\System32;.;..\\x;bin;;C:x;\\x;/x;\\\\host.invalid\\share\\bin;D:/tools;",
+      "kept": "C:\\Windows\\System32;\\\\host.invalid\\share\\bin;D:/tools"
+    },
+    {
+      "system": "win32",
+      "path": "\"C:\\Program Files\\Git\\cmd\";\"rel\";'C:\\quoted';\"C:\\open;\"\\\\host.invalid\\share\";\"\"",
+      "kept": "\"C:\\Program Files\\Git\\cmd\";\"\\\\host.invalid\\share\""
+    },
+    {
+      "system": "win32",
+      "path": "\"C:\\half;quoted\\bin\";C:\\bin",
+      "kept": "C:\\bin"
+    },
+    {
+      "system": "win32",
+      "path": "C:\\a;\"C:\\Program Files\\unclosed;C:\\b",
+      "kept": "C:\\a;C:\\b"
+    },
+    {
+      "system": "win32",
+      "path": "C:\\Windows\\System32;\"C:\\Program Files\\x\";\\\\host.invalid\\share;D:/tools",
+      "kept": "C:\\Windows\\System32;\"C:\\Program Files\\x\";\\\\host.invalid\\share;D:/tools"
+    },
+    {
+      "system": "win32",
+      "path": "",
+      "kept": "<system folder>"
+    },
+    {
+      "system": "win32",
+      "path": ";;",
+      "kept": "<system folder>"
+    },
+    {
+      "system": "win32",
+      "path": "rel\\bin;.;%USERPOFILE%\\bin",
+      "kept": "<system folder>"
+    },
+    {
+      "system": "linux",
+      "path": ":rel/bin:/usr/bin:.:../x::bin:/opt/tools:\"/usr/local/bin\":C:\\x:",
+      "kept": "/usr/bin:/opt/tools"
+    },
+    {
+      "system": "darwin",
+      "path": "/usr/bin:./bin:/bin",
+      "kept": "/usr/bin:/bin"
+    },
+    {
+      "system": "linux",
+      "path": "/usr/bin:/bin",
+      "kept": "/usr/bin:/bin"
+    },
+    {
+      "system": "linux",
+      "path": ".::rel",
+      "kept": ""
+    }
+  ]
+}

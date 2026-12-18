@@ -225,8 +225,10 @@ describe('Feature: honest inspection commands keep running through the Bash tool
     'file -b src/a.js',
     'uniq src/a.js',
     'uniq -c src/a.js',
-    'find . -name "*.py"',
-    "find src -name '*.js' -type f",
+    // On Windows find.exe expands a wildcard itself, so no find word may hold one there.
+    ...(process.platform === 'win32'
+      ? []
+      : ['find . -name "*.py"', "find src -name '*.js' -type f"]),
     "rg -g '*.js' visible",
     "rg --glob 'src/**/*.js' visible src",
     "rg '--glob=src/**/*.js' visible",
@@ -357,10 +359,11 @@ describe('Feature: Bash file never writes a file', () => {
     },
   );
 
-  it('Scenario: Given a C that is the value of -m, -e, -F or -P when Bash runs then file starts', async t => {
+  // file -mC src/a.js is refused for its -m (web/tests/review-tools-risky-spellings.test.cjs).
+  it('Scenario: Given a C that is the value of -e, -F or -P when Bash runs then file starts', async t => {
     const { repo } = fixture(t);
     fs.writeFileSync(path.join(repo, 'C'), '0 string x X\n');
-    for (const command of ['file -mC src/a.js', 'file -FC src/a.js', 'file -b -F C src/a.js']) {
+    for (const command of ['file -FC src/a.js', 'file -b -F C src/a.js']) {
       const { tools, calls } = loadToolsWithFakeExecFile();
       assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
       assert.equal(calls.length, 1, command);
@@ -372,8 +375,8 @@ describe('Feature: Bash uniq never writes a file', () => {
   // uniq INPUT OUTPUT opens OUTPUT for writing before it reads a line; '-' as INPUT is standard
   // input, and every word after '--' is an operand, whatever it starts with.
   it(
-    'Scenario: Given uniq with an output operand after "-" or after "--" when Bash runs then it ' +
-      'is refused before any process starts',
+    'Scenario: Given uniq with an output operand after "-", after "--" or after an input when ' +
+      'Bash runs then it is refused before any process starts',
     async t => {
       const { repo } = fixture(t);
       fs.writeFileSync(path.join(repo, '-x'), 'dash-named input\n');
@@ -384,17 +387,19 @@ describe('Feature: Bash uniq never writes a file', () => {
         'uniq -- -x new.txt',
         'uniq -- -x -y',
         'uniq -u -- - new.txt',
+        // Apple's uniq stops at its input, so a word after it is OUTPUT there.
+        'uniq src/a.js -',
       ];
       await assertRefusedUnstarted(repo, commands, NOT_PERMITTED);
     },
   );
 
   it(
-    'Scenario: Given uniq with one input, or standard output named "-", when Bash runs then uniq ' +
-      'starts',
+    'Scenario: Given uniq with one input operand and no word after it when Bash runs then ' +
+      'uniq starts',
     async t => {
       const { repo } = fixture(t);
-      for (const command of ['uniq src/a.js', 'uniq -c src/a.js', 'uniq src/a.js -']) {
+      for (const command of ['uniq src/a.js', 'uniq -c src/a.js']) {
         const { tools, calls } = loadToolsWithFakeExecFile();
         assert.equal(await tools.executeTool('Bash', { command }, repo), 'fake-output\n', command);
         assert.equal(calls.length, 1, command);
@@ -876,14 +881,19 @@ describe('Feature: the two CLI children use different environment policies', () 
     OPENAI_API_KEY: 'sk-openai-fixture',
     CUSTOM_PARENT_SETTING: 'custom',
   };
+  // Both keep only the absolute PATH entries on this system (lib/program-search.cjs): on Windows
+  // /usr/bin is not one, so PATH is the System32 folder there.
+  const { absolutePath } = require('../lib/program-search.cjs');
 
   it(
     'Scenario: Given one parent environment when Claude Code builds its child environment then ' +
-      'only the provider denylist is removed',
+      'only the provider denylist is removed (and PATH and on Windows the program-search variable ' +
+      'follow lib/program-search.cjs)',
     () => {
-      const expected = { ...parent };
+      const expected = { ...parent, PATH: absolutePath(parent.PATH) };
       delete expected.ANTHROPIC_API_KEY;
       delete expected.AWS_BEARER_TOKEN_BEDROCK;
+      for (const name of PROGRAM_SEARCH) expected[name] = '1';
       assert.deepEqual(claudeCode.childEnv(parent), expected);
     },
   );
@@ -893,7 +903,7 @@ describe('Feature: the two CLI children use different environment policies', () 
       'only allowlisted string values (and on Windows the program-search variable) remain',
     () => {
       assert.deepEqual(codex.childEnv({ ...parent, TMPDIR: undefined }), {
-        PATH: '/usr/bin',
+        PATH: absolutePath('/usr/bin'),
         HOME: '/home/reviewer',
         CODEX_HOME: '/home/reviewer/.codex',
         HTTPS_PROXY: 'http://proxy.test:8080',
@@ -930,12 +940,12 @@ describe('Feature: the CLI child environments match variable names as the platfo
     assert.equal(env.PATH, '/usr/bin');
   });
 
-  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key is removed and the rest is kept as spelled', () => {
+  it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for win32 then the key is removed and the rest is kept as spelled, beside the program-search variable', () => {
     const env = claudeCode.childEnv(
       { ...explorer, Anthropic_Api_Key: 'sk-ant-fixture', aws_bearer_token_bedrock: 'b-fixture' },
       'win32',
     );
-    assert.deepEqual(env, explorer);
+    assert.deepEqual(env, { ...explorer, NoDefaultCurrentDirectoryInExePath: '1' });
   });
 
   it('Scenario: Given a provider key spelled in another case when Claude Code builds its child environment for linux then it is a different variable and is kept', () => {

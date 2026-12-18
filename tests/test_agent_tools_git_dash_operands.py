@@ -7,7 +7,9 @@ The command line never judged a git word that starts with '-'. Now such a word t
 separator ('/', and on Windows '\\') is judged as a whole relative path for every git subcommand,
 exactly as the Workbench's verifyCommandPaths judges it: read the Win32 way on Windows, its links
 walked, and refused when it leads outside the folder. A dash-leading word without a separator
-(an option, or 'git log -- -lnk') is not judged, as before. A fake stands in for every process.
+(an option, or 'git log -- -lnk') is not judged, as before; on Windows the share walk, which walks
+every word, refuses one that is a link out of the folder at the folder's edge. A fake stands in for
+every process.
 """
 
 from __future__ import annotations
@@ -87,8 +89,9 @@ ACCEPTED = [
     "git log --author=/x/",
     "git log -G/alpha/",
     "git log --grep=a/b/../../c",
-    # No separator: an option, or a name git reads as a link and not as what it points at.
-    "git log -- -d",
+    # No separator: an option, or a name git reads as a link and not as what it points at. On
+    # Windows the share walk refuses -d, a link out of the folder, at the folder's edge.
+    *([] if WINDOWS else ["git log -- -d"]),
     "git blame -w a.txt",
 ]
 # A git word that does not start with "-" is judged as every other word (a slash, "." or "..", or
@@ -110,3 +113,12 @@ def test_given_a_git_word_that_stays_inside_holds_no_separator_or_names_nothing_
     root, started = scratch
     assert agent_tools._tool_bash(str(root), command) == "ok"
     assert len(started) == 1
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Windows walks every word for a link to a share")
+def test_given_a_dash_leading_git_word_without_a_separator_that_names_a_link_out_of_the_folder_when_bash_validates_it_on_windows_then_the_share_walk_refuses_it_at_the_folders_edge_unstarted(
+    scratch,
+):
+    root, started = scratch
+    assert agent_tools._tool_bash(str(root), "git log -- -d") == REFUSAL
+    assert started == []

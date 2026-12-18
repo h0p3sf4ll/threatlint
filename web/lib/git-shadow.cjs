@@ -1012,23 +1012,26 @@ function objectsProblem(common) {
 
 /**
  * The environment of the builder's own git: the generation alone, no system or global
- * configuration, no transport (git's whole configuration is the generation's own).
+ * configuration, no transport (git's whole configuration is the generation's own), and only the
+ * absolute PATH entries (program-search.cjs keepAbsolutePath).
  */
 function gitEnv(generation) {
-  const { withProgramSearch } = require('./program-search.cjs');
+  const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
   const env = {};
   for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR'])
     if (process.env[key] !== undefined) env[key] = process.env[key];
-  return withProgramSearch({
-    ...env,
-    GIT_DIR: generation,
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: WINDOWS ? 'NUL' : '/dev/null',
-    GIT_NO_LAZY_FETCH: '1',
-    GIT_ALLOW_PROTOCOL: 'none',
-    GIT_TERMINAL_PROMPT: '0',
-    LANG: 'C',
-  });
+  return keepAbsolutePath(
+    withProgramSearch({
+      ...env,
+      GIT_DIR: generation,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: WINDOWS ? 'NUL' : '/dev/null',
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_ALLOW_PROTOCOL: 'none',
+      GIT_TERMINAL_PROMPT: '0',
+      LANG: 'C',
+    }),
+  );
 }
 
 /**
@@ -1423,15 +1426,18 @@ function protectFolder(folder) {
 // folder to its parent's entries. git_shadow.py ON_THE_ENTRY is the same.
 const ON_THE_ENTRY = '/L';
 
-/** icacls by its bare name through the program-search rule, in folder, closed input, a time limit. */
+/**
+ * icacls by its bare name through the program-search rule and with only the absolute PATH entries,
+ * in folder, closed input, a time limit.
+ */
 function runIcacls(folder, args) {
-  const { withProgramSearch } = require('./program-search.cjs');
+  const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
   const env = {};
   for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR'])
     if (process.env[key] !== undefined) env[key] = process.env[key];
   require('node:child_process').execFileSync('icacls', args, {
     cwd: folder,
-    env: withProgramSearch(env),
+    env: keepAbsolutePath(withProgramSearch(env)),
     stdio: 'ignore',
     timeout: GIT_TIMEOUT_MS,
     windowsHide: true,

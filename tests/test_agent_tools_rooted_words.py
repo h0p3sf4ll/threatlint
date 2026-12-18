@@ -332,7 +332,8 @@ CORPUS = [
     ("cat '\\c\\Windows\\win.ini'", "runs", "runs"),
     ("grep '\\d+' src/app.py", "runs", "runs"),
     ("grep '\\bfoo' src", "runs", "runs"),
-    ("find . -name '*.py'", "runs", "runs"),
+    # find.exe expands the wildcard itself, so no find word may hold one on Windows.
+    ("find . -name '*.py'", "option", "option"),
     ("cat src/app.py", "runs", "runs"),
     ("cat ./src/app.py", "runs", "runs"),
     ("cat C:/Windows/win.ini", "outside", "outside"),
@@ -342,7 +343,7 @@ CORPUS = [
     ("cat '\\\\host.invalid\\share\\x'", "outside", "outside"),
     # git reads a rooted word the Win32 way, as the checks do (the measurement above).
     ("git log -- /src/app.py", "outside", "runs"),
-    ("git show HEAD:/x", "runs", "runs"),
+    ("git show HEAD:/x", "outside", "outside"),
     ("git ls-files /c/x", "outside", "runs"),
     ("git status /", "outside", "runs"),
     ("git diff -- /tl-fake/repo/src/app.py", "runs", "runs"),
@@ -395,7 +396,7 @@ CORPUS = [
     ("grep -rn '[a]:hover' src", "runs", "runs"),
     # git reads a drive-relative word the Win32 way, as the checks do (the measurement above).
     ("git log -- Q:x", "runs", "runs"),
-    ("git log -- Q:../c/x", "outside", "runs"),
+    ("git log -- Q:../c/x", "outside", "outside"),
     # The value attached to an option is not judged on its own.
     ("grep --file=Q:../c/x x src", "runs", "runs"),
     # A word that starts with "-" is judged as a path by the test every other word gets (after "--"
@@ -447,7 +448,8 @@ CORPUS = [
     ("grep -e../../x src", "runs", "runs"),
     ("ls -la src", "runs", "runs"),
     ("grep -rn -i -e TODO -- src", "runs", "runs"),
-    ("git log -- -lnk", "runs", "runs"),
+    # -lnk is a link out of the folder: the share walk refuses it at the folder's edge.
+    ("git log -- -lnk", "outside", "outside"),
     # An option whose whole word holds a slash is judged whole, as every such word since d2f45ff
     # (the value attached to it is not judged on its own): these two leave the folder.
     ("grep -rn --regexp=../../../etc/passwd tests", "outside", "outside"),
@@ -508,8 +510,9 @@ FOLDER_LINKS = {"ls -- -up": ["-up"]}
 def text_file_system(monkeypatch):
     """Every file-system call the validator makes, answered on the text alone and never made:
     os.stat finds a regular file only at a path in .present (normalized), after following the
-    stand-in links in .links (a normalized path mapped to an absolute target), and nothing
-    elsewhere; os.lstat reports such a link as a link and os.readlink gives its target;
+    stand-in links in .links (a normalized path mapped to an absolute target), a folder at each
+    folder above one, and nothing elsewhere; os.lstat reports such a link as a link and os.readlink
+    gives its target;
     os.path.realpath gives the normalized text with the links followed; os.readlink of anything
     else and subprocess.run fail the test. So a root given as text (a drive root included) is never
     looked up."""
@@ -540,10 +543,16 @@ def text_file_system(monkeypatch):
     def regular():
         return os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
 
+    def folder():
+        return os.stat_result((stat_module.S_IFDIR | 0o755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
     def stat(path, *args, **kwargs):
         asked.append(os.fspath(path))
-        if key(realpath(path)) in present:
+        found = key(realpath(path))
+        if found in present:
             return regular()
+        if any(name.startswith(found.rstrip("\\") + "\\") for name in present):
+            return folder()
         raise FileNotFoundError(2, "answered on text", os.fspath(path))
 
     def lstat(path, *args, **kwargs):
@@ -750,8 +759,8 @@ def test_given_a_root_and_a_word_given_as_text_when_asked_whether_the_word_climb
 
 @pytest.fixture
 def share_validator(text_file_system, monkeypatch):
-    """_validate_bash with Windows stood in for and the two steps that touch the file system
-    replaced: the link walk finds no link, and the containment check decides on the text alone
+    """_validate_bash with Windows stood in for and the steps that touch the file system
+    replaced: the link walks find no link, and the containment check decides on the text alone
     (what resolve() and is_relative_to decide for a path without links), recording each form it is
     asked about. The validator still asks whether a word without a slash exists under the root
     (git's "log" and "--", ".."): text_file_system answers that on the text, so no share word
@@ -767,6 +776,7 @@ def share_validator(text_file_system, monkeypatch):
 
     monkeypatch.setattr(agent_tools, "_WINDOWS", True)
     monkeypatch.setattr(agent_tools, "_windows_link_reaches_share", lambda root, full: False)
+    monkeypatch.setattr(agent_tools, "_windows_walk_as_written", lambda root, word: None)
     monkeypatch.setattr(agent_tools, "_repository_path", contained)
 
     def asked_only_stand_ins() -> set[str]:

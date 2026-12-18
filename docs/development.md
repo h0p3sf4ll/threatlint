@@ -80,7 +80,11 @@ wmic, kill, pkill, killall, PowerShell or pwsh. Anything else a test needs it
 declares with `permit()`: `usePython()` in `web/tests/helpers/test-python.cjs`
 allows Python to run only the bundled `md_to_pdf.py` and the `one-pager`
 command, and a made-up executable in the test's own temporary folder is
-permitted by its absolute path. Fake the process seam for everything else. A
+permitted by its absolute path. A call that names such a file by its bare
+name is allowed only when the file is what Node would start: on Windows the
+guard looks in the call's working folder first only while the test process
+lacks `NoDefaultCurrentDirectoryInExePath`, as libuv does, then in `PATH`.
+Fake the process seam for everything else. A
 refused start or signal fails the run, even when the code under test catches
 the error. The guard cannot see what a non-node child starts: what git,
 Python or a browser starts in turn is invisible to it. It has three parts: the
@@ -395,6 +399,86 @@ rights. Setting `NoDefaultCurrentDirectoryInExePath` makes Windows search
   into its own, so it takes the user's `PYTHONPATH` as it is, and it is
   allowed only as a named exception with its reason
   (`VSCODE_START_EXCEPTIONS`).
+
+`PATH` keeps only its absolute entries, by the rule of `PYTHONPATH` above.
+A relative or empty entry (`.`, `rel\bin`, a leading, doubled or trailing
+separator, or a misspelt `%VARIABLE%` folder that never expands) names a
+folder below whatever folder its reader works in, the reviewed repository for
+the review tools, so a repository that holds `rel\bin\git.exe` would have it
+run as soon as a tool starts `git` while such an entry comes first. The
+Workbench's programs look a bare name up in the child's `PATH` (libuv joins a
+relative entry to the child's working folder), and so do their own children
+(a decompressor `file -z` starts, git's helpers). Loading
+`web/lib/program-search.cjs` keeps only the absolute entries of `PATH` in the
+process environment, in any case on Windows; a value whose entries are all
+absolute stays as it is. When none is left, `PATH` is removed on macOS and
+Linux and is the System32 folder on Windows (below). Loading is not the last
+word: two places set the process's `PATH` again afterwards, and keep only its
+absolute entries by the same rule (`keepAbsolutePath`, `absolutePath`):
+`extendPath` in `web/lib/system-env.cjs` (the login shell's `PATH`, the
+inherited one and the usual install folders) and the desktop's
+`adoptUserPath` in `web/desktop/user-path.cjs` (the user's `PATH` from the
+login shell or the registry, where a `%VARIABLE%` folder that never expands
+stays as written). A login shell's `PATH` can start with `node_modules/.bin`
+or `.`. On Windows a
+double quote at either end of an entry is set aside before the check, since
+libuv reads the entry without it, and an entry that opens a double quote
+without closing it is dropped, since libuv would read the entries after it as
+part of it. libuv reads a single quote at either end of an entry as a quote
+too: an entry that starts with one is never kept, which drops a working
+single-quoted absolute entry (`'C:\tools'`) as well, and one that only ends
+with one keeps the drive or share it starts with. So no kept entry starts
+with a single quote, one that starts with a double quote closes it at its
+end, and libuv reads no kept entry as a relative one. The value is split at
+every `;`, inside quotes too
+(`tests/fixtures/path-entries.json` holds the values the rule is checked
+against). Never left empty: an empty `PATH` is one empty entry, the working
+folder, for a POSIX reader (libuv on macOS and Linux, an MSYS2 program on
+Windows). On macOS and Linux it is removed, and each reader takes its own
+default folders. On Windows it is never removed: for a child whose
+environment has no `PATH`, libuv searches the Workbench's own `PATH`, joins a
+relative entry of it to the child's working folder and hands that `PATH` to
+the child, and code may have set the Workbench's `PATH` again since loading
+the module. So on Windows a `PATH` of which nothing is kept, or a missing one,
+is the System32 folder: in the Workbench System32 below `SystemRoot`, else
+below `windir` (each only when written with a drive letter and a separator),
+else `C:\Windows\System32` (`windowsSystemFolder`), and in the command line
+the folder `GetSystemDirectoryW` answers. A `SystemRoot` or `windir` that
+holds a `;`, `"` or `'` is passed over too, because libuv reads those in
+`PATH` as a separator or a quote and the folder must stay one absolute entry.
+The review tools (`web/lib/tools.cjs`,
+`web/lib/git-shadow.cjs`) clean `PATH` again in every environment they write
+for a child (`keepAbsolutePath`), in case something changed it since, and so
+do the Claude Code and Codex adapters in the environment of the CLI each
+starts in the reviewed repository (`childEnv` in `web/lib/claude-code.cjs`
+and `web/lib/codex.cjs`), which on Windows also holds
+`NoDefaultCurrentDirectoryInExePath` whatever environment the caller gives. A
+program no absolute entry holds is not found, and the reply is libuv's own
+(`spawn git ENOENT`). An absolute entry that names a folder inside the
+reviewed repository is still searched.
+
+The command line follows the same rule: `src/threatlint/__init__.py` keeps
+only the absolute entries of `PATH` in `os.environ` at the package's first
+import (`threatlint.kernel.program_search.keep_absolute_path`, checked
+against the same table), and the review tools (`agent_tools.py`,
+`git_shadow.py`) clean it again in every environment they write for a child.
+Python's `subprocess` searches the child's `PATH` on macOS and Linux and this
+process's on Windows, where CreateProcess also looks in the folder of
+`python.exe` first, so the command line resolves the program itself: every
+program the review tools start by its bare name (the Bash and Grep tools,
+the reader of the user's line endings, the git builder's git and icacls)
+starts by the full name `executable_for` finds in absolute folders only, and
+keeps its bare name as its first word. On Windows that is System32, the
+16-bit System folder, the Windows folder, then the absolute `PATH` entries,
+each for exactly `<name>.exe` (never `PATHEXT`), so System32's `find.exe`
+stays the Bash tool's `find`; CreateProcess reads an entry in quotes with the
+quotes, so such an entry is no folder there. On macOS and Linux it is the
+first executable regular file named `<name>` in the absolute entries of the
+child's `PATH` (`/bin:/usr/bin` when it has none). A program no such folder
+holds does not start, and the reply is the one starting it by its bare name
+gives (`[WinError 2] The system cannot find the file specified`,
+`[Errno 2] No such file or directory: 'grep'`). `find_program` answers no
+file below a relative or empty entry either.
 
 ## The git environment of the review tools
 
@@ -753,10 +837,34 @@ change. So git reads no configuration, hook, attribute driver, merge driver,
   Workbench also spells it from the folder's native real path, since
   `fs.realpathSync` keeps an 8.3 short name such as GitHub's Windows runner's
   `C:\Users\RUNNER~1`), C-quoted as git quotes a path with a non-ASCII byte,
-  and in the command line as it decodes git's bytes in the locale's
-  encoding; on Windows in any letter case. `git rev-parse --path-format`,
-  which prints git's own canonical or relative spelling, is refused in both
-  validators with the option sentence.
+  and in the command line as it reads git's bytes of it as UTF-8, a byte
+  that is not UTF-8 as U+FFFD; on Windows in any letter case.
+  `git rev-parse --path-format`, which prints git's own canonical or
+  relative spelling, is refused in both validators with the option
+  sentence.
+- The command line's Bash and Grep tools read every program's output as
+  UTF-8 whatever the locale, a byte that is not UTF-8 read as the
+  replacement character U+FFFD (`_tool_bash`, `_tool_grep`), as the
+  Workbench's `execFile` reads it and Read reads a file; text mode still
+  reads CRLF and a lone CR as a line feed, and the 8,000-character cut
+  counts the characters read. The spelling the item above names for the
+  command line's reading of git's bytes (`_as_read`) is now this reading of
+  the bytes git is given for the folder (`os.fsencode`): the folder's own
+  name, except a POSIX name holding a byte that is not UTF-8, which reads
+  with U+FFFD as the reply holds it. The tool's own git directory is never
+  below such a name: its builder writes a configuration that names it as
+  UTF-8 (`git_shadow.config_text`), so below a temporary folder whose name
+  is not UTF-8 (a POSIX byte such as 0x81, a lone surrogate on Windows)
+  nothing is built and every git command gets the outside refusal, as on
+  main. Before, the tools read in the locale's
+  encoding: on Windows, under cp1252, a byte it leaves undefined (0x81,
+  0x8D, 0x8F, 0x90, 0x9D: A-acute, most Cyrillic and Japanese text) failed
+  the thread that reads the output, the output was lost and a TypeError
+  aborted the whole inspection batch; elsewhere a byte that is not UTF-8
+  raised UnicodeDecodeError in Bash and answered `Error: 'utf-8' codec
+  can't decode ...` in Grep. On Windows the letters of a cp1252 file now
+  read as U+FFFD, as Read reads them. `tests/test_review_tools_utf8.py`
+  holds the rows.
 - The command line's `run` command confines its review tools (Read, Grep,
   Glob, Bash) to exactly the folder it is started in, chosen without git and
   without searching the folders above it (`_review_root` in
@@ -810,6 +918,115 @@ relative to the root or with a separator after the colon (`D:/x`), and such a
 pattern with a bracket (`'[a]:b'`). A word with a drive, a colon and a
 separator is judged as any other path word.
 
+On Windows the find the review tools start is System32's `find.exe` (always
+in the command line; in the Workbench when System32 is the first `PATH`
+folder that holds a `find.exe`, as on a usual install). It opens every word
+after its search string as a file and expands `*` and `?` in the last part of
+a word itself, through links and junctions too, while the checks judge such a
+word as a name that does not exist: `find secret 'jx\*'`, with `jx` a
+junction to a folder outside, printed the matching lines of every file there.
+So on Windows both runtimes refuse every find word that holds `*` or `?`,
+before any path check and with the sentence a find word with a double quote
+gets (the option sentence of each runtime); `find . -name '*.py'` is refused
+there too, and the Glob tool lists files by pattern. On Linux and macOS find
+expands nothing, and these words keep their verdicts.
+
+On every system the Workbench refuses `file -m` and `--magic-file` (and
+Apple's `-M`) in every spelling, a short cluster and an abbreviation
+included: they read a colon-separated list of magic files and folders, which
+can name any file (`file -m x:..` loads every file of the root's parent
+folder, and on Linux and macOS no check judges a word without a slash), and a
+folder in the list loads every file in it through links. It refuses `-z`,
+`-Z` and every abbreviation of `--uncompress-noreport` (`--uncompress`
+included) too, which start decompressor programs found through `PATH`. The
+reply is the option sentence, given before any path check, so on Windows
+`file -m x:.. src/a.txt` gets it where it got the outside sentence. An `m`,
+`z` or `C` that is the value of `-e`, `-F` or `-P` is no option
+(`file -Fm src/a.txt` runs), but the rule reads every word, after `--` too,
+so `file -- -m src/a.txt` is refused although `-m` is a file name there. The
+command line runs no `file`.
+
+BSD find (macOS) reads its leading options with `getopt("EHLPXdf:sx")`, so
+an `L` in a cluster such as `-sL`, `-xL` or `-Ls` follows every link as `-L`
+does, and `-f` takes the rest of the word as a start point
+(`find -sf../outside`; `find -false` searches a folder named `alse`). On every
+system both runtimes read the leading words of a find command (from the first
+word after `find` while each starts with `-`, up to a `--` or the first word
+that does not) and refuse one that matches `^-[EHLPXdsx]*[Lf]`: the command
+line with the option sentence, before any path check; the Workbench with the
+sentence `-L` gets (link following, after the path checks) for a match that
+ends in `L`, and with the option sentence, before them, for one that ends in
+`f`. GNU find reads none of these words as an option, so on Linux the rule
+costs `-false` and `-fstype` written first without a start point
+(`find . -false` runs).
+
+The Workbench refuses rg's `-z` (alone or in a short cluster before a letter
+that takes a value) and `--search-zip`, which start a decompressor for each
+compressed file, found through `PATH`, and `--debug` and `--trace`, which
+print the paths of ignore files above the root, each also with `=value` (rg
+takes no abbreviation). The reply is the option sentence, before any path
+check, and the rule reads every word, so `rg -e -z src`, whose `-z` is the
+pattern, is refused too. rg 13 (clap 2, the rg Ubuntu 22.04 and Debian 12
+install) drops every leading `=` of an attached value, rg 14 and later one
+`=` of a short value and none of a long one, so the value of rg's `--file=`
+and `--ignore-file=` is judged as written, with one leading `=` removed and
+with every leading `=` removed, and an outside path in any of them gets the
+outside sentence (`rg --file==../x`); the tails of a short cluster hold those
+forms already (`rg -f==../x`). The command line runs no `rg`.
+
+In a tail command, before a `--`, both runtimes refuse every word that starts
+with one `-` or with `+` and holds an `f` or `F` (`-2f`, `-nf`, `-fn 2`,
+`+2f`) and every abbreviation of `--follow`, with or without `=value`, with
+the sentence `tail -f` gets: each makes tail wait for the file to grow until
+the tool's time limit. The command line refuses, with the option sentence,
+the forms of ls and find that look up what a link leads to and print it,
+which for a link out of the folder tells the kind of a name outside it and
+whether it is there, with no word naming that path (measured with GNU ls 8.32
+and GNU find 4.10 of Git for Windows): ls in its long format (`-l`, `-g`, `-n`,
+`-o` in a cluster, `--numeric-uid-gid`, `--format=long` or `verbose`,
+`--full-time`) together
+with an indicator of kind (`-F`, `--classify`, `--file-type`,
+`--indicator-style=file-type` or `classify`), which ends a link's line in
+`/` when it leads to a folder; `ls --hyperlink`, which prints the resolved
+path of every link, with the host's name; `ls --group-directories-first`,
+which lists a link to a folder first; and find's `-xtype`, `-printf` with
+`%Y`, `-readable`, `-writable` and `-executable`. Long options count under
+any abbreviation and before a `--`. What a link itself holds runs as
+before: `ls -l` (the link's own text), `ls -F` (an `@`), `ls -lp`,
+`ls -l --color`, `ls -lH`, and find's `-type l`, `-lname`, `-ls`, `%y` and
+`%l`. None of the 933 and 374 everyday commands of the reviews is refused
+by this; `ls -lF` and `ls -laF` are the everyday forms it costs. The Bash
+tool of the Workbench refuses `ls` in the long format together with an
+indicator style that marks kinds (`-F`, `--classify`, `--file-type`,
+`--indicator-style=file-type` or `classify`), `ls --hyperlink`, and find's
+`-xtype`, `-readable`, `-writable` and a `%Y` in a `-printf` format: each
+tells the kind, the existence or the full path of what a link points at,
+though no word names the link (`lsMarksLinkTargets`, `findAsksLinkTargets`;
+find's `-executable` it refuses with every word that starts with `-exec`).
+The two rules are not the same. The Workbench runs `ls --hyperlink=never`
+and `=auto`, which write no address, where the command line refuses
+`--hyperlink` with any value; it counts a letter of the long format or an
+`F` anywhere in a short cluster, so `ls -lF -C`, which is no long format to
+ls, is refused by both; and on Windows the command line's `find` is
+System32's, so its find refusals matter on Linux and macOS, while the
+Workbench starts Git for Windows' find there. Both refuse
+`ls --group-directories-first` under any abbreviation (ls takes it down to
+`--g`): GNU ls 8.32 lists with the folders every link that leads to a folder
+now, whatever the link's own type (a file-typed link to a folder is listed
+there; a folder-typed link or a junction to a missing name is not), so the
+order tells the kind of a name outside the folder. The Workbench refuses it
+after a `--` too, where the command line reads a file name. The Workbench
+refuses `uniq` with any word after its
+first operand, which Apple's uniq takes as OUTPUT and creates or truncates
+(`uniq src/a.js -c` would write a file named `-c` in the root on macOS); the
+command line runs no `uniq`. Both runtimes refuse a word that starts with
+`--libxo` in every program, after `--` too, with the option sentence of each:
+Apple's `wc` hands its words to libxo, which takes `--libxo` from any word
+and loads encoder plug-ins by name, and whether another allowed program links
+libxo (`ls`, for one) has not been measured. The Workbench checks it in
+`parseReadCommand`, which every program's words pass
+(`ls --libxo=json src`, `head -- --libxo src/a.js`, `git grep -e --libxo`).
+
 On every system a word that starts with `-` is tested for being a path by the
 test every other word gets, and one that is a path gets the same checks,
 after `--` (where it is an operand the program opens) and before it. In the
@@ -835,7 +1052,11 @@ a path operand that `HEAD` holds, and the system follows a link in a leading
 folder of it, so `git blame -- -d/secret.txt` with `-d` a link to a folder
 outside printed that outside file. A dash-leading git word without a
 separator (an option, or `git log -- -lnk`, whose last part git reads as a
-link) is not judged, and the command line judges no other option of git. A
+link) is not judged as a path, and the command line judges no other option of
+git. On Windows the share walk still walks such a word, in both runtimes, so
+`git log -- -lnk` with `-lnk` a link out of the folder is refused there at
+the folder's edge (the command line with its outside refusal, the Workbench
+with its refusal of a link that escapes). A
 git word that does not start with `-` is judged as every other word (it holds
 a slash, is `.` or `..`, or names something that exists), so one with
 backslashes and no slash that names nothing (`git log -- 'src\..\..\x'`) is
@@ -844,6 +1065,680 @@ not judged, in either runtime;
 program on Windows, and both suites run a corpus through each validator with
 the root given as text (`tests/test_agent_tools_dash_words.py` runs the
 command line's Linux and macOS path on every system).
+
+On every system both runtimes also judge the part of a git word that git
+reads as a path after a colon, as a path word of its own
+(`gitColonPathParts` and `verifyGitColonParts` in `web/lib/tools.cjs`,
+`_git_colon_path_parts` and `_check_git_colon_parts` in
+`src/threatlint/agent_tools.py`). When a word such as `HEAD:<path>`,
+`:<path>`, `:0:<path>` or a pathspec with magic (`:!<path>`, `:^<path>`,
+`:/<path>`, `:(top)<path>`) names neither a revision nor a file, git's
+diagnosis looks the part up on disk and prints whether it is there
+(`exists on disk, but not in 'HEAD'`), so `git show HEAD:/x/y` told whether
+`/x/y` exists anywhere. The words are those after the subcommand that do not
+start with `-`, every word after a standalone `--`, and the value of `-L` for
+`git log` and `git show`, which git reads as `<range>:<path>`: attached
+(`-L1,2:<path>`, `-L:<funcname>:<path>`) or the next word whatever its first
+character (`-L '-1,2:<path>'`), also after `-q` in one cluster (`-qL`). That
+next word is still read as a word of its own: an option that takes the next
+word takes a bare `-L` as its value too
+(`git log --decorate-refs -L -L '-1,2:<path>'` gives the first `-L` to
+`--decorate-refs`), so an `-L` there is read as `-L` and its own next word is
+judged, and a `--` there ends the options. Its colons count toward the bound
+below, once for a next word that does not start with `-`. `git grep -L` takes
+no value and `git blame -L` names no path, so neither is judged. Their parts
+are: after
+long magic (`:(top)`), the path after the closing parenthesis; after short
+magic, both the rest after the first two characters (what git looks up) and
+the rest after the run of magic characters and one optional colon (the
+pathspec); after a stage (`:0:`), the rest; after a lone leading colon, the
+rest; in any other word, the part after each colon. A word that starts with a
+colon, but not with `:(`, also gives what git's own reading of short magic
+leaves: the rest after the colon, a run of magic characters that may be
+empty, and one optional colon, so `::<path>` gives `<path>`, the pathspec git
+reads there (git resolves each folder of an absolute one and answers
+`Invalid path ... No such file or directory` when one is missing, which
+`git ls-files ::/x/y/z` told). Every word that starts with a colon also gives
+the part after each later colon (`git log -L :<funcname>:<path>` names the
+path after the second one; the command line judges the value of `-L` and of
+`-qL` by this rule first, then refuses every word that starts with `-L` or
+with `-q` before `L` as an unsafe option).
+Each part is judged once, however many words give it, and words that hold
+more than 64 colons in all are refused with the outside refusal before any
+part is built: each part costs a walk of the file system, a word of
+thousands of colons took seconds, and no honest git command measured held
+more than 4 (`GIT_COLON_LIMIT`, `_GIT_COLON_LIMIT`). Each part gets the rules
+a path word of a program other than git gets, whether or not it looks like a
+path or exists: it is refused outside the folder, its links walked, and on
+Windows a share, namespace, device or drive-relative part is refused on its
+text before anything looks a part up, as are a rooted part and one that
+climbs above the drive or share root. Every part is judged on its text first,
+outside the folder included (`_colon_part_inside_on_text` in the command
+line), and the first part refused there ends the check before anything looks
+any part up, so `git show HEAD:Z:/x/y` no longer looks up `Z:\x`; only then
+are the parts' links walked. The Workbench does all this before it walks the
+links of any whole word, so a drive path outside the folder given to git
+(`git log -- Z:/x/y`) is refused before anything outside the folder is
+looked up. The command line does the same. The
+whole word is judged as before. A
+refused part gets the refusal an outside path gets (in the Workbench, the
+link refusal when a link on its way leads outside, unless another part of the
+command is refused on its text). Honest words keep running
+(`HEAD:src/a.txt`, `:0:src/a.txt`, `::src/a.txt`, `':/fix bug'`,
+`'HEAD@{2026-01-01 10:00}'`, `--format=%h:%s`, `--grep=http://x`,
+`-e 'a:b'`). The interim cost, until git's own words get a table: a word of
+its own that holds a colon before a rooted or outside path is refused
+whatever git makes of it, a search pattern included
+(`git grep 'https://x.com'`, `git grep -e 'https://x.com/a'`,
+`git grep -n 'http://'`, `git log --grep 'http://x'`; the value attached to
+an option, `--grep=http://x`, is not judged). On Windows a rooted part right
+after a colon that follows a letter is judged as the drive path that letter,
+colon and part spell, since git reads a rooted path on the drive of its
+working folder, the root: an absolute path inside the root runs
+(`git log -- C:/repo/src/a.txt`, `git show HEAD:C:/repo/src/a.txt`),
+`HEAD:/x` is judged as `D:/x`, and on Linux and macOS, where `C:/x` is a
+relative path, the part stays `/x`. git's working folder is the root's final
+path, so the Workbench, whose root keeps a drive letter that `subst` maps to
+a folder elsewhere, reads a part so only when the root is on the drive of its
+final path (`fs.realpathSync.native`, asked once a command and only where a
+part would be read so, for one lookup); otherwise, and when the final path
+cannot be had, the part is judged as written, rooted, and refused. The
+command line's root is its final path already. On
+Windows a part that reads as a drive-relative path (a letter and a colon with
+no separator after them) or as a device name is refused on its text too, so a
+search pattern that holds one after a colon is refused there and runs on
+Linux and macOS: `git grep 'root:x:0:0'`, `git grep -n 'nobody:x:'`,
+`git grep 'a:b:c'`, `git grep 'li:a:hover'`, `git grep -n 'ns::a::b'`,
+`git grep -n 'std::a::b'`, `git log --grep 'fix:a:b'` (the value as a word
+of its own), `git grep 'id:con'` and `git grep 'type:aux.x'`. git can read
+each such word as `<revision>:<path>`, and a branch can be named `root`, so
+the rule stays. A pattern given to `-e` as a word of its own is judged as
+well (`git grep -e 'root:x:0:0'` is refused on Windows too); the -e form
+that still runs attaches it: `git grep -e'root:x:0:0'`.
+
+On every system the path checks of one command (the whole words, the attached
+values and tails, the colon parts, their link walks, existence checks and
+realpath) count their work against a budget of the command's own, never
+shared with another command (`PATH_LOOKUP_LIMIT` in `web/lib/tools.cjs`,
+`_PATH_LOOKUP_LIMIT` in `src/threatlint/agent_tools.py`). An lstat, a stat,
+an existence check and a readlink each count one lookup, and realpath one for
+every name it walks. A stat, an existence check or a realpath that follows a
+link also looks up every name of the link's target, so those names count one
+lookup each too, before the call: on Linux and macOS by a walk of the checks'
+own that looks each name up with lstat and reads each link with readlink, as
+realpath and the system follow them (`followLinks` and `countRealpath`,
+`_follow_links`), and on Windows by the share walk, which walks every link on
+the way before any such call, and in the command line by its walk of a word
+as written (below), where every step counts one, a `..` and a name it does
+not look up included. A walk that follows more than 40 links on Linux
+and macOS (Linux's own limit; macOS stops at 32), or more than 32 on Windows,
+is refused with the outside refusal (the Workbench's share walk answers with
+its refusal of a link that escapes, as before). Python's resolve() on Windows
+asks the system for the final path (`GetFinalPathNameByHandleW`) through the
+links the share walk has counted, so it counts as before. The root's own
+realpath, which the checks keep for the command, counts one each time it is
+asked again. Text counts too: every
+1,024 characters of a word, a value or a part that a check reads, and of a
+path it looks up, count one more, since reading every tail of a long option
+cluster cost seconds before any lookup. A command whose checks would pass
+4,096 is refused with the outside refusal before the lookup that would pass
+it, so no check is cut short and no command runs unchecked. Each counted walk
+makes the lookups it counts, and the call it counts for makes at most as many
+again, so the checks of one command make at most 8,192 lookups; the names of
+a call's own path count by its text, as before. In both runtimes the
+command's count depends only on its text and on what lies in the folder, so
+no padding can be tuned against it to tell from the refusal that answers (its
+budget's or a link's) what lies outside it: no counted walk looks up a name
+outside the folder. The root and the folders above it on its own path are
+passed without a lookup and count one each, as before; the first name a walk
+meets that is none of these and not in the folder is its first outside name.
+A walk that reaches it after following a link in the folder (the link's
+target, or a `..` after it, leads out) refuses the word there, before any
+call follows the link, whatever lies beyond (the Workbench with its refusal
+of a link that escapes, the command line with its outside refusal): `cat jx`,
+where jx is a link to a missing folder outside, and a word that leaves
+through a link and comes back (`cat jx/../repo/src/a.txt`) are refused too. A
+walk that reaches it on the word's own text counts that step and stops, and
+the checks on the text decide the word. A word that leaves the folder on its
+text and comes back through another name (`cat ../x/../repo/src/a.js` and
+`git log -- ../x/../repo/src/a.js` in a folder named `repo`) is refused by
+both runtimes on every system, the Workbench with its refusal of a link that
+escapes and the command line with its outside refusal: both walk the names
+as written, and x may be a link. `cat ../repo/src/a.js`, which comes back
+through the folder's own name, runs in both. Written with backslashes
+(`cat '..\x\..\repo\src\a.js'`), the word is such a path on Windows
+alone, refused there by both; on Linux and macOS a backslash is a name
+character, so it is one plain file name in the folder, names nothing outside
+it, and runs. On Windows the command line reads every word in the readings
+below, since the programs do not open a word alike. Win32 applies every `..`
+on the text before anything is opened: git, the Windows `find.exe`, and
+every program for a word that holds a backslash or a drive open that path
+(`_windows_reading`). Git for Windows' cat, head, tail, wc, cut, grep and ls
+are built on the MSYS2 runtime, which follows a link first and applies the
+`..` where it leads for a relative word written with `/`: `cat
+L/../marker.txt`, with L a link out of the folder, printed a file outside it
+while the text names one in the folder (measured with the real programs).
+Which build of a program a machine has, the checks do not know, so every
+word, attached value, git colon part and git blame file value of every
+program must stay in the folder in both readings: the command line also
+walks the names as written from the folder (`_windows_walk_as_written`, as
+the Workbench's `linkReachesShare` and `openedPath` walk a word), at the
+folder's edge as above. A `..` after a link that stays in the folder (`cat
+in/../src/a.js`) is judged where the link leads and on the text, and runs.
+The walk as written runs for a word that holds a `..` name, and for one that
+passes a link whose own target holds one: the system applies a `..` in a
+link's target on the text, and an MSYS2 program follows the target name by
+name, so a link to `a\b\c\shallow\..\marker.txt`, with shallow a link to
+the folder itself, is a file in the folder to the system and one in the
+folder above to `cat` (the Workbench's share walk reads such a target in
+both readings too, `shareWalk`, below). Any
+other word is walked once, as before, with the same count. The values judged
+in both readings are the ones the checks take for words a program may open:
+a word that starts with no `-`; the value of `--name=value`, for every
+program and name; every tail of a word with one `-`, from its third
+character; each part of a git word between colons; and the value of git
+blame's `--contents` and `--ignore-revs-file`, attached or the next word. A
+value attached to an option is refused in the reading as written when its
+text ends in the folder and the names as written lead out of it
+(`grep --file=../x/../repo/src/a.js`, with x a link or not, as the same text
+is refused as a word). A value that stays outside the folder on its text
+(`grep --file=../other/pat.txt`) is not judged as a path yet and still
+runs, and on Linux and macOS no attached value is walked as written. Both
+are left for the option tables of the next release: the checks do not know
+yet which options take a file. The names themselves have a third
+reading on Windows. A program built on the MSYS2 runtime opens a name
+through the NT interface, where the characters `" * : < > ? |` and the codes
+1 to 31 are written as the private-use characters U+F000 plus the code, and
+where a dot or a space at the end of a name is kept: `cat CC:x/up/marker.txt`
+opens the folder whose name is `CC`, U+F03A, `x`, and `cat td./L/marker.txt`
+the folder `td.`, while Win32, and with it every lookup of the checks, reads
+`CC:x` as a name it rejects, or cuts it at the colon, and `td.` as `td`
+(measured with Git for Windows' cat, head, tail, cut, grep and ls, for every
+one of those characters, in every position of a word, written with `/` or
+backslashes, relative or on a drive; such names are made by an MSYS2
+program, by WSL, or come with an archive or a clone). So a word, attached
+value, colon part and blame value whose names differ in that reading is
+walked once more, with each name written as that program opens it
+(`_windows_judged_as_opened`, `_msys_name`), from the folder and, when it
+holds a `..`, with the `..` applied on the text too (a word with such a
+name is opened name by name even when it is written with backslashes or on
+a drive: `cat 'ZZ:x\..\src\a.txt'` stops at the missing name, where
+`cat 'nope\..\src\a.txt'` prints the file); a link out of the
+folder on the way refuses the word, and a word without `/` that passes a
+name that exists there is a path. A name with a dot or space at its end
+cannot be looked up by its own name through Win32, so the walk lists its
+folder instead (`_windows_lists`, one lookup and one more for every 64 names
+listed), and a word that goes through such a name that the folder lists is
+refused whatever the name is, and so is one whose folder cannot be listed.
+A word that holds such a name, one made of dots and spaces only too (`...`,
+`. `), is always walked in this reading. Win32 trims a name before the last
+of one dot only, so `ks `, `kd2..` and `...` are written alike in both
+readings, while a lookup that ends in one is trimmed: followed by `/`, `/.`
+or `/..` alone the name was looked at by no lookup, and with a link under
+it `ls 'kn/ks /'`, `ls kn/.../..` and `cat kn/.../../out/marker.txt` listed
+and read outside the folder until such a word was walked so
+(`_windows_same_names`).
+The Grep tool gives its grep the resolved path of its argument, which keeps
+a name Win32 could not look up as written, so the tool walks the names of
+that path below the folder in the same reading before it starts grep
+(`_windows_grep_leaves`). Read and Glob open a path with Win32 calls, which
+reach no mapped name and no last name with a dot or space at its end. They
+do go through a name before the last that ends in a space or in two or more
+dots, which Win32 leaves as it is, while the lookup that ends in that name
+is trimmed, so no walk saw a link under it: Glob `kn/.../*` listed the
+folder outside. The walk of Read, Grep and Glob asks such a name of its
+folder's listing and refuses the path when it is there
+(`_windows_kept_before_last`; outside the folder, where nothing is listed,
+always), and Glob's own walk leaves every name with a dot or space at its
+end out of what it lists. Such a program opens another
+thing than Win32 in more ways, each measured with Git for Windows' programs
+and judged by the command line as well. A last name that is not there is
+tried as `<name>.exe` and then as `<name>.lnk`: `cat Fe` opens `Fe.exe` and
+`cat a.txt` opens `a.txt.exe` (`.exe` is added to any last name that does not
+end in `.exe` or `.lnk`, `.lnk` to any but never after an added `.exe`
+(`Fu..exe.lnk` is not opened for `Fu.`), and a `.lnk` name is opened only
+when it is a symbolic link made as a link to a file; never for a
+folder under that name, and `.exe` only for the last name, of a word or of a
+link's target). The name is taken as it is written, a dot or space at its end kept,
+in any case: `cat Fd.` opens `Fd..exe`, `cat Fv.` opens `Fv..lnk`,
+`cat 'Fw '` opens `Fw .lnk` and `cat Fx..` opens `Fx...exe`. A last name
+with a dot or space at its end that its folder does not list is a name that
+is not there, and is tried so. So where a walk ends at a last name that is not there, the two names
+are asked there with one lstat each (`_windows_tried_names`) and each one
+that is there is walked as a word of its own, for a word, an attached value,
+a colon part, a blame value and the Grep tool's path: a link out of the
+folder under either name refuses the word, whichever the program would take.
+The command line asks the two names for a last name only (and `name.lnk`
+for one more name, a first name outside the folder that ends in a dot or a
+space, below), and that is not all such a program opens. On Windows an MSYS2 program that is given a
+missing name also opens that name with `.lnk` when it is a symbolic link
+made as a file link: for the last name after `name.exe`, and for any other
+name of the path when the link leads to a folder. The Workbench judges every
+missing name of a walk with these names too, in the folder and for the first
+name outside it. So with `Xfl.lnk`, `sub/Mfl.lnk` or `Xm..lnk` such a link to
+a folder outside, `src/Up.lnk` one to `..`, or `Xo.lnk` one beside the
+folder, `cat Xfl/marker.txt`, `ls Xfl/`, `ls Xfl/..`, `cat sub/Mfl/marker.txt`,
+`cat Xm./marker.txt`, `cat src/Up/../marker.txt`,
+`cat 'src\..\..\Xo\marker.txt'`, `cat '..\Xo\marker.txt'` and the Grep
+tool with `Xfl/marker.txt` print or list what lies outside the folder in the
+command line, and are refused by the Workbench. That read outside the folder
+is open in the command line. It is as open where the name before the last
+stands in a link's target (`cat K2` with `K2 -> Xfl\marker.txt`), in an
+attached value (`grep -n --file=Xfl/marker.txt src/a.txt`) and in the Grep
+tool's path (Grep with the path `K2`). (Python's `os.symlink` makes a folder link when
+its target is a folder, which no such program opens so; the link is made
+with `mklink` without `/D`, or by Node with the type `file`.)
+More reads outside the folder are open on Windows, each older than this
+release and on main too. In both runtimes: an MSYS2 program that reads a
+symbolic link's target turns some private-use characters of U+F000 to
+U+F0FF in it back into what they stand for (U+F02E into `.`, U+F03A into
+`:`, the other characters a Windows name cannot hold likewise, U+F080 to
+U+F0FF into raw bytes; U+F02F and U+F05C stay as they are) and drops a lone surrogate at the end of a name, while Win32, Python and
+Node read the same target as an ordinary name in the folder that is not
+there, so the checks let the program start: with `Tq` a link whose target
+is `<U+F02E><U+F02E>\marker.txt`, `cat Tq` prints the file above the
+folder, and with a target `C<U+F03A>\...` (`cat Ta`) a file at any path. A
+clone made with symbolic links on delivers such a link. In both runtimes
+too: `ls -R` follows a link it meets beside a folder whose listed name holds
+such a character, since the listing gives it that name turned back and with
+the kind of a folder: with a folder `pu/<U+F0C3><U+F0A9>` beside a link
+`pu/<U+00E9>` out of the folder, `ls -R pu` lists the folder outside, and no
+word names the link. In the command line alone: the Grep tool hands grep the
+path Python resolved, so with `Tsg -> G<U+D800>`, a target that ends in a
+lone surrogate, Grep with the path `Tsg` searches what the link
+`G<U+27B3>` leads to, which is how grep reads that name. And the command
+line's Read, Grep and Glob follow a link whose target passes a folder with
+one dot at its end: Win32 takes that dot off a name of a path it is given,
+but not off a name in a link's target, so the walk asks the trimmed name,
+finds nothing and looks no further, and `resolve()` then follows the link
+out of the folder: with `kd.` a folder, `kd.\L` a junction out of the
+folder and `Tk2 -> kd.\L\back\a.txt`, `Read Tk2` prints the file when
+`back` out there is a junction, or a folder link with an absolute target,
+into the folder; otherwise it is refused, or for a name that is not there or
+a link with a relative target answers the system's error with the full path,
+after lookups outside. All four are open.
+A reparse point that stands for another place and that Python cannot read as
+a link is followed by such a program and is a plain file to `os.lstat`: a WSL
+symbolic link (tag 0xA000001D, what a checkout made from WSL leaves for every
+link) and an app execution alias (0x8000001B). Every walk, those of Read,
+Grep and Glob too, takes a name whose tag is a name surrogate other than a
+symbolic link's or a junction's, or an app execution alias, for a link that
+leaves the folder (`_windows_unread_link`), so a word through one is refused,
+one that leads into the folder too, and Glob leaves it out. The Workbench
+asks the tried names in another place and decides the unread link by another
+sign. A program built on the MSYS2 runtime opens `name.exe` when the last
+name of a word does not exist: the name as it writes it (`Fx.txt` opens
+`Fx.txt.exe`, `Fd.` opens `Fd..exe`), in any case, only for a file or a link
+to one, never for a name that ends in `.exe` or `.lnk`, and also for the last
+name of a link's target; and `name.lnk` as above, for a name that ends in
+`.exe` or `.lnk` too (`Z.exe` opens `Z.exe.lnk`). The Workbench's share walk
+(`shareWalk`, `triedNames`) therefore looks at a missing name with `.lnk`,
+and at a missing last name with `.exe` before it, with one counted `lstat`
+each of a name in the folder, and walks a link there as the name's own, the
+rest of the path after it. The walk
+is wider than the programs, each time a refusal of a command that
+would fail: a junction or folder link named `E.exe` or `El.lnk` refuses
+`ls E` and `ls El`, `cat Fe/`
+is refused because Win32 reads it as `Fe`, the name is asked in the
+Win32 reading too (`cat 'Fe.'` is refused for a link `Fe.exe`), and a link
+`name.lnk` refuses the word where the program would stop at `name.exe`
+before it. Read and Grep of the Workbench start no such program and ask no
+tried name. The command
+line asks both tried names for a last name with a dot or space at its end
+too: with `Fd..exe`, `Fs .exe`, `Fv..lnk` or `Fw .lnk` a link out of the
+folder, `cat Fd.`, `cat 'Fs '`, `cat Fv.`, `cat 'Fw '`, a word through a
+link whose target is `Fd.` and the Grep tool with such a path are refused
+(until the eighth review's fix they printed the file outside: no tried name
+was asked for such a name). For the unread link the Workbench has no
+tag to read: a name whose `lstat` fails with EACCES or EPERM is a reparse
+point the system opens for no Win32 program (a symbolic link made from the
+Linux subsystem, tag 0xA000001D, is the one Git for Windows' programs
+follow). Node cannot read where it leads, so the Workbench's share walk
+takes it for a link that leaves the folder, one that stays inside included
+(`notOpenedBySystem`). Read and Grep refuse such a name, since `realpath`
+fails and their walk takes it so too; Grep on a folder and Glob skip it
+because a folder lists every reparse point as a link. An app execution alias
+answers Node as a link whose target `readlink` gives, so the Workbench
+judges it by where it leads and runs a word through one that leads into the
+folder, where the command line refuses every one. A tag that holds
+a file's own contents (a cloud file, a deduplicated or compressed file) is
+the same for every program and stays a plain name. A Windows shortcut with
+the read-only attribute and a link file with the system attribute, which
+such a program can follow as links too, are no reparse points and are not
+judged, in either runtime, now also for a name before the last: git stores
+neither attribute, so a clone cannot deliver one. A
+link's target is read name by name in the names such a program opens too:
+when it holds a `..`, a mapped character or a name with a dot or space at
+its end (`_windows_target_unlike`), the word is walked as written and as
+opened, the target's names mapped and none trimmed in the second walk, so a
+word through `T -> CC:x\up\marker.txt` is refused; a drive-relative target
+is refused unwalked. A lone surrogate in a word (the model's JSON escape
+`\ud800`) is kept by Win32 and read as another, ordinary character by such
+a program (U+D800 as U+27B3), which then opens another name: a word of Bash
+and a path of the Grep tool that hold any surrogate are refused with the
+outside refusal. Read and Glob find nothing under that other name and are
+unchanged there, but they judge the path the system will really open: where
+the system cannot follow a link (a target written with `/`, or one with a
+name that has a dot or space at its end and is not there), Python's realpath
+reads the target itself and joins it on the text, so `F1 -> L/marker.txt`
+resolved to `L\marker.txt` in the folder and the open then followed the link
+`L` out of it. Read, Grep and Glob now resolve the answer again until it no
+longer changes, each answer inside the folder (`_windows_settled`), and Glob
+leaves out a match that does not settle there. A search word keeps running:
+`grep 'li:hover' src/a.css`, `grep -n 'x*' src/a.css`,
+`grep 'foo/.*bar' src` and `grep 'done.' src` name nothing that exists in
+that reading. (A pattern that starts with a letter and a colon, `a:hover`,
+is a drive-relative word and refused as before, and so is one that is a
+device name with an extension, `con.execute`: neither is new.) On Windows
+the Workbench's Bash checks judge every word, attached value and git colon
+part in each reading it has: as Win32 reads it, and, where that is another
+path, as a program built on the MSYS2 runtime opens it (each of
+`" * : < > ? |` and U+0001 to U+001F written as U+F000 plus its code, a
+trailing dot or space kept, no stream; `windowsReadings`, `msysReading` in
+`web/lib/windows-paths.cjs`). A word without `/` is a path when the name
+either reading opens exists. In that reading a drive counts only with a
+separator after its colon, so `a:z` is one name there. The two runtimes
+differ on a name with a dot or space at its end: Node's own calls look a name
+up exactly as it is written, so the Workbench lists no folder, walks the kept
+name with the walks it has and judges the word by where it leads, where the
+command line refuses every word that goes through such a name that exists.
+So `cat td./f.txt`, with `td.` a plain folder in the folder, runs in the
+Workbench and is refused by the command line. A link's target is walked in
+both readings as well (`shareWalk`): when the target holds a `..` or a
+character MSYS2 maps, its names are followed one by one from the link's
+folder (from its own drive root when the target is absolute), every step
+counted, and a walk that meets a name outside the folder or ends above it
+refuses the word with the Workbench's refusal of a link that escapes. Nothing
+outside the folder is looked up. The command line reads a target in both
+readings as well (above), so a word through a link whose target is written
+with a mapped character (`T -> CC:x\up\marker.txt`) is refused by both. The
+Workbench's Read and Grep tools open what
+`realpath` resolved with Node's own calls (Grep hands those files to
+`git grep --no-index`, and git reads a path the Win32 way), Glob lists the
+folder itself and matches its pattern on the text, and none of the three
+starts an MSYS2 program on the word, so they need no second reading; the
+command line's Grep tool starts grep, hence its walk above. The Workbench's
+Read and Grep walk a path without a budget. That walk lists no folder
+outside the repository (a device name met there refuses the path) and, once
+it has followed a link that lies in the repository, refuses at the first
+name outside it. A path written outside the repository on its own text is
+still resolved, since it may be the repository under another spelling. The
+command line's Read, Grep and Glob walk a path the same way
+(`_windows_link_reaches_share`): a link of the folder to a link outside it
+that leads back into the folder (`Read Lb/a.txt` with `Lb -> ..\out\back`)
+was read by the command line, whose answer so told whether the name outside
+is such a link, and is refused now, with nothing looked up beyond the first
+link. That holds on Windows only. On Linux and macOS the command line's
+Read, Grep and Glob still resolve a path through a link that leaves the
+folder and keep it when the answer lies in the folder (`Read Lb/a.txt` with
+`Lb -> ../out/back` prints the file when `back` is a link into the folder),
+with lookups outside the folder; read from the code, not run on this
+machine. That is open. One such answer remains, in both runtimes: a path that is written
+outside the repository and leads back into it through a link out there
+(`Read ../out/back/a.txt`) is read, and is refused when `back` is anything
+else, so that answer tells whether the name outside is a link into the
+repository. Two kinds of
+path no lookup can see. A lookup whose last name is a reserved device name
+(`CON`, `NUL`, `COM1`, with an extension or not) opens the device whatever
+folder it is in, so no walk and no resolve makes one: at such a name the
+walks list the folder the name would be in instead (`_windows_holds_device`,
+one lookup and one more for every 64 names; a folder inside the folder that
+the walk has reached), refuse the word when a device name is listed there,
+and with none listed stop looking and judge the rest on the text, as at a
+name that is not there; resolve is given the names before it only
+(`_windows_resolved`), and a link whose target holds one is refused. No Win32
+program can make such a name, so an honest folder lists none and
+`cat src/con/x` runs as before, for one listing. The command line's Glob
+hands its pattern to a walk that asks a name without a wildcard with a
+lookup and lists below the names it finds, so it refuses a pattern with a
+device name among its names on its text (`con/*`, `*/nul/x.txt`,
+`src\con\*`; one that ends in such a name was refused already), and its
+walk leaves a device name out of what it lists. And where long paths are
+off, the Windows default, Win32 answers
+"path not found" for every path of 260 characters or more, while an MSYS2
+program opens such a path and follows a link in it: a lookup of a path that
+long that fails is taken as not seen (`_windows_unseen`), and the word is
+refused with the outside refusal, unless the answer is "file not found" (the
+folder above was looked at, so long paths work), a name Win32 rejects, or a
+last name longer than the 255 characters a file system holds. Where long
+paths are on, nothing changes; where they are off, a word that makes a path
+of 260 characters or more is refused, a file that deep and a search word of
+that length included. The Workbench shares the first rule and differs on the
+second. No Workbench walk looks up a path that ends in a reserved device name
+either, and its share walk lists the folder the name would be in as the
+command line does (`holdsDeviceName`, one lookup): with no device name listed
+it ends there as at a missing name; with one listed the path is refused, with
+the refusal of a link that escapes. A link's target is read by the same rule
+in the Workbench (a target whose last name is a device name is refused on its
+text), where the command line refuses every target that holds one. The
+Workbench's Read and
+Grep tools refuse a path with a device name anywhere below the folder on its
+text. On Windows Glob and Grep pass by a name in the folder that is a
+reserved device name (`inventory`): a folder named so would be listed by a
+path that ends in that name, and a file named so would be asked for its size
+and handed to git. The Workbench's Glob looks up no name of its pattern, so
+it answers no matches for `con/*` or `**/nul`, where the command line refuses
+such a pattern on its text. Paths longer than 260 characters need nothing special in the
+Workbench: Node opens them itself, and a link at the end of one is refused
+like any other; the command line's rule for a lookup it could not see has no
+twin there. The Workbench's Grep tool answers no matches for a file below a
+folder deeper than 260 characters: its git runs without `core.longpaths`. On Windows no check looks up a name beyond the first
+name outside the folder either, before the program starts. A word that
+holds `/` is a path whatever exists, and is refused on its text. A word
+without `/` that leaves the folder on its own text (`src\..\..\outside\x`, or
+a pattern that starts with a backslash, `\bfoo`, read on the folder's drive)
+is a path only when its first outside name exists, asked with one lstat,
+which follows no link and counts one lookup and that name's text whatever it
+answers (any error but a missing name counts as there, and so does a device
+name, which is not asked); a path is then
+refused on its text with the outside refusal, and a word that is no path
+runs. The command line asks that name in the names an MSYS2 program opens as
+well (`_windows_outside_as_opened`): where a mapped character makes it another
+name (`cat '..\qq:x\f'` opens the folder `qq`, U+F03A, `x`), and, where it is
+the word's last name, as `<name>.exe` and `<name>.lnk`, which such a program
+tries (`cat '..\Fo'` opens `..\Fo.exe`): at most three more lstats, of names
+in that one folder, all asked whatever each answers, and nothing below them
+is looked up. A first outside name with a dot or space at its end cannot be
+asked so, since Win32 trims it, and such a word was refused unasked: with
+it every search word whose first name on the folder's drive ends so
+(`grep -rn '\bimport ' src`, `grep '\w.' x`, `grep '\bword. ' x`), 132 of
+the 933 everyday commands of the eighth review. The name is asked of a
+listing instead (`_windows_outside_lists`): the one folder that would hold
+it, which lies on the folder's own path (the drive's root for a word that
+starts with a backslash), is listed once for a command, up to 4,096 names
+(about 3 ms), and the word is a path only when the listing holds the name
+as such a program would open it, in any case: the name itself, the name
+with `.lnk` wherever it stands in the word (`cat '..\Xq.\marker.txt'` goes
+through a link `Xq..lnk` to a folder; on main, and between the eighth
+review's fix and the ninth's, that word ran and printed the file outside), or, where
+it is the word's last name, the name with `.exe`. Nothing in
+that folder is looked up, and each ask counts one lookup and the folder's
+text whatever the folder holds. A folder that holds more names or cannot
+be listed refuses the word, and so does such a name on another drive than
+the folder's, where nothing is listed. So `cat '..\ss.'` is refused where
+`ss.` is there, and the search words run. What the listing can tell that
+the one lstat could not: whether a name with a dot or space at its end is
+in that folder, and, by a refusal, that the folder holds more than 4,096
+names. The Workbench asks other names there. Its word without `/` that
+leaves the folder on its own text is asked for its first outside name in
+each reading and, where that name is missing, for the names an MSYS2
+program tries for it (`triedNames`): with `.lnk` wherever the name stands in
+the word (`cat 'src\..\..\Xo\marker.txt'` goes through a link `Xo.lnk`), and
+before that with `.exe` where it is the word's last name
+(`cat 'src\..\..\om'` opens `om.exe`). Each tried name counts one lookup
+whether or not it is asked, and anything under one counts as there, a plain
+file `name.lnk` too, which no program opens. For a first outside name
+without a dot or space at its end, the command line asks `.exe` and
+`.lnk` only where that name is the word's last, which leaves
+the read through `Xo.lnk` above open (a word that starts with `..\`
+the Workbench refuses on its shape). The Workbench asks a first outside name
+with a dot or space at its end with its own lookup, which keeps the name as
+written, and lists no folder outside, so the search words above run there. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
+refused where `outside` and `\Program Files` exist, and `grep '\bfoo\b'`,
+`grep '\d+'` and `sort -t '\0'` run, as before. The folder a tool call
+receives may be spelled through a link above it (the temporary folder on
+macOS is in `/var`, a link to `/private/var`; a folder opened through a
+junction) or by an 8.3 short name, while the checks compare paths with its
+realpath. So each call takes the folder's spellings from the folder alone,
+never from a word: the folder as received, made absolute and normal but not
+resolved (on Linux and macOS only when it holds no `.` or `..` name, since
+there a `..` applies after the links before it, so `/x/link/../repo` can name
+another folder than `/x/repo`); its realpath; and in the Workbench on Windows
+its final path (`fs.realpathSync.native`, which the command line's
+`os.path.realpath` gives already). The command line takes one more, for a
+link's target only: the folder it runs in, when that folder names the tool's
+folder itself. `threatlint run` gives the tools a repository's realpath
+(`_review_root` in `src/threatlint/cli.py`), so the folder as the user named
+it is none of the spellings above, and a user who works in a folder opened
+through a junction has junctions in it, made by npm or pnpm, whose targets
+are spelled through that name. On Windows it is the process's working
+folder, `os.getcwd()`, which keeps the name as it was set, its links
+unresolved, only for a program started from PowerShell or cmd.exe: started
+from Git Bash, the MSYS2 runtime hands the program the folder's real path,
+and the name is in the shell's `PWD`, as a drive path written with `/`. So
+the command line takes `PWD` too: alone on Linux and macOS, where the
+process's own folder is the physical path, and on Windows as a second
+candidate after the process's folder. A `PWD` counts only when it is absolute
+and holds no `.` or `..` name, and on Windows only as a drive path that names
+no device, so a share or namespace path in it is never looked up. A candidate
+counts only when its realpath is the folder's, and it comes from the process
+alone, never from a word; a word's own absolute path is not read through it.
+A link target that a counted walk reads
+and that is, by its text, one of them, or starts with one followed by a
+separator, is read as the realpath followed by the rest of the target, and
+the walk goes on from there, counting as before; in the Workbench the
+realpath of a link, which can come back spelled with the final path, is read
+so too. The text is compared as the root check compares a path (in any case
+on Windows), as readlink gives it (a `\\?\` before a drive path dropped), and
+never made normal first: a target whose rest holds `..`, a spelling followed
+by more letters (`repox`), a spelling written with a `..` in it and a target
+through another folder behind the same link are judged as before. On
+Windows the Workbench's tools compare a path with the reviewed folder without
+regard to case for the letters A to Z only (`inside`, `lettersFolded`). A
+word that spells another letter of the folder's own path in the other case is
+refused. JavaScript's and Python's own lower-casing fold more than a volume
+does (U+212A, the Kelvin sign, to `k`), so a folder `to<U+212A>` beside a
+reviewed folder `tok` passed for the folder itself. The command line still
+compares so in its Read, Grep and Glob tools (pathlib's `is_relative_to`):
+there `Read ../to<U+212A>/marker.txt` prints that file, Grep searches the
+folder and Glob lists it, where the command line's Bash checks and every tool
+of the Workbench refuse. That read outside the folder is open in the command
+line; the folder beside must exist already, a repository cannot make it. The
+spellings look up the folder only and do not depend on the command, so they
+stay out of its count; the command line resolves each working-folder
+candidate at most once for a command, only for a target spelled through it
+by its text, and outside the count too. The honest commands of the
+review corpus count at most 260 in the Workbench (259.0 measured) and 285 in
+the command line on Windows, where a `find` with twenty options asks the
+tried names for each, two in each runtime
+(1,972 commands, both roots;
+at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
+reading). Before the budget one command kept the checks busy for
+over a minute (`cat -n` before a 7,800-character chain of `src/../`, or 64
+colons before `a/../a/...`); each is now decided in under 0.2 s. Before the
+names of link targets counted, 140 words through a link to a folder 2,000
+names deep cost 283,360 file-system calls (41 s) in the Workbench's Linux
+code run on Windows and 282,660 (26 s) in Python's realpath; the Workbench
+and the command line now refuse them after at most 1,580 calls, in under
+0.7 s. The checks also look up a word or a colon part given twice once, and
+the Workbench walks a path with lstat from the folder it has resolved. The
+cost to an honest
+command, measured on Windows: each file a command names costs about 15 to 27
+lookups, most of them the realpath of the root's own names, so a command that
+names more than about 200 files (the Workbench) or 260 (the command line) in
+a root whose path has 8 names, or 150 and 180 in one of 15 names, is refused;
+and an option with an attached value longer than about 1,100 characters
+(`grep -e<pattern>`, whose every tail the Workbench reads) is refused by the
+Workbench, and one longer than about 775 by the command line on Windows.
+There the command line's walk of a word as written adds, in a root of 15
+names, about 4 lookups to a file named with a `..` (27 where it cost 23),
+about 21 to one named through a link and a `..`, and about 23 to one named
+through a relative link whose target holds a `..`; a file named without a
+`..`, through links whose targets hold none, costs what it did. The reading
+of an MSYS2 program adds nothing to a word whose names are the same in it
+and whose last name is there, about 2 lookups to one whose last name is not
+there (the two names such a program tries for it: a search word, a file that
+is missing, and every tail of an option with an attached value), another
+lookup to a search word that holds one of the mapped characters, 2
+to 3 to a word with a mapped character and a `/` or a name that ends in a
+dot or space, and 16 once for the first such word of a command (the root is
+asked again); a name that ends in a dot or space in a folder of 20,000 names
+costs about 315 lookups, so a command may name 12 of them. The longest attached
+pattern the command line takes on Windows is about 775 characters (about
+1,330 before the tried names were asked for each of its tails), about 640
+when it ends in a mapped character, and about 570 when it ends in a dot or
+space (about 830 before such a name was tried too); a grep may name about 455 search
+words with `-e`, where it could name about 915. A word through a reserved
+device name costs one listing of its folder more.
+The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
+lookups. On Linux and macOS the walks add about 1 to 2 lookups a file in the
+Workbench and 2 to 3 in the command line: in a root of 16 names a command may
+name 165 files instead of 173 (the Workbench) and 202 instead of 213 (the
+command line), and in one of 22 names 129 instead of 137 and 151 instead of
+162; and the Workbench there refuses an attached value longer than about
+1,075 characters, as on Windows, where it took about 1,550 before (the
+command line there takes 7,989, as before).
+
+When Python raises where the command line's tools look a path up, the error
+is read as the answer that refuses no less, and no error ends the run.
+Python 3.12's `Path.exists` re-raises every error but `ENOENT`, `ENOTDIR`,
+`EBADF` and `ELOOP` (and on Windows the winerrors 21, 123 and 1921), where
+3.13's answers `False`: a name too long (`ENAMETOOLONG`: a word of 256
+characters, or a `grep` pattern of 300 without a slash) or a folder that
+cannot be read (`PermissionError`) ended the whole inspection run. The Bash
+tool's existence check (`_exists`) reads such an error as "exists", so the
+word is judged as a path, never taken as missing: a name inside the folder
+runs, as before (the program then reports it), and a link to a folder outside
+gets the outside refusal, as when the check answers. Python 3.12's
+`resolve()` raises `RuntimeError` for a link loop or a chain of more than 40
+links (`ELOOP`; on Windows also `ERROR_CANT_RESOLVE_FILENAME`) and
+`RecursionError` for a chain of about 1,000 links, which its recursive
+realpath walks one call deep a link; and on Windows realpath raises an
+`OSError` for an error it does not expect. Read, Grep, Glob and the Bash
+checks caught neither of the first two, and Glob and the Bash checks no
+`OSError`, so each ended the run (Read and Grep gave the `OSError`'s own
+text). Every resolve() of the tools (`_resolved`) now reads such an error as
+the outside refusal, and Glob leaves out a match whose resolve() raises one,
+as it leaves out a match outside the folder. Python 3.13 raises none of these
+there: its `exists()` answers `False`, and its `resolve()` gives a loop's own
+path, which the program then fails to open. Glob's walk of `**` (`glob.glob`)
+recurses once a folder, so on any Python a chain of about 1,000 folders
+raised `RecursionError` there (1,100 did, with 3.13 on Windows), which ended
+the run too; Glob now answers it with the outside refusal. That walk asks of
+every name a folder lists whether it is a folder, which follows a link, and
+lists below it: below a link that leaves the folder as well, and for a link
+to a share the question alone would have been a lookup there. The command
+line gives the walk listings without a link that leaves the folder
+(`_glob_keeps`; the standard library's walk, its functions made again over
+a filtered listing and lookup, and the process's own glob left as it is), so
+Glob lists nothing below such a link and prints no path through one. A link
+to a folder above the repository no longer sends the walk round: Glob `**`
+in a folder with one such link took 19.6 s and 256 listings, and takes 3
+listings now. A link to a folder of the repository itself is still walked,
+round until the path is too long (12.1 s before and 5.7 s now for one such
+link), which is left for the next release. On Linux and macOS
+a program's arguments are bytes made from each word as the system's file
+names are (`os.fsencode`), and a word holding a lone surrogate (the model's
+JSON escape `\ud800`) cannot be made so: Python 3.12's `Path.exists` answered
+`False` for it, so the Bash tool's checks took it for no path, and starting
+the program raised `UnicodeEncodeError`, which ended the run (Grep, Read and
+Glob answered it there with an error of their own or no match). The Bash tool
+now refuses such a word with the outside refusal before any program starts.
+On Windows a program's command line holds it, but the programs do not read
+it alike (an MSYS2 program opens another name for it, above), so there the
+Bash tool refuses a word that holds any surrogate too, and the Grep tool a
+path that holds one; Read and Glob answer as before. A word with an
+embedded NUL ended no run and still does not: the Bash tool refuses it as
+shell syntax, and Grep, Read and Glob answer with an error of their own or no
+match. Read has no time limit, and opening a FIFO for reading waits until a
+program opens it for writing, so a FIFO in the folder kept Read waiting for
+ever; Read now opens a file without waiting where the system can
+(`O_NONBLOCK`, on Linux and macOS), so such a FIFO reads as empty. On Windows
+the Bash tool decides whether a word without `/` that leaves the folder on
+its own text is a path by whether its first name outside the folder exists,
+asked with one lstat: any error but not found counts as exists, and Windows'
+`ERROR_INVALID_NAME` (123: a wildcard or a name too long in that name), which
+Node reads as `ENOENT`, counts as not found, so both runtimes read it alike.
 
 ## Find the right source
 

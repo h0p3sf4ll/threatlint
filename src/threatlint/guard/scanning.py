@@ -117,8 +117,9 @@ def _rule_findings(
         if len(line) > MAX_LINE_CHARS:
             continue
         # A suppression hides code only from the rules it names; every other rule scans the whole line.
-        match = regex.search(line)
-        if not match or _suppressed(lines, index, rule.id):
+        window = "\n".join(lines[index : index + 1 + rule.context_lines]) if rule.context_lines else line
+        match = regex.search(window)
+        if not match or match.start() >= len(line) or _suppressed(lines, index, rule.id):
             continue
         # No snippet carries a secret value, whichever rule it belongs to: cut before the first one.
         secrets = [match.start()] if rule.id.startswith("TL-SECRET") else []
