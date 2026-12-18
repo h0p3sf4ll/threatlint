@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const box = require('../lib/secret-box.cjs');
 const { temporaryDirectory, withEnvironment } = require('./helpers/fs-env.cjs');
+const { onPlatformSync } = require('./helpers/atomic-write.cjs');
 
 // Shared with tests/test_kernel_secret_box.py: both runtimes verify the same bytes.
 const FIXTURE = require('../../tests/fixtures/secret-box-vectors.json');
@@ -111,24 +112,43 @@ describe('Feature: a directory has one secrets.key that is created once and neve
     assert.equal(again.open(envelope, Buffer.from('a')), 'v', 'a second box reuses the key');
   });
 
-  for (const [code, outcome] of [
-    ['EPERM', 'an exclusive create of secrets.key'],
-    ['EEXIST', "the racing creator's key"],
+  for (const [platform, code, outcome] of [
+    ['linux', 'EPERM', 'an exclusive create of secrets.key'],
+    ['linux', 'EEXIST', "the racing creator's key"],
+    ['win32', 'EISDIR', 'an exclusive create of secrets.key'],
+    ['win32', 'EINVAL', 'an exclusive create of secrets.key'],
+    ['win32', 'EEXIST', "the racing creator's key"],
   ])
-    it(`Scenario: Given the hard link fails with ${code}, when a key is created, then it is ${outcome} and no temporary file remains`, t => {
+    it(`Scenario: Given the hard link fails with ${code} on ${platform}, when a key is created, then it is ${outcome} and no temporary file remains`, t => {
       const directory = temporaryDirectory(t, 'threatlint-secret-box-');
       const winner = Buffer.alloc(32, 7);
       t.mock.method(fs, 'linkSync', () => {
         if (code === 'EEXIST') fs.writeFileSync(path.join(directory, 'secrets.key'), winner);
         throw Object.assign(new Error(code), { code });
       });
-      const opened = box.createSecretBox(directory, NO_SEALED_DATA);
-      opened.seal('v', Buffer.from('a'));
+      onPlatformSync(platform, () =>
+        box.createSecretBox(directory, NO_SEALED_DATA).seal('v', Buffer.from('a')),
+      );
       assert.deepEqual(entries(directory), ['secrets.key']);
       const key = fs.readFileSync(path.join(directory, 'secrets.key'));
       assert.equal(key.length, 32);
       if (code === 'EEXIST') assert.deepEqual(key, winner);
     });
+
+  it('Scenario: Given a POSIX hard link that fails with a code other than a missing feature, when a key is created, then it is raised and no file remains', t => {
+    const directory = temporaryDirectory(t, 'threatlint-secret-box-');
+    t.mock.method(fs, 'linkSync', () => {
+      throw Object.assign(new Error('EIO'), { code: 'EIO' });
+    });
+    assert.throws(
+      () =>
+        onPlatformSync('linux', () =>
+          box.createSecretBox(directory, NO_SEALED_DATA).seal('v', Buffer.from('a')),
+        ),
+      { code: 'EIO' },
+    );
+    assert.deepEqual(entries(directory), []);
+  });
 
   for (const [outcome, written] of [
     ['it is read once more after one pause', Buffer.alloc(32, 9)],

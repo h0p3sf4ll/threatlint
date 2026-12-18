@@ -77,8 +77,16 @@ const MESSAGES = Object.freeze({
   invalidKey: 'The Threatlint secrets key is invalid; saved secrets were preserved.',
 });
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-/** The codes with which a volume says it cannot make a hard link. */
+/**
+ * The codes with which a POSIX volume says it cannot make a hard link. Windows reports a
+ * volume without hard links (FAT, some network shares) under several codes, EISDIR and
+ * EINVAL among them, so there every code but EEXIST falls back to an exclusive create.
+ */
 const NO_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV']);
+
+function cannotLink(code) {
+  return process.platform === 'win32' ? code !== 'EEXIST' : NO_LINK.has(code);
+}
 
 function threatlintHome() {
   return process.env.THREATLINT_HOME || path.join(os.homedir(), '.threatlint');
@@ -150,7 +158,7 @@ function createKey(directory, file) {
     fs.linkSync(temporary, file);
   } catch (error) {
     if (error.code === 'EEXIST') return;
-    if (!NO_LINK.has(error.code)) throw error;
+    if (!cannotLink(error.code)) throw error;
     try {
       writeExclusive(file, fs.readFileSync(temporary));
     } catch (fallback) {
