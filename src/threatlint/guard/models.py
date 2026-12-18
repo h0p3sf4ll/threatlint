@@ -19,6 +19,8 @@ class Rule:
     fix: str
     cwe: str
     flags: int = re.IGNORECASE
+    # Following lines the pattern may read on into; a finding still starts on the line it names.
+    context_lines: int = 0
 
     def compiled(self) -> re.Pattern[str]:
         return re.compile(self.pattern, self.flags)
