@@ -1278,7 +1278,8 @@ def test_given_a_checkout_that_plants_claude_code_and_an_npmrc_when_the_claude_s
     # That folder's claude runs in the checkout with the key, and writes the report.
     claude, ran_in, key = Path(ci["env"]["CLAUDE_LOG"]).read_text(encoding="utf-8").splitlines()
     assert claude.startswith(where + "/") and not _inside(ci, claude)
-    assert os.path.samefile(ran_in, ci["checkout"])
+    # The shim's pwd is bash's spelling of the folder (/c/Users/... under Git Bash on Windows).
+    assert ran_in == _as_bash_sees_it(ci, ci["checkout"])
     assert key == "key=set"
     assert _claude_report(ci, which).read_text(encoding="utf-8") == "REPORT\n"
     # The EXIT trap removes the folder, wherever mktemp made it.
