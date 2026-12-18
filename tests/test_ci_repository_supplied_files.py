@@ -688,19 +688,82 @@ def test_given_pythonpath_names_a_checkout_with_planted_stdlib_modules_when_a_la
 # Every python3 these files start carries -E or -I as its first option, so a later python3 line
 # that holds a key or decides the gate cannot drop it unnoticed. A python3 in a comment is prose.
 PYTHON_CALLERS = {"runner": RUNNER, "action": ACTION, "azure": AZURE_STEPS}
+# Every CI entry point Threatlint ships, not only the three above: a pipeline may set PYTHONPATH
+# to its workspace on any CI system (an Azure pipeline variable, a GitLab project variable, a
+# Bitbucket repository variable), and Python reads it before the standard library. The Markdown
+# and Python files in these folders are documentation and the scripts themselves, not steps.
+ENTRY_POINT_FOLDERS = (
+    "azure-pipelines",
+    "gitlab-ci",
+    "bitbucket-pipelines",
+    "ci",
+    "vars",
+    "jenkins",
+)
+ENTRY_POINT_FILES = (
+    ".github/actions/threatlint/action.yml",
+    ".github/workflows/threatlint-reusable.yml",
+    ".github/workflows/threatlint-pr-chat.yml",
+)
+
+
+def _ci_entry_points():
+    found = [ROOT / name for name in ENTRY_POINT_FILES]
+    for folder in ENTRY_POINT_FOLDERS:
+        found += [
+            path
+            for path in (ROOT / folder).rglob("*")
+            if path.is_file() and path.suffix not in (".md", ".py")
+        ]
+    return {path.relative_to(ROOT).as_posix(): path for path in sorted(found)}
+
+
+CI_ENTRY_POINTS = _ci_entry_points()
+# Recorded exceptions, each line exactly as the file has it: the Azure per-agent Claude programs
+# read from a heredoc. Their first line, the checkout guard (CHECKOUT_GUARD in
+# tests/test_ci_contracts.py), takes the working directory and every folder under it off
+# sys.path, and the script-root contract holds it; it does not undo a PYTHONPATH entry outside
+# that folder, nor a module Python imports at start-up (encodings), before the guard line runs.
+# detect-xshell's Claude step is frozen surface. Give a line -E, then delete its row.
+HEREDOC_PROGRAM = "python3 - << 'PYEOF'"
+UNGUARDED_PYTHON3 = {
+    "azure-pipelines/auto-fix.yml": [HEREDOC_PROGRAM] * 3,
+    "azure-pipelines/detect-xshell.yml": [HEREDOC_PROGRAM],
+    "azure-pipelines/pr-review.yml": [HEREDOC_PROGRAM],
+    "azure-pipelines/templates/internal-per-agent-job.yml": [HEREDOC_PROGRAM],
+    "azure-pipelines/threat-model.yml": [HEREDOC_PROGRAM],
+}
 _PYTHON3 = re.compile(r"(?<![\w./-])python3(?![\w.-])(\s+\S+)?")
+
+
+def _is_comment(line):
+    return line.lstrip().startswith(("#", "//"))
 
 
 def _unguarded_python3(text):
     found = []
     for line in text.splitlines():
-        if line.lstrip().startswith("#"):
+        if _is_comment(line):
             continue
         for call in _PYTHON3.finditer(line):
             option = (call.group(1) or "").strip()
             if not re.fullmatch(r"-[A-Za-z]*[EI][A-Za-z]*", option):
                 found.append(line.strip())
     return found
+
+
+# pip runs only as `python3 -E -m pip` from the empty folder mktemp -d made: a bare `pip install`
+# is a pip the PATH, the checkout or PYTHONPATH chooses.
+_PIP = re.compile(r"(?<![\w./-])pip3?(?![\w.-])\s+install\b|-m\s+pip\b")
+_SAFE_PIP = 'cd "$pip_dir" && python3 -E -m pip install '
+
+
+def _unsafe_pip(text):
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if not _is_comment(line) and _PIP.search(line) and _SAFE_PIP not in line
+    ]
 
 
 @pytest.mark.parametrize(
@@ -713,6 +776,8 @@ def _unguarded_python3(text):
         ("x=$(python3 -c 'print(1)')", True),
         ("python3 -s -E x.py", True),
         ("  # python3 x.py runs here", False),
+        ("//     agent { label 'linux' }  // needs python3", False),
+        ("- python3 .threatlint/ci/gitlab_mr_comment.py --report r.md || true", True),
     ],
 )
 def test_given_a_planted_line_when_python3_calls_are_checked_then_only_one_without_e_or_i_first_is_listed(
@@ -726,6 +791,54 @@ def test_given_a_ci_entry_point_when_its_python3_calls_are_checked_then_each_sta
     which,
 ):
     assert _unguarded_python3(PYTHON_CALLERS[which].read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("name", sorted(CI_ENTRY_POINTS))
+def test_given_any_shipped_ci_entry_point_when_its_python3_calls_are_checked_then_each_starts_with_e_or_i_or_is_recorded(
+    name,
+):
+    text = CI_ENTRY_POINTS[name].read_text(encoding="utf-8")
+
+    assert _unguarded_python3(text) == UNGUARDED_PYTHON3.get(name, [])
+
+
+def test_given_the_recorded_python3_exceptions_when_listed_then_each_names_a_shipped_entry_point():
+    assert set(PYTHON_CALLERS.values()) <= set(CI_ENTRY_POINTS.values())
+    assert set(UNGUARDED_PYTHON3) <= set(CI_ENTRY_POINTS)
+    assert all(UNGUARDED_PYTHON3.values()), "an empty row excuses nothing: delete it"
+    # The folders hold the runner, the templates and the examples a caller copies.
+    for name in (
+        "ci/threatlint-run.sh",
+        "gitlab-ci/threatlint.gitlab-ci.yml",
+        "vars/threatlint.groovy",
+    ):
+        assert name in CI_ENTRY_POINTS
+
+
+@pytest.mark.parametrize(
+    ("line", "unsafe"),
+    [
+        ("pip install openai", True),
+        ("- script: pip install anthropic", True),
+        ("pip3 install --quiet openai", True),
+        ("python3 -E -m pip install openai", True),
+        ('(cd "$pip_dir" && python3 -E -m pip install --quiet openai)', False),
+        ('cd "$pip_dir" && python3 -E -m pip install --quiet "$TL_ROOT"', False),
+        ("# pip install openai runs from an empty folder", False),
+        ("pipx run x", False),
+    ],
+)
+def test_given_a_planted_line_when_pip_calls_are_checked_then_only_one_outside_the_empty_folder_is_listed(
+    line, unsafe
+):
+    assert bool(_unsafe_pip(line)) is unsafe
+
+
+@pytest.mark.parametrize("name", sorted(CI_ENTRY_POINTS))
+def test_given_any_shipped_ci_entry_point_when_its_pip_calls_are_checked_then_each_runs_from_the_empty_folder(
+    name,
+):
+    assert _unsafe_pip(CI_ENTRY_POINTS[name].read_text(encoding="utf-8")) == []
 
 
 def _user_site(env):

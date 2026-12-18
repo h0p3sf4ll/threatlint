@@ -360,12 +360,12 @@ def test_given_threatlint_at_the_pinned_ref_when_after_script_runs_then_the_help
     result, calls = _gitlab_after_script(tmp_path, SHA, comment)
 
     quality = (
-        ".threatlint/ci/sarif_to_gitlab_codequality.py"
+        "-E .threatlint/ci/sarif_to_gitlab_codequality.py"
         f" --sarif threatlint-reports/threatlint-{AGENT}.sarif"
         " --output threatlint-reports/gl-code-quality-report.json --root /builds/acme/app"
     )
     note = (
-        ".threatlint/ci/gitlab_mr_comment.py"
+        "-E .threatlint/ci/gitlab_mr_comment.py"
         f" --report threatlint-reports/threatlint-{AGENT}.md --agent {AGENT}"
     )
     assert result.returncode == 0, result.stderr
@@ -1478,7 +1478,7 @@ def test_given_the_threatlint_fetch_fails_when_the_bitbucket_after_script_runs_t
     assert "could not fetch" in step.stderr
     assert after.returncode == 0, after.stderr
     assert calls.read_text(encoding="utf-8").splitlines() == [
-        ".threatlint/ci/bitbucket_pr_comment.py"
+        "-E .threatlint/ci/bitbucket_pr_comment.py"
         f" --report threatlint-reports/threatlint-{AGENT}.md --agent {AGENT}"
     ]
 

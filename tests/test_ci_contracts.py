@@ -1058,10 +1058,6 @@ DRIFT = {
     ("gitlab-template", "env-only"): ["$[[ inputs.comment ]]"],
     # PR chat goes through appsec_api.py, which also knows lmstudio; the runner does not.
     ("azure-pr-chat", "vocabulary"): ["provider: claude|openai|github-models|lmstudio"],
-    # The allowedAuthors check reads the comment's author with `python3 -c` in the default working
-    # directory, with SYSTEM_ACCESSTOKEN and the provider keys in its env, so a json.py there runs
-    # first. Owner: the package isolation's P1-7b, which gives this line -I.
-    ("azure-pr-chat", "script-root"): [INLINE_PROBLEM],
     # The reply step runs threatlint_chat.py, which prints the model's answer, with no restriction
     # on the variables it may set or the logging commands it may run. Owner: the decision-9 Part 1
     # package (P1-7b), which owns this template; the per-agent pipelines and the steps template
@@ -1332,7 +1328,7 @@ def test_given_the_internal_per_agent_template_when_a_wrapper_is_read_then_each_
         assert composed != (ROOT / variant.path).read_text(encoding="utf-8")
         assert composed.count("\n") > job.count("\n"), variant.name
         assert "${{ parameters.jobName }}" not in composed, variant.name
-        assert 'python3 "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
+        assert 'python3 -E "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
 
 
 def test_given_the_chain_findings_wrapper_when_it_hands_on_its_defaults_then_the_job_allows_them():
@@ -1803,9 +1799,9 @@ MUTATIONS = [
     (
         "azure-pr-chat",
         "script-root",
-        'python3 "$TL_ROOT/.github/scripts/threatlint_chat.py"',
-        "python3 .github/scripts/threatlint_chat.py",
-        ["runs .github/scripts/threatlint_chat.py", INLINE_PROBLEM],
+        'python3 -E "$TL_ROOT/.github/scripts/threatlint_chat.py"',
+        "python3 -E .github/scripts/threatlint_chat.py",
+        ["runs .github/scripts/threatlint_chat.py"],
     ),
     (
         "azure-auto-fix",
@@ -1893,7 +1889,15 @@ MUTATIONS = [
         "python3 - << 'PYEOF'\n          # a json.py",
         [STDIN_PROBLEM],
     ),
-    ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
+    # The allowedAuthors check without its -I: SYSTEM_ACCESSTOKEN and the provider keys are in its
+    # env, and a json.py in the default working directory would run first.
+    (
+        "azure-pr-chat",
+        "script-root",
+        "$(python3 -I -c 'import",
+        "$(python3 -c 'import",
+        [INLINE_PROBLEM],
+    ),
     # azure-steps: the mode heredoc without -I, and the comment heredoc without -I and its guard
     # line, each show one problem.
     (

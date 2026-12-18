@@ -279,7 +279,9 @@ def test_given_a_model_name_when_the_first_script_runs_then_only_the_steps_templ
             }, model
         else:
             assert outcome["exit"] == 0, (model, outcome)
-            assert outcome["calls"] == [["pip", "install", "anthropic"]], model
+            assert outcome["calls"] == [["python3", "-E", "-m", "pip", "install", "anthropic"]], (
+                model
+            )
     assert list(tmp_path.rglob("pwned")) == []
 
 

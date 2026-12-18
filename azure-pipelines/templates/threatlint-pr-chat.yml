@@ -64,13 +64,13 @@ steps:
         echo "##vso[task.logissue type=error]threatlint_chat.py was not found at threatlintPath."; exit 1
       fi
       if [ -n "$TL_ALLOWED_AUTHORS" ]; then
-        author="$(python3 -c 'import json,os; e=json.loads(os.environ["TL_EVENT_JSON"] or "{}"); print(((e.get("resource") or {}).get("comment") or {}).get("author",{}).get("uniqueName",""))')"
+        author="$(python3 -I -c 'import json,os; e=json.loads(os.environ["TL_EVENT_JSON"] or "{}"); print(((e.get("resource") or {}).get("comment") or {}).get("author",{}).get("uniqueName",""))')"
         allowed=0
         IFS=',' read -ra names <<<"$TL_ALLOWED_AUTHORS"
         for name in "${names[@]}"; do [ "$(echo "$name" | xargs | tr '[:upper:]' '[:lower:]')" = "$(echo "$author" | tr '[:upper:]' '[:lower:]')" ] && allowed=1; done
         if [ "$allowed" = 0 ]; then echo "Skipping: comment author is not in allowedAuthors."; exit 0; fi
       fi
-      python3 "$TL_ROOT/.github/scripts/threatlint_chat.py" --platform azure-devops
+      python3 -E "$TL_ROOT/.github/scripts/threatlint_chat.py" --platform azure-devops
     displayName: 'Threatlint: reply to PR comment'
     env:
       TL_EVENT_JSON: ${{ convertToJson(parameters.event) }}

@@ -116,7 +116,11 @@ jobs:
         env:
           TL_FAIL_ON: ${{ parameters.failOn }}
 
-      - script: pip install anthropic
+      - script: |
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install anthropic
         displayName: Install Anthropic SDK
         condition: eq('${{ parameters.provider }}', 'claude')
 
@@ -171,14 +175,18 @@ jobs:
           REPORT_FILE: $(REPORT_FILE)
           TL_MODEL: ${{ parameters.model }}
 
-      - script: pip install openai
+      - script: |
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install openai
         displayName: Install OpenAI SDK
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
 
       - script: |
           # Install Threatlint's model-name check, again: this step also runs after a failed step.
           if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
-          python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
+          python3 -E "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode detect-xshell \
             --provider "$PROVIDER" \
             --findings "$DETECTOR_REPORT" \
@@ -210,7 +218,7 @@ jobs:
 
       - script: |
           if [ -f "$REPORT_FILE" ]; then
-            python3 "$TL_ROOT/.github/scripts/to_sarif.py" \
+            python3 -E "$TL_ROOT/.github/scripts/to_sarif.py" \
               --report "$REPORT_FILE" \
               --output "$AGENT_TEMPDIRECTORY/appsec-xshell.sarif" \
               --tool "appsec-xshell-detector" \
@@ -228,7 +236,7 @@ jobs:
 
       - script: |
           if [ ! -f "$REPORT_FILE" ]; then echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."; exit 0; fi
-          python3 "$TL_ROOT/.github/scripts/gate_report.py" \
+          python3 -E "$TL_ROOT/.github/scripts/gate_report.py" \
             --report "$REPORT_FILE" --severity "$GATE_SEVERITY" --mode "$GATE_MODE"
         displayName: Gate on severity threshold
         condition: and(always(), ne(variables['GATE_SEVERITY'], ''))

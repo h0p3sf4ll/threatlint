@@ -107,15 +107,17 @@ spec:
         apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null   # Claude Code needs Node.js
       fi
     - bash .threatlint/ci/threatlint-run.sh
+  # python3 -E: a PYTHONPATH a project variable sets is not read, so the poster, which holds the
+  # comment token, and the converter import no module the reviewed checkout commits.
   after_script:
     - |
       if [ "$(git -C .threatlint rev-parse HEAD 2>/dev/null)" != "$THREATLINT_REF" ]; then
         echo "threatlint: Threatlint was not fetched at threatlint-ref; skipping the Code Quality report and MR note." >&2
       else
-        python3 .threatlint/ci/sarif_to_gitlab_codequality.py --sarif "threatlint-reports/threatlint-$TL_AGENT.sarif" \
+        python3 -E .threatlint/ci/sarif_to_gitlab_codequality.py --sarif "threatlint-reports/threatlint-$TL_AGENT.sarif" \
           --output threatlint-reports/gl-code-quality-report.json --root "$CI_PROJECT_DIR" || true
         if [ "$[[ inputs.comment ]]" = "true" ]; then
-          python3 .threatlint/ci/gitlab_mr_comment.py --report "threatlint-reports/threatlint-$TL_AGENT.md" --agent "$TL_AGENT" || true
+          python3 -E .threatlint/ci/gitlab_mr_comment.py --report "threatlint-reports/threatlint-$TL_AGENT.md" --agent "$TL_AGENT" || true
         fi
       fi
   allow_failure:

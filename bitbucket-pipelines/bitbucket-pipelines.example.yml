@@ -24,8 +24,9 @@ definitions:
           - export TL_ROOT=.threatlint TL_OUTPUT_DIR=threatlint-reports
           # The runner and the agent never need the comment token; after-script still receives it.
           - env -u BITBUCKET_ACCESS_TOKEN bash .threatlint/ci/threatlint-run.sh
+        # python3 -E: a PYTHONPATH a repository variable sets is not read while the comment token is set.
         after-script:
-          - python3 .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-${TL_AGENT:-appsec-code-reviewer}.md" --agent "${TL_AGENT:-appsec-code-reviewer}" || true
+          - python3 -E .threatlint/ci/bitbucket_pr_comment.py --report "threatlint-reports/threatlint-${TL_AGENT:-appsec-code-reviewer}.md" --agent "${TL_AGENT:-appsec-code-reviewer}" || true
         artifacts:
           - threatlint-reports/**
 

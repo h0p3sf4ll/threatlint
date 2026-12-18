@@ -21,15 +21,15 @@ env: {}
 
 === report present
 --- step 3: exit 0
-call: ["pip", "install", "anthropic"]
+call: ["python3", "-E", "-m", "pip", "install", "anthropic"]
 --- step 5: exit 0
-call: ["pip", "install", "openai"]
+call: ["python3", "-E", "-m", "pip", "install", "openai"]
 --- step 6: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "api-security", "--provider", "openai", "--output", "<agent-temp>/appsec-api-report.md", "--model=custom-model-1"]
+call: ["python3", "-E", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "api-security", "--provider", "openai", "--output", "<agent-temp>/appsec-api-report.md", "--model=custom-model-1"]
 --- step 8: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/to_sarif.py", "--report", "<agent-temp>/appsec-api-report.md", "--output", "<agent-temp>/appsec-api.sarif", "--tool", "appsec-api-security-reviewer", "--commit-sha", "e2bba67dfc124b02583e578184f1ae63fe8ac758"]
+call: ["python3", "-E", "<workspace>/s/.threatlint/.github/scripts/to_sarif.py", "--report", "<agent-temp>/appsec-api-report.md", "--output", "<agent-temp>/appsec-api.sarif", "--tool", "appsec-api-security-reviewer", "--commit-sha", "e2bba67dfc124b02583e578184f1ae63fe8ac758"]
 --- step 10: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/gate_report.py", "--report", "<agent-temp>/appsec-api-report.md", "--severity", "HIGH", "--mode", "fail"]
+call: ["python3", "-E", "<workspace>/s/.threatlint/.github/scripts/gate_report.py", "--report", "<agent-temp>/appsec-api-report.md", "--severity", "HIGH", "--mode", "fail"]
 --- step 11: exit 0
 stdout:
   | ##vso[task.logissue type=warning]createWorkItems is not supported: no work items were created.
@@ -40,11 +40,11 @@ report afterwards:
 
 === report missing
 --- step 3: exit 0
-call: ["pip", "install", "anthropic"]
+call: ["python3", "-E", "-m", "pip", "install", "anthropic"]
 --- step 5: exit 0
-call: ["pip", "install", "openai"]
+call: ["python3", "-E", "-m", "pip", "install", "openai"]
 --- step 6: exit 0
-call: ["python3", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "api-security", "--provider", "openai", "--output", "<agent-temp>/appsec-api-report.md", "--model=custom-model-1"]
+call: ["python3", "-E", "<workspace>/s/.threatlint/.github/scripts/appsec_api.py", "--mode", "api-security", "--provider", "openai", "--output", "<agent-temp>/appsec-api-report.md", "--model=custom-model-1"]
 --- step 8: exit 0
 --- step 10: exit 0
 stdout:

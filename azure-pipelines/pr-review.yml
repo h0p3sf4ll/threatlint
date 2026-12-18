@@ -82,7 +82,10 @@ jobs:
           if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
             echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
           fi
-          pip install anthropic
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install anthropic
         displayName: Install Anthropic SDK
         condition: eq('${{ parameters.provider }}', 'claude')
         env:
@@ -148,7 +151,10 @@ jobs:
           if [ ! -f "$TL_ROOT/.github/scripts/appsec_api.py" ]; then
             echo "##vso[task.logissue type=error]Threatlint was not found at $TL_ROOT. Check out the Threatlint repository resource that the threatlintRepository parameter names (default: threatlint)."; exit 1
           fi
-          pip install openai
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install openai
         displayName: Install OpenAI SDK
         condition: in('${{ parameters.provider }}', 'openai', 'github-models')
         env:
@@ -156,7 +162,7 @@ jobs:
 
       - script: |
           BASE=$(git merge-base HEAD "origin/$SYSTEM_PULLREQUEST_TARGETBRANCH" 2>/dev/null || echo "HEAD~1")
-          python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
+          python3 -E "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode pr-review \
             --provider "$PROVIDER" \
             --base "$BASE" \
@@ -184,7 +190,7 @@ jobs:
       # ─── SARIF upload to Azure DevOps Advanced Security ──────────────────
       - script: |
           if [ -f "$REPORT_FILE" ]; then
-            python3 "$TL_ROOT/.github/scripts/to_sarif.py" \
+            python3 -E "$TL_ROOT/.github/scripts/to_sarif.py" \
               --report "$REPORT_FILE" \
               --output "$AGENT_TEMPDIRECTORY/appsec-pr.sarif" \
               --tool "appsec-code-reviewer" \
@@ -206,7 +212,7 @@ jobs:
             echo "##vso[task.logissue type=warning]No Threatlint report was produced; the severity gate was not evaluated."
             exit 0
           fi
-          python3 "$TL_ROOT/.github/scripts/gate_report.py" \
+          python3 -E "$TL_ROOT/.github/scripts/gate_report.py" \
             --report "$REPORT_FILE" \
             --severity "$GATE_SEVERITY" \
             --mode "$GATE_MODE"

@@ -535,7 +535,9 @@ THREATLINT_CHECKOUT = {
 def _reads_the_repository(script):
     """A script that reads the caller's files: a Claude program that builds context or a diff,
     appsec_api.py, or the deterministic detector."""
-    if "threatlint detect-xshell" in script or re.search(r"python3 \S*appsec_api\.py", script):
+    if "threatlint detect-xshell" in script or re.search(
+        r"python3 (?:-[A-Za-z]+ )*\S*appsec_api\.py", script
+    ):
         return True
     return "python3 - <<" in script and ("['git'" in script or "inside_checkout(" in script)
 
@@ -564,7 +566,8 @@ def test_given_a_per_agent_pipeline_when_read_then_its_helpers_come_from_the_pin
     assert job_variables(job)["TL_ROOT"] == "$(Pipeline.Workspace)/s/.threatlint"
     for step in scripts:
         name = step["displayName"]
-        helpers = re.findall(r"python3 (\"?[^\s\"]+\.py)", step["script"])
+        # Options such as -E may come before the script: `python3 -E "$TL_ROOT/x.py"`.
+        helpers = re.findall(r"python3 (?:-[A-Za-z]+ )*(\"?[^\s\"]+\.py)", step["script"])
         assert all(helper.startswith('"$TL_ROOT/.github/scripts/') for helper in helpers), name
         # Only a step that reads the repository runs in it.
         reads = _reads_the_repository(step["script"])

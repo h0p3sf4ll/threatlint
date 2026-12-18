@@ -1093,7 +1093,7 @@ def test_given_detect_xshell_when_its_model_steps_are_read_then_each_check_is_th
 
 DETECT_XSHELL_BASH_CHECK = (
     'if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo'
-    ' "##vso[task.logissue type=error]Invalid model name"; exit 1; fi\n          python3 "$TL_ROOT'
+    ' "##vso[task.logissue type=error]Invalid model name"; exit 1; fi\n          python3 -E "$TL_ROOT'
 )
 DETECT_XSHELL_PYTHON_CHECK = "re.fullmatch(r'[A-Za-z0-9._:/@-]{1,120}', os.environ['TL_MODEL'])"
 
@@ -1433,8 +1433,10 @@ def test_given_hostile_parameter_values_when_the_shell_steps_run_then_each_arriv
     outcomes = run_shell_steps(steps, rendered, own.repo, tmp_path, own.env)
 
     calls = [call for outcome in outcomes.values() for call in outcome["calls"]]
-    (provider,) = [call for call in calls if call[1].endswith("appsec_api.py")]
-    (gate,) = [call for call in calls if call[1].endswith("gate_report.py")]
+    # Each helper runs as `python3 -E <script>`, so PYTHONPATH cannot stand in for its imports.
+    (provider,) = [call for call in calls if call[2:] and call[2].endswith("appsec_api.py")]
+    (gate,) = [call for call in calls if call[2:] and call[2].endswith("gate_report.py")]
+    assert provider[:2] == gate[:2] == ["python3", "-E"]
     model = hostile_values(stem)["model"]
     assert planted_markers(own.repo, tmp_path) == []
     assert attached(provider, "--model") == [model]
@@ -1442,7 +1444,7 @@ def test_given_hostile_parameter_values_when_the_shell_steps_run_then_each_arriv
     if stem in TARGET_PARAMETER:
         assert attached(provider, "--target") == [HOSTILE]
     # appsec_api.py's own parser reads the value whole: its leading --output= never moves the report.
-    _, parsed = provider_parser()(provider[2:])
+    _, parsed = provider_parser()(provider[3:])
     assert parsed.model == model
     assert parsed.output == rendered.variables["REPORT_FILE"]
     assert parsed.target == (HOSTILE if stem in TARGET_PARAMETER else "")

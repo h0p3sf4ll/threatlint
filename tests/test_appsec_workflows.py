@@ -1348,8 +1348,8 @@ REF_CHECK_MUTATIONS = [
     pytest.param(
         REUSABLE,
         lambda name, text: text.replace(
-            "          python3 - <<'PY'\n",
-            "          # ${{ secrets.ANTHROPIC_API_KEY }}\n          python3 - <<'PY'\n",
+            "          python3 -I - <<'PY'\n",
+            "          # ${{ secrets.ANTHROPIC_API_KEY }}\n          python3 -I - <<'PY'\n",
             1,
         ),
         "plan holds a secret",

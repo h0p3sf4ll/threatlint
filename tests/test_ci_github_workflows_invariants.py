@@ -351,7 +351,7 @@ def test_given_the_pr_chat_when_it_checks_out_code_then_it_never_takes_the_pull_
     ]
     assert not re.search(r"python|git |\.threatlint/", value(run[0], "run", 8))
     assert value(run[1], "run", 8) == (
-        "python3 .threatlint/.github/scripts/threatlint_chat.py --platform github"
+        "python3 -E .threatlint/.github/scripts/threatlint_chat.py --platform github"
     )
     assert mapping(value(job, "permissions", 4)) == {
         "contents": "read",

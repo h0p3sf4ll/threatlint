@@ -49,7 +49,10 @@ jobs:
       # its implicit succeeded() keeps it from starting.
       - script: |
           if [[ -n "$TL_MODEL" && ! "$TL_MODEL" =~ ^[A-Za-z0-9._:/@-]{1,120}$ ]]; then echo "##vso[task.logissue type=error]Invalid model name"; exit 1; fi
-          pip install anthropic
+          # python3 -m puts the folder it starts in first on sys.path, so pip starts in an empty
+          # temporary folder, with -E for PYTHONPATH: a pip.py or pip/ in s/ or the checkout never runs.
+          pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT
+          cd "$pip_dir" && python3 -E -m pip install anthropic
         displayName: Install Anthropic SDK
         env:
           TL_MODEL: ${{ parameters.model }}
