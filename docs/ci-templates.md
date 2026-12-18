@@ -236,7 +236,7 @@ pipeline {
 }
 ```
 
-The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. The shared script installs the pinned Claude Code with npm into an empty temporary folder outside the workspace and runs that copy, so a `node_modules` or `.npmrc` the pull request commits cannot replace it. The workspace still holds the pull request's code while the key is bound, and Claude Code reads the checkout's `.claude/` folder (the shared script replaces an agent file or `threatlint-*` skill of the same name with Threatlint's own, but `CLAUDE.md` and project settings, which can add hooks, are still read), so do not bind the credential for pull requests from forks or other untrusted authors, even when the Jenkinsfile comes from the trusted target branch. Warn mode marks the build **UNSTABLE** when findings reach the threshold or there is no readable report (missing, empty, or not UTF-8 text); fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
+The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key from a **Secret text** credential: `anthropic-api-key` by default, or pass `credentialsId`. It fetches Threatlint at `ref`, runs the shared script, and archives `threatlint-reports/**`. The shared script installs the pinned Claude Code with npm into an empty temporary folder outside the workspace and runs that copy, so a `node_modules` or `.npmrc` the pull request commits cannot replace it. The workspace still holds the pull request's code while the key is bound, and while the shared script removes the checkout's `.claude/` folder and `.mcp.json` (so its own agents, skills, settings and hooks are not used) and stages only Threatlint's agent and skills, Claude Code still reads the checkout's `CLAUDE.md` and runs Bash over the pull request's content with the key set, so do not bind the credential for pull requests from forks or other untrusted authors, even when the Jenkinsfile comes from the trusted target branch. Warn mode marks the build **UNSTABLE** when findings reach the threshold or there is no readable report (missing, empty, or not UTF-8 text); fail mode fails it. If you'd rather not use a shared library, copy [`jenkins/Jenkinsfile.example`](../jenkins/Jenkinsfile.example). With the Warnings Next Generation plugin, `recordIssues` can show the SARIF findings on the build page.
 
 ## GitLab CI/CD
 
@@ -487,15 +487,20 @@ Comments by the build service, system comments, and Threatlint's own replies are
   about every legacy or auto-fix workflow.
 - Generic analysis checkouts disable credential persistence. Their third-party
   GitHub actions use full commit SHA pins.
-- The Claude provider copies Threatlint's canonical agent and `threatlint-*` skill files into the
-  workspace `.claude/` directory, replacing any file, folder or symlink the checkout has at those
-  paths. The checkout is the change under review: a pull request that added its own
-  `.claude/agents/<agent>.md` could otherwise replace the reviewer and decide its own gate
-  verdict. The checkout's other skills are left in place. Claude Code still reads the checkout's
-  `CLAUDE.md` and `.claude/settings.json`, so with `fail` gating on untrusted changes treat the
-  verdict as advisory unless your CI also controls those files. The setup writes runner-local
-  support files, not source fixes; persistent/self-hosted workspaces need their own cleanup and
-  isolation policy.
+- Before the Claude provider starts Claude Code, it removes the workspace's `.claude/` directory
+  and `.mcp.json`, then rebuilds `.claude/` holding only Threatlint's canonical agent and
+  `threatlint-*` skill files. The checkout is the change under review: an agent or skill it
+  defines (Claude Code goes by the frontmatter `name:`, so any file name counts) could otherwise
+  replace the reviewer and decide its own gate verdict, and its `.claude/settings.json`,
+  `.claude/settings.local.json`, hooks or MCP servers could run its own commands with the model key
+  in their environment. A `.claude` committed as a symlink is removed as a link: nothing outside
+  the checkout is written or deleted. So the run uses none of the checkout's own agents, skills,
+  commands or settings, and while it runs the working tree has no `.claude/` of the checkout's
+  (the agent still sees changes to it through `git diff`). Claude Code still reads the checkout's
+  `CLAUDE.md` files, and may load a skill from a `.claude/skills` folder in a subdirectory it
+  works in, so with `fail` gating on untrusted changes treat the verdict as advisory unless your
+  CI also controls those files. The setup writes runner-local support files, not source fixes;
+  persistent/self-hosted workspaces need their own cleanup and isolation policy.
 - GitLab, Bitbucket and Jenkins remove a `threatlint-reports/` folder the checkout commits
   before they fetch Threatlint, and the shared runner removes its report and SARIF paths before
   any step that can fail on the checkout's content. A report the change under review plants is

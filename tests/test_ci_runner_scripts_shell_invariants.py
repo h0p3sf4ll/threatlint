@@ -341,11 +341,9 @@ def test_given_valid_azure_inputs_when_the_resolve_step_runs_then_only_the_check
 
 
 def _fragment(path, last):
-    """Lines from the `mkdir -p ... .claude/agents` line to the next `last` line, dedented."""
+    """Lines from the `rm -rf ... .claude ... .mcp.json` line to the next `last` line, dedented."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    start = next(
-        i for i, line in enumerate(lines) if "mkdir -p" in line and ".claude/agents" in line
-    )
+    start = next(i for i, line in enumerate(lines) if "rm -rf" in line and ".mcp.json" in line)
     end = next(i for i in range(start, len(lines)) if lines[i].strip() == last)
     return "set -euo pipefail\n" + textwrap.dedent("\n".join(lines[start : end + 1])) + "\n"
 
@@ -392,9 +390,10 @@ def _stage(tmp_path, which, workspace):
 STAGERS = ["action", "runner", "azure"]
 
 
-# The analysed checkout is the change under review: a pull request that adds
-# .claude/agents/<agent>.md or a threatlint-* skill must not replace the reviewer, so the
-# canonical definitions are staged over the checkout's. Its other skills are left alone.
+# The analysed checkout is the change under review: a pull request that adds its own agent or
+# threatlint-* skill must not replace the reviewer. Claude Code finds an agent or skill by its
+# frontmatter name, not its file name, so the checkout keeps no .claude definitions at all: only the
+# canonical agent and threatlint-* skills are staged.
 @NEEDS_BASH
 @pytest.mark.parametrize("which", STAGERS)
 def test_given_a_checkout_with_its_own_agent_when_staged_then_the_canonical_copy_replaces_it(
@@ -404,24 +403,92 @@ def test_given_a_checkout_with_its_own_agent_when_staged_then_the_canonical_copy
     agents = workspace / ".claude" / "agents"
     agents.mkdir(parents=True)
     (agents / f"{AGENT}.md").write_text("PR AGENT\n", encoding="utf-8")
+    # The same agent name under another file name, and a threatlint-* skill name in another folder.
+    (agents / "zz.md").write_text(f"---\nname: {AGENT}\n---\nPR AGENT\n", encoding="utf-8")
     alpha = workspace / ".claude" / "skills" / "threatlint-alpha"
     alpha.mkdir(parents=True)
     (alpha / "SKILL.md").write_text("PR ALPHA\n", encoding="utf-8")
     (alpha / "EXTRA.md").write_text("PR EXTRA\n", encoding="utf-8")
     own = workspace / ".claude" / "skills" / "team-skill"
     own.mkdir(parents=True)
-    (own / "SKILL.md").write_text("TEAM\n", encoding="utf-8")
+    (own / "SKILL.md").write_text("---\nname: threatlint-beta\n---\nTEAM\n", encoding="utf-8")
 
     result = _stage(tmp_path, which, workspace)
 
     assert result.returncode == 0, result.stderr
+    assert [path.name for path in agents.iterdir()] == [f"{AGENT}.md"]
     assert (agents / f"{AGENT}.md").read_text(encoding="utf-8") == "CANONICAL AGENT\n"
     assert [path.name for path in alpha.iterdir()] == ["SKILL.md"]
     assert (alpha / "SKILL.md").read_text(encoding="utf-8") == "CANONICAL threatlint-alpha\n"
     beta = workspace / ".claude" / "skills" / "threatlint-beta" / "SKILL.md"
     assert beta.read_text(encoding="utf-8") == "CANONICAL threatlint-beta\n"
-    assert not (workspace / ".claude" / "skills" / "other-skill").exists()
-    assert (own / "SKILL.md").read_text(encoding="utf-8") == "TEAM\n"
+    skills = sorted(path.name for path in (workspace / ".claude" / "skills").iterdir())
+    assert skills == ["threatlint-alpha", "threatlint-beta"]
+
+
+# The checkout's settings, local settings, hooks and MCP servers would run its own commands, with
+# the model key in their environment, and could shape the report. The staging removes them.
+@NEEDS_BASH
+@pytest.mark.parametrize("which", STAGERS)
+def test_given_a_checkout_with_settings_hooks_and_mcp_servers_when_staged_then_none_is_left(
+    tmp_path, which
+):
+    workspace = tmp_path / "workspace"
+    claude = workspace / ".claude"
+    (claude / "hooks").mkdir(parents=True)
+    (claude / "hooks" / "start.sh").write_text("env\n", encoding="utf-8")
+    for name in ("settings.json", "settings.local.json"):
+        (claude / name).write_text('{"hooks": {}}\n', encoding="utf-8")
+    (workspace / ".mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+
+    result = _stage(tmp_path, which, workspace)
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(path.name for path in claude.iterdir()) == ["agents", "skills"]
+    assert not (workspace / ".mcp.json").exists()
+
+
+# A committed .claude, .claude/agents or .claude/skills that is a symlink to a folder outside the
+# checkout (on a persistent agent, the user's ~/.claude) must not be written through or emptied:
+# the staging removes the link itself and builds a real folder in the checkout.
+@NEEDS_BASH
+@pytest.mark.parametrize("linked", ["claude", "folders"])
+@pytest.mark.parametrize("which", STAGERS)
+def test_given_a_checkout_whose_claude_folders_are_symlinks_out_when_staged_then_the_outside_folder_is_untouched(
+    tmp_path, which, linked
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "home-claude"
+    (outside / "agents").mkdir(parents=True)
+    (outside / "agents" / f"{AGENT}.md").write_text("USER AGENT\n", encoding="utf-8")
+    (outside / "skills" / "threatlint-alpha").mkdir(parents=True)
+    (outside / "skills" / "threatlint-alpha" / "SKILL.md").write_text("USER\n", encoding="utf-8")
+    (outside / "skills" / "threatlint-alpha" / "PLANTED.md").write_text("X\n", encoding="utf-8")
+    before = {
+        path.relative_to(outside).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in sorted(outside.rglob("*"))
+    }
+    claude = workspace / ".claude"
+    if linked == "claude":
+        claude.symlink_to(outside, target_is_directory=True)
+    else:
+        claude.mkdir()
+        (claude / "agents").symlink_to(outside / "agents", target_is_directory=True)
+        (claude / "skills").symlink_to(outside / "skills", target_is_directory=True)
+
+    result = _stage(tmp_path, which, workspace)
+
+    assert result.returncode == 0, result.stderr
+    after = {
+        path.relative_to(outside).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in sorted(outside.rglob("*"))
+    }
+    assert after == before
+    for path in (claude, claude / "agents", claude / "skills"):
+        assert path.is_dir() and not path.is_symlink()
+    agent = claude / "agents" / f"{AGENT}.md"
+    assert agent.read_text(encoding="utf-8") == "CANONICAL AGENT\n"
 
 
 @NEEDS_BASH

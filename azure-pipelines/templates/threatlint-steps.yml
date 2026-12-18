@@ -124,14 +124,15 @@ steps:
   - ${{ if eq(parameters.provider, 'claude') }}:
     - bash: |
         set -euo pipefail
-        # Threatlint's canonical agent and threatlint-* skills always replace the checkout's: the checkout is the change
-        # under review, and its own .claude/agents/<agent>.md or skill (or a symlink there) would decide its own verdict.
+        # The checkout is the change under review, so Claude Code must find no project definitions of its making: an agent
+        # or skill it defines (by frontmatter name, whatever the file name) would decide its own verdict, and its settings,
+        # hooks or MCP servers would run its commands with the key set. The checkout's .claude and .mcp.json are removed
+        # (a symlinked .claude as the link itself, never its target), and .claude then holds only the canonical files.
+        rm -rf "$TL_SOURCE/.claude" "$TL_SOURCE/.mcp.json"
         mkdir -p "$TL_SOURCE/.claude/agents" "$TL_SOURCE/.claude/skills"
-        rm -rf "$TL_SOURCE/.claude/agents/$TL_AGENT.md"
         cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" "$TL_SOURCE/.claude/agents/"
         for skill in "$TL_ROOT"/src/threatlint/data/skills/threatlint-*; do
           name="$(basename "$skill")"
-          rm -rf "$TL_SOURCE/.claude/skills/$name"
           cp -R "$skill" "$TL_SOURCE/.claude/skills/$name"
         done
         findings_line=""

@@ -100,14 +100,16 @@ fi
 
 if [ "$TL_PROVIDER" = "claude" ]; then
   [ -n "${ANTHROPIC_API_KEY:-}" ] || die "ANTHROPIC_API_KEY is not set"
-  # Threatlint's canonical agent and threatlint-* skills always replace the checkout's: the checkout is the change under
-  # review, and its own .claude/agents/<agent>.md or skill (or a symlink in their place) would decide its own gate verdict.
+  # The checkout is the change under review, so Claude Code must find no project definitions of its making: an agent or
+  # skill it defines (Claude Code goes by the frontmatter name, not the file name) would decide its own gate verdict, and
+  # its settings, hooks or MCP servers would run its commands with the key set. The checkout's .claude and .mcp.json are
+  # removed, and .claude then holds only Threatlint's canonical agent and threatlint-* skills. rm -rf removes a symlinked
+  # .claude itself, never the folder it points at, and the new .claude is a real folder, so nothing outside is touched.
+  rm -rf .claude .mcp.json
   mkdir -p .claude/agents .claude/skills
-  rm -rf ".claude/agents/$TL_AGENT.md"
   cp "$TL_ROOT/src/threatlint/data/agents/$TL_AGENT.md" .claude/agents/
   for skill in "$TL_ROOT"/src/threatlint/data/skills/threatlint-*; do
     name="$(basename "$skill")"
-    rm -rf ".claude/skills/$name"
     cp -R "$skill" ".claude/skills/$name"
   done
   findings_line=""

@@ -11,8 +11,9 @@
 #
 # Every caller-supplied value reaches shell steps through env, never through ${{ }} interpolation
 # inside a run block. Agents are analysis-only: the action never pushes, commits, or edits source.
-# For provider=claude the canonical agent/skill definitions are copied into the workspace .claude/
-# directory, replacing any the checkout defines, so claude-code-action loads Threatlint's own.
+# For provider=claude the workspace's .claude/ directory and .mcp.json are removed and .claude/ is
+# rebuilt with only the canonical agent/skill definitions, so claude-code-action loads Threatlint's
+# own and none of the checkout's agents, skills, settings, hooks or MCP servers.
 
 name: Threatlint AppSec agent
 description: Run a Threatlint application-security agent and gate the job on finding severity.
@@ -177,14 +178,15 @@ runs:
       run: |
         set -euo pipefail
         source_root="$(cd "$TL_ROOT" && pwd)"
-        # Threatlint's canonical agent and threatlint-* skills always replace the workspace's: the checkout is the change
-        # under review, and its own .claude/agents/<agent>.md or skill (or a symlink there) would decide its own verdict.
+        # The checkout is the change under review, so Claude Code must find no project definitions of its making: an agent
+        # or skill it defines (by frontmatter name, whatever the file name) would decide its own verdict, and its settings,
+        # hooks or MCP servers would run its commands with the key set. The workspace's .claude and .mcp.json are removed
+        # (a symlinked .claude as the link itself, never its target), and .claude then holds only the canonical files.
+        rm -rf "$GITHUB_WORKSPACE/.claude" "$GITHUB_WORKSPACE/.mcp.json"
         mkdir -p "$GITHUB_WORKSPACE/.claude/agents" "$GITHUB_WORKSPACE/.claude/skills"
-        rm -rf "$GITHUB_WORKSPACE/.claude/agents/$TL_AGENT.md"
         cp "$source_root/src/threatlint/data/agents/$TL_AGENT.md" "$GITHUB_WORKSPACE/.claude/agents/"
         for skill in "$source_root"/src/threatlint/data/skills/threatlint-*; do
           name="$(basename "$skill")"
-          rm -rf "$GITHUB_WORKSPACE/.claude/skills/$name"
           cp -R "$skill" "$GITHUB_WORKSPACE/.claude/skills/$name"
         done
 
