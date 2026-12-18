@@ -30,7 +30,7 @@ classifiers = [
   "Environment :: Console",
   "Operating System :: OS Independent",
 ]
-dependencies = []
+dependencies = ["cryptography>=42"]
 
 [project.optional-dependencies]
 dev = ["build", "twine", "pytest>=8", "ruff==0.14.10"]

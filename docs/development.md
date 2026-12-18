@@ -233,11 +233,11 @@ are edges; an edge to the module's own ancestor package is skipped. An
 import inside a function is lazy, and one under `if TYPE_CHECKING:` is no
 edge. The test reads files as UTF-8, not git.
 
-| Python layer | Modules (relative to `src/threatlint/`)                                                                                 | May import                                                                                                                                                                                             |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CLI          | `cli.py`, `__main__.py`, and every `cli.py` or `*_cli.py`, except the model runners `codex_cli.py` and `copilot_cli.py` | anything; only `__main__.py` imports `threatlint.cli`                                                                                                                                                  |
-| Domain       | every other module, including new ones                                                                                  | domain and kernel modules and the standard library, but no CLI module; an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY`                                      |
-| Kernel leaf  | `kernel/*`, `tls.py`                                                                                                    | nothing from threatlint, not even lazily; the standard library, and an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY` (`kernel/secret_store` loads `keyring`) |
+| Python layer | Modules (relative to `src/threatlint/`)                                                                                 | May import                                                                                                                                                                                                                                                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CLI          | `cli.py`, `__main__.py`, and every `cli.py` or `*_cli.py`, except the model runners `codex_cli.py` and `copilot_cli.py` | anything; only `__main__.py` imports `threatlint.cli`                                                                                                                                                                                                                                                       |
+| Domain       | every other module, including new ones                                                                                  | domain and kernel modules and the standard library, but no CLI module; an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY`                                                                                                                                           |
+| Kernel leaf  | `kernel/*`, `tls.py`                                                                                                    | nothing from threatlint, not even lazily; the standard library, and an optional third-party package only lazily and only when listed in `OPTIONAL_THIRD_PARTY` (`kernel/secret_store` loads `keyring`), or a runtime dependency listed in `RUNTIME_DEPENDENCIES` (`kernel/secret_box` loads `cryptography`) |
 
 Strict rules, with no exceptions:
 
@@ -282,6 +282,11 @@ Ratcheted rules, each with an allowlist in the test:
   `guard` and `avit_orchestrator`, which re-export their own `.cli`.
 - `OPTIONAL_THIRD_PARTY`: a third-party import is lazy and listed (PyYAML
   in `abap_scanner`, `keyring` in `kernel/secret_store`).
+- `RUNTIME_DEPENDENCIES`: the packages `pyproject.toml` installs, each
+  imported lazily where it is used and listed. Today there is one:
+  `cryptography` in `kernel/secret_box`, which seals saved secrets and loads
+  only when a secret is read or written. The package names must equal
+  `[project].dependencies`.
 
 A new Python module is domain by default. A kernel leaf lives under
 `kernel/`; a module named `cli` or `*_cli` that is no CLI module is added to
