@@ -1078,6 +1078,11 @@ KEPT_OUTSIDE = [
     ("cat '..\\Fod.'", "Fod..exe", ["Fod"]),
     ("cat '..\\Fov '", "Fov .lnk", ["Fov"]),
     ("cat '..\\uu:x.'", _mapped("uu:x."), ["uu"]),
+    # ".lnk" is opened for a name before the last too (finding F1 of the ninth correctness
+    # review: cat '..\\Xq.\\marker.txt' read through Xq..lnk, a link to a folder).
+    ("cat '..\\rq.\\marker.txt'", "rq..lnk", ["rq"]),
+    ("ls '..\\rq.\\'", "RQ..LNK", ["rq"]),
+    ("cat 'src\\..\\..\\rq \\marker.txt'", "rq .lnk", ["rq"]),
 ]
 
 
@@ -1169,7 +1174,9 @@ def test_given_a_search_word_whose_first_name_outside_the_folder_ends_in_a_dot_o
         ("grep -n '\\w.' src/a.txt", "w..exe", "outside"),
         ("grep -n '\\w.' src/a.txt", "w..lnk", "outside"),
         ("grep -n '\\w+: ' src/a.txt", _mapped("w+: "), "outside"),
-        # A name tried for the last name alone, and never ".lnk" after ".exe".
+        # ".lnk" for a name before the last too; ".exe" for the last name alone, and never
+        # ".lnk" after ".exe".
+        ("grep -n '\\w+ \\w+' src/a.txt", "w+ .lnk", "outside"),
         ("grep -n '\\w+ \\w+' src/a.txt", "w+ .exe", "runs"),
         ("grep -n '\\w.' src/a.txt", "w..exe.lnk", "runs"),
         ("grep -n '\\w.' src/a.txt", "w.exe", "runs"),

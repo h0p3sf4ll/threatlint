@@ -1416,7 +1416,9 @@ def _windows_outside_as_opened(repo_root: str, word: str) -> bool:
     on the word's text alone; they are names in one folder, and nothing beyond them is looked up.
     A first name outside that ends in a dot or a space cannot be asked so: Win32 trims it. It, and
     the names tried for it, are asked of the listing of that one folder instead
-    (_windows_outside_lists: cat '..\\rr.\\f', cat '..\\ss.'), so an everyday search word that
+    (_windows_outside_lists: cat '..\\rr.\\f', cat '..\\ss.'), the name under ".lnk" also where
+    it is not the word's last (such a program opens rr..lnk, a link to a folder, for
+    cat '..\\rr.\\f': finding F1 of the ninth correctness review), so an everyday search word that
     starts with a backslash and whose first name ends in a dot or a space still runs where the
     drive's root holds no such name (grep '\\bimport ' src, grep '\\w.' src). On another drive
     than the root's, such a name is refused with _OUTSIDE unasked, as before: no folder there is
@@ -1449,7 +1451,8 @@ def _windows_outside_as_opened(repo_root: str, word: str) -> bool:
             # A reserved device name counts as there, as in _first_outside_exists.
             _look_up(1, outside)
             return True
-        return _windows_outside_lists(folder, [name, *tried])
+        # ".lnk" is opened for a name before the last too (cat '..\\rq.\\f' with rq..lnk there).
+        return _windows_outside_lists(folder, list(dict.fromkeys([name, *tried, name + ".lnk"])))
     reading = _windows_reading(repo_root, word) or ""
     asked_already = _windows_names_to_outside(repo_root, reading)[-1:] if reading else []
     asked = (
