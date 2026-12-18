@@ -177,7 +177,9 @@ _WINDOWS = os.name == "nt"
 # link's target, counted before it by a walk of its own on Linux and macOS (_follow_links) and by
 # the share walk on Windows (_windows_link_reaches_share), where a word that holds a ".." name, or
 # passes a link whose target holds one, is also walked as it is written, every step counting one
-# (_windows_walk_as_written). Each walk makes the lookups it counts and the call it counts for at
+# (_windows_walk_as_written), and a word whose names a program built on the MSYS2 runtime opens as
+# other names is walked in those names too, a listing counting one and one more for every 64 names
+# it reads (_windows_judged_as_opened, _windows_lists). Each walk makes the lookups it counts and the call it counts for at
 # most as many again, so one command's checks make at most twice the bound's lookups; the names of
 # a call's own path count by its text. The root's own resolve(), which the checks keep for the
 # command, counts one each time it is asked again. A folder the command line runs in is resolved at

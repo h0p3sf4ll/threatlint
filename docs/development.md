@@ -1138,10 +1138,10 @@ through the folder's own name, runs in both. Written with backslashes
 (`cat '..\x\..\repo\src\a.js'`), the word is such a path on Windows
 alone, refused there by both; on Linux and macOS a backslash is a name
 character, so it is one plain file name in the folder, names nothing outside
-it, and runs. On Windows the command line reads every word twice, since the
-programs do not open a word alike. Win32 applies every `..` on the text
-before anything is opened: git, the Windows `find.exe`, and every program
-for a word that holds a backslash or a drive open that path
+it, and runs. On Windows the command line reads every word in the readings
+below, since the programs do not open a word alike. Win32 applies every `..`
+on the text before anything is opened: git, the Windows `find.exe`, and
+every program for a word that holds a backslash or a drive open that path
 (`_windows_reading`). Git for Windows' cat, head, tail, wc, cut, grep and ls
 are built on the MSYS2 runtime, which follows a link first and applies the
 `..` where it leads for a relative word written with `/`: `cat
@@ -1161,15 +1161,77 @@ name, so a link to `a\b\c\shallow\..\marker.txt`, with shallow a link to
 the folder itself, is a file in the folder to the system and one in the
 folder above to `cat` (the Workbench on Windows reads a target on the text
 alone and still runs a word that names such a link: a difference left). Any
-other word is walked once, as before, with the same count. On Windows no
-check looks up a name beyond that first outside name either, before the
-program starts. A word that
+other word is walked once, as before, with the same count. The values judged
+in both readings are the ones the checks take for words a program may open:
+a word that starts with no `-`; the value of `--name=value`, for every
+program and name; every tail of a word with one `-`, from its third
+character; each part of a git word between colons; and the value of git
+blame's `--contents` and `--ignore-revs-file`, attached or the next word. A
+value attached to an option is refused in the reading as written when its
+text ends in the folder and the names as written lead out of it
+(`grep --file=../x/../repo/src/a.js`, with x a link or not, as the same text
+is refused as a word). A value that stays outside the folder on its text
+(`grep --file=../other/pat.txt`) is not judged as a path yet and still
+runs, and on Linux and macOS no attached value is walked as written. Both
+are left for the option tables of the next release: the checks do not know
+yet which options take a file. The names themselves have a third
+reading on Windows. A program built on the MSYS2 runtime opens a name
+through the NT interface, where the characters `" * : < > ? |` and the codes
+1 to 31 are written as the private-use characters U+F000 plus the code, and
+where a dot or a space at the end of a name is kept: `cat CC:x/up/marker.txt`
+opens the folder whose name is `CC`, U+F03A, `x`, and `cat td./L/marker.txt`
+the folder `td.`, while Win32, and with it every lookup of the checks, reads
+`CC:x` as a name it rejects, or cuts it at the colon, and `td.` as `td`
+(measured with Git for Windows' cat, head, tail, cut, grep and ls, for every
+one of those characters, in every position of a word, written with `/` or
+backslashes, relative or on a drive; such names are made by an MSYS2
+program, by WSL, or come with an archive or a clone). So a word, attached
+value, colon part and blame value whose names differ in that reading is
+walked once more, with each name written as that program opens it
+(`_windows_judged_as_opened`, `_msys_name`), from the folder and, when it
+holds a `..`, with the `..` applied on the text too (a word with such a
+name is opened name by name even when it is written with backslashes or on
+a drive: `cat 'ZZ:x\..\src\a.txt'` stops at the missing name, where
+`cat 'nope\..\src\a.txt'` prints the file); a link out of the
+folder on the way refuses the word, and a word without `/` that passes a
+name that exists there is a path. A name with a dot or space at its end
+cannot be looked up by its own name through Win32, so the walk lists its
+folder instead (`_windows_lists`, one lookup and one more for every 64 names
+listed), and a word that goes through such a name that the folder lists is
+refused whatever the name is, and so is one whose folder cannot be listed.
+The Grep tool gives its grep the resolved path of its argument, which keeps
+a name Win32 could not look up as written, so the tool walks the names of
+that path below the folder in the same reading before it starts grep
+(`_windows_grep_leaves`). Read and Glob open a path with Win32 calls, which
+reach none of those names, and are not changed. A search word keeps running:
+`grep 'li:hover' src/a.css`, `grep -n 'x*' src/a.css`,
+`grep 'foo/.*bar' src` and `grep 'done.' src` name nothing that exists in
+that reading. (A pattern that starts with a letter and a colon, `a:hover`,
+is a drive-relative word and refused as before, and so is one that is a
+device name with an extension, `con.execute`: neither is new.) Two kinds of
+path no lookup can see. A lookup whose last name is a reserved device name
+(`CON`, `NUL`, `COM1`, with an extension or not) opens the device whatever
+folder it is in, so no walk and no resolve makes one: the walks stop looking
+at such a name and judge the rest on the text, resolve is given the names
+before it only (`_windows_resolved`), and a link whose target holds one is
+refused. And where long paths are off, the Windows default, Win32 answers
+"path not found" for every path of 260 characters or more, while an MSYS2
+program opens such a path and follows a link in it: a lookup of a path that
+long that fails is taken as not seen (`_windows_unseen`), and the word is
+refused with the outside refusal, unless the answer is "file not found" (the
+folder above was looked at, so long paths work), a name Win32 rejects, or a
+last name longer than the 255 characters a file system holds. Where long
+paths are on, nothing changes; where they are off, a word that makes a path
+of 260 characters or more is refused, a file that deep and a search word of
+that length included. On Windows no check looks up a name beyond the first
+name outside the folder either, before the program starts. A word that
 holds `/` is a path whatever exists, and is refused on its text. A word
 without `/` that leaves the folder on its own text (`src\..\..\outside\x`, or
 a pattern that starts with a backslash, `\bfoo`, read on the folder's drive)
 is a path only when its first outside name exists, asked with one lstat,
 which follows no link and counts one lookup and that name's text whatever it
-answers (any error but a missing name counts as there); a path is then
+answers (any error but a missing name counts as there, and so does a device
+name, which is not asked); a path is then
 refused on its text with the outside refusal, and a word that is no path
 runs. So `cat 'src\..\..\outside\*'` and `grep '\Program Files\Foo'` are
 refused where `outside` and `\Program Files` exist, and `grep '\bfoo\b'`,
@@ -1238,7 +1300,16 @@ There the command line's walk of a word as written adds, in a root of 15
 names, about 4 lookups to a file named with a `..` (27 where it cost 23),
 about 21 to one named through a link and a `..`, and about 23 to one named
 through a relative link whose target holds a `..`; a file named without a
-`..`, through links whose targets hold none, costs what it did.
+`..`, through links whose targets hold none, costs what it did. The reading
+of an MSYS2 program adds nothing to a word whose names are the same in it,
+about 1 lookup to a search word that holds one of the mapped characters, 2
+to 3 to a word with a mapped character and a `/` or a name that ends in a
+dot or space, and 16 once for the first such word of a command (the root is
+asked again); a name that ends in a dot or space in a folder of 20,000 names
+costs about 315 lookups, so a command may name 12 of them. The longest attached
+pattern the command line takes on Windows (about 1,330 characters) falls to
+about 985 when it ends in a mapped character and to about 715 when it ends
+in a dot or space.
 The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
 lookups. On Linux and macOS the walks add about 1 to 2 lookups a file in the
 Workbench and 2 to 3 in the command line: in a root of 16 names a command may
