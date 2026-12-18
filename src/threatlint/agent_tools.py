@@ -1720,7 +1720,9 @@ def _ls_tells_of_targets(args: list[str]) -> bool:
                 long_format |= "long".startswith(value) or "verbose".startswith(value)
             if "--indicator-style" in valued and value:
                 indicator |= "file-type".startswith(value) or "classify".startswith(value)
-            long_format |= _abbreviates(name, "--full-time")
+            long_format |= any(
+                _abbreviates(name, option) for option in ("--full-time", "--numeric-uid-gid")
+            )
             indicator |= _abbreviates(name, "--classify") or _abbreviates(name, "--file-type")
         elif word.startswith("-"):
             flags = "".join(itertools.takewhile(lambda flag: flag not in "IwT", word[1:]))
