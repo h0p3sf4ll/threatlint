@@ -27,12 +27,7 @@ installExecFileFake(async (command, args, options) => {
     stdout: JSON.stringify({ Parameters: names.map(Name => ({ Name, Value: `value:${Name}` })) }),
   };
 });
-const {
-  access,
-  readParameters,
-  readParameterStore,
-  validateCredentials,
-} = require('../lib/servicenow.cjs');
+const { access, readParameters, validateCredentials } = require('../lib/servicenow.cjs');
 
 describe('ServiceNow organization defaults', () => {
   beforeEach(() => {
@@ -68,8 +63,11 @@ describe('ServiceNow organization defaults', () => {
     });
     assert.equal(access().region, 'eu-central-1');
     assert.equal(new URL(access().parameterStoreUrl).searchParams.get('region'), 'eu-central-1');
-    const credentials = await readParameterStore({ profile: 'work-sso' });
-    assert.equal(credentials.clientId, 'value:/security/client-id');
+    const { clientIdParameter, clientSecretParameter } = access();
+    const values = await readParameters([clientIdParameter, clientSecretParameter], {
+      profile: 'work-sso',
+    });
+    assert.equal(values[clientIdParameter], 'value:/security/client-id');
     assert.deepEqual(calls[0].args, [
       'ssm',
       'get-parameters',

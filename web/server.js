@@ -77,7 +77,7 @@ function buildInfo() {
 /**
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
- * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToPdf } for external I/O).
+ * integrations ({ semgrepVersion, fetchImpl, readParameters, semgrepToken, threatlintCli, convertToPdf } for external I/O).
  */
 function createWorkbench(options = {}) {
   // OS certificate store and the user's PATH, so gateways behind TLS inspection and CLIs like `gh` work from the Dock.

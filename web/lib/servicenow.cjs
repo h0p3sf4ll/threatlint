@@ -78,7 +78,6 @@ module.exports = {
   validateCredentials: (...args) => fromCredentials().validateCredentials(...args),
   attachReview: (...args) => fromAttachments().attachReview(...args),
   readParameters: (...args) => fromParameterStore().readParameters(...args),
-  readParameterStore: (...args) => fromCredentials().readParameterStore(...args),
   fetchAvits: (...args) => fromAvitImport().fetchAvits(...args),
   resolveAvit: (...args) => fromResolve().resolveAvit(...args),
   avitsMarkdown: (...args) => fromAvitImport().avitsMarkdown(...args),

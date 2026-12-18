@@ -20,12 +20,18 @@ function configPath() {
   );
 }
 
-function readServiceNow() {
-  const environment = {
-    instance: process.env.THREATLINT_SNOW_INSTANCE,
-    clientId: process.env.THREATLINT_SNOW_CLIENT_ID,
-    clientSecret: process.env.THREATLINT_SNOW_CLIENT_SECRET,
-  };
+/**
+ * The connection in use: each environment value over the saved one. With { environment: false }, the
+ * saved file alone, so a save never copies an environment-provided secret into servicenow.json.
+ */
+function readServiceNow({ environment: fromEnvironment = true } = {}) {
+  const environment = fromEnvironment
+    ? {
+        instance: process.env.THREATLINT_SNOW_INSTANCE,
+        clientId: process.env.THREATLINT_SNOW_CLIENT_ID,
+        clientSecret: process.env.THREATLINT_SNOW_CLIENT_SECRET,
+      }
+    : { instance: '', clientId: '', clientSecret: '' };
   let saved = {};
   try {
     saved = JSON.parse(fs.readFileSync(configPath(), 'utf8'));

@@ -16,12 +16,34 @@ const threatlintConfig = require('../threatlint-config.cjs');
 const { modelPolicy } = require('../model-policy.cjs');
 const { publicAdoStatus } = require('../ado-settings.cjs');
 const { createWorkspaces } = require('../workspaces.cjs');
+const { secretFromBody } = require('../secret-source.cjs');
 
 const EXAMPLES = path.join(__dirname, '../../examples');
 const expandHome = value => value.replace(/^~(?=\/|$)/, os.homedir());
 
 function registerWorkspaceRoutes(app, { store, reports, build, integrations = {} }) {
   const credentialSources = integrations.credentialSources || catalog.credentialSources;
+  // A hosted profile worker refuses Parameter Store references (secret-source.cjs).
+  const secrets = { readParameters: integrations.readParameters };
+  /** A client-credentials token from the instance, or a fixed error: no upstream text is echoed. */
+  async function serviceNowAccepts(credentials) {
+    try {
+      await require('../servicenow-client.cjs').accessToken(
+        credentials,
+        integrations.fetchImpl || fetch,
+      );
+    } catch (error) {
+      throw [400, 401, 403].includes(error.upstreamStatus) ||
+        /did not issue an access token/.test(error.message)
+        ? new HttpError(
+            'ServiceNow did not accept the client ID and secret. Check them and that the OAuth client allows the client-credentials grant.',
+          )
+        : new HttpError(
+            'ServiceNow could not be reached. Check the instance URL and try again.',
+            502,
+          );
+    }
+  }
   const { sessions } = store;
   const workspaces = createWorkspaces({ store, integrations });
   const sessionFor = id =>
@@ -58,32 +80,26 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
     '/api/semgrep/engine',
     handle(() => (integrations.semgrepEngineStatus || require('../semgrep-engine.cjs').status)()),
   );
-  // Uses the local user's own AWS CLI session (from SSO); values return only to this loopback UI and are not stored.
-  app.post(
-    '/api/servicenow/parameter-store',
-    handle(req =>
-      (integrations.readParameterStore || servicenow.readParameterStore)({
-        profile: req.body?.profile || undefined,
-      }),
-    ),
-  );
   // Saved ServiceNow connection (shared with the CLI). GET never returns the secret.
   app.get(
     '/api/servicenow/settings',
     handle(() => threatlintConfig.publicServiceNow()),
   );
+  // The client secret is typed or read from one Parameter Store reference (clientSecretParameter), and
+  // the credentials get an OAuth token from the validated instance before anything is written.
   app.post(
     '/api/servicenow/settings',
-    handle(req => {
+    handle(async req => {
       const body = req.body || {};
-      const saved = threatlintConfig.readServiceNow();
+      // Only the file's own secret is kept: a secret from the environment is used, never written.
+      const saved = threatlintConfig.readServiceNow({ environment: false });
+      const current = threatlintConfig.readServiceNow();
       const instance = body.instance ? servicenow.validateInstanceUrl(body.instance) : '';
       const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
+      const sent = await secretFromBody(body, 'clientSecret', secrets);
       // An omitted secret keeps the saved one, so the masked field can be left untouched.
-      const clientSecret =
-        typeof body.clientSecret === 'string' && body.clientSecret.trim()
-          ? body.clientSecret.trim()
-          : saved.clientSecret;
+      const typed = sent === null ? '' : sent.trim();
+      const clientSecret = typed || current.clientSecret;
       if (clientId.length > 500 || clientSecret.length > 2000)
         throw new HttpError('ServiceNow client ID or secret is too long');
       if ((clientId || clientSecret) && !(instance && clientId && clientSecret))
@@ -94,7 +110,12 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
         threatlintConfig.clearServiceNow();
         return threatlintConfig.publicServiceNow();
       }
-      threatlintConfig.writeServiceNow({ instance, clientId, clientSecret });
+      await serviceNowAccepts({ instance, clientId, clientSecret });
+      threatlintConfig.writeServiceNow({
+        instance,
+        clientId,
+        clientSecret: typed || saved.clientSecret,
+      });
       return threatlintConfig.publicServiceNow();
     }),
   );

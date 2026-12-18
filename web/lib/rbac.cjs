@@ -549,7 +549,7 @@ function requiredPermission(method, pathname) {
   if (
     /^\/api\/management\/connections(?:\/[^/]+)?(?:\/test)?\/?$/.test(pathname) ||
     pathname === '/api/management/connections/connect' ||
-    /^\/api\/(?:servicenow|semgrep|github|ado)(?:\/settings(?:\/|$)|\/service-account(?:\/|$)|\/parameter-store(?:\/|$))/.test(
+    /^\/api\/(?:servicenow|semgrep|github|ado)(?:\/settings(?:\/|$)|\/service-account(?:\/|$))/.test(
       pathname,
     ) ||
     /^\/api\/issue-trackers\/[^/]+\/settings(?:\/|$)/.test(pathname) ||

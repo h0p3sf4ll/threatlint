@@ -2,14 +2,14 @@
 
 /**
  * ServiceNow credentials: the instance URL the client secret may be sent to, the client ID and
- * secret from the request or saved settings, and the Parameter Store references that hold them.
+ * secret from the request or saved settings, and the Parameter Store references named for help.
  * servicenow.cjs re-exports these functions and loads this file on first use.
  */
 
 const { HttpError } = require('./http.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
-const { ENV: ORG_ENV, orgValue } = require('./org-config.cjs');
-const { awsRegion, readParameters } = require('./parameter-store.cjs');
+const { orgValue } = require('./org-config.cjs');
+const { awsRegion } = require('./parameter-store.cjs');
 
 const SERVICENOW_DOMAINS = ['.service-now.com', '.servicenowservices.com'];
 
@@ -91,21 +91,4 @@ function validateCredentials(value) {
   };
 }
 
-/** Client ID and secret via the local AWS CLI and the user's own SSO-derived credentials. */
-async function readParameterStore({ profile } = {}) {
-  const { clientIdParameter: idName, clientSecretParameter: secretName } = access();
-  if (!idName || !secretName)
-    throw new HttpError(
-      `No ServiceNow Parameter Store names are configured. Set ${ORG_ENV.snowClientIdParameter} and ${ORG_ENV.snowClientSecretParameter} (or ~/.threatlint/org.json), or enter the client ID and secret here.`,
-      412,
-    );
-  const values = await readParameters([idName, secretName], { profile });
-  if (!values[idName] || !values[secretName])
-    throw new HttpError(
-      'Your AWS identity cannot read both ServiceNow parameters. Request access through SSO.',
-      403,
-    );
-  return { clientId: values[idName], clientSecret: values[secretName] };
-}
-
-module.exports = { access, validateInstanceUrl, validateCredentials, readParameterStore };
+module.exports = { access, validateInstanceUrl, validateCredentials };
