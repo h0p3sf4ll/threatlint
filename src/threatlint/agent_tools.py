@@ -2752,6 +2752,12 @@ def _glob_match_inside(repo_root: str, root: Path, match: str) -> bool:
 
 def _tool_glob(repo_root: str, pattern: str) -> str:
     try:
+        # On Windows the walk asks a name of the pattern that holds no wildcard with a lookup,
+        # and lists below it, which for a reserved device name opens the device whatever folder
+        # it is in (Glob 'con/*', '*/nul/x.txt'): a pattern with one among its names is refused
+        # on its text, as one that ends in such a name is.
+        if _WINDOWS and any(_is_windows_device(name) for name in re.split(r"[\\/]", pattern)):
+            raise ValueError(_OUTSIDE)
         _repository_path(repo_root, pattern)
         root = _resolved(Path(repo_root))
     except ValueError as exc:

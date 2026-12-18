@@ -1417,6 +1417,60 @@ def test_given_a_folder_that_lists_a_reserved_device_name_or_a_name_that_ends_in
     assert (asked, listed, looked) == ([], [], []), (pattern, name, asked, listed, looked)
 
 
+# A pattern that holds a reserved device name in any of its names: the walk asks a name without a
+# wildcard with a lookup, which for such a name opens the device, whatever folder it is in
+# (finding S8-4 of the eighth correctness review). Refused on its text; nothing is looked up.
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "con",
+        "con/*",
+        "*/con",
+        "*/nul/x.txt",
+        "src/NUL.txt/*",
+        "s*/com1/**",
+        "**/aux",
+        "**/aux/**",
+        "src\\con\\*",
+        "*/lpt1.txt",
+        "s*/../con/*",
+    ],
+)
+def test_given_a_glob_pattern_with_a_reserved_device_name_in_any_name_when_globbed_then_it_gets_the_outside_refusal_and_nothing_is_looked_up(
+    folder, monkeypatch, pattern
+):
+    calls: list[tuple[str, str]] = []
+
+    def recorded(name):
+        def call(path=".", *args, **kwargs):
+            calls.append((name, os.fspath(path) if not isinstance(path, int) else ""))
+            raise FileNotFoundError(2, "a stand-in, not looked up", None)
+
+        return call
+
+    for module, name in LOOKUPS:
+        monkeypatch.setattr(module, name, recorded(name))
+    monkeypatch.setattr(agent_tools._glob_module, "glob", recorded("glob"))
+    assert agent_tools._execute_tool(str(folder.repo), "Glob", {"pattern": pattern}) == OUTSIDE
+    assert calls == [], (pattern, calls)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "listed"),
+    [
+        ("s*/con*", []),
+        ("src/icon*", []),
+        ("**/console.txt", []),
+        ("*/a.t*", ["in\\a.txt", _mapped("in:x") + "\\a.txt", "src\\a.txt"]),
+    ],
+)
+def test_given_a_glob_pattern_whose_names_are_no_reserved_device_names_when_globbed_then_it_lists_as_before(
+    folder, pattern, listed
+):
+    answer = agent_tools._tool_glob(str(folder.repo), pattern)
+    assert answer == ("\n".join(listed) if listed else "(no matches)"), pattern
+
+
 # ---------------------------------------------------------------------------------------------
 # F: a lone surrogate, which an MSYS2 program reads as another character (finding MUST-D of the
 # seventh security review): U+D800 is opened as U+27B3.
