@@ -509,8 +509,10 @@
    */
   function showMember() {
     const user = member(status);
-    // Only a member whose reports are shared: not one with the consent question still open.
+    // Only a member whose reports are shared: not one with the consent question still open. A
+    // desktop signed in to an organization shows that account there instead (organization-sign-in.js).
     if (status?.active !== true || stateOf(status) !== 'signed_in' || !user) return;
+    if (window.ThreatlintProfile?.organization === true) return;
     const account = $('web-profile');
     const name = $('web-profile-name');
     const signout = $('web-signout');

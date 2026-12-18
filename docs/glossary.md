@@ -119,4 +119,6 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 **Profile**: your saved settings and history. The web app has personal and company profiles; the desktop app has its own.
 
+**Organization sign-in**: the desktop app's optional sign-in with your web account. It opens your organization's members, roles and report library on the desktop; your settings and reports stay on your computer.
+
 **\*-Shell**: Threatlint's name for families of remote-code-execution vulnerabilities such as Log4Shell (`*-4Shell`) and React2Shell or PHP2Shell (`*-2Shell`).

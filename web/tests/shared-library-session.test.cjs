@@ -14,6 +14,7 @@ const path = require('node:path');
 const { describe, it } = require('node:test');
 const { createSupabaseClient } = require('../lib/shared-library/client.cjs');
 const { createSharedSession, TEXTS, NOTICES } = require('../lib/shared-library/session.cjs');
+const { fakeBox } = require('./helpers/secret-box.cjs');
 
 const HOST = 'abcdefghijklmnopqrst.supabase.co';
 const CONFIG = Object.freeze({
@@ -113,34 +114,6 @@ function fakeSupabase({
     return reply(404, { message: 'unknown' });
   };
   return fake;
-}
-
-/** A secretBox that "encrypts" reversibly and records its use; broken() makes decryption fail. */
-function fakeBox() {
-  const box = {
-    encrypted: [],
-    decrypted: [],
-    broken: false,
-    rotate: false,
-    /** A promise each encryption waits for (a slow safeStorage), and how many are waiting. */
-    gate: null,
-    waiting: 0,
-    async encrypt(text) {
-      box.encrypted.push(text);
-      if (box.gate) {
-        box.waiting++;
-        await box.gate;
-      }
-      return Buffer.from(`sealed:${text}`).toString('base64');
-    },
-    async decrypt(base64) {
-      const text = Buffer.from(base64, 'base64').toString();
-      if (box.broken || !text.startsWith('sealed:')) throw new Error('cannot decrypt');
-      box.decrypted.push(text.slice(7));
-      return box.rotate ? { text: text.slice(7), reEncrypt: true } : text.slice(7);
-    },
-  };
-  return box;
 }
 
 function setup(t, { members, secretBox = null, storageDir = temporary(t), config = CONFIG } = {}) {

@@ -6,6 +6,8 @@ const {
   auth0Configuration,
   permittedSubject,
   recordedSubject,
+  validDomain,
+  validClientId,
 } = require('../lib/auth0-config.cjs');
 const origin = new URL('https://app.threatlint.dev');
 
@@ -14,6 +16,53 @@ test('public Auth0 configuration defaults to advertising GitHub only', () => {
   assert.deepEqual(config.enabledProviders, ['github']);
   assert.deepEqual(config.connections, { apple: 'apple', github: 'github' });
   assert.equal(config.redirectUri, 'https://app.threatlint.dev/');
+  assert.equal(config.desktopClientId, null, 'no desktop app unless configured');
+});
+
+test('the desktop app Auth0 client is optional, validated like the SPA client, and must be another application', () => {
+  for (const [settings, environment] of [
+    [{ desktopClientId: 'fixture-desktop-client' }, {}],
+    [{}, { AUTH0_DESKTOP_CLIENT_ID: 'fixture-desktop-client' }],
+  ])
+    assert.equal(
+      auth0Configuration(origin, settings, environment).desktopClientId,
+      'fixture-desktop-client',
+    );
+  assert.equal(
+    auth0Configuration(origin, {}, { AUTH0_DESKTOP_CLIENT_ID: '' }).desktopClientId,
+    null,
+  );
+  for (const value of ['has space', 'x'.repeat(129), 'a/b'])
+    assert.throws(
+      () => auth0Configuration(origin, {}, { AUTH0_DESKTOP_CLIENT_ID: value }),
+      /^Error: Invalid AUTH0_DESKTOP_CLIENT_ID$/,
+      value,
+    );
+  assert.throws(
+    () =>
+      auth0Configuration(
+        origin,
+        { clientId: 'fixture-client' },
+        { AUTH0_DESKTOP_CLIENT_ID: 'fixture-client' },
+      ),
+    /AUTH0_DESKTOP_CLIENT_ID must name a different application than AUTH0_CLIENT_ID/,
+  );
+  // The desktop app validates the gateway's public /auth/config with the same rules.
+  for (const [value, valid] of [
+    ['tenant.auth0.test', true],
+    ['https://tenant.auth0.test', false],
+    ['tenant.auth0.test/authorize', false],
+    ['localhost', false],
+    [7, false],
+  ])
+    assert.equal(validDomain(value), valid, String(value));
+  for (const [value, valid] of [
+    ['fixture-client', true],
+    ['', false],
+    ['a b', false],
+    [null, false],
+  ])
+    assert.equal(validClientId(value), valid, String(value));
 });
 
 test('operators explicitly advertise configured social and enterprise providers without management credentials', () => {

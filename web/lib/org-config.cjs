@@ -40,6 +40,9 @@ const ENV = {
   // publishable key. Never in SETTINGS, so a setup link cannot point the Workbench at another project.
   supabaseUrl: 'THREATLINT_SUPABASE_URL',
   supabasePublishableKey: 'THREATLINT_SUPABASE_PUBLISHABLE_KEY',
+  // The web gateway the desktop app signs in to (organization-sign-in/gateway-client.cjs). Never in
+  // SETTINGS, so a setup link cannot point the Workbench at another gateway.
+  gatewayUrl: 'THREATLINT_GATEWAY_URL',
 };
 
 function orgPath() {

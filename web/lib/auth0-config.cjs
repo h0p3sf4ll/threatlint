@@ -7,18 +7,33 @@ const DEFAULTS = Object.freeze({
 });
 // anonymous is not an Auth0 connection: the gateway itself opens a temporary personal workspace.
 const PROVIDERS = new Set(['github', 'apple', 'sso', 'anonymous']);
+/** Whether value is an Auth0 tenant hostname, without a scheme or path. Pure. */
+function validDomain(value) {
+  return (
+    typeof value === 'string' &&
+    value.length <= 253 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i.test(value)
+  );
+}
+/** Whether value has the shape of an Auth0 application's client ID. Pure. */
+function validClientId(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
 function auth0Configuration(origin, options = {}, env = process.env) {
   const domain = options.domain || env.AUTH0_DOMAIN || DEFAULTS.domain;
   const clientId = options.clientId || env.AUTH0_CLIENT_ID || DEFAULTS.clientId;
   const audience = options.audience || env.AUTH0_AUDIENCE || DEFAULTS.audience;
-  if (
-    typeof domain !== 'string' ||
-    domain.length > 253 ||
-    !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain)
-  )
+  // The desktop app's Auth0 Native application: optional, and no desktop route answers without it.
+  const desktopClientId = options.desktopClientId || env.AUTH0_DESKTOP_CLIENT_ID || null;
+  if (!validDomain(domain))
     throw new Error('AUTH0_DOMAIN must be a hostname without a scheme or path');
-  if (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId))
-    throw new Error('Invalid AUTH0_CLIENT_ID');
+  if (!validClientId(clientId)) throw new Error('Invalid AUTH0_CLIENT_ID');
+  if (desktopClientId !== null && !validClientId(desktopClientId))
+    throw new Error('Invalid AUTH0_DESKTOP_CLIENT_ID');
+  if (desktopClientId === clientId)
+    throw new Error(
+      'AUTH0_DESKTOP_CLIENT_ID must name a different application than AUTH0_CLIENT_ID',
+    );
   if (
     typeof audience !== 'string' ||
     !audience ||
@@ -58,6 +73,7 @@ function auth0Configuration(origin, options = {}, env = process.env) {
     provider: 'auth0',
     domain: domain.toLowerCase(),
     clientId,
+    desktopClientId,
     audience,
     redirectUri: `${origin.origin}/`,
     connections,
@@ -85,4 +101,11 @@ function recordedSubject(subject) {
   const strategy = strategyOf(subject);
   return STRATEGIES.has(strategy) || RETIRED_STRATEGIES.has(strategy);
 }
-module.exports = { auth0Configuration, permittedSubject, recordedSubject, DEFAULTS };
+module.exports = {
+  auth0Configuration,
+  permittedSubject,
+  recordedSubject,
+  validDomain,
+  validClientId,
+  DEFAULTS,
+};

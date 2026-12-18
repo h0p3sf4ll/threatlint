@@ -123,6 +123,9 @@ def test_region_uses_app_environment_then_saved_then_legacy_default(monkeypatch)
         {"supabasePublishableKey": f"{_jwt({'role': 'service_role'})}.synthetic-secret"},
         {"supabasePublishableKey": f"{_jwt({'role': 'authenticated'})}.synthetic-secret"},
         {"supabasePublishableKey": "synthetic-secret"},
+        {"gatewayUrl": "http://app.example.test"},
+        {"gatewayUrl": "https://user:synthetic-secret@app.example.test"},
+        {"gatewayUrl": "https://app.example.test/synthetic-secret"},
         "malformed-synthetic-secret",
     ],
 )
@@ -197,10 +200,11 @@ def test_metadata_update_preserves_unrelated_settings_on_atomic_failure(monkeypa
 
 
 @pytest.mark.parametrize("key", ["sb_publishable_example", f"{_jwt({'role': 'anon'})}.signature"])
-def test_shared_library_project_and_publishable_key_are_distributed(monkeypatch, key):
+def test_shared_library_project_publishable_key_and_gateway_are_distributed(monkeypatch, key):
     payload = {
         "supabaseUrl": "https://abcdefghijklmnopqrst.supabase.co",
         "supabasePublishableKey": key,
+        "gatewayUrl": "https://app.example.test",
     }
     _parameter(monkeypatch, payload)
     destination = org_config.bootstrap("/example/org")
@@ -209,3 +213,5 @@ def test_shared_library_project_and_publishable_key_are_distributed(monkeypatch,
     assert saved["supabasePublishableKey"] == key
     assert org_config.ENV["supabaseUrl"] == "THREATLINT_SUPABASE_URL"
     assert org_config.ENV["supabasePublishableKey"] == "THREATLINT_SUPABASE_PUBLISHABLE_KEY"
+    assert saved["gatewayUrl"] == payload["gatewayUrl"]
+    assert org_config.ENV["gatewayUrl"] == "THREATLINT_GATEWAY_URL"

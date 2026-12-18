@@ -51,6 +51,7 @@
     <script src="/aws-parameters.js" defer></script>
     <script src="/codex-login.js" defer></script>
     <script src="/shared-library.js" defer></script>
+    <script src="/organization-sign-in.js" defer></script>
     <script src="/scan-import.js" defer></script>
     <script src="/charts.js" defer></script>
     <script src="/insights.js" defer></script>
@@ -4068,6 +4069,90 @@
                 <div class="settings-actions">
                   <span class="small subtle">No model requests are made until you start.</span
                   ><button class="button primary" type="submit">Save model settings</button>
+                </div>
+              </form>
+              <form
+                id="organization-sign-in-form"
+                data-settings-panel="general"
+                class="settings-card"
+                aria-labelledby="settings-organization-sign-in-title"
+              >
+                <span id="settings-organization-sign-in" class="settings-anchor"></span>
+                <h2 id="settings-organization-sign-in-title">Organization</h2>
+                <p class="field-note subtle" id="organization-sign-in-lead">
+                  Sign in with the account you use on the Threatlint web app to open your
+                  organization here: its members, roles and report library. Without signing in,
+                  Threatlint keeps working on this computer as before.
+                </p>
+                <p class="field-note small subtle" id="organization-sign-in-setup" hidden>
+                  Organization sign-in is not available for this Threatlint yet. Scans and reports
+                  keep working on this computer.
+                </p>
+                <div id="organization-sign-in-providers" hidden>
+                  <div class="settings-actions">
+                    <button
+                      class="button secondary"
+                      id="organization-sign-in-github"
+                      type="button"
+                      data-organization-provider="github"
+                    >
+                      Continue with GitHub</button
+                    ><button
+                      class="button secondary"
+                      id="organization-sign-in-apple"
+                      type="button"
+                      data-organization-provider="apple"
+                    >
+                      Continue with Apple</button
+                    ><button
+                      class="button secondary"
+                      id="organization-sign-in-sso"
+                      type="button"
+                      data-organization-provider="sso"
+                    >
+                      Continue with SSO
+                    </button>
+                  </div>
+                  <p class="field-note small subtle">
+                    Sign-in opens in your browser. Come back to Threatlint when it is done.
+                  </p>
+                </div>
+                <div id="organization-sign-in-pending" hidden>
+                  <p class="field-note">Finish signing in in your browser.</p>
+                  <div class="settings-actions">
+                    <button class="button secondary" id="organization-sign-in-cancel" type="button">
+                      Cancel sign-in
+                    </button>
+                  </div>
+                </div>
+                <div id="organization-sign-in-member" hidden>
+                  <p id="organization-sign-in-identity"></p>
+                  <p class="field-note small subtle" id="organization-sign-in-protection" hidden>
+                    This computer has no secure storage, so your sign-in is kept in a file only your
+                    account can read.
+                  </p>
+                </div>
+                <div id="organization-sign-in-chooser" tabindex="-1" hidden>
+                  <p class="field-note" id="organization-sign-in-chooser-note"></p>
+                  <div class="settings-actions" id="organization-sign-in-list"></div>
+                </div>
+                <p
+                  id="organization-sign-in-status"
+                  class="field-note small subtle"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <p id="organization-sign-in-error" class="form-error" role="alert"></p>
+                <div class="settings-actions" id="organization-sign-in-account" hidden>
+                  <button class="button secondary" id="organization-sign-in-choose" type="button">
+                    Choose organization</button
+                  ><button
+                    class="button secondary"
+                    id="organization-sign-in-sign-out"
+                    type="button"
+                  >
+                    Sign out
+                  </button>
                 </div>
               </form>
               <form

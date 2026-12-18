@@ -31,6 +31,16 @@ If you were invited but cannot open the organization:
 - "An administrator of this organization needs to confirm this account" means the email of the account you signed in with is not the invited address, is missing, or is not verified, or the invitation is for the Administrator role. Ask an administrator to approve it under **Pending invitations**.
 - If the invitation email did not arrive, check your spam folder, then ask the administrator to choose **Resend**.
 
+If the desktop app cannot open your organization (**Settings → General → Organization**):
+
+- "Organization sign-in is not available for this Threatlint yet" means the Threatlint it signs in to has no desktop sign-in configured, or its address (`THREATLINT_GATEWAY_URL`, or `gatewayUrl` in `org.json`) is not a valid `https://` origin. Local scans and reports keep working. Administrators: see [Desktop app sign-in](web-app.md#desktop-app-sign-in).
+- "Your browser could not be opened" means the app could not start your default browser. Check that one is set, then try again.
+- "This sign-in response is not the one Threatlint is waiting for" in the browser means the browser returned a sign-in that Threatlint did not start, such as one from an older tab. Return to Threatlint and sign in again.
+- If the browser cannot connect to `127.0.0.1` after you sign in, that sign-in was cancelled, took more than 5 minutes, or a newer one replaced it. Sign in again from Threatlint.
+- "That account isn’t a member of this organization" means the account you signed in with is not a member. Sign in with the account your administrator added, or accept your invitation on the web first.
+- "Your organization sign-in has ended" or "could not be read on this computer" means the saved sign-in can no longer be renewed or decrypted. Sign in again.
+- "Threatlint on the web could not be reached" means the app is offline or the gateway is down. The Report library shows the reports saved on this computer until it is back.
+
 ## A model review cannot start
 
 Check the selected provider, model identifier, credentials, and any required region. Source-provider login and model-provider login can be separate steps. For a CLI-backed provider, confirm its executable is available to the app and its own authentication is complete.

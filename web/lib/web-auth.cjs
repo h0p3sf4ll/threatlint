@@ -89,8 +89,17 @@ function tokenHash(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+// A desktop app session (POST /auth/desktop/session) is a bearer token only, and a browser session is a
+// cookie only: neither ever authenticates as the other, and a request that carries both is refused.
+const DESKTOP = 'desktop';
+const BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/;
+/** The request's session token and how it came ({ token, kind: 'cookie' | 'bearer' }), or null. */
 function requestToken(req) {
   const cookie = req?.headers?.cookie;
+  const authorization = req?.headers?.authorization;
+  // An Auth0 access token in Authorization (a sign-in exchange) is not a session token and is ignored.
+  const bearer = typeof authorization === 'string' ? BEARER.exec(authorization)?.[1] : undefined;
+  if (bearer) return cookie === undefined ? { token: bearer, kind: 'bearer' } : null;
   if (typeof cookie !== 'string' || cookie.length > 16384) return null;
   const values = cookie
     .split(';')
@@ -98,7 +107,11 @@ function requestToken(req) {
     .filter(part => part.startsWith(`${COOKIE_NAME}=`));
   if (values.length !== 1) return null;
   const token = values[0].slice(COOKIE_NAME.length + 1);
-  return TOKEN.test(token) ? token : null;
+  return TOKEN.test(token) ? { token, kind: 'cookie' } : null;
+}
+/** Whether a stored session may be used with a token that came as kind (a desktop one only as a bearer). */
+function kindMatches(session, kind) {
+  return (session.kind === DESKTOP) === (kind === 'bearer');
 }
 
 function cookieAttributes(secure) {
@@ -159,6 +172,7 @@ function validateState(value) {
       !HEX_32.test(session.tokenHash) ||
       !ids.has(session.userId) ||
       !Number.isSafeInteger(session.expiresAt) ||
+      (session.kind !== undefined && session.kind !== DESKTOP) ||
       hashes.has(session.tokenHash)
     )
       throw new Error('Invalid identity store');
@@ -205,7 +219,7 @@ function createAuth({
     documents.write(file, `${JSON.stringify(next, null, 2)}\n`);
     state = next;
   }
-  function issue(user, identityExpiry, nextUsers) {
+  function issue(user, identityExpiry, nextUsers, kind) {
     const current = now();
     const token = crypto.randomBytes(32).toString('base64url');
     const expiresAt = Math.min(identityExpiry, current + sessionTtlMs);
@@ -218,13 +232,23 @@ function createAuth({
       users: nextUsers,
       sessions: [
         ...sessions.filter(item => !retired.has(item.tokenHash)),
-        { tokenHash: tokenHash(token), userId: user.id, expiresAt },
+        {
+          tokenHash: tokenHash(token),
+          userId: user.id,
+          expiresAt,
+          ...(kind === DESKTOP ? { kind } : {}),
+        },
       ],
     });
     return { user: publicUser(user), token, expiresAt };
   }
-  function establish(input) {
+  /**
+   * A session for a verified identity. { kind: 'desktop' } makes it a desktop app session, which only an
+   * Authorization bearer header can use; otherwise it is a browser cookie session.
+   */
+  function establish(input, { kind } = {}) {
     if (
+      (kind !== undefined && kind !== DESKTOP) ||
       !input ||
       typeof input !== 'object' ||
       Array.isArray(input) ||
@@ -261,7 +285,7 @@ function createAuth({
     const users = existing
       ? state.users.map(item => (item.id === existing.id ? user : item))
       : [...state.users, user];
-    return issue(user, input.expiresAt, users);
+    return issue(user, input.expiresAt, users, kind);
   }
   /**
    * A new anonymous personal workspace and its session, for at most ttlMs. An anonymous workspace
@@ -289,22 +313,29 @@ function createAuth({
     return issue(user, current + ttlMs, [...users, user]);
   }
   function authenticate(req) {
-    const token = requestToken(req);
-    if (!token) return null;
-    const hash = tokenHash(token);
+    const presented = requestToken(req);
+    if (!presented) return null;
+    const hash = tokenHash(presented.token);
     const session = state.sessions.find(item => item.tokenHash === hash);
-    if (!session || session.expiresAt <= now()) return null;
+    if (!session || session.expiresAt <= now() || !kindMatches(session, presented.kind))
+      return null;
     const user = state.users.find(item => item.id === session.userId);
     // A session saved before its sign-in provider was removed ends here.
     if (!user || !(validSubject(user.subject) || anonymousIdentity(user))) return null;
-    return { user: publicUser(user), tokenHash: hash, expiresAt: session.expiresAt };
+    return {
+      user: publicUser(user),
+      tokenHash: hash,
+      expiresAt: session.expiresAt,
+      ...(session.kind === DESKTOP ? { kind: DESKTOP } : {}),
+    };
   }
   function logout(req) {
-    const token = requestToken(req);
-    if (!token) return;
-    const hash = tokenHash(token);
+    const presented = requestToken(req);
+    if (!presented) return;
+    const hash = tokenHash(presented.token);
     const sessions = state.sessions.filter(
-      item => item.tokenHash !== hash && item.expiresAt > now(),
+      item =>
+        !(item.tokenHash === hash && kindMatches(item, presented.kind)) && item.expiresAt > now(),
     );
     if (sessions.length !== state.sessions.length) persist({ ...state, sessions });
   }

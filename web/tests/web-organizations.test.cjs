@@ -12,6 +12,10 @@ const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
 const { createMailFixture } = require('./helpers/mailer.cjs');
 const { unavailableRecords, NOT_CONFIGURED } = require('../lib/organization-records/index.cjs');
+const { desktopSessionOf } = require('../lib/organization-sign-in/session.cjs');
+
+// The desktop app's Auth0 Native application: tokens for it carry this azp.
+const DESKTOP_CLIENT = 'fixture-desktop-client';
 
 async function fixture(
   t,
@@ -25,12 +29,16 @@ async function fixture(
     wss = new WebSocket.Server({ server: upstream });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const port = upstream.address().port;
-  const stopped = [];
+  const stopped = [],
+    acquired = [];
   const workers = {
-    acquire: async () => ({
-      worker: { port, workerPort: port, token: 'fixture-worker-secret' },
-      release() {},
-    }),
+    acquire: async user => {
+      acquired.push(user.id);
+      return {
+        worker: { port, workerPort: port, token: 'fixture-worker-secret' },
+        release() {},
+      };
+    },
     async stopProfile(id) {
       stopped.push(id);
       return true;
@@ -49,7 +57,7 @@ async function fixture(
       origin,
       mode: 'process',
       companies: [],
-      auth0: provider.configuration,
+      auth0: { ...provider.configuration, desktopClientId: DESKTOP_CLIENT },
       auth0Fetch: async (input, init) => {
         if (beforeUserInfo && new URL(input).pathname === '/userinfo') await beforeUserInfo();
         return provider.fetch(input, init);
@@ -72,14 +80,16 @@ async function fixture(
     await new Promise(resolve => upstream.close(resolve));
     fs.rmSync(directory, { recursive: true, force: true });
   });
-  async function call(route, { cookie, method = 'GET', json, headers = {} } = {}) {
+  /** A browser request (with Origin on a mutation), or with bearer the desktop app's (no Origin). */
+  async function call(route, { cookie, bearer, method = 'GET', json, headers = {} } = {}) {
     const response = await fetch(`${origin}${route}`, {
       method,
       redirect: 'manual',
       headers: {
         Connection: 'close',
         ...(cookie ? { Cookie: cookie } : {}),
-        ...(!['GET', 'HEAD'].includes(method) ? { Origin: origin } : {}),
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        ...(!bearer && !['GET', 'HEAD'].includes(method) ? { Origin: origin } : {}),
         ...(json === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...headers,
       },
@@ -104,6 +114,16 @@ async function fixture(
         Authorization: `Bearer ${provider.issue({ subject, claims: { ...(organizationId ? { org_id: organizationId } : {}) } })}`,
         ...extra,
       },
+    });
+  /** The desktop app's exchange: an access token for its own client (or client), posted without Origin. */
+  const desktopLogin = (subject, organizationId, extra = {}, client = DESKTOP_CLIENT) =>
+    call('/auth/desktop/session', {
+      method: 'POST',
+      bearer: provider.issue({
+        subject,
+        claims: { azp: client, ...(organizationId ? { org_id: organizationId } : {}) },
+      }),
+      headers: extra,
     });
   /** A personal sign-in whose UserInfo answer is userInfo; bearer() issues another token for it. */
   async function personal(subject, userInfo = {}) {
@@ -132,8 +152,10 @@ async function fixture(
     management,
     mail,
     stopped,
+    acquired,
     call,
     login,
+    desktopLogin,
     personal,
     accept,
     invite,
@@ -368,6 +390,145 @@ it('revokes removed company cookies and active sockets immediately, preserves pe
   );
   await app.restart();
   assert.equal((await app.call('/auth/session', { cookie: member.cookie })).status, 401);
+});
+
+describe('Feature: the desktop app signs in through its own Auth0 client and holds a bearer session', () => {
+  it('Scenario: Given the desktop exchange and the browser one, when members, non-members and mismatched companies sign in through either, then both apply the same organization checks, and the desktop answer carries a bearer token and never a cookie', async t => {
+    const app = await fixture(t);
+    app.management.user('github|member');
+    app.management.user('github|stranger');
+    app.management.organization('org_Acme', 'acme', ['github|member']);
+    app.management.organization('org_Beta', 'beta', ['github|member']);
+    for (const [name, subject, organizationId, extra] of [
+      ['a non-member', 'github|stranger', 'org_Acme', {}],
+      ['an unknown organization', 'github|member', 'org_Unknown', {}],
+      ['another company', 'github|member', 'org_Acme', { 'X-Threatlint-Company': 'beta' }],
+    ]) {
+      const [web, desktop] = [
+        await app.login(subject, organizationId, extra),
+        await app.desktopLogin(subject, organizationId, extra),
+      ];
+      assert.equal(web.status, 403, name);
+      assert.deepEqual([desktop.status, desktop.body], [web.status, web.body], name);
+    }
+    for (const [name, refused] of [
+      [
+        'the SPA client on the desktop exchange',
+        await app.desktopLogin('github|member', undefined, {}, 'fixture-client'),
+      ],
+      [
+        'the desktop client on the browser exchange',
+        await app.call('/auth/session', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${app.provider.issue({ subject: 'github|member', claims: { azp: DESKTOP_CLIENT } })}`,
+          },
+        }),
+      ],
+    ])
+      assert.deepEqual([refused.status, refused.cookie], [403, undefined], name);
+    const browser = await app.login('github|member', 'org_Acme');
+    const desktop = await app.desktopLogin('github|member', 'org_Acme', {
+      'X-Threatlint-Company': 'acme',
+    });
+    assert.equal(desktop.status, 200);
+    assert.equal(desktop.cookie, undefined, 'no Set-Cookie');
+    assert.deepEqual(Object.keys(desktop.body).sort(), [
+      'expiresAt',
+      'permissions',
+      'role',
+      'token',
+      'user',
+    ]);
+    assert.match(desktop.body.token, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(
+      desktop.body.user.id,
+      browser.body.user.id,
+      'one company profile for both clients',
+    );
+    assert.equal(desktop.body.user.company.organizationId, 'org_Acme');
+    assert.equal(
+      (await app.call('/auth/session', { cookie: browser.cookie })).status,
+      200,
+      'a desktop sign-in leaves the browser session signed in',
+    );
+    const personal = await app.desktopLogin('github|member');
+    assert.equal(personal.status, 200);
+    assert.equal(personal.body.user.company, undefined);
+    // The desktop app reads this gateway's real answers, not only its test double's.
+    for (const [name, answer, company] of [
+      ['organization', desktop.body, desktop.body.user.company],
+      ['personal', personal.body, null],
+    ])
+      assert.equal(
+        desktopSessionOf(answer, company)?.user.id,
+        answer.user.id,
+        `the desktop accepts the ${name} answer`,
+      );
+  });
+
+  it('Scenario: Given desktop bearer sessions, when they call the gateway, then they reach only their allowlist without Origin, never as a cookie or beside one, never a profile worker, and end by sign-out or a member removal', async t => {
+    const app = await fixture(t);
+    app.management.user('github|admin');
+    app.management.user('github|member');
+    app.management.organization('org_Acme', 'acme', ['github|admin', 'github|member']);
+    const admin = await app.desktopLogin('github|admin', 'org_Acme'),
+      member = await app.desktopLogin('github|member', 'org_Acme');
+    const browser = await app.login('github|member', 'org_Acme');
+    const as = session => ({
+      bearer: session.body.token,
+      headers: { 'X-Threatlint-Profile': session.body.user.id },
+    });
+    for (const route of [
+      '/auth/session',
+      '/auth/organizations',
+      '/api/access',
+      '/api/library/reports',
+    ])
+      assert.equal((await app.call(route, as(admin))).status, 200, route);
+    for (const [name, options] of [
+      ['the desktop token as a cookie', { cookie: `threatlint_session=${admin.body.token}` }],
+      ['the browser cookie as a bearer', { bearer: browser.cookie.split('=')[1] }],
+      ['a bearer beside the browser cookie', { ...as(admin), cookie: browser.cookie }],
+    ])
+      assert.equal((await app.call('/auth/session', options)).status, 401, name);
+    for (const [method, route] of [
+      ['GET', '/api/model-preferences'],
+      ['POST', '/api/review'],
+      ['GET', '/api/access/unknown'],
+      ['GET', '/'],
+      ['POST', '/auth/anonymous'],
+    ]) {
+      const refused = await app.call(route, { ...as(admin), method });
+      assert.deepEqual(
+        [refused.status, refused.body.code],
+        [403, 'desktop_route'],
+        `${method} ${route}`,
+      );
+    }
+    await assert.rejects(
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(app.origin().replace('http:', 'ws:'), {
+          origin: app.origin(),
+          headers: { Authorization: `Bearer ${admin.body.token}` },
+        });
+        ws.once('open', () => resolve(ws.terminate()));
+        ws.once('error', reject);
+      }),
+      /403/,
+    );
+    assert.deepEqual(app.acquired, [], 'no desktop request acquires a profile worker');
+    // An administrator manages members from the desktop; the removal ends the member's desktop session.
+    const removed = await app.call('/api/access/members/github%7Cmember', {
+      ...as(admin),
+      method: 'DELETE',
+    });
+    assert.equal(removed.status, 200);
+    assert.equal((await app.call('/auth/session', as(member))).status, 401);
+    const out = await app.call('/auth/logout', { ...as(admin), method: 'POST' });
+    assert.deepEqual([out.status, out.body, out.cookie], [200, { ok: true }, undefined]);
+    assert.equal((await app.call('/auth/session', as(admin))).status, 401);
+  });
 });
 
 it('fails closed on Management errors and clearly distinguishes unavailable discovery from zero memberships', async t => {

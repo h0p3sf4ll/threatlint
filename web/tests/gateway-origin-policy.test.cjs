@@ -164,4 +164,48 @@ describe('Feature: the origin guard admits only its own origin', () => {
       'a cross-site mutation is refused even with its own Origin',
     );
   });
+
+  it('Scenario: Given an Authorization bearer and no Cookie (the desktop app) when guarded then Origin and Sec-Fetch are not required, but the Host still is; with a Cookie as well the browser rules apply', () => {
+    const BEARER = { authorization: 'Bearer fixture-token' };
+    for (const [name, value, mutation, admitted] of [
+      ['a mutation without Origin', request({ method: 'POST', headers: BEARER }), true, true],
+      [
+        'a cross-site fetch',
+        request({ headers: { ...BEARER, 'sec-fetch-site': 'cross-site' } }),
+        false,
+        true,
+      ],
+      [
+        'another Host',
+        request({ method: 'POST', headers: { ...BEARER, host: 'evil.example:4100' } }),
+        true,
+        false,
+      ],
+      [
+        'a Cookie as well, a mutation without Origin',
+        request({ method: 'POST', headers: { ...BEARER, cookie: 'threatlint_session=x' } }),
+        true,
+        false,
+      ],
+      [
+        'a Cookie as well, cross-site',
+        request({ headers: { ...BEARER, cookie: 'a=b', 'sec-fetch-site': 'cross-site' } }),
+        false,
+        false,
+      ],
+      [
+        'Basic credentials, not a bearer',
+        request({ method: 'POST', headers: { authorization: 'Basic eDp5' } }),
+        true,
+        false,
+      ],
+      [
+        'an empty bearer',
+        request({ method: 'POST', headers: { authorization: 'Bearer ' } }),
+        true,
+        false,
+      ],
+    ])
+      assert.equal(originAllowed(ORIGIN, value, mutation), admitted, name);
+  });
 });

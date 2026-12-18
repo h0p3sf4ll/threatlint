@@ -226,6 +226,60 @@ it('limits active sessions per profile and rejects forged or ambiguous cookies',
     assert.equal(auth.authenticate(req), null);
 });
 
+it('keeps desktop app sessions bearer-only and browser sessions cookie-only, refuses both together, and signs a desktop session out by its bearer', t => {
+  const root = directory(t);
+  const current = 1700000000000;
+  const options = { directory: root, sessionTtlMs: 2000, now: () => current };
+  const auth = createAuth(options);
+  const bearer = token => ({ headers: { authorization: `Bearer ${token}` } });
+  const web = auth.establish(identity()),
+    desktop = auth.establish(identity({ expiresAt: current + 1000 }), { kind: 'desktop' });
+  assert.equal(desktop.user.id, web.user.id, 'one profile for both clients');
+  assert.equal(desktop.expiresAt, current + 1000, 'bounded by the access token expiry');
+  const restored = createAuth(options);
+  assert.deepEqual(restored.authenticate(bearer(desktop.token)), {
+    user: desktop.user,
+    tokenHash: crypto.createHash('sha256').update(desktop.token).digest('hex'),
+    expiresAt: desktop.expiresAt,
+    kind: 'desktop',
+  });
+  assert.equal(Object.hasOwn(restored.authenticate(request(web.token)), 'kind'), false);
+  for (const [name, req] of [
+    ['a desktop token as a cookie', request(desktop.token)],
+    ['a browser token as a bearer', bearer(web.token)],
+    [
+      'a bearer and a cookie together',
+      { headers: { ...bearer(desktop.token).headers, cookie: 'unrelated=1' } },
+    ],
+    ['a lowercase scheme', { headers: { authorization: `bearer ${desktop.token}` } }],
+    ['a bearer with a trailing value', bearer(`${desktop.token} x`)],
+  ])
+    assert.equal(restored.authenticate(req), null, name);
+  // An Auth0 access token in Authorization (a sign-in exchange) leaves the cookie session usable.
+  assert.ok(
+    restored.authenticate({
+      headers: { ...request(web.token).headers, authorization: 'Bearer a.b.c' },
+    }),
+  );
+  restored.logout(request(desktop.token));
+  restored.logout(bearer(web.token));
+  assert.ok(restored.authenticate(bearer(desktop.token)), 'a token of the other kind ends nothing');
+  assert.ok(restored.authenticate(request(web.token)));
+  restored.logout(bearer(desktop.token));
+  assert.equal(createAuth(options).authenticate(bearer(desktop.token)), null);
+  assert.ok(createAuth(options).authenticate(request(web.token)));
+  assert.throws(() => restored.establish(identity(), { kind: 'cookie' }), /verified federated/);
+  const file = path.join(root, 'identities.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const kind of ['web', 7, null]) {
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...saved, sessions: saved.sessions.map(item => ({ ...item, kind })) }),
+    );
+    assert.throws(() => createAuth(options), /original data was preserved/, String(kind));
+  }
+});
+
 it('ignores legacy local accounts/cookies without touching their profiles or linking a matching email', t => {
   const root = directory(t),
     legacyId = '00000000-0000-4000-8000-000000000001',

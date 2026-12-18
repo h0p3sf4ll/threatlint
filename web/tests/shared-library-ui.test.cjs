@@ -10,17 +10,9 @@
 
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
-const {
-  DetailEvent,
-  createDocument,
-  idsFromIndexHtml,
-  loadPublicScript,
-  publicSource,
-  response,
-  settle,
-} = require('./helpers/dom.cjs');
+const { DetailEvent, publicSource, response, settle } = require('./helpers/dom.cjs');
+const { settingsPage } = require('./helpers/settings-page.cjs');
 
-const IDS = idsFromIndexHtml();
 const PROJECT = 'abcdefghijklmnopqrst.supabase.co';
 const ALICE = {
   id: '6f1c2d3e-0000-4000-8000-000000000001',
@@ -61,81 +53,36 @@ const MEMBER = status({
 /**
  * The page with shared-library.js loaded. `first` is what ThreatlintProfile.sharedLibrary holds
  * (web-profile.js read it at start); `table` answers requests by "METHOD url" (a reply, or a
- * function of the request); `web` makes the profile the web portal's.
+ * function of the request); `web` makes the profile the web portal's; `organization` a desktop
+ * signed in to an organization of the web app (organization-sign-in.js).
  */
-async function page({ first = status(), table = {}, web = false, ready = Promise.resolve() } = {}) {
-  const document = createDocument({ ids: IDS, focusRules: true });
-  const requests = [];
-  const timers = [];
-  let reloads = 0;
-  const fetch = async (url, init = {}) => {
-    const request = {
-      url,
-      method: init.method || 'GET',
-      body: init.body === undefined ? undefined : JSON.parse(init.body),
-      init,
-    };
-    requests.push(request);
-    const reply = table[`${request.method} ${url}`];
-    if (reply === undefined)
-      return response({ error: `unexpected ${request.method} ${url}` }, { status: 404 });
-    return typeof reply === 'function' ? reply(request) : reply;
-  };
-  const profile = { web, shared: first?.active === true, sharedLibrary: first, ready, fetch };
-  loadPublicScript('shared-library.js', {
-    document,
-    window: { ThreatlintProfile: profile },
-    fetch: () => assert.fail('the unbound global fetch was used'),
-    CustomEvent: DetailEvent,
-    location: {
-      reload: () => {
-        reloads += 1;
-      },
-    },
-    setTimeout: (callback, ms) => timers.push({ callback, ms }),
-    clearTimeout() {},
+async function page({
+  first = status(),
+  table = {},
+  web = false,
+  organization = false,
+  ready = Promise.resolve(),
+} = {}) {
+  const p = await settingsPage({
+    script: 'shared-library.js',
+    profile: { web, organization, shared: first?.active === true, sharedLibrary: first, ready },
+    table,
   });
-  await settle(5);
-  const node = id => document.getElementById(id);
-  return {
-    document,
-    node,
-    requests,
-    timers,
-    get reloads() {
-      return reloads;
-    },
-    asked: () => requests.map(request => `${request.method} ${request.url}`),
-    shown: id => node(id).hidden === false,
-    click: async id => {
-      node(id).click();
-      await settle(5);
-    },
-    // A keyboard user: the control takes the focus, then Enter or Space activates it.
-    press: async id => {
-      node(id).focus();
-      node(id).click();
-      await settle(5);
-    },
+  return Object.assign(p, {
     // Enter in a field of the form: the keydown and then, unless a handler cancelled it, the
     // browser's implicit submission, which clicks the form's default button (Sign in, its only
     // submit button). Answers the keydown event.
     enter: async id => {
-      node(id).focus();
+      p.node(id).focus();
       const event = Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), {
         key: 'Enter',
       });
-      node(id).dispatchEvent(event);
-      if (!event.defaultPrevented) node('shared-library-verify').click();
+      p.node(id).dispatchEvent(event);
+      if (!event.defaultPrevented) p.node('shared-library-verify').click();
       await settle(5);
       return event;
     },
-    events: name => {
-      const seen = [];
-      document.addEventListener(name, event => seen.push(event.detail));
-      return seen;
-    },
-  };
+  });
 }
 
 const SECTIONS = [
@@ -1231,6 +1178,16 @@ describe('Feature: the header names a signed-in member', () => {
       assert.equal(p.node('profile-avatar').textContent, '');
     });
   }
+
+  it('Scenario: Given a member whose desktop is also signed in to an organization, when the page loads, then the header is left to the organization account', async () => {
+    const p = await page({
+      first: MEMBER,
+      organization: true,
+      table: { 'GET /api/library/reports?mine=1&limit=1': response({ unpublished: [] }) },
+    });
+    assert.equal(p.node('web-profile-name').textContent, '');
+    assert.equal(p.node('profile-avatar').textContent, '');
+  });
 
   it('Scenario: Given a member, when the page loads, then the web portal styling is never added', async () => {
     const p = await page({

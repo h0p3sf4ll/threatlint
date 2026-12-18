@@ -27,6 +27,10 @@ const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
 const { supabaseUsersConfig, createSupabaseUsers } = require('./lib/supabase-users.cjs');
 const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 const { webOrigin, originAllowed } = require('./lib/gateway/origin-policy.cjs');
+const {
+  desktopRouteAllowed,
+  DESKTOP_ROUTE_REFUSAL,
+} = require('./lib/gateway/desktop-sessions.cjs');
 const { registerLibraryRoutes } = require('./lib/gateway/library-routes.cjs');
 const { createLibrarySync } = require('./lib/gateway/library-sync.cjs');
 const { createFileReportLibrary } = require('./lib/data/report-library-file.cjs');
@@ -317,6 +321,17 @@ function createWebApp(options = {}) {
   });
   // Worker lifecycle probes are gateway-internal and are never forwarded from browser requests.
   app.use('/internal', (_req, res) => res.status(404).json({ error: 'Not found' }));
+  // A desktop app session (a bearer) reaches only its allowlist (lib/gateway/desktop-sessions.cjs),
+  // checked before any route so that it can never start a profile worker or use a browser-only route.
+  app.use((req, res, next) => {
+    if (
+      req.headers.authorization !== undefined &&
+      activeSession(req)?.kind === 'desktop' &&
+      !desktopRouteAllowed(req.method, req.path)
+    )
+      return res.status(403).json(DESKTOP_ROUTE_REFUSAL);
+    next();
+  });
   registerAccountRoutes(app, {
     webRoot,
     configuration,
@@ -415,6 +430,13 @@ function createWebApp(options = {}) {
   });
   // The company-shared report library, served by the gateway; the worker's own library is never reached.
   registerLibraryRoutes(app, { library, sync: librarySync, access });
+  // An allowed desktop path that no gateway route answered (an unknown /api/access/… path) still never
+  // reaches the worker proxy.
+  app.use((req, res, next) =>
+    req.threatlintSession?.kind === 'desktop'
+      ? res.status(403).json(DESKTOP_ROUTE_REFUSAL)
+      : next(),
+  );
   const { forward, upgrade } = createWorkerProxy({
     workers,
     access,

@@ -2703,7 +2703,10 @@
       console.error('Could not restore the review sets of this session', error.message);
     }
     if (desktop) {
-      $('runtime-badge').textContent = 'DESKTOP WORKBENCH';
+      // Signed in to an organization of the web app (organization-sign-in.js): the badge names it.
+      const company = profile?.organization === true ? profile.user?.company : null;
+      $('runtime-badge').textContent = company ? 'COMPANY DESKTOP WORKBENCH' : 'DESKTOP WORKBENCH';
+      if (company) $('runtime-badge').title = company.name;
       $('app-version').textContent = desktop.version;
     } else if (profile?.web)
       $('runtime-badge').textContent = profile.user.company

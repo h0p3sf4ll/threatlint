@@ -67,6 +67,10 @@ const {
 } = require('./lib/routes/library.cjs');
 const { sharedLibraryConfig } = require('./lib/shared-library/config.cjs');
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
+const {
+  createOrganizationSignInFor,
+  registerOrganizationSignInRoutes,
+} = require('./lib/routes/organization-sign-in.cjs');
 
 const BODY_LIMIT = '7mb';
 const DEFAULT_PORT = 3000;
@@ -90,7 +94,9 @@ function buildInfo() {
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
  * claims and updateLane (test seams: the record claims and update lane every set and every manual write share),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
- * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToPdf } for external I/O).
+ * integrations ({ semgrepVersion, fetchImpl, readParameterStore, semgrepToken, threatlintCli, convertToPdf } for external I/O;
+ * organizationSignIn: { openUrl, secretBox }, which only the desktop app passes, turns on its sign-in to
+ * Threatlint on the web).
  */
 function createWorkbench(options = {}) {
   // OS certificate store and the user's PATH, so gateways behind TLS inspection and CLIs like `gh` work from the Dock.
@@ -184,6 +190,18 @@ function createWorkbench(options = {}) {
       void shared.start().catch(() => {});
     });
   }
+  // The desktop app's sign-in to Threatlint on the web (lib/organization-sign-in), only when the
+  // desktop passes integrations.organizationSignIn: signed in to an organization, /api/access* and
+  // /api/library/* answer from the gateway. npm start never builds it.
+  const organization = createOrganizationSignInFor({
+    storageDir: store.directory,
+    integrations: options.integrations,
+  });
+  const organizationSignIn = organization.signIn;
+  if (organizationSignIn)
+    server.once('listening', () => {
+      void organizationSignIn.prepare();
+    });
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
   const scannerBatch = createScannerBatch({
     store,
@@ -314,8 +332,17 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store });
-  registerLibraryRoutes(app, { library: shared?.library || library });
+  registerLibraryRoutes(app, {
+    library: organizationSignIn
+      ? require('./lib/organization-sign-in/library.cjs').createOrganizationLibrary({
+          local: shared?.library || library,
+          signIn: organizationSignIn,
+        })
+      : shared?.library || library,
+  });
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
+  // Before the local /api/access below, which answers while no organization session is active.
+  registerOrganizationSignInRoutes(app, organization);
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
     store,
@@ -340,7 +367,8 @@ function createWorkbench(options = {}) {
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
   // Native desktop remains an individually owned application. Company authorization and shared
-  // connections are handled by the authenticated gateway before requests reach a profile worker.
+  // connections are handled by the authenticated gateway before requests reach a profile worker;
+  // a desktop signed in to an organization asks the gateway instead (registered above).
   app.get('/api/access', (_req, res) =>
     res.json({
       role: 'administrator',
@@ -487,6 +515,7 @@ function createWorkbench(options = {}) {
     await Promise.all([
       setsClosing,
       shared?.close(),
+      organizationSignIn?.close(),
       reviews.close(),
       pipeline.close(),
       scanImports.close(),

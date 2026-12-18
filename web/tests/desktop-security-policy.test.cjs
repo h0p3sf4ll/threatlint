@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { describe, it } = require('node:test');
+const { HOSTILE_URLS } = require('./helpers/hostile-urls.cjs');
 
 const POLICY_PATH = path.join(__dirname, '..', 'desktop', 'security-policy.cjs');
 const PORT = 43123;
@@ -32,6 +33,7 @@ describe('Feature: desktop security policy module', () => {
         'FINDINGS_EXTENSIONS',
         'FINDINGS_MAX_BYTES',
         'FINDINGS_NAME',
+        'signInUrl',
         'withinOrigin',
       ]);
       assert.deepEqual(Object.keys(policy()).sort(), Object.keys(module.exports).sort());
@@ -81,6 +83,54 @@ describe('Feature: desktop origin rule', () => {
       ]) {
         assert.equal(withinOrigin(url, SOCKET_ORIGIN), false, url);
       }
+    },
+  );
+});
+
+describe('Feature: desktop sign-in page rule', () => {
+  const TENANT = 'tenant.auth0.test';
+  const AUTHORIZE = `https://${TENANT}/authorize?client_id=fixture-client&state=abc`;
+
+  it('Scenario: Given the tenant when its authorize URL is opened then it is a sign-in URL', () => {
+    const { signInUrl } = policy();
+    for (const url of [AUTHORIZE, `https://${TENANT}/authorize`])
+      assert.equal(signInUrl(url, TENANT), true, url);
+    assert.equal(signInUrl(AUTHORIZE, 'Tenant.Auth0.Test'), true);
+  });
+
+  it(
+    'Scenario: Given the hostile link table and look-alikes of the tenant when checked' +
+      ' then only an https authorize URL of the tenant, written in normal form, is a sign-in URL',
+    () => {
+      const { signInUrl } = policy();
+      // The shared hostile link table, pointed at the tenant's authorize path: only the plain https
+      // row and the row with a query keep their form; every other row is refused.
+      for (const row of HOSTILE_URLS) {
+        const value =
+          typeof row.value === 'string'
+            ? row.value.replaceAll('example.test', TENANT).replaceAll('nav_to.do', 'authorize')
+            : row.value;
+        assert.equal(signInUrl(value, TENANT), ['https', 'query'].includes(row.name), row.name);
+      }
+      for (const url of [
+        `http://${TENANT}/authorize?state=abc`,
+        `https://${TENANT}.evil.test/authorize?state=abc`,
+        `https://evil.test/${TENANT}/authorize?state=abc`,
+        `https://evil-${TENANT}/authorize?state=abc`,
+        `https://user@${TENANT}/authorize?state=abc`,
+        `https://${TENANT}@evil.test/authorize?state=abc`,
+        `https://${TENANT}:8443/authorize?state=abc`,
+        `https://${TENANT}/authorize/../v2/logout`,
+        `https://${TENANT}/v2/logout?returnTo=x`,
+        `https://${TENANT}/oauth/token`,
+        `https://${TENANT}/Authorize?state=abc`,
+        `https://${TENANT}/authorize?state=abc#x`,
+        `https://${TENANT}./authorize?state=abc`,
+        '',
+      ])
+        assert.equal(signInUrl(url, TENANT), false, url);
+      for (const tenant of ['', null, undefined, 42])
+        assert.equal(signInUrl(AUTHORIZE, tenant), false, String(tenant));
     },
   );
 });

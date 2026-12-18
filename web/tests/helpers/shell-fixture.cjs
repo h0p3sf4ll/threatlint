@@ -335,7 +335,9 @@ async function bootShell(options = {}) {
   if (options.profile) {
     profile = {
       ready: options.profile.ready ?? Promise.resolve(),
-      web: true,
+      // A desktop signed in to an organization (web-profile.js) is a local profile: web false.
+      web: options.profile.organization !== true,
+      organization: options.profile.organization === true,
       user: { id: options.profile.id || 'profile-1', company: options.profile.company || null },
       role: options.profile.review === false ? 'viewer' : 'member',
       permissions: { read: true, review: options.profile.review !== false, manageFindings: true },

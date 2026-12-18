@@ -22,6 +22,7 @@ const { findSetupLink } = require('./setup-link.cjs');
 const { clearAssetCaches } = require('./update-source.cjs');
 const {
   withinOrigin,
+  signInUrl,
   FINDINGS_EXTENSIONS,
   FINDINGS_MAX_BYTES,
   FINDINGS_NAME,
@@ -132,14 +133,15 @@ async function createWindow() {
 }
 
 /**
- * The shared library's secret box: the operating system's keychain (safeStorage) seals the member's
- * sign-in tokens in <storageDir>/shared-library.json. Offered only when asynchronous encryption is
+ * The Workbench's secret box: the operating system's keychain (safeStorage) seals the sign-in tokens
+ * it keeps (the Team library's in <storageDir>/shared-library.json, the sign-in to Threatlint on
+ * the web's in <storageDir>/organization-sign-in.json). Offered only when asynchronous encryption is
  * available and, on Linux, backed by a real keyring: basic_text uses a key built into Chromium, and
  * unknown means no keyring was chosen. Otherwise null, and the Workbench keeps the file plain at mode
  * 0600. A decryption whose key has rotated answers { text, reEncrypt: true }, so the Workbench seals
  * the tokens again under the new key.
  */
-async function sharedLibrarySecretBox() {
+async function secretBox() {
   try {
     if (!(await safeStorage.isAsyncEncryptionAvailable())) return null;
     if (
@@ -159,6 +161,12 @@ async function sharedLibrarySecretBox() {
       return shouldReEncrypt ? { text: result, reEncrypt: true } : result;
     },
   };
+}
+
+/** Opens the Auth0 authorize URL of tenantHost in the default browser; refuses any other URL. */
+async function openSignInUrl(url, tenantHost) {
+  if (!signInUrl(url, tenantHost)) throw new Error('Refused to open a sign-in page');
+  await shell.openExternal(url);
 }
 
 // The boot stages below run once, in this order, from the whenReady handler.
@@ -183,7 +191,7 @@ async function startWorkbench() {
   const bundledOrg = path.join(process.resourcesPath || '', 'org.json');
   if (app.isPackaged && require('node:fs').existsSync(bundledOrg))
     process.env.THREATLINT_BUNDLED_ORG = bundledOrg;
-  const secretBox = await sharedLibrarySecretBox();
+  const box = await secretBox();
   workbench = createWorkbench({
     storageDir: process.env.THREATLINT_STATE_DIR,
     // The company sign-in page opens in a private window of the default browser; never a normal one.
@@ -191,7 +199,10 @@ async function startWorkbench() {
       awsParameters: {
         openUrl: url => require('../lib/private-browser.cjs').createPrivateBrowser().open(url),
       },
-      ...(secretBox ? { sharedLibrary: { secretBox } } : {}),
+      ...(box ? { sharedLibrary: { secretBox: box } } : {}),
+      // Signing in to Threatlint on the web opens the tenant's authorize page in the default browser,
+      // which keeps the person's existing sign-in; nothing else may be opened through it.
+      organizationSignIn: { openUrl: openSignInUrl, ...(box ? { secretBox: box } : {}) },
     },
   });
   await new Promise((resolve, reject) => {

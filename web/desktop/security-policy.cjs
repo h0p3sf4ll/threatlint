@@ -29,4 +29,38 @@ const FINDINGS_MAX_BYTES = 5 * 1024 * 1024;
  */
 const FINDINGS_NAME = Object.freeze(new RegExp(`\\.(${FINDINGS_EXTENSIONS.join('|')})$`, 'i'));
 
-module.exports = { withinOrigin, FINDINGS_EXTENSIONS, FINDINGS_MAX_BYTES, FINDINGS_NAME };
+/**
+ * True when url is the authorize endpoint of the Auth0 tenant tenantHost, the only page the
+ * Workbench's sign-in to Threatlint on the web may open in the default browser: https on the default
+ * port, no user name or password, the tenant's host exactly, the path /authorize, a query and no
+ * fragment. The URL must already be in the parser's normal form (url === its href), so a value that
+ * a parser would read differently from how it is written (spaces, tabs, backslashes, case) is
+ * refused rather than repaired.
+ */
+function signInUrl(url, tenantHost) {
+  if (typeof url !== 'string' || typeof tenantHost !== 'string' || !tenantHost) return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.href === url &&
+    parsed.protocol === 'https:' &&
+    !parsed.username &&
+    !parsed.password &&
+    !parsed.port &&
+    parsed.hostname === tenantHost.toLowerCase() &&
+    parsed.pathname === '/authorize' &&
+    !parsed.hash
+  );
+}
+
+module.exports = {
+  withinOrigin,
+  signInUrl,
+  FINDINGS_EXTENSIONS,
+  FINDINGS_MAX_BYTES,
+  FINDINGS_NAME,
+};

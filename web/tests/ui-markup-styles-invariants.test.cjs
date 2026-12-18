@@ -180,6 +180,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/aws-parameters.js',
         '/codex-login.js',
         '/shared-library.js',
+        '/organization-sign-in.js',
         '/scan-import.js',
         '/charts.js',
         '/insights.js',

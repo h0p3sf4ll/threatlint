@@ -250,13 +250,73 @@
       email: user.email,
     };
   }
+  /**
+   * The desktop only: whether this Workbench is signed in to the web app's organization (GET
+   * /api/organization-sign-in, answered by the local server, which keeps every token). Signed in,
+   * the profile names the person and their organization and takes the role and permissions the
+   * gateway gave; it stays a local profile (web false), so storage keys, URLs and requests are the
+   * desktop's own. Anything else, an older server or a failed read, keeps today's local mode.
+   */
+  async function readOrganizationSignIn() {
+    profile.organizationSignIn = null;
+    profile.organization = false;
+    let status;
+    try {
+      const response = await fetch('/api/organization-sign-in', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json'))
+        return;
+      status = await response.json();
+    } catch {
+      return;
+    }
+    if (!status || typeof status !== 'object' || Array.isArray(status)) return;
+    profile.organizationSignIn = status;
+    const user = status.user;
+    if (
+      status.state !== 'signed_in' ||
+      !user ||
+      typeof user !== 'object' ||
+      typeof user.email !== 'string' ||
+      !user.email
+    )
+      return;
+    const company = status.company;
+    const slug = company?.slug;
+    profile.organization = true;
+    profile.user = {
+      displayName: typeof user.displayName === 'string' ? user.displayName : '',
+      email: user.email,
+      company:
+        typeof slug === 'string' &&
+        /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(slug) &&
+        typeof company.name === 'string' &&
+        company.name
+          ? { slug, name: company.name }
+          : null,
+    };
+    profile.role = typeof status.role === 'string' && status.role ? status.role : 'viewer';
+    const permissions = status.permissions;
+    profile.permissions = {
+      read: true,
+      review: permissions?.review === true,
+      manageFindings: permissions?.manageFindings === true,
+      manageSettings: permissions?.manageSettings === true,
+      manageMembers: permissions?.manageMembers === true,
+    };
+  }
   profile.sharedLibrary = null;
   profile.shared = false;
+  profile.organizationSignIn = null;
+  profile.organization = false;
   profile.ready = (async () => {
     // Native desktop is an individual local application, even when no network is available.
     if (window.threatlintDesktop) {
       identityResolved = true;
       await readSharedLibrary();
+      await readOrganizationSignIn();
       return;
     }
     // The Electron/local server has no auth endpoint and serves its app HTML instead.

@@ -57,6 +57,32 @@ describe('Feature: the gateway accepts only interactive federated sign-in claims
       assert.equal(signInClaimsAccepted(claims, EXPECTED), false, name);
   });
 
+  it('Scenario: Given the SPA and the desktop app (two Auth0 clients of one tenant), then each exchange accepts only its own client', () => {
+    const DESKTOP = { ...EXPECTED, clientId: 'fixture-desktop-client' };
+    for (const [name, claims, expected, accepted] of [
+      [
+        'the desktop client on the desktop exchange',
+        { ...VALID, azp: 'fixture-desktop-client' },
+        DESKTOP,
+        true,
+      ],
+      [
+        'the desktop client on the SPA exchange',
+        { ...VALID, azp: 'fixture-desktop-client' },
+        EXPECTED,
+        false,
+      ],
+      ['the SPA client on the desktop exchange', VALID, DESKTOP, false],
+      [
+        'azp of one client and client_id of the other',
+        { ...VALID, azp: 'fixture-desktop-client', client_id: 'fixture-client' },
+        DESKTOP,
+        false,
+      ],
+    ])
+      assert.equal(signInClaimsAccepted(claims, expected), accepted, name);
+  });
+
   it('Scenario: Given a database, machine or malformed subject, client credentials or a delegated actor, then the claims are refused', () => {
     for (const [name, claims] of [
       ['a database subject', { ...VALID, sub: 'auth0|database-user' }],

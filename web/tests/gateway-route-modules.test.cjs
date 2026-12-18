@@ -23,6 +23,34 @@ function recordingApp() {
 }
 
 describe('Feature: the account routes module', () => {
+  it('Scenario: Given a gateway without AUTH0_DESKTOP_CLIENT_ID, when the desktop exchange is posted, then it answers 404 before the sign-in budget or Auth0 is reached', () => {
+    const { registerAccountRoutes } = require('../lib/gateway/account-routes.cjs');
+    const chains = {};
+    const app = { use() {}, get() {} };
+    app.post = (route, ...args) => {
+      chains[route] = args;
+    };
+    registerAccountRoutes(app, {
+      webRoot: __dirname,
+      configuration: { clientId: 'client', desktopClientId: null },
+      auth0Router: () => assert.fail('Auth0 is not reached'),
+      admitSignIn: () => assert.fail('the sign-in budget is not spent'),
+    });
+    const answer = {};
+    const res = {
+      status(code) {
+        answer.status = code;
+        return this;
+      },
+      json(body) {
+        answer.body = body;
+        return this;
+      },
+    };
+    chains['/auth/desktop/session'][0]({ headers: {} }, res, () => assert.fail('no next'));
+    assert.deepEqual(answer, { status: 404, body: { error: 'Unknown account route' } });
+  });
+
   it('Scenario: Given an app when registerAccountRoutes runs then it registers the /auth routes, the invitation acceptance, the vendor SDK, the sign-in pages with /invite, / and /c/:slug in order and nothing else', () => {
     const { registerAccountRoutes } = require('../lib/gateway/account-routes.cjs');
     const { app, rows } = recordingApp();
@@ -33,6 +61,7 @@ describe('Feature: the account routes module', () => {
       'GET /auth/session 1',
       'USE /auth 1',
       'POST /auth/session 4',
+      'POST /auth/desktop/session 5',
       'POST /auth/anonymous 2',
       'POST /auth/logout 1',
       'GET /auth/organizations 1',

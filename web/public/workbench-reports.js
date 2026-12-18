@@ -137,10 +137,15 @@
   let readerFocus = null;
 
   const web = () => profile?.web === true;
-  // Whether the library is shared with others: the web portal's, or a desktop Workbench signed in
-  // to a team's library (shared-library.js). Owners, Only mine, Yours and the unpublished notice
-  // follow it; deleting another member's report stays web-only (canDelete).
-  const shared = () => web() || profile?.shared === true;
+  // A desktop Workbench signed in to an organization of the web app (organization-sign-in.js),
+  // whose Report library the gateway serves. A personal sign-in (no company) keeps the local or
+  // team library, as the local server does.
+  const organization = () =>
+    !web() && profile?.organization === true && Boolean(profile.user?.company);
+  // Whether the library is shared with others: the web portal's, a desktop Workbench signed in to
+  // a team's library (shared-library.js) or to an organization. Owners, Only mine, Yours and the
+  // unpublished notice follow it; deleting another member's report stays web-only (canDelete).
+  const shared = () => web() || organization() || profile?.shared === true;
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;
   const text = value => (typeof value === 'string' ? value.trim() : '');
@@ -425,7 +430,7 @@
   /** Where the library's findings and reports come from, as the page says it. */
   function libraryScope() {
     if (!shared()) return 'saved on this computer, from every workspace';
-    if (!web()) return 'shared with every member of your team’s library';
+    if (!web() && !organization()) return 'shared with every member of your team’s library';
     const company = text(profile.user?.company?.name);
     return company ? `shared with everyone at ${company}` : 'saved to your personal profile';
   }
@@ -1127,14 +1132,14 @@
 
   async function deleteReport(report, control) {
     const title = reportTitle(report);
-    const company = web() && text(profile.user?.company?.name);
+    const company = (web() || organization()) && text(profile.user?.company?.name);
     const owner =
       report.mine === false
         ? ` It was saved by ${text(report.owner?.name) || 'another member'}.`
         : '';
     const audience = company
       ? ` Everyone at ${company} loses access to it.`
-      : shared() && !web()
+      : shared() && !web() && !organization()
         ? ' Every member of your team’s library loses access to it.'
         : '';
     // A desktop with a team library it is not signed in to deletes only this computer's copy.

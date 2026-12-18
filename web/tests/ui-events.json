@@ -508,6 +508,7 @@
       "dispatchers": [
         "management-connections.js",
         "management.js",
+        "organization-sign-in.js",
         "review-source.js",
         "shared-library.js",
         "sources-page.js",
@@ -665,6 +666,7 @@
         "finding-intelligence.js",
         "insights.js",
         "management.js",
+        "organization-sign-in.js",
         "scan-import.js",
         "scanners.js",
         "security-platform.js",

@@ -138,6 +138,22 @@ describe('Feature: the shell boots in a fixed order and opens the runner socket 
       assert.equal(f.node('runtime-badge').textContent, 'DESKTOP WORKBENCH');
     },
   );
+
+  it(
+    'Scenario: Given the desktop bridge and a profile signed in to an organization, when the ' +
+      'page boots, then the badge says COMPANY DESKTOP WORKBENCH and names the organization',
+    async () => {
+      const desktop = {
+        version: '9.9.9',
+        onChooseRepository() {},
+        selectRepository: async () => '',
+      };
+      const company = { slug: 'acme', name: 'Acme' };
+      const f = await bootReviewer({ desktop, profile: { organization: true, company } });
+      assert.equal(f.node('runtime-badge').textContent, 'COMPANY DESKTOP WORKBENCH');
+      assert.equal(f.node('runtime-badge').title, 'Acme');
+    },
+  );
 });
 
 describe('Feature: the shell stops before any request when its profile or storage fails', () => {

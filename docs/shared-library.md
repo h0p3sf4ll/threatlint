@@ -86,6 +86,12 @@ If the library ends your sign-in (the owner removed and re-added you, or your si
 
 Choose **Sign out** at the top right or in **Settings → General → Team library**. Threatlint reloads in local mode. Your reports stay in the library; your sign-in is removed from this computer.
 
+## Team library and organization sign-in
+
+The team library is separate from [organization sign-in](profiles.md#open-your-organization-in-the-desktop-app), which signs the desktop app in with your Threatlint web account. They have different member lists and different sign-ins: being a member of one does not make you a member of the other.
+
+You can be signed in to both. While the desktop app is signed in to an organization, the top bar shows that account, and **Findings** and the **Report library** list the organization's library instead of the team library. Your Workbench keeps publishing your reports to the team library in the background. Sign out of the organization to see the team library again; the team library sign-in is unchanged.
+
 ## Limits
 
 - **Any program on your computer can use the sign-in.** The Workbench's local server accepts requests from this computer only, but it has no per-launch secret yet, so another local program could ask it to read or publish to the library as you while you are signed in. Sign out on a shared computer.

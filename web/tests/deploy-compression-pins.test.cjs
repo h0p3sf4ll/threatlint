@@ -195,6 +195,23 @@ const RESPONSE_CALLS = {
     'await mailer.send({':
       'not a response: the invitation email goes to the mail provider (lib/mailer.cjs), never to a browser',
   },
+  'lib/organization-sign-in/library.cjs': {
+    'async () => ({ ...(await signIn.download(target)), contentType }),':
+      "download: the organization library's report file read from the gateway, served by " +
+      'lib/routes/library.cjs with the library-model CONTENT_TYPES type for its format (the ' +
+      "gateway's header is dropped, never HTML)",
+  },
+  'lib/organization-sign-in/session.cjs': {
+    "'Content-Type': 'text/html; charset=utf-8',":
+      'fixed page: the loopback sign-in callback page, served by its own listener on 127.0.0.1, ' +
+      'never through nginx',
+    'res.writeHead(status, PAGE_HEADERS);':
+      'fixed page: the loopback callback page headers (CSP default-src none, no-store)',
+    'res.end(`<!doctype html><meta charset="utf-8"><title>Threatlint</title><p>${text}</p>\\n`);':
+      'fixed page: text is one of the PAGES constants (done, stale, missing), on 127.0.0.1 only',
+    'gateway.download(target, { token, headers: profileHeaders(profile) }),':
+      'not a response: the GET of an organization library file from the gateway (gateway-client.cjs)',
+  },
   'lib/routes/insights.cjs': {
     "res.setHeader('Content-Type', 'text/csv; charset=utf-8');":
       'own type: text/csv, for the send below',

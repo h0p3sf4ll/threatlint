@@ -31,7 +31,8 @@ function signInClaimsAccepted(claims, { issuer, clientId }) {
 }
 
 /**
- * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, logout,
+ * The gateway's account routes, in order: /auth/config, the Auth0 sign-in exchange and session, the
+ * desktop app's exchange (POST /auth/desktop/session: a bearer session in the body, never a cookie), logout,
  * organization discovery and creation, invitation acceptance, the /auth 404, the vendor SPA SDK, the
  * sign-in pages (including /invite, where an invitation link lands), the OAuth callback at / and the
  * /c/:slug company entry pages. POST /auth/invitations/accept answers { status: 'accepted', company },
@@ -97,18 +98,20 @@ function registerAccountRoutes(
     }
   });
   app.use('/auth', express.json({ limit: '8kb' }));
-  app.post(
-    '/auth/session',
-    admitSignIn,
-    auth0Router,
-    requiresAuth({ scopes: 'openid' }),
-    async (req, res, next) => {
+  /**
+   * The Auth0 sign-in exchange both clients share, written once: the access token's claims for the
+   * client configuration[client] names (clientId or desktopClientId), a fresh UserInfo, the org_id
+   * membership and company mapping (with X-Threatlint-Company), then the session (of kind, when given)
+   * and the observed role. finish(req, res, result, current) answers.
+   */
+  function signInExchange(client, { kind, finish }) {
+    return async (req, res, next) => {
       try {
         const claims = req.auth0.user;
         if (
           !signInClaimsAccepted(claims, {
             issuer: `${tenantOrigin}/`,
-            clientId: configuration.clientId,
+            clientId: configuration[client],
           })
         ) {
           return res.status(403).json({
@@ -148,14 +151,17 @@ function registerAccountRoutes(
           });
         }
         if (isClosing()) throw unavailable();
-        const result = auth.establish({
-          issuer: claims.iss,
-          subject: claims.sub,
-          displayName: identity.name || identity.nickname,
-          email: identity.email,
-          expiresAt: claims.exp * 1000,
-          ...(company ? { company } : {}),
-        });
+        const result = auth.establish(
+          {
+            issuer: claims.iss,
+            subject: claims.sub,
+            displayName: identity.name || identity.nickname,
+            email: identity.email,
+            expiresAt: claims.exp * 1000,
+            ...(company ? { company } : {}),
+          },
+          kind ? { kind } : {},
+        );
         const current = access.observe(result.user, {
           issuer: claims.iss,
           subject: claims.sub,
@@ -171,12 +177,7 @@ function registerAccountRoutes(
               emailVerified: identity.email_verified,
             })
             .catch(error => log(`${error.message}; it is tried again at the next sign-in.`));
-        // Only the verified issuer + subject determines ownership; email never links profiles.
-        auth.logout(req);
-        expireTunnels();
-        res
-          .set('Set-Cookie', sessionCookie(result, { secure }))
-          .json({ user: result.user, role: current.role, permissions: current.permissions });
+        finish(req, res, result, current);
       } catch (error) {
         if (error.code === 'userinfo_error' || error.name === 'UserInfoError')
           return res
@@ -184,7 +185,48 @@ function registerAccountRoutes(
             .json({ error: 'Auth0 identity could not be verified. Sign in again.' });
         next(error);
       }
-    },
+    };
+  }
+  app.post(
+    '/auth/session',
+    admitSignIn,
+    auth0Router,
+    requiresAuth({ scopes: 'openid' }),
+    signInExchange('clientId', {
+      finish(req, res, result, current) {
+        // Only the verified issuer + subject determines ownership; email never links profiles.
+        auth.logout(req);
+        expireTunnels();
+        res
+          .set('Set-Cookie', sessionCookie(result, { secure }))
+          .json({ user: result.user, role: current.role, permissions: current.permissions });
+      },
+    }),
+  );
+  // The desktop app's exchange: the same checks for its own Auth0 Native application, answered with a
+  // bearer session token in the body. It sets no cookie and leaves the person's browser session alone.
+  // Without AUTH0_DESKTOP_CLIENT_ID the route does not exist (404), before any sign-in budget is spent.
+  app.post(
+    '/auth/desktop/session',
+    (_req, res, next) =>
+      configuration.desktopClientId
+        ? next()
+        : res.status(404).json({ error: 'Unknown account route' }),
+    admitSignIn,
+    auth0Router,
+    requiresAuth({ scopes: 'openid' }),
+    signInExchange('desktopClientId', {
+      kind: 'desktop',
+      finish(_req, res, result, current) {
+        res.json({
+          token: result.token,
+          expiresAt: result.expiresAt,
+          user: result.user,
+          role: current.role,
+          permissions: current.permissions,
+        });
+      },
+    }),
   );
   // "Continue as an anonymous user": a temporary personal workspace that needs no account. Offered
   // only when AUTH0_ENABLED_PROVIDERS lists anonymous, never on a company entry point. The global
@@ -217,9 +259,11 @@ function registerAccountRoutes(
           error: 'Your active profile changed. Reload this page.',
           code: 'profile_changed',
         });
+      // A desktop app session signs out by its bearer and has no cookie to clear.
+      const desktop = activeSession(req)?.kind === 'desktop';
       auth.logout(req);
       expireTunnels();
-      res.set('Set-Cookie', clearCookie({ secure }));
+      if (!desktop) res.set('Set-Cookie', clearCookie({ secure }));
       const warning = await saved('You are signed out on this gateway.', { signOut: true });
       res.json(warning ? { ok: true, saved: false, warning } : { ok: true });
     } catch (error) {

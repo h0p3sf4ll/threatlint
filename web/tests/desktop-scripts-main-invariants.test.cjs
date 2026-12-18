@@ -585,9 +585,17 @@ describe('Feature: desktop Workbench boot order', () => {
       assert.deepEqual(JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO), stamp);
       const expected = {
         storageDir: path.join(userData, 'workbench'),
-        integrations: { awsParameters: {}, sharedLibrary: { secretBox: {} } },
+        integrations: {
+          awsParameters: {},
+          sharedLibrary: { secretBox: {} },
+          organizationSignIn: { secretBox: {} },
+        },
       };
-      assert.equal(typeof state.workbenchOptions.integrations.awsParameters.openUrl, 'function');
+      const { integrations } = state.workbenchOptions;
+      assert.equal(typeof integrations.awsParameters.openUrl, 'function');
+      assert.equal(typeof integrations.organizationSignIn.openUrl, 'function');
+      // One keychain box seals both sign-ins.
+      assert.equal(integrations.organizationSignIn.secretBox, integrations.sharedLibrary.secretBox);
       assert.deepEqual(plain(state.workbenchOptions), expected);
     },
   );
@@ -642,11 +650,9 @@ describe('Feature: desktop Workbench boot order', () => {
         { platform: 'linux', encryption: { available: true, backend: 'unknown' } },
       ]) {
         const { state } = await started(t, options);
-        assert.equal(
-          Object.hasOwn(state.workbenchOptions.integrations, 'sharedLibrary'),
-          false,
-          JSON.stringify(options),
-        );
+        const { integrations } = state.workbenchOptions;
+        assert.equal(Object.hasOwn(integrations, 'sharedLibrary'), false, JSON.stringify(options));
+        assert.deepEqual(Object.keys(integrations.organizationSignIn), ['openUrl']);
         assert.equal(state.safeStorage.includes('encryptStringAsync'), false);
         assert.equal(typeof state.workbenchOptions.integrations.awsParameters.openUrl, 'function');
       }
@@ -940,6 +946,29 @@ describe('Feature: desktop policy against hostile URLs', () => {
         state.external,
         links.filter(url => url.startsWith('https://')),
       );
+    },
+  );
+
+  it(
+    'Scenario: Given the sign-in to Threatlint on the web when it asks to open a URL' +
+      " then only the tenant's https authorize page reaches the OS browser",
+    async t => {
+      const { state } = await started(t);
+      const { openUrl } = state.workbenchOptions.integrations.organizationSignIn;
+      const tenant = 'tenant.auth0.test';
+      const authorize = `https://${tenant}/authorize?client_id=fixture-client&state=abc`;
+      await openUrl(authorize, tenant);
+      for (const url of [
+        ...hostile,
+        `http://${tenant}/authorize?state=abc`,
+        `https://${tenant}.evil.test/authorize?state=abc`,
+        `https://user@${tenant}/authorize?state=abc`,
+        `https://${tenant}:8443/authorize?state=abc`,
+        `https://${tenant}/v2/logout`,
+        `https://evil.test/authorize?state=abc`,
+      ])
+        await assert.rejects(openUrl(url, tenant), { message: 'Refused to open a sign-in page' });
+      assert.deepEqual(state.external, [authorize]);
     },
   );
 

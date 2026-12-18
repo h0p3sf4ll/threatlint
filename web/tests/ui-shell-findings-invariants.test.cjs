@@ -2031,37 +2031,68 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
     sessionId: null,
   });
 
-  it(
-    'Scenario: Given a signed-in member, when the Findings page opens, then the Owner column, ' +
-      'Only mine, Yours and the team scope sentence appear as in web mode',
-    async () => {
-      const f = await bootFindings(
-        {
-          reports: [OWN, TEAM],
-          findings: [libraryFinding(OWN), libraryFinding(TEAM, { id: 'MOB-1' })],
-          facets: { reports: 2, findings: 2, mine: { reports: 1, findings: 1 } },
-        },
-        MEMBER,
-      );
-      assert.equal(f.node('findings-owner-heading').hidden, false);
-      assert.equal(f.node('findings-mine-filter').hidden, false);
-      assert.equal(f.node('library-mine-filter').hidden, false);
-      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
-      assert.deepEqual(owners, ['AliceYours', 'Bob']);
-      assert.equal(
-        f.node('reports-workspace').textContent,
-        '2 findings in 2 reports shared with every member of your team’s library · yours: 1 ' +
-          'finding in 1 report.',
-      );
-      const since = f.requests.length;
-      f.node('library-mine').checked = true;
-      f.node('library-mine').dispatchEvent(new Event('change'));
-      await f.flush();
-      assert.deepEqual(requested(f, '/api/library/reports', since), [
-        `GET /api/library/reports?mine=1&${FIRST_PAGE}`,
-      ]);
+  // A desktop signed in to an organization of the web app (organization-sign-in.js) instead.
+  const ORGANIZATION = {
+    profile: { id: 'u1' },
+    beforeShell: window => {
+      Object.assign(window.ThreatlintProfile, {
+        web: false,
+        organization: true,
+        user: { displayName: 'Alice', email: 'alice@example.com', company: WEB.company },
+      });
     },
-  );
+  };
+  // A team library member also signed in to the web app with a personal account (no company): the
+  // team library stays the library.
+  const PERSONAL = {
+    profile: { id: 'u1' },
+    beforeShell: window => {
+      MEMBER.beforeShell(window);
+      Object.assign(window.ThreatlintProfile, {
+        organization: true,
+        user: { ...window.ThreatlintProfile.user, company: null },
+      });
+    },
+  };
+  for (const [who, options, scope] of [
+    ['a signed-in member', MEMBER, 'shared with every member of your team’s library'],
+    ['a desktop signed in to an organization', ORGANIZATION, 'shared with everyone at Contoso'],
+    [
+      'a signed-in member also signed in personally to the web app',
+      PERSONAL,
+      'shared with every member of your team’s library',
+    ],
+  ])
+    it(
+      `Scenario: Given ${who}, when the Findings page opens, then the Owner column, ` +
+        'Only mine, Yours and the scope sentence appear as in web mode',
+      async () => {
+        const f = await bootFindings(
+          {
+            reports: [OWN, TEAM],
+            findings: [libraryFinding(OWN), libraryFinding(TEAM, { id: 'MOB-1' })],
+            facets: { reports: 2, findings: 2, mine: { reports: 1, findings: 1 } },
+          },
+          options,
+        );
+        assert.equal(f.node('findings-owner-heading').hidden, false);
+        assert.equal(f.node('findings-mine-filter').hidden, false);
+        assert.equal(f.node('library-mine-filter').hidden, false);
+        const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+        assert.deepEqual(owners, ['AliceYours', 'Bob']);
+        assert.equal(
+          f.node('reports-workspace').textContent,
+          `2 findings in 2 reports ${scope} · yours: 1 finding in 1 report.`,
+        );
+        const since = f.requests.length;
+        f.node('library-mine').checked = true;
+        f.node('library-mine').dispatchEvent(new Event('change'));
+        await f.flush();
+        assert.deepEqual(requested(f, '/api/library/reports', since), [
+          `GET /api/library/reports?mine=1&${FIRST_PAGE}`,
+        ]);
+      },
+    );
 
   it(
     'Scenario: Given a signed-in member, when the library renders, then Delete shows only on ' +

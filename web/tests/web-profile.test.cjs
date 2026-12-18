@@ -240,7 +240,7 @@ test('a provider logout failure still leaves the revoked Threatlint session and 
   assert.deepEqual(client.navigations, ['/login?notice=provider-logout']);
 });
 
-test('native desktop preserves the OS-user profile and works without any authentication network request', async () => {
+test('native desktop preserves the OS-user profile and works without any authentication network request to the gateway', async () => {
   const requests = [];
   const local = storage();
   local.setItem('threatlint.preferences.v2', 'individual desktop model');
@@ -252,10 +252,12 @@ test('native desktop preserves the OS-user profile and works without any authent
     { desktop: true, local },
   );
   await client.profile.ready;
-  // Only the local server's team-library status is read, and its failure keeps local mode.
-  assert.deepEqual(requests, ['/api/shared-library']);
+  // Only the local server's team-library and organization sign-in statuses are read, and their
+  // failure keeps local mode.
+  assert.deepEqual(requests, ['/api/shared-library', '/api/organization-sign-in']);
   assert.equal(client.profile.web, false);
   assert.equal(client.profile.shared, false);
+  assert.equal(client.profile.organization, false);
   assert.equal(
     client.profile.storage.getItem('threatlint.preferences.v2'),
     'individual desktop model',
@@ -326,16 +328,16 @@ test('desktop fetch delegates without adding an authentication or profile header
     { desktop: true },
   );
   await client.profile.ready;
-  // The one request of ready: whether the desktop is signed in to a team library.
+  // The requests of ready: whether the desktop is signed in to a team library and to an organization.
   assert.deepEqual(
     calls.map(call => call.url),
-    ['/api/shared-library'],
+    ['/api/shared-library', '/api/organization-sign-in'],
   );
   const options = { method: 'GET' };
   await client.profile.fetch('/api/sessions', options);
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].options, options);
-  assert.equal(calls[1].options.headers, undefined);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].options, options);
+  assert.equal(calls[2].options.headers, undefined);
 });
 
 test('download URLs preserve export options and bind the current profile without exposing context to external sites', async () => {
@@ -481,8 +483,8 @@ describe('Feature: a local Workbench learns at start whether it is signed in to 
       assert.equal(client.profile.web, false);
       assert.deepEqual({ ...client.profile.user }, ALICE);
       assert.equal(client.profile.sharedLibrary.project, 'abcdefghijklmnopqrst.supabase.co');
-      assert.equal(calls.at(-1).url, '/api/shared-library');
-      assert.equal(calls.at(-1).options.cache, 'no-store');
+      const read = calls.find(call => call.url === '/api/shared-library');
+      assert.equal(read.options.cache, 'no-store');
       // Local storage keys stay the desktop's own: a member is not a web profile.
       client.local.setItem('threatlint.preferences.v2', 'desktop model');
       assert.equal(client.profile.storage.getItem('threatlint.preferences.v2'), 'desktop model');
@@ -536,5 +538,142 @@ describe('Feature: a local Workbench learns at start whether it is signed in to 
     assert.deepEqual(calls, ['/auth/session']);
     assert.equal(client.profile.shared, false);
     assert.equal(client.profile.sharedLibrary, null);
+  });
+});
+
+describe('Feature: the desktop learns at start whether it is signed in to an organization of the web app', () => {
+  const ACME = { slug: 'acme', name: 'Acme' };
+  const PERMISSIONS = {
+    read: true,
+    review: true,
+    manageFindings: false,
+    manageSettings: false,
+    manageMembers: false,
+  };
+  /** A GET /api/organization-sign-in status (lib/routes/organization-sign-in.cjs): signed in. */
+  const status = overrides => ({
+    configured: true,
+    state: 'signed_in',
+    user: { displayName: 'Alice', email: 'alice@example.com' },
+    company: ACME,
+    role: 'analyst',
+    permissions: PERMISSIONS,
+    notice: null,
+    protection: 'safeStorage',
+    ...overrides,
+  });
+  /** The desktop, its team library signed out, and `answer` to the organization status. */
+  async function desktop(answer, shared = response(200, { configured: false, state: 'off' })) {
+    const calls = [];
+    const client = start(
+      async (url, options) => {
+        calls.push({ url, options });
+        if (url === '/api/shared-library') return shared;
+        if (url === '/api/organization-sign-in') {
+          if (answer instanceof Error) throw answer;
+          return answer;
+        }
+        return response(404, {});
+      },
+      { desktop: true },
+    );
+    await client.profile.ready;
+    return { client, calls };
+  }
+
+  it('Scenario: Given an organization sign-in, when the profile is ready, then it names the person, their organization, role and permissions, and stays a local profile', async () => {
+    const { client, calls } = await desktop(response(200, status()));
+    assert.equal(client.profile.organization, true);
+    assert.equal(client.profile.web, false);
+    assert.deepEqual(
+      { ...client.profile.user, company: { ...client.profile.user.company } },
+      { displayName: 'Alice', email: 'alice@example.com', company: ACME },
+    );
+    assert.equal(client.profile.role, 'analyst');
+    assert.deepEqual({ ...client.profile.permissions }, PERMISSIONS);
+    assert.equal(client.profile.organizationSignIn.protection, 'safeStorage');
+    assert.equal(calls.at(-1).options.cache, 'no-store');
+    // Storage keys, URLs and requests stay the desktop's own: no profile scoping, no header.
+    client.local.setItem('threatlint.preferences.v2', 'desktop model');
+    assert.equal(client.profile.storage.getItem('threatlint.preferences.v2'), 'desktop model');
+    assert.equal(client.profile.url('/api/report/export'), '/api/report/export');
+    assert.equal(await client.profile.check(), true);
+    assert.deepEqual(client.navigations, []);
+  });
+
+  it('Scenario: Given a personal sign-in, unknown permissions and no role, when the profile is ready, then it has no company and the viewer defaults', async () => {
+    const { client } = await desktop(
+      response(200, status({ company: null, role: undefined, permissions: undefined })),
+    );
+    assert.equal(client.profile.organization, true);
+    assert.equal(client.profile.user.company, null);
+    assert.equal(client.profile.role, 'viewer');
+    assert.deepEqual({ ...client.profile.permissions }, { ...PERMISSIONS, review: false });
+  });
+
+  it('Scenario: Given a company outside the company pattern, when the profile is ready, then it is ignored', async () => {
+    for (const company of [{ slug: '../evil', name: 'Evil' }, { slug: 'acme', name: '' }, 'acme']) {
+      const { client } = await desktop(response(200, status({ company })));
+      assert.equal(client.profile.user.company, null, JSON.stringify(company));
+    }
+  });
+
+  it('Scenario: Given a team library member who also signed in to an organization, when the profile is ready, then the organization account is the profile', async () => {
+    const shared = response(200, {
+      configured: true,
+      state: 'signed_in',
+      active: true,
+      user: { id: 'u1', name: 'Alice Library', email: 'alice@example.com' },
+    });
+    const { client } = await desktop(response(200, status()), shared);
+    assert.equal(client.profile.shared, true);
+    assert.equal(client.profile.organization, true);
+    assert.equal(client.profile.user.company.name, 'Acme');
+  });
+
+  for (const [what, answer] of [
+    ['signed out', response(200, status({ state: 'signed_out', user: null, company: null }))],
+    [
+      'refused by an organization',
+      response(
+        200,
+        status({ state: 'signed_out', user: null, company: null, notice: 'organization-denied' }),
+      ),
+    ],
+    ['a browser still open', response(200, status({ state: 'pending', user: null }))],
+    ['expired', response(200, status({ state: 'expired' }))],
+    ['unreadable', response(200, status({ state: 'unreadable', user: null }))],
+    ['signed in without an email', response(200, status({ user: { displayName: 'Alice' } }))],
+    ['not configured', response(200, { configured: false, state: 'off' })],
+    ['an older server without the route', response(404, '<!doctype html>', 'text/html')],
+    ['a server error', response(500, { error: 'boom' })],
+    ['a JSON answer that is not an object', response(200, ['signed_in'])],
+    ['no network', new Error('offline')],
+  ]) {
+    it(`Scenario: Given ${what}, when the profile is ready, then it resolves in today's local mode`, async () => {
+      const { client } = await desktop(answer);
+      assert.equal(client.profile.organization, false);
+      assert.equal(client.profile.web, false);
+      assert.equal(client.profile.user, null);
+      assert.equal(client.profile.role, 'administrator');
+      assert.equal(client.profile.permissions.manageMembers, true);
+    });
+  }
+
+  it('Scenario: Given the web portal or npm start in a browser, when the profile is ready, then the organization sign-in is never asked about', async () => {
+    const calls = [];
+    const web = start(async url => {
+      calls.push(url);
+      return userResponse('alice');
+    });
+    await web.profile.ready;
+    const local = start(async url => {
+      calls.push(url);
+      return response(404, 'Not found', 'text/html');
+    });
+    await local.profile.ready;
+    assert.equal(calls.includes('/api/organization-sign-in'), false);
+    assert.equal(web.profile.organizationSignIn, null);
+    assert.equal(local.profile.organization, false);
   });
 });

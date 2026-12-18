@@ -62,6 +62,14 @@ THREATLINT_DATABASE_URL=postgres://threatlint:<password>@127.0.0.1:5432/threatli
 
 The three-worker example leaves operating-system and gateway headroom on the selected 8 GiB server; adjust `THREATLINT_MAX_PROFILES` to the actual server's capacity. Keep the namespace stable across updates and migrations. Do not put integration credentials or an Auth0 client secret in the profile image.
 
+To let the desktop app sign in to this deployment, create the Auth0 Native application described in [Desktop app sign-in](web-app.md#desktop-app-sign-in) and add its client ID to `web.env`:
+
+```dotenv
+AUTH0_DESKTOP_CLIENT_ID=<native application client ID>
+```
+
+It is a public client ID, not a secret, and must differ from the SPA's. Leave it unset to keep desktop sign-in off: the desktop routes then answer 404.
+
 For company entry points, create the service-owned registry only after creating the corresponding Auth0 Organizations and adding their members:
 
 ```sh
@@ -206,6 +214,7 @@ Verify the deployed release through the public hostname:
 5. Confirm a second user does not inherit the first user's settings, reports or running jobs, and that WebSocket activities function through HTTPS.
 6. With two members of the same company, finish a review as each. Within a minute, confirm each sees both reports and their findings on the **Findings** page, with the owner shown and their own marked **Yours**, and that each can download the other's PDF. Confirm a member of another company, and a personal sign-in, see neither.
 7. Restart the gateway and repeat the settings and report library checks to verify state, database and volume persistence.
+8. With `AUTH0_DESKTOP_CLIENT_ID` set, sign the desktop app in under **Settings → General → Organization** as a real member. Confirm the browser returns to the loopback callback, the organization opens, **Findings** lists the company's reports and **Roles & access** its members, and that **Sign out** leaves the browser's web session signed in. Confirm a nonmember is refused with the organization-denied message.
 
 Mocked-issuer tests and local process-mode tests do not establish these live results. Record any unavailable social provider, organization entitlement, real-member account or optional workflow tool as an explicit verification limit.
 

@@ -166,6 +166,8 @@ function createWorkerProxy({
       return reject('503 Service Unavailable');
     }
     if (!session) return reject('401 Unauthorized');
+    // A desktop app session never opens a Workbench socket (lib/gateway/desktop-sessions.cjs).
+    if (session.kind === 'desktop') return reject('403 Forbidden');
     try {
       if (!access.permissionsFor(session.user).permissions.review) return reject('403 Forbidden');
     } catch {

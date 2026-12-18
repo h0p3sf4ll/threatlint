@@ -1450,8 +1450,9 @@ raster noise, and listed, only when both sides once produced the identical
 image.
 
 What the rendering proof cannot see: the Electron preload's real IPC (it uses
-an inert stand-in), the Auth0 redirect and silent sign-in, the gateway's worker
-proxy, live events from a run, and any state that needs a click other than the
+an inert stand-in), the Auth0 redirect and silent sign-in, the desktop app's
+organization sign-in (its browser flow and the gateway behind it), the
+gateway's worker proxy, live events from a run, and any state that needs a click other than the
 one skill detail it opens. One page, `local tone specimens`, adds the proof's own
 markup for tone and surface states no fixture reaches (an error toast, run
 stages, chips, management cards), so their computed styles are compared; it

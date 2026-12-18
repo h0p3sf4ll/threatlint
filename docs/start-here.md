@@ -58,7 +58,7 @@ The desktop app runs on macOS 13 or later, Windows 10 or later, and current Linu
    - **Windows:** on "Windows protected your PC", choose **More info → Run anyway**.
 4. For PDF reports, install Python 3 from [python.org](https://www.python.org/downloads/) if you do not have it (on Windows, tick **Add python.exe to PATH**), then restart Threatlint.
 
-No Threatlint account is needed on the desktop.
+No Threatlint account is needed on the desktop. If your team uses the web app, you can later sign the desktop app in to your organization; see [Open your organization in the desktop app](profiles.md#open-your-organization-in-the-desktop-app).
 
 **It worked if** the Workbench window opens with **Review code** on the left.
 

@@ -38,6 +38,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { writeFileAtomic } = require('../atomic-file.cjs');
 const { HttpError } = require('../http.cjs');
+const {
+  secretBoxOf,
+  readable,
+  sealTokens,
+  openTokens,
+  PROTECTIONS,
+} = require('../sealed-tokens.cjs');
 const { line } = require('../data/library-model.cjs');
 const { SupabaseError } = require('./client.cjs');
 
@@ -142,10 +149,7 @@ function createSharedSession({
     throw new TypeError('The shared library session needs a storage folder');
   if (typeof client?.auth !== 'function' || typeof client.rest !== 'function')
     throw new TypeError('The shared library session needs a Supabase client');
-  const box =
-    secretBox && typeof secretBox.encrypt === 'function' && typeof secretBox.decrypt === 'function'
-      ? secretBox
-      : null;
+  const box = secretBoxOf(secretBox);
   const file = path.join(storageDir, FILE);
   const listeners = new Set();
 
@@ -192,7 +196,7 @@ function createSharedSession({
       return;
     }
     saved.session = session;
-    if (session.protection === 'safeStorage' && !box) {
+    if (!readable(session.protection, box)) {
       unreadable = true;
       notice = NOTICES.unreadable;
     } else if (session.protection === 'file')
@@ -203,7 +207,7 @@ function createSharedSession({
   function storedSession(value) {
     const session = objectOf(value);
     if (!session) return null;
-    if (!['safeStorage', 'file'].includes(session.protection)) return null;
+    if (!PROTECTIONS.includes(session.protection)) return null;
     if (typeof session.userId !== 'string' || !UUID.test(session.userId)) return null;
     if (typeof session.refreshToken !== 'string' || !session.refreshToken) return null;
     if (typeof session.accessToken !== 'string') return null;
@@ -252,26 +256,17 @@ function createSharedSession({
     }
   }
 
-  /** text decrypted by the box; a box may answer { text, reEncrypt } when its key has rotated. */
-  async function opened(ciphertext) {
-    const answer = await box.decrypt(ciphertext);
-    if (typeof answer === 'string') return { text: answer, reEncrypt: false };
-    if (typeof answer?.text === 'string')
-      return { text: answer.text, reEncrypt: answer.reEncrypt === true };
-    throw new TypeError('The secret box answered no text');
-  }
-
   /** Decrypts the stored tokens once. Idempotent; every async method awaits it. */
   function load() {
     loading ||= (async () => {
       const session = saved.session;
       if (!session || tokens || unreadable || session.protection !== 'safeStorage') return;
-      let refresh, access;
+      let opened;
       try {
-        refresh = await opened(session.refreshToken);
-        access = session.accessToken
-          ? await opened(session.accessToken)
-          : { text: '', reEncrypt: false };
+        opened = await openTokens(box, session.protection, {
+          refreshToken: session.refreshToken,
+          accessToken: session.accessToken,
+        });
       } catch {
         if (saved.session !== session) return;
         unreadable = true;
@@ -281,9 +276,9 @@ function createSharedSession({
         return;
       }
       if (saved.session !== session) return;
-      tokens = { refreshToken: refresh.text, accessToken: access.text };
+      tokens = opened.tokens;
       // The box's key has rotated: store the tokens again under the new one.
-      if (refresh.reEncrypt || access.reEncrypt)
+      if (opened.reEncrypt)
         await storeSession({ ...session, ...tokens }, session).catch(() =>
           log('Shared library: the saved sign-in could not be encrypted again.'),
         );
@@ -300,18 +295,18 @@ function createSharedSession({
    * none: it replaces whatever is there.
    */
   async function storeSession(plain, expected) {
-    const protection = box ? 'safeStorage' : 'file';
+    const sealed = await sealTokens(box, {
+      refreshToken: plain.refreshToken,
+      accessToken: plain.accessToken,
+    });
     const record = {
-      protection,
+      protection: sealed.protection,
       email: plain.email,
       userId: plain.userId,
-      refreshToken: box ? await box.encrypt(plain.refreshToken) : plain.refreshToken,
-      accessToken: box ? await box.encrypt(plain.accessToken) : plain.accessToken,
+      ...sealed.tokens,
       expiresAt: plain.expiresAt,
       member: plain.member ?? null,
     };
-    if (typeof record.refreshToken !== 'string' || typeof record.accessToken !== 'string')
-      throw new TypeError('The secret box answered no ciphertext');
     if (expected !== undefined && saved.session !== expected) throw signedOutError();
     saved.session = record;
     tokens = { refreshToken: plain.refreshToken, accessToken: plain.accessToken };

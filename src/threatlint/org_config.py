@@ -56,6 +56,9 @@ ENV = {
     # its publishable key, which is public by design. Never a secret key: _metadata refuses one.
     "supabaseUrl": "THREATLINT_SUPABASE_URL",
     "supabasePublishableKey": "THREATLINT_SUPABASE_PUBLISHABLE_KEY",
+    # The web gateway the desktop app signs in to (web/lib/organization-sign-in/gateway-client.cjs):
+    # an HTTPS origin. Never a setup-link setting.
+    "gatewayUrl": "THREATLINT_GATEWAY_URL",
 }
 
 
@@ -155,7 +158,7 @@ def _metadata(payload: object, region: str) -> dict:
         if not isinstance(entry, str):
             raise ParameterStoreError(f"Organization setting {key} must be a string.")
         normalized[key] = entry.strip()
-        if key in ("ssoUrl", "snowInstance", "supabaseUrl") and normalized[key]:
+        if key in ("ssoUrl", "snowInstance", "supabaseUrl", "gatewayUrl") and normalized[key]:
             try:
                 parsed = urlsplit(normalized[key])
                 valid = (
@@ -172,6 +175,10 @@ def _metadata(payload: object, region: str) -> dict:
             if not valid:
                 raise ParameterStoreError(
                     f"Organization setting {key} must be an HTTPS URL without embedded credentials or a fragment."
+                )
+            if key == "gatewayUrl" and (parsed.path not in ("", "/") or parsed.query):
+                raise ParameterStoreError(
+                    "Organization setting gatewayUrl must be the gateway's HTTPS origin, with no path or query."
                 )
         if key == "supabasePublishableKey" and normalized[key]:
             _publishable_key(normalized[key])

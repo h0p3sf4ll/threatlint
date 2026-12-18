@@ -22,7 +22,7 @@ Use the interface that fits your work. You can inspect a sample report or run th
 | CLI from source | Git and Python 3.12 or later |
 | Workbench from source | Node.js 22.12 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
 
-Desktop and the local Workbench do not require a Threatlint sign-in. Model-provider and integration credentials are needed only for the services you choose.
+Desktop and the local Workbench do not require a Threatlint sign-in. Model-provider and integration credentials are needed only for the services you choose. The desktop app can optionally sign in with your web account to open your organization; see [Open your organization in the desktop app](profiles.md#open-your-organization-in-the-desktop-app).
 
 ## Open the web app
 
@@ -104,6 +104,8 @@ Threatlint checks the [latest desktop release](https://github.com/h0p3sf4ll/thre
 ### 3. Sign in with your company
 
 If your team keeps its keys in AWS, open Threatlint and choose **Sign in** on the banner. Paste the setup code from your administrator if asked, approve the sign-in in your browser, and your keys load. You do not need the AWS CLI. See [Company sign-in](aws-parameters.md#company-sign-in-easiest).
+
+That AWS sign-in only loads keys. To open your Threatlint organization on the desktop, with its members, roles and report library, sign in with your web account under **Settings → General → Organization** instead; it is optional. See [Open your organization in the desktop app](profiles.md#open-your-organization-in-the-desktop-app).
 
 ### 4. Install Python 3 for PDF reports (optional)
 
