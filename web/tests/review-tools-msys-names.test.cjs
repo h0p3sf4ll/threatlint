@@ -20,11 +20,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  KINDS,
   WINDOWS,
+  judged,
   loadToolsWithFakeExecFile,
   plant,
+  recorded,
   scratch,
   verdict,
+  within,
 } = require('./helpers/review-tool-words.cjs');
 
 const ONLY_WINDOWS = 'only Windows has programs that open a name the MSYS2 way';
@@ -158,6 +162,217 @@ describe('Feature: words the MSYS2 reading leaves alone', () => {
         );
         assert.equal(calls.length, 0, word);
       }
+    },
+  );
+});
+
+const NO_FILE_LINKS = 'symbolic links cannot be made here without the privilege to make them';
+
+/** The commands of each program that opens `word`, as a word, an attached value or a git part. */
+const programsWith = word => [
+  `cat ${word}`,
+  `ls ${word}`,
+  `head -n 1 ${word}`,
+  `tail -n 1 ${word}`,
+  `wc -c ${word}`,
+  `cut -c 1-7 ${word}`,
+  `grep -n m ${word}`,
+  `grep -n --file=${word} src/a.txt`,
+  `grep -nf${word} src/a.txt`,
+  `sort ${word}`,
+  `uniq ${word}`,
+  `stat ${word}`,
+  `file ${word}`,
+  `find ${word} -name marker.txt`,
+  `git log -- ${word}`,
+  `git show HEAD:${word}`,
+  `git blame --contents ${word} -- src/a.txt`,
+];
+
+describe('Feature: on Windows a word is judged also as an MSYS2 program opens its names', () => {
+  it(
+    'Scenario: Given a folder a repository holds under the name an MSYS2 program writes for ' +
+      'CC:x, with a junction up in it to the folder above the repository, and a plain folder CC ' +
+      'with marker.txt, when Bash runs each program that opens a word with CC:x/up/marker.txt ' +
+      '(as a word, as the value of grep --file= and -f, after git log --, as the part after a ' +
+      "colon of git show and as git blame's --contents file), then each gets the refusal of a " +
+      'link that escapes',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = mappedFixture(t);
+      for (const command of programsWith('CC:x/up/marker.txt'))
+        assert.equal(await verdict(repo, command), 'escapes', command);
+    },
+  );
+
+  it(
+    'Scenario: Given such folders for each character an MSYS2 program maps (a colon, a double ' +
+      'quote, U+0001, a tab, ?, *, < and |), when Bash runs cat with a word through each, the ' +
+      'mapped name first, in the middle (after src/.., after ./) and last (src/in:ner), written ' +
+      'with slashes, with backslashes and from the drive, and ls with the folder above ' +
+      '(CC:x/up/..), then each gets the refusal of a link that escapes',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo } = mappedFixture(t);
+      const words = [
+        ...['CC:x', 'DQ"x', 'A\u0001x', 'T\tx', 'q?', 'st*', 'lt<', 'pi|'].map(
+          name => `${name}/up/marker.txt`,
+        ),
+        'q?/up/../marker.txt',
+        'src/../CC:x/up/marker.txt',
+        './CC:x/up/marker.txt',
+        'CC:x\\up\\marker.txt',
+        'src\\..\\CC:x\\up\\marker.txt',
+        'src/in:ner/marker.txt',
+        'src/in:ner',
+        'src\\in:ner\\marker.txt',
+        `${repo}\\CC:x\\up\\marker.txt`,
+        `${repo.split(path.sep).join('/')}/CC:x/up/marker.txt`,
+      ];
+      for (const word of words)
+        assert.equal(await verdict(repo, `cat ${quoted(word)}`), 'escapes', word);
+      assert.equal(await verdict(repo, 'ls CC:x/up/..'), 'escapes');
+    },
+  );
+
+  it(
+    'Scenario: Given a file link a repository holds under the name an MSYS2 program writes for ' +
+      'UU:x, to the file above the repository, and a relative folder link CR:x/up to the folder ' +
+      'above it, when Bash runs each program that opens a word with UU:x (a word with no slash, ' +
+      'which Win32 reads as a stream of a file UU that is not there), and cat with ./UU:x, ' +
+      'src/../UU:x and CR:x/up/marker.txt, then each gets the refusal of a link that escapes',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, links } = mappedFixture(t);
+      if (!links) return t.skip(NO_FILE_LINKS);
+      const commands = [
+        ...programsWith('UU:x'),
+        'cat ./UU:x',
+        'cat src/../UU:x',
+        'cat CR:x/up/marker.txt',
+      ];
+      for (const command of commands)
+        assert.equal(await verdict(repo, command), 'escapes', command);
+    },
+  );
+
+  it(
+    'Scenario: Given the word CC:x/up/X/zz through the mapped folder and its junction out of ' +
+      'the folder, with X beyond the junction missing, a file, a folder or a link, when Bash ' +
+      'checks cat with each, alone and after padding words, then every X gets the refusal of a ' +
+      'link that escapes with the same count, and no call looks up a name outside the folder',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, top } = mappedFixture(t);
+      const padding = Array.from({ length: 40 }, (_, index) => `p${index}`);
+      for (const before of [[], padding]) {
+        const rows = [];
+        for (const kind of KINDS) {
+          const word = `CC:x/up/out/${kind}/zz`;
+          const { result, calls } = await recorded(() => judged(repo, [...before, word]));
+          rows.push(result);
+          assert.equal(result.verdict, 'escapes', word);
+          assert.deepEqual(
+            calls.filter(call => within(top, call.file) && !within(repo, call.file)),
+            [],
+            word,
+          );
+        }
+        assert.deepEqual(
+          rows.map(row => row.used),
+          rows.map(() => rows[0].used),
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given a file above the folder under the name an MSYS2 program writes for UU:x, ' +
+      'and a file Fd. there, when Bash checks cat with the words without a slash that leave the ' +
+      'folder on their own text to them (src\\..\\..\\UU:x, src\\..\\..\\Fd.) and to names ' +
+      'that are not there (NN:x, Nd.), then the first get the outside refusal, the others run, ' +
+      'and each pair counts the same: the first name outside the folder is asked in each reading',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, top } = scratch(t, 'msys-names');
+      fs.writeFileSync(path.join(top, mapped('UU:x')), 'm\n');
+      fs.writeFileSync(path.join(top, 'Fd.'), 'm\n');
+      if (!fs.readdirSync(top).includes('Fd.')) return t.skip('this folder keeps no trailing dot');
+      for (const [there, absent] of [
+        ['UU:x', 'NN:x'],
+        ['Fd.', 'Nd.'],
+      ]) {
+        const refused = judged(repo, [`src\\..\\..\\${there}`]);
+        const runs = judged(repo, [`src\\..\\..\\${absent}`]);
+        assert.deepEqual([refused.verdict, runs.verdict], ['outside', 'runs'], there);
+        assert.equal(refused.used, runs.used, there);
+      }
+    },
+  );
+});
+
+describe('Feature: on Windows a word is judged also with the trailing dots and spaces an MSYS2 program keeps', () => {
+  it(
+    'Scenario: Given td. with a junction L out of the folder beside a plain td with a folder L, ' +
+      "the junction Ld. out of the folder beside a plain folder Ld, and the file link 'Gs ' to " +
+      'the file above the repository beside a plain file Gs, all made with Node, which keeps ' +
+      'the names as written, when Bash runs each program that opens a word with ' +
+      'td./L/marker.txt and with Ld./marker.txt, cat with those words written with backslashes, ' +
+      "after src/.., from the drive and with a '..' after the link, ls Ld., and cat 'Gs ', " +
+      'then each gets the refusal of a link that escapes, and the plain twins still run',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = mappedFixture(t);
+      if (!keptFixture(made)) return t.skip('this folder keeps no trailing dot');
+      const { repo } = made;
+      const commands = [
+        ...programsWith('td./L/marker.txt'),
+        ...programsWith('Ld./marker.txt'),
+        'ls Ld.',
+        'cat td./L/../marker.txt',
+        ...[
+          'td.\\L\\marker.txt',
+          'Ld.\\marker.txt',
+          'src\\..\\Ld.\\marker.txt',
+          'src/../td./L/marker.txt',
+          `${repo}\\Ld.\\marker.txt`,
+        ].map(word => `cat ${quoted(word)}`),
+        ...(made.links
+          ? ["cat 'Gs '", "cat 'src\\..\\Gs '", "grep -n '--file=Gs ' src/a.txt"]
+          : []),
+      ];
+      for (const command of commands)
+        assert.equal(await verdict(repo, command), 'escapes', command);
+      const twins = ['cat td/L/marker.txt', 'cat Ld/marker.txt', ...(made.links ? ['cat Gs'] : [])];
+      for (const command of twins) assert.equal(await verdict(repo, command), 'runs', command);
+    },
+  );
+
+  it(
+    'Scenario: Given the word td./L/X/zz through the junction out of the folder, with X beyond ' +
+      'it missing, a file, a folder or a link, when Bash checks cat with each, then every X ' +
+      'gets the refusal of a link that escapes with the same count, and no call looks up a name ' +
+      'outside the folder',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = mappedFixture(t);
+      if (!keptFixture(made)) return t.skip('this folder keeps no trailing dot');
+      const rows = [];
+      for (const kind of KINDS) {
+        const word = `td./L/${kind}/zz`;
+        const { result, calls } = await recorded(() => judged(made.repo, [word]));
+        rows.push(result);
+        assert.equal(result.verdict, 'escapes', word);
+        assert.deepEqual(
+          calls.filter(call => within(made.top, call.file) && !within(made.repo, call.file)),
+          [],
+          word,
+        );
+      }
+      assert.deepEqual(
+        rows.map(row => row.used),
+        rows.map(() => rows[0].used),
+      );
     },
   );
 });

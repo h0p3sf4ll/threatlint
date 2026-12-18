@@ -7,7 +7,12 @@ const { promisify } = require('node:util');
 const { parse } = require('shell-quote');
 const { minimatch } = require('minimatch');
 const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
-const { WINDOWS_DRIVE, windowsReading, windowsDriveRelative } = require('./windows-paths.cjs');
+const {
+  WINDOWS_DRIVE,
+  windowsReading,
+  windowsReadings,
+  windowsDriveRelative,
+} = require('./windows-paths.cjs');
 const execFileAsync = promisify(execFile);
 
 const GIT_COMMANDS = new Set([
@@ -71,7 +76,8 @@ function inside(root, candidate) {
  * The count depends only on the command's text and on what lies in the root: no counted walk looks
  * up a name outside the root (onRootPath). Outside it the checks look up one name only, on Windows:
  * the first name outside the root of a word without '/' that leaves the root on its own text, with
- * one lstat, counted whatever it answers (looksLikePath), and nothing beyond it.
+ * one lstat, counted whatever it answers (looksLikePath), and nothing beyond it; where the word has
+ * two readings (windowsReadings), that name in each.
  */
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
@@ -579,6 +585,9 @@ function isCommandSafe(command) {
 // first name outside the root exists (firstOutsideName), asked with one lstat, which follows no
 // link and counts one lookup and that name's text whatever it answers; any error but a missing name
 // counts as there. Nothing beyond that name is looked up, and the text checks refuse such a path.
+// On Windows the question is asked of each reading of the word (windowsReadings), so a word
+// without '/' that names nothing as Win32 reads it ('UU:x', a stream of a file UU) is a path when
+// the name an MSYS2 program opens for it exists.
 function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
   const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
   if (shape.test(arg) || shape.test(walk) || arg.includes('/')) return true;
@@ -829,10 +838,15 @@ function verifyCommandPaths(repoPath, program, args, budget = pathBudget()) {
   // On Windows every word and attached value is read first, on its text alone: a share, namespace
   // or device word is refused before any file-system call could open it, and every check below
   // runs on the path a Win32 program opens (form) and on the parts as written (walk), so the check
-  // and the program read the same path. Elsewhere both are the word itself.
-  const readings = operands.map(arg => {
+  // and the program read the same path. Elsewhere both are the word itself. A word that a program
+  // built on the MSYS2 runtime reads as another path (a name with a character it maps, or one
+  // Win32 trims) is judged in that reading too, as a word of its own (windowsReadings): it must
+  // stay in the root in every reading.
+  const readings = operands.flatMap(arg => {
     lookUp(budget, 0, arg);
-    return process.platform === 'win32' ? windowsReading(repoPath, arg) : { form: arg, walk: arg };
+    const read =
+      process.platform === 'win32' ? windowsReadings(repoPath, arg) : [{ form: arg, walk: arg }];
+    return read.map(reading => reading && { ...reading, operand: arg });
   });
   if (readings.includes(null)) throw new Error('Command path is outside the repository');
   // The part of a git word git reads as a path after a colon is a path word too (gitColonPathParts).
@@ -852,9 +866,10 @@ function verifyCommandPaths(repoPath, program, args, budget = pathBudget()) {
     )
   )
     throw new Error('Command path escapes through a symlink');
-  const candidates = readings
-    .map((reading, index) => ({ ...reading, operand: operands[index] }))
-    .filter(({ form, walk, operand }) => looksLikePath(repoPath, operand, form, walk, budget));
+  // A word without '/' is a path in the reading in which it names something that exists.
+  const candidates = readings.filter(({ form, walk, operand }) =>
+    looksLikePath(repoPath, operand, form, walk, budget),
+  );
   for (const { form, walk, operand } of candidates) {
     // The check and the program must read a word the same way, and for a rooted word without a
     // drive they do not on Windows, so it is never a path inside the root (git excepted).
@@ -1417,6 +1432,7 @@ function onTheDriveOfItsFinalPath(folder) {
  * path where the root is on the drive of its final path (gitColonPartsAsRead); on every system one
  * outside the root. Only then are the parts' links walked, each reading (form and walk) once: on
  * Windows one that leads to a share first, then on every system one that leads outside the root.
+ * On Windows a part is judged in every reading it has (windowsReadings), as a word is.
  * The whole word is judged as before. agent_tools.py _check_git_colon_parts refuses the same (the
  * command line's root is its final path).
  */
@@ -1427,22 +1443,23 @@ function verifyGitColonParts(repoPath, words, subcommand = '', budget = undefine
     0,
   );
   if (colons > GIT_COLON_LIMIT) throw new Error('Command path is outside the repository');
-  const readings = gitColonPartsAsRead(repoPath, words, subcommand, budget).map(part => {
+  const readings = gitColonPartsAsRead(repoPath, words, subcommand, budget).flatMap(part => {
     lookUp(budget, 0, part);
-    const reading = windows
-      ? !windowsDriveRelative(part) && windowsReading(repoPath, part)
-      : { form: part, walk: part };
-    if (
-      !reading ||
-      (windows &&
-        (windowsRootedWithoutDrive(part) ||
-          windowsClimbsAboveVolume(repoPath, part) ||
-          windowsClimbsAboveVolume(repoPath, reading.walk))) ||
-      !inside(repoPath, path.resolve(repoPath, reading.form)) ||
-      !inside(repoPath, path.resolve(repoPath, reading.walk))
-    )
-      throw new Error('Command path is outside the repository');
-    return reading;
+    // Each part in every reading it has on Windows (windowsReadings).
+    let read = [{ form: part, walk: part }];
+    if (windows) read = windowsDriveRelative(part) ? [null] : windowsReadings(repoPath, part);
+    for (const reading of read)
+      if (
+        !reading ||
+        (windows &&
+          (windowsRootedWithoutDrive(part) ||
+            windowsClimbsAboveVolume(repoPath, part) ||
+            windowsClimbsAboveVolume(repoPath, reading.walk))) ||
+        !inside(repoPath, path.resolve(repoPath, reading.form)) ||
+        !inside(repoPath, path.resolve(repoPath, reading.walk))
+      )
+        throw new Error('Command path is outside the repository');
+    return read;
   });
   // Two parts read alike are looked up once: their checks would answer the same again.
   const distinct = [

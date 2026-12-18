@@ -2,8 +2,9 @@
 
 /**
  * The Windows text rules both review-tool modules share: how a Win32 program reads a path word
- * (windowsReading: a share, namespace or device word refused on its text), and a drive-relative
- * word, decided on the text alone and before any file-system call. web/lib/tools.cjs (the Bash,
+ * (windowsReading: a share, namespace or device word refused on its text), how a program built on
+ * the MSYS2 runtime reads it where that is another path (msysReading, windowsReadings), and a
+ * drive-relative word, decided on the text alone and before any file-system call. web/lib/tools.cjs (the Bash,
  * Read, Grep and Glob tools) and web/lib/git-shadow.cjs (the builder of the tool's own git
  * directory) both require them from here, so neither requires the other. The command line's
  * src/threatlint/kernel/windows_paths.py holds the same rules.
@@ -82,14 +83,30 @@ const locatedWindowsNames = names => names.map(name => name.split(':', 1)[0]).fi
 function windowsReading(root, word) {
   if (WINDOWS_REFUSED_START.test(word)) return null;
   const drive = WINDOWS_DRIVE.test(word) ? word.slice(0, 2) : '';
-  let parts = word.slice(drive.length).split(/[\\/]/);
-  const anchored = parts.length > 1 && parts[0] === '';
-  if (anchored) parts = parts.slice(1);
+  const { parts, anchored } = wordParts(word, drive);
   if (namesWindowsDevice(parts)) return null;
+  return spelledReading(root, drive, parts, anchored, (names, endsInName) =>
+    locatedWindowsNames(trimmedWindowsNames(names, endsInName)),
+  );
+}
+
+/** The parts of a word after its drive, and whether it is rooted (the empty first part dropped). */
+function wordParts(word, drive) {
+  const parts = word.slice(drive.length).split(/[\\/]/);
+  const anchored = parts.length > 1 && parts[0] === '';
+  return { parts: anchored ? parts.slice(1) : parts, anchored };
+}
+
+/**
+ * The form and the walk of a word (windowsReading) whose names a reader spells with `spell`, which
+ * is given the names and whether the last of them is a name (no separator ends the word) and
+ * leaves out the ones the reader drops.
+ */
+function spelledReading(root, drive, parts, anchored, spell) {
   const rootDrive = WINDOWS_DRIVE.test(root) ? root.slice(0, 2) : '';
   const onDrive = drive && (anchored || drive.toUpperCase() !== rootDrive.toUpperCase());
   const endsInName = !(parts.length > 1 && parts[parts.length - 1] === '');
-  let walk = locatedWindowsNames(trimmedWindowsNames(parts, endsInName).filter(Boolean)).join('\\');
+  let walk = spell(parts, endsInName).join('\\');
   if (onDrive) walk = `${drive}\\${walk}`;
   else if (anchored) walk = `\\${walk}`;
   let base = root;
@@ -101,15 +118,59 @@ function windowsReading(root, word) {
     if (part === '..') names.pop();
     else if (part !== '' && part !== '.') names.push(part);
   }
-  const form = prefix + locatedWindowsNames(trimmedWindowsNames(names, endsInName)).join('\\');
+  const form = prefix + spell(names, endsInName).join('\\');
   return { form, walk };
+}
+
+// The characters a program built on the MSYS2 runtime (Git for Windows' cat, head, tail, wc, cut,
+// grep, ls, sort, uniq, stat, file and its find) cannot write in a name through the NT interface
+// it opens files with, so it writes each as the private-use character U+F000 plus its code:
+// " * : < > ? | and U+0001 to U+001F. Measured with Git for Windows 2.50.1: in every name of a
+// word (the first, a middle and the last one), after a drive too, with either separator, and in
+// the names of a link's target; a backslash is a separator in every form.
+const MSYS_MAPPED = /["*:<>?|\u0001-\u001f]/g;
+
+/** One name as an MSYS2 program writes it (MSYS_MAPPED); '.' and '..' and every other name as it is. */
+const msysName = name =>
+  name.replace(MSYS_MAPPED, mapped => String.fromCharCode(0xf000 + mapped.charCodeAt(0)));
+
+/**
+ * How a program built on the MSYS2 runtime reads a path word that windowsReading does not refuse:
+ * the form and the walk of windowsReading with the names as that program opens them. It opens a
+ * name through the NT interface, so no colon selects a stream and nothing is trimmed: a name keeps
+ * its trailing dots and spaces ('td.' and 'td' are two folders, as are 'Fs ' and 'Fs'; '.. ' and
+ * '...' are plain names), and each character Win32 forbids in a name is written as another, real
+ * one (msysName: 'CC:x' is the folder named CC, U+F03A, x, an ordinary NTFS name a repository can
+ * hold). The mapped characters are ordinary ones for Node's file calls, and Node's calls look up a
+ * name as written, a trailing dot or space kept (they skip Win32's trimming), so the checks walk
+ * this reading with the walks they have. A drive counts only with a separator after its colon; a
+ * drive-relative word is one name here. Only on Windows, in Bash's checks.
+ */
+function msysReading(root, word) {
+  const drive = /^[A-Za-z]:[\\/]/.test(word) ? word.slice(0, 2) : '';
+  const { parts, anchored } = wordParts(word, drive);
+  return spelledReading(root, drive, parts, anchored, names => names.filter(Boolean).map(msysName));
+}
+
+/**
+ * The readings a word must stay in the root in, on Windows: how a Win32 program reads it
+ * (windowsReading), and how a program built on the MSYS2 runtime does (msysReading) where that is
+ * another path, since the build of a program on a machine is not knowable; [null] for a word
+ * windowsReading refuses on its text. A word without a mapped character and without a name that
+ * Win32 trims or cuts has the one reading, so its checks cost what they did.
+ */
+function windowsReadings(root, word) {
+  const reading = windowsReading(root, word);
+  if (reading === null) return [null];
+  const msys = msysReading(root, word);
+  return msys.form === reading.form && msys.walk === reading.walk ? [reading] : [reading, msys];
 }
 
 /**
  * Whether a word names a drive with no separator after the colon (Q:x, Q:.., Q:): a Win32 program
  * reads it from its working folder on that drive, which the checks can only assume, and an MSYS2
- * program reads it another way again (it finds nothing where Win32 finds a file). agent_tools.py
- * _windows_drive_relative is the same.
+ * program reads it another way again (as one name in its working folder, the colon mapped:
+ * msysReading). agent_tools.py _windows_drive_relative is the same.
  */
 const windowsDriveRelative = word => /^[A-Za-z]:(?![\\/])/.test(word);
 
@@ -117,5 +178,6 @@ module.exports = {
   WINDOWS_DRIVE,
   isWindowsDevice,
   windowsReading,
+  windowsReadings,
   windowsDriveRelative,
 };
