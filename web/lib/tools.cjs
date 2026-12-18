@@ -763,6 +763,17 @@ function linkReachesShare(root, arg, budget = undefined) {
 }
 
 /**
+ * The name a program built on the MSYS2 runtime opens when the last name of a path does not exist:
+ * the name with .exe, or none for a name that ends in .exe or .lnk in any case. Measured with Git
+ * for Windows 2.50.1 (cat, head, tail, wc, cut, grep and its --file=, sort, uniq, stat, file,
+ * find): the name is kept as the program writes it (Fx.txt opens Fx.txt.exe, Fd. opens Fd..exe, a
+ * mapped name its mapped name with .exe) and found in any case; only a file is opened so, or a
+ * link to one, never a folder; only for the last name of a word, and of a link's target after the
+ * link is followed (K -> Fe opens Fe.exe). .lnk, .com and .bat are not tried.
+ */
+const exeTwin = file => (/\.(?:exe|lnk)$/i.test(file) ? undefined : `${file}.exe`);
+
+/**
  * linkReachesShare's walk of `names` from the folder `from`, after `passed` links.
  *
  * The system applies the '..' names of a link's target on the target's text, and so does this walk.
@@ -777,6 +788,13 @@ function linkReachesShare(root, arg, budget = undefined) {
  * counts one, a '..' and a name that is not looked up included, so the budget bounds it, and one
  * that ends above the root is refused as one that meets a name outside it. A drive-relative target
  * is refused there unwalked.
+ *
+ * With a budget, where the last name of the walk does not exist, the walk looks at that name with
+ * .exe instead (exeTwin), which an MSYS2 program opens for it: one more lookup, of a name in the
+ * root, and a link there is followed as the name's own, so Fe.exe -> ..\marker.txt refuses cat Fe
+ * and cat K with K -> Fe. A file or a folder there ends the walk as before. The walk cannot tell a
+ * link to a folder, which no program opens so, from a link to a file without following it, so it
+ * walks both. It is asked in every reading of a word the walk is given, also the one Win32 gives.
  */
 function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
   let current = from;
@@ -802,20 +820,30 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     // the path is refused when a device name is there, and ends here, as at a missing name, when
     // none is (holdsDeviceName).
     if (isWindowsDevice(part)) return holdsDeviceName(budget, current);
+    let link = next;
     let stats;
     try {
       stats = fs.lstatSync(next);
     } catch {
-      return false;
+      // The last name of the walk, missing: the name.exe a program opens for it (exeTwin).
+      link = budget && !parts.length ? exeTwin(next) : undefined;
+      if (!link) return false;
+      lookUp(budget, 1, link);
+      try {
+        stats = fs.lstatSync(link);
+      } catch {
+        return false;
+      }
+      if (!stats.isSymbolicLink()) return false;
     }
     if (!stats.isSymbolicLink()) {
       current = next;
       continue;
     }
-    lookUp(budget, 1, next);
+    lookUp(budget, 1, link);
     let target;
     try {
-      target = fs.readlinkSync(next).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+      target = fs.readlinkSync(link).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
     } catch {
       return false;
     }

@@ -20,11 +20,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  KINDS,
   WINDOWS,
+  judged,
   loadToolsWithFakeExecFile,
   plant,
+  recorded,
   scratch,
   verdict,
+  within,
 } = require('./helpers/review-tool-words.cjs');
 
 const ONLY_WINDOWS = 'only Windows has programs that open name.exe for a missing name';
@@ -135,6 +139,138 @@ describe('Feature: words the .exe reading leaves alone', () => {
         );
         assert.equal(calls.length, 0, word);
       }
+    },
+  );
+});
+
+/** The commands of each program that opens `word`, as a word, an attached value or a git part. */
+const programsWith = word => [
+  `cat ${word}`,
+  `head -n 1 ${word}`,
+  `tail -n 1 ${word}`,
+  `wc -c ${word}`,
+  `cut -c 1-7 ${word}`,
+  `grep -n m ${word}`,
+  `grep -n --file=${word} src/a.txt`,
+  `grep -nf${word} src/a.txt`,
+  `sort ${word}`,
+  `uniq ${word}`,
+  `stat ${word}`,
+  `file ${word}`,
+  `find ${word} -type f`,
+  `git log -- ${word}`,
+  `git show HEAD:${word}`,
+  `git blame --contents ${word} -- src/a.txt`,
+];
+
+describe('Feature: on Windows the last name of a word is judged also with .exe', () => {
+  it(
+    'Scenario: Given Fe.exe, a file link out of the folder, and no name Fe, when Bash runs each ' +
+      'program that opens a word with Fe (as a word, as the value of grep --file= and -f, after ' +
+      "git log --, as the part after a colon of git show and as git blame's --contents file), " +
+      'then each gets the refusal of a link that escapes',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = exeFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const command of programsWith('Fe'))
+        assert.equal(await verdict(made.repo, command), 'escapes', command);
+    },
+  );
+
+  it(
+    'Scenario: Given the links out of the folder Fe.exe, src/Ge.exe, Fx.txt.exe, Fd..exe, ' +
+      "'Fs .exe' and the mapped name of Ue:x with .exe, when Bash runs cat with ./Fe, FE, " +
+      "src/../Fe, the folder's full path and Fe, src/Ge, 'src\\Ge', Fx.txt, Fd., 'Fs ' and Ue:x, " +
+      'then each gets the refusal of a link that escapes: the program adds .exe to the last ' +
+      'name as it writes it, in any case, whatever the name ends in but .exe and .lnk',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = exeFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      const words = ['./Fe', 'FE', 'src/../Fe', `${made.repo}\\Fe`, 'src/Ge', 'src\\Ge'];
+      for (const word of [...words, 'Fx.txt', 'Fd.', 'Fs ', 'Ue:x'])
+        assert.equal(await verdict(made.repo, `cat '${word}'`), 'escapes', word);
+    },
+  );
+
+  it(
+    'Scenario: Given links whose target ends in a name that is only there with .exe, a link out ' +
+      'of the folder (K1 to Fe, K4 to src\\Ge, K5 to .\\Fe, K6 to K1, K9 to src\\..\\Fe, and ' +
+      'K8l.exe to K8 where K8.exe leads out), when Bash runs cat with K1, K4, K5, K6, K9 and ' +
+      'K8l, then each gets the refusal of a link that escapes: the program adds .exe to the ' +
+      "last name of a link's target too",
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = exeFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const word of ['K1', 'K4', 'K5', 'K6', 'K9', 'K8l'])
+        assert.equal(await verdict(made.repo, `cat ${word}`), 'escapes', word);
+    },
+  );
+
+  it(
+    'Scenario: Given the junction E.exe and the file link Fe.exe out of the folder, when Bash ' +
+      'runs ls E, cat Fe/ and cat Fe/., then each gets the refusal of a link that escapes, ' +
+      'though the program opens none of them: the walk cannot tell a link to a folder from a ' +
+      'link to a file without following it, and the path Win32 makes of Fe/ and Fe/. is Fe; and ' +
+      "cat Fe/x runs, since only a word's last name is opened with .exe",
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = exeFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const command of ['ls E', 'cat Fe/', 'cat Fe/.'])
+        assert.equal(await verdict(made.repo, command), 'escapes', command);
+      assert.equal(await verdict(made.repo, 'cat Fe/x'), 'runs');
+    },
+  );
+
+  it(
+    'Scenario: Given cat with a word whose last name is missing (missing.txt, src/none, and ' +
+      'Fe, where Fe.exe leads out of the folder), when Bash checks each with every file-system ' +
+      'call recorded, then name.exe is looked up with lstat, which follows no link, every call ' +
+      'is on a path in the folder or on the folder\u2019s own path, and nothing follows Fe.exe',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = exeFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const word of ['missing.txt', 'src/none', 'Fe']) {
+        const { tools } = loadToolsWithFakeExecFile();
+        const { calls } = await recorded(() =>
+          tools.executeTool('Bash', { command: `cat ${word}` }, made.repo),
+        );
+        const twin = path.join(made.repo, `${word}.exe`).toLowerCase();
+        const onTwin = calls.filter(call => call.file.toLowerCase() === twin);
+        assert.ok(onTwin.length >= 1, `${word}: name.exe is not looked up`);
+        if (word === 'Fe')
+          assert.deepEqual([...new Set(onTwin.map(call => call.name))].sort(), [
+            'lstatSync',
+            'readlinkSync',
+          ]);
+        assert.deepEqual(
+          calls.filter(call => !within(made.repo, call.file) && !within(call.file, made.repo)),
+          [],
+          word,
+        );
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given FX.exe, a link out of the folder to a name X that is missing, a file, a ' +
+      'folder or a link, when Bash checks cat FX, then the verdict is the refusal of a link ' +
+      'that escapes and the count is the same whatever X is',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = exeFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      const seen = KINDS.map(kind => {
+        plant(`..\\out\\${kind}`, path.join(made.repo, `F${kind}.exe`), 'file');
+        const { verdict: refusal, used } = judged(made.repo, [`F${kind}`]);
+        return { refusal, used };
+      });
+      assert.deepEqual([...new Set(seen.map(row => row.refusal))], ['escapes']);
+      assert.equal(new Set(seen.map(row => row.used.toFixed(6))).size, 1, JSON.stringify(seen));
     },
   );
 });
