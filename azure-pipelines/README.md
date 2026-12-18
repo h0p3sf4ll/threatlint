@@ -89,6 +89,11 @@ Analysis templates accept `provider` (`claude`, `openai`, `github-models`),
 `model`, and provider credentials (`anthropicApiKey`, `openaiApiKey`, `githubToken`).
 Check the chosen YAML for its additional inputs; these are not auto-fix parameters.
 
+`pr-review.yml` reviews the pull request's own changes with either provider. On
+the merge commit an Azure PR build checks out, the diff starts at the commit's
+first parent (the target branch as merged); on a build that is no merge, at the
+merge base with `origin/<target branch>`; otherwise at the previous commit.
+
 `api-security.yml`, `auth-review.yml`, `cicd-audit.yml`, `compliance-check.yml`,
 `dependency-audit.yml`, `iac-review.yml`, `red-team.yml` and `secrets-scan.yml` share
 their job through [`templates/internal-per-agent-job.yml`](templates/internal-per-agent-job.yml).

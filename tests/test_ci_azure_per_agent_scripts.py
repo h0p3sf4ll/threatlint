@@ -1316,13 +1316,36 @@ def _pr_openai_step(tmp_path, own, target):
     return rendered, step
 
 
+def merged_checkout(tmp):
+    """An Azure PR build's checkout: HEAD is the merge of a pull request into a target that moved.
+
+    The pull request adds vuln.py; after it branched, the target gained target-only.py. Azure
+    builds the merge commit, so Build.SourceVersion is the merge and
+    System.PullRequest.SourceCommitId is the pull request's own head. Returns (checkout, PR head).
+    """
+    own = fresh_checkout(tmp)
+    repo, env = own.repo, own.env
+    git(repo, "switch", "-q", "-c", "feature", env=env)
+    (repo / "vuln.py").write_text("eval(input())\n", encoding="utf-8", newline="\n")
+    git(repo, "add", "vuln.py", env=env)
+    git(repo, "commit", "-q", "-m", "Read a command", env=env)
+    source = git(repo, "rev-parse", "HEAD", env=env)
+    git(repo, "switch", "-q", "main", env=env)
+    (repo / "target-only.py").write_text("print('target')\n", encoding="utf-8", newline="\n")
+    git(repo, "add", "target-only.py", env=env)
+    git(repo, "commit", "-q", "-m", "Move the target", env=env)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD", env=env)
+    git(repo, "switch", "-q", "--detach", "HEAD", env=env)
+    git(repo, "merge", "-q", "--no-ff", "-m", "Merge pull request 7", "feature", env=env)
+    return Checkout(repo, git(repo, "rev-parse", "HEAD", env=env), env, own.workspace), source
+
+
 @NEEDS_BASH
-def test_given_a_pr_build_when_the_openai_pr_review_runs_then_the_base_is_head_1_not_the_merge_base(
+def test_given_a_pr_build_when_the_openai_pr_review_runs_then_the_base_is_the_merge_base(
     tmp_path,
 ):
-    # Defect, pinned as it is today: Azure's target branch is refs/heads/main, so the step asks
-    # for origin/refs/heads/main, which does not exist, and falls back to HEAD~1 although
-    # origin/main does.
+    # Azure's target branch is refs/heads/main; the step strips refs/heads/ and asks for the
+    # merge base with origin/main, not for origin/refs/heads/main, which does not exist.
     own = fresh_checkout(tmp_path)
     git(own.repo, "update-ref", "refs/remotes/origin/main", "HEAD~1", env=own.env)
     rendered, step = _pr_openai_step(tmp_path, own, "refs/heads/main")
@@ -1330,8 +1353,27 @@ def test_given_a_pr_build_when_the_openai_pr_review_runs_then_the_base_is_head_1
     outcome = run_shell_steps([step], rendered, own.repo, tmp_path, own.env)[step.number]
 
     (call,) = outcome["calls"]
-    assert call[call.index("--base") + 1] == "HEAD~1"
-    assert git(own.repo, "merge-base", "HEAD", "origin/main", env=own.env) != "HEAD~1"
+    assert call[call.index("--base") + 1] == git(
+        own.repo, "merge-base", "HEAD", "origin/main", env=own.env
+    )
+
+
+@NEEDS_BASH
+def test_given_a_pr_merge_build_when_the_openai_pr_review_runs_then_the_base_is_the_targets_side(
+    tmp_path,
+):
+    # On the merge commit Azure builds, the base is its first parent, the target as merged: the
+    # range then holds the pull request's changes and none of the target's own.
+    own, source = merged_checkout(tmp_path)
+    pull_request = {"target": "refs/heads/main", "source": source}
+    rendered, _, _ = prepare("pr-review", "custom", tmp_path, own, pull_request)
+    step = next(step for step in shell_steps(rendered) if "--mode pr-review" in step.script)
+
+    outcome = run_shell_steps([step], rendered, own.repo, tmp_path, own.env)[step.number]
+
+    (call,) = outcome["calls"]
+    assert call[call.index("--base") + 1] == git(own.repo, "rev-parse", "HEAD^1", env=own.env)
+    assert call[call.index("--head") + 1] == own.head
 
 
 @NEEDS_BASH
@@ -1562,13 +1604,34 @@ def test_given_a_target_that_names_a_secret_macro_when_red_team_runs_then_azure_
     assert attached(call, "--target") == [JOB_TOKEN]
 
 
-def test_given_a_pr_build_when_the_claude_pr_review_runs_then_its_diff_base_is_the_pr_head(
+def test_given_a_pr_merge_build_when_the_claude_pr_review_runs_then_it_reviews_the_prs_changes(
     tmp_path,
 ):
-    # Defect, pinned as it is today: the Claude step diffs SYSTEM_PULLREQUEST_SOURCECOMMITID (the
-    # pull request's own head) against BUILD_SOURCEVERSION, so on a PR build whose source version
-    # is that head the diff it reviews is empty.
+    # Azure builds the merge commit. Diffing the pull request's head against it reviewed nothing
+    # (or the target's own new commits), and the gate passed whatever the pull request added.
+    own, source = merged_checkout(tmp_path)
+    pull_request = {"target": "refs/heads/main", "source": source}
+    rendered, _, _ = prepare("pr-review", "defaults", tmp_path, own, pull_request)
+    (step,) = claude_steps(rendered)
+
+    result, request = run_program(step, rendered, own.repo, tmp_path, own.env)
+
+    assert result.returncode == 0, result.stderr
+    prompt = request["messages"][0]["content"]
+    changed = prompt.split("## Diff", 1)[0]
+    assert "vuln.py" in changed
+    assert "target-only.py" not in changed
+    assert "+eval(input())" in prompt.split("```diff", 1)[1]
+    assert "target-only" not in prompt
+
+
+def test_given_a_pr_build_without_a_merge_when_the_claude_pr_review_runs_then_its_base_is_the_merge_base(
+    tmp_path,
+):
+    # A build of the pull request's own head (no merge commit) diffs from the merge base with the
+    # target branch, the same rule as the OpenAI step.
     own = fresh_checkout(tmp_path)
+    git(own.repo, "update-ref", "refs/remotes/origin/main", "HEAD~1", env=own.env)
     rendered, _, _ = prepare(
         "pr-review", "defaults", tmp_path, own, {"target": "refs/heads/main", "source": own.head}
     )
@@ -1578,4 +1641,5 @@ def test_given_a_pr_build_when_the_claude_pr_review_runs_then_its_diff_base_is_t
 
     assert result.returncode == 0, result.stderr
     prompt = request["messages"][0]["content"]
-    assert prompt.startswith("## Changed Files\n\n\n## Diff\n```diff\n\n```\n")
+    assert prompt.startswith("## Changed Files\nsrc/app.py\n")
+    assert "+print('hello, reviewer')" in prompt

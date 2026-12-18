@@ -97,8 +97,18 @@ jobs:
           import os, subprocess, sys
           import anthropic
 
-          base = os.environ.get('SYSTEM_PULLREQUEST_SOURCECOMMITID', 'HEAD~1')
-          head = os.environ.get('BUILD_SOURCEVERSION', 'HEAD')
+          # Azure builds a pull request's merge commit: its first parent is the target as merged,
+          # so that range holds the pull request's changes alone. A build that is no merge diffs
+          # from the merge base with the target branch, and then from the previous commit.
+          def git_out(*args):
+              found = subprocess.run(['git', *args], capture_output=True, text=True)
+              return found.stdout.strip() if found.returncode == 0 else ''
+          head = os.environ.get('BUILD_SOURCEVERSION') or 'HEAD'
+          target = os.environ.get('SYSTEM_PULLREQUEST_TARGETBRANCH', '').removeprefix('refs/heads/')
+          base = git_out('rev-parse', '--quiet', '--verify', f'{head}^1') if git_out('rev-parse', '--quiet', '--verify', f'{head}^2') else ''
+          if not base and target:
+              base = git_out('merge-base', head, f'origin/{target}')
+          base = base or 'HEAD~1'
 
           diff = subprocess.run(
               ['git', 'diff', f'{base}..{head}'],
@@ -155,7 +165,14 @@ jobs:
           TL_MODEL: ${{ parameters.model }}
 
       - script: |
-          BASE=$(git merge-base HEAD "origin/$SYSTEM_PULLREQUEST_TARGETBRANCH" 2>/dev/null || echo "HEAD~1")
+          # The same range as the Claude step: a merge commit's first parent, else the merge base
+          # with the target branch (Azure names it refs/heads/<name>), else the previous commit.
+          HEAD_SHA="${BUILD_SOURCEVERSION:-HEAD}"
+          if git rev-parse --quiet --verify "$HEAD_SHA^2" >/dev/null 2>&1; then
+            BASE=$(git rev-parse --quiet --verify "$HEAD_SHA^1")
+          else
+            BASE=$(git merge-base "$HEAD_SHA" "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}" 2>/dev/null || echo "HEAD~1")
+          fi
           python3 "$TL_ROOT/.github/scripts/appsec_api.py" \
             --mode pr-review \
             --provider "$PROVIDER" \
