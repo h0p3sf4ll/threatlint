@@ -7,9 +7,10 @@ A link in the folder can name the folder by an absolute target spelled through t
 pnpm make such junctions on Windows when the user works in a folder opened through a junction, and
 on Linux and macOS a link made through /var or /tmp does the same. So the folder the command line
 runs in is one of the root's spellings (rule 2) when it names the root itself: on Windows the
-process's own working folder, which Windows keeps as it was set, and on Linux and macOS the
-shell's PWD, as os.getcwd() gives the physical path there. It comes from the process alone, never
-from a word.
+process's own working folder, which Windows keeps as it was set for a program started from
+PowerShell or cmd.exe, and on every system the shell's PWD: os.getcwd() gives the physical path on
+Linux and macOS, and on Windows too for a program started from Git Bash, whose MSYS2 runtime
+resolves the folder and keeps the name in PWD. It comes from the process alone, never from a word.
 
 The rows build their folders in the test's own temporary folder (a junction on Windows, a symbolic
 link elsewhere, and in the POSIX reading forced on Windows where one can be made) and start no
@@ -40,8 +41,8 @@ def reading(request, monkeypatch) -> str:
 
 
 def _reads_pwd(reading: str) -> bool:
-    """Whether the reading takes the working folder from PWD (Linux and macOS, and their reading
-    forced on Windows) and not from the process (Windows)."""
+    """Whether the reading takes the working folder from PWD alone (Linux and macOS, and their
+    reading forced on Windows) and not from the process first (Windows, which reads PWD too)."""
     return not (WINDOWS and reading == "native")
 
 
@@ -129,7 +130,8 @@ def test_given_the_working_folder_names_the_root_through_a_link_above_it_when_a_
 
 # Where the process is and what PWD says, each from the names of the fixture (None: PWD unset),
 # for the systems that read it, and whether the row is for the reading that takes the working
-# folder from PWD, from the process, or for both.
+# folder from PWD alone, from the process first (Windows, where PWD is a second candidate), or for
+# both.
 NOT_THE_ROOT = [
     # The working folder elsewhere.
     ("elsewhere", ("top",), ("top",), "both"),
@@ -144,8 +146,23 @@ NOT_THE_ROOT = [
     ("pwd-dotdot-last", ("top", "alias", "repo"), ("top", "alias", "repo", "src", ".."), "pwd"),
     ("pwd-dot", ("top", "alias", "repo"), ("top", "alias", ".", "repo"), "pwd"),
     ("pwd-unset", ("top", "alias", "repo"), None, "pwd"),
-    # On Windows PWD is not read: the process is elsewhere, whatever PWD says.
-    ("process-elsewhere-pwd-names-the-root", ("top",), ("top", "alias", "repo"), "process"),
+    # On Windows the process is at the real path, as a program started from Git Bash is, and PWD
+    # names another folder, holds a '.' or '..' name, or is unset.
+    (
+        "real-path-pwd-names-another-folder",
+        ("top", "real", "repo"),
+        ("top", "alias", "repox"),
+        "process",
+    ),
+    ("real-path-pwd-names-the-folder-above", ("top", "real", "repo"), ("top", "alias"), "process"),
+    (
+        "real-path-pwd-dotdot",
+        ("top", "real", "repo"),
+        ("top", "alias", "repo", "..", "repo"),
+        "process",
+    ),
+    ("real-path-pwd-dot", ("top", "real", "repo"), ("top", "alias", ".", "repo"), "process"),
+    ("real-path-pwd-unset", ("top", "real", "repo"), None, "process"),
 ]
 
 
@@ -173,7 +190,7 @@ def test_given_a_relative_pwd_on_linux_and_macos_when_a_link_in_the_folder_names
     worked, reading, monkeypatch
 ):
     if not _reads_pwd(reading):
-        pytest.skip("Windows takes the working folder from the process, not from PWD")
+        pytest.skip("on Windows the process is in the folder here, and tells")
     _link(worked.real / "in", worked.alias / "src", reading)
     for pwd in (".", "repo", ""):
         _stand(monkeypatch, worked.alias, pwd)
@@ -291,7 +308,7 @@ def test_given_a_working_folder_elsewhere_when_no_link_target_is_spelled_through
     assert _key(worked.top / "outside") not in asked, asked
 
 
-def test_given_the_shells_pwd_when_the_working_folder_is_taken_on_linux_and_macos_then_only_an_absolute_one_without_dot_names_counts_and_on_windows_the_process_tells(
+def test_given_the_shells_pwd_when_the_working_folders_are_taken_then_only_an_absolute_one_without_dot_names_counts_and_on_windows_the_process_tells_first(
     monkeypatch, tmp_path
 ):
     here = str(tmp_path.resolve())
@@ -306,8 +323,81 @@ def test_given_the_shells_pwd_when_the_working_folder_is_taken_on_linux_and_maco
         os.sep.join([here, "repo", ".."]),
     ):
         _stand(monkeypatch, Path(here), pwd)
-        assert agent_tools._working_folder(False) is None, pwd
+        assert agent_tools._working_folders(False) == [], pwd
         if WINDOWS:
-            assert _key(agent_tools._working_folder(True)) == _key(here), pwd
-    _stand(monkeypatch, Path(here), os.sep.join([here, "alias", "repo"]))
-    assert agent_tools._working_folder(False) == os.sep.join([here, "alias", "repo"])
+            assert [_key(folder) for folder in agent_tools._working_folders(True)] == [_key(here)]
+    named = os.sep.join([here, "alias", "repo"])
+    _stand(monkeypatch, Path(here), named)
+    assert agent_tools._working_folders(False) == [named]
+    if WINDOWS:
+        assert agent_tools._working_folders(True) == [here, named]
+
+
+# What Git Bash gives a program started in top/alias/repo on Windows, as measured: os.getcwd() is
+# the real path, and PWD the name, a drive path written with '/'.
+GIT_BASH_PWD = [
+    ("forward-slashes", lambda name: name.replace("\\", "/")),
+    ("backslashes", lambda name: name),
+    ("another-letter-case", lambda name: name.replace("\\", "/").swapcase()),
+    ("a-trailing-slash", lambda name: name.replace("\\", "/") + "/"),
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows alone takes PWD as a second candidate")
+@pytest.mark.parametrize(
+    "spelled", [row[1] for row in GIT_BASH_PWD], ids=[r[0] for r in GIT_BASH_PWD]
+)
+@pytest.mark.parametrize(
+    "process", [("top", "real", "repo"), ("top",)], ids=["real-path", "elsewhere"]
+)
+def test_given_the_command_line_started_from_git_bash_on_windows_in_a_folder_opened_through_a_link_above_it_when_the_process_has_the_real_path_and_pwd_the_name_then_words_through_a_link_spelled_through_that_name_run(
+    worked, reading, monkeypatch, spelled, process
+):
+    if reading != "native":
+        pytest.skip("the row is for Windows in its own reading")
+    _link(worked.real / "in", worked.alias / "src", reading)
+    _stand(monkeypatch, Path(_named(worked, process)), spelled(str(worked.alias)))
+    for command in THROUGH_IN:
+        assert _verdict(worked.root, command) == "runs", command
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows alone takes PWD as a second candidate")
+def test_given_threatlint_started_from_git_bash_on_windows_in_a_folder_opened_through_a_link_above_it_when_the_root_is_taken_from_the_review_root_itself_then_words_through_a_link_spelled_through_that_folder_run(
+    worked, reading, monkeypatch
+):
+    if reading != "native":
+        pytest.skip("the row is for Windows in its own reading")
+    _link(worked.real / "in", worked.alias / "src", reading)
+    _stand(monkeypatch, worked.real, str(worked.alias).replace("\\", "/"))
+    root = cli._review_root()
+    assert root == worked.root
+    for command in THROUGH_IN:
+        assert _verdict(root, command) == "runs", command
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows alone takes PWD as a second candidate")
+def test_given_a_pwd_on_windows_that_is_no_drive_path_when_the_working_folders_are_taken_then_it_is_left_out_and_never_resolved(
+    worked, reading, monkeypatch
+):
+    if reading != "native":
+        pytest.skip("the row is for Windows in its own reading")
+    _link(worked.real / "in", worked.alias / "src", reading)
+    name = str(worked.alias)
+    asked = _resolving(monkeypatch)
+    for pwd in (
+        # The MSYS2 form, a rooted path without a drive, a relative and a drive-relative one.
+        "/" + name[0].lower() + name[2:].replace("\\", "/"),
+        name[2:],
+        "alias\\repo",
+        name[:2] + "alias\\repo",
+        # A share, a namespace path and a device: never given to a call that would open them.
+        "//host.invalid/share/repo",
+        "\\\\host.invalid\\share\\repo",
+        "\\\\?\\" + name,
+        name + "\\NUL",
+    ):
+        _stand(monkeypatch, worked.real, pwd)
+        assert [_key(f) for f in agent_tools._working_folders(True)] == [_key(worked.real)], pwd
+        for command in THROUGH_IN:
+            assert _verdict(worked.root, command) == "outside", (pwd, command)
+    assert not [path for path in asked if "host.invalid" in path or path.endswith("nul")], asked

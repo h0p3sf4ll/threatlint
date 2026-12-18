@@ -177,7 +177,7 @@ _WINDOWS = os.name == "nt"
 # the share walk on Windows (_windows_link_reaches_share). Each walk makes the lookups it counts and
 # the call it counts for at most as many again, so one command's checks make at most twice the
 # bound's lookups; the names of a call's own path count by its text. The root's own resolve(), which
-# the checks keep for the command, counts one each time it is asked again. The folder the command
+# the checks keep for the command, counts one each time it is asked again. A folder the command
 # line runs in is resolved at most once for a command and stays out of the count (_names_the_root):
 # no word chooses its names. Text counts too: every 1,024 characters of a word, an attached value or
 # a part after a colon that a check reads, and of a path it looks up, count one more, since reading
@@ -302,7 +302,7 @@ def _root_spellings(repo_root: str, windows: bool) -> list[str]:
     links before it, so a normalised /x/link/../repo can name another folder than the root; on
     Windows the system applies a ".." on the text, so normalising is exact there. The root the checks
     use comes last. The folder the command line runs in is one more, where it names the root
-    (_working_folder, _names_the_root): _on_the_root reads it, and only for a link's target
+    (_working_folders, _names_the_root): _on_the_root reads it, and only for a link's target
     spelled through it."""
     if windows:
         given: str | None = ntpath.normpath(repo_root)
@@ -335,28 +335,47 @@ def _holds_dotdot(rest: str, windows: bool) -> bool:
     return ".." in (re.split(r"[\\/]", rest) if windows else _path_names(rest))
 
 
-def _working_folder(windows: bool) -> str | None:
+def _working_folders(windows: bool) -> list[str]:
     """The folder the command line runs in, as the user named it, taken from the process alone,
-    never from a word: no command can change the process's working folder or its environment. On
-    Windows os.getcwd(), made normal: Windows keeps a process's working folder as it was set, the
-    links on its path unresolved. On Linux and macOS os.getcwd() gives the physical path, which
-    adds nothing to the root the checks use, so there it is the shell's PWD, and only one that is
-    absolute and holds no "." or ".." name, since the system applies a ".." after following the
-    links before it. Nothing is looked up. None when there is none."""
-    if windows:
-        try:
-            return ntpath.normpath(os.getcwd())
-        except OSError:
-            return None
+    never from a word: no command can change the process's working folder or its environment. Two
+    candidates on Windows, one elsewhere, and none where there is none.
+
+    On Windows os.getcwd(), made normal: Windows keeps a process's working folder as it was set,
+    the links on its path unresolved, for a program started from PowerShell or cmd.exe. Started
+    from Git Bash, a program gets the folder's real path there (the MSYS2 runtime resolves it) and
+    the name in the shell's PWD, as a drive path written with "/". So PWD is a second candidate,
+    under the conditions of Linux and macOS, and only as a drive path (a letter, a colon and a
+    separator) that _windows_refused does not refuse: a share, a namespace or a device path is
+    never a candidate, so nothing ever looks one up.
+
+    On Linux and macOS os.getcwd() gives the physical path, which adds nothing to the root the
+    checks use, so there it is the shell's PWD alone, and only one that is absolute and holds no
+    "." or ".." name, since the system applies a ".." after following the links before it.
+    Nothing is looked up here."""
     named = os.environ.get("PWD", "")
-    if not os.path.splitroot(named)[1] or any(name in (".", "..") for name in _path_names(named)):
-        return None
-    return os.path.abspath(named)
+    if not windows:
+        if not os.path.splitroot(named)[1] or any(
+            name in (".", "..") for name in _path_names(named)
+        ):
+            return []
+        return [os.path.abspath(named)]
+    folders: list[str] = []
+    try:
+        folders.append(ntpath.normpath(os.getcwd()))
+    except OSError:
+        pass
+    if (
+        re.match(r"[A-Za-z]:[\\/]", named)
+        and not _windows_refused(named)
+        and not any(name in (".", "..") for name in re.split(r"[\\/]", named))
+    ):
+        folders.append(ntpath.normpath(named))
+    return list(dict.fromkeys(folders))
 
 
 def _names_the_root(repo_root: str, folder: str) -> bool:
-    """Whether folder (_working_folder) names the root itself: its realpath is the root the
-    checks use, compared as the root check compares paths (os.path.normcase). The realpath looks
+    """Whether folder (one of _working_folders) names the root itself: its realpath is the root
+    the checks use, compared as the root check compares paths (os.path.normcase). The realpath looks
     up the folder's own names, the ones the process runs in, at most once for a command
     (budget.working_folders), and stays out of the command's count: it depends on the process and
     the root alone, on no word, and no word can make it look up another name. A folder that cannot
@@ -386,7 +405,7 @@ def _on_the_root(repo_root: str, path: str, windows: bool, target: bool = True) 
     does not tell (so <spelling>/../<root name>/src stays refused). Every other path is returned as
     it is, and judged as before.
 
-    For a link's target (target), the folder the command line runs in (_working_folder) is a
+    For a link's target (target), the folder the command line runs in (_working_folders) is a
     spelling too where it names the root itself: threatlint run gives the tools a repository's real
     path (cli._review_root), so the folder as the user named it, which npm and pnpm spell their
     junctions through, reaches the checks this way alone. It is asked last, and resolved
@@ -399,8 +418,7 @@ def _on_the_root(repo_root: str, path: str, windows: bool, target: bool = True) 
         rest = _rest_after(spelling, path, windows)
         if rest is not None and not _holds_dotdot(rest, windows):
             return real.rstrip(_separators(windows)) + rest if rest else real
-    folder = _working_folder(windows) if target else None
-    if folder is not None:
+    for folder in _working_folders(windows) if target else []:
         rest = _rest_after(folder, path, windows)
         if (
             rest is not None
