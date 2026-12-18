@@ -13,6 +13,16 @@
   },
   "posts": [
     {
+      "slug": "ai-red-teaming-demystified",
+      "date": "2026-12-18",
+      "type": "security-briefing",
+      "author": "amelio-wright",
+      "readMinutes": 11,
+      "title": "AI red teaming, demystified: anything your AI reads can give it orders",
+      "summary": "A model cannot tell your instructions from an attacker's. The one idea behind AI red teaming, three rules for testing safely, and ten tests, one per OWASP Top 10 risk for LLM applications, that any defender can run against a staging bot in an afternoon.",
+      "image": { "src": "/assets/blog/ai-red-teaming-one-channel.svg", "width": 960, "height": 360 }
+    },
+    {
       "slug": "product-tour",
       "date": "2026-12-15",
       "type": "product-tour",
