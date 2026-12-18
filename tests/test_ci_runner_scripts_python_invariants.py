@@ -23,6 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers.ci_workflows import rendered as _rendered
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGED = ROOT / "src" / "threatlint" / "data" / "scripts"
@@ -214,7 +215,6 @@ def test_given_the_pdf_renderer_when_its_copies_are_listed_then_github_has_none_
 @pytest.mark.parametrize("name", sorted(path.name for path in MIRRORED.glob("*.py")))
 def test_given_a_mirrored_script_when_its_bytes_are_read_then_lines_end_with_lf(name):
     assert b"\r" not in (MIRRORED / name).read_bytes()
-    assert "* text=auto eol=lf" in (ROOT / ".gitattributes").read_text(encoding="utf-8")
 
 
 PDF_FIXTURE = (
@@ -1193,16 +1193,8 @@ def test_given_a_report_longer_than_the_read_cap_when_bitbucket_posts_then_it_re
 
 
 def test_given_a_report_with_invalid_utf8_when_gitlab_posts_then_it_replaces_the_byte(
-    monkeypatch, tmp_path
+    gitlab, monkeypatch, tmp_path
 ):
-    monkeypatch.syspath_prepend(str(CI))
-    gitlab = importlib.import_module("gitlab_mr_comment")
-    for name in ("CI_JOB_URL", "CI_PIPELINE_URL"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("CI_MERGE_REQUEST_IID", "7")
-    monkeypatch.setenv("CI_PROJECT_ID", "42")
-    monkeypatch.setenv("CI_API_V4_URL", "https://gitlab.example.test/api/v4")
-    monkeypatch.setenv("THREATLINT_GITLAB_TOKEN", "synthetic-gl-token-123")
     bodies = []
 
     def answer(request, timeout):
@@ -1394,12 +1386,18 @@ def _fail_in_getresponse(monkeypatch, failure):
     monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
 
 
-_HTTP_EXCEPTIONS = [http.client.BadStatusLine("garbage"), http.client.LineTooLong("header line")]
+# http.client.HTTPExceptions that are not OSErrors, and a TimeoutError, which is not a URLError.
+_HTTP_EXCEPTIONS = [
+    http.client.BadStatusLine("garbage"),
+    http.client.LineTooLong("header line"),
+    TimeoutError("timed out"),
+]
+_HTTP_EXCEPTION_IDS = ["bad-status-line", "line-too-long", "timeout"]
 
 
-# An http.client.HTTPException that is not an OSError is reported by its type name, as GitLab
-# reports other failures, and the Bitbucket poster exits 0.
-@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+# An exception raised in getresponse() that urllib does not wrap is reported by its type name,
+# as GitLab reports other failures, and the Bitbucket poster exits 0.
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=_HTTP_EXCEPTION_IDS)
 def test_given_an_http_exception_when_bitbucket_posts_then_it_reports_it_and_exits_0(
     bitbucket, monkeypatch, tmp_path, capsys, failure
 ):
@@ -1415,7 +1413,7 @@ def test_given_an_http_exception_when_bitbucket_posts_then_it_reports_it_and_exi
 
 # GitLab reports the same exceptions by their type name, as it reports other failures, and
 # exits 0.
-@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=["bad-status-line", "line-too-long"])
+@pytest.mark.parametrize("failure", _HTTP_EXCEPTIONS, ids=_HTTP_EXCEPTION_IDS)
 def test_given_an_http_exception_when_gitlab_posts_then_it_reports_it_and_exits_0(
     gitlab, monkeypatch, tmp_path, capsys, failure
 ):
@@ -1425,30 +1423,6 @@ def test_given_an_http_exception_when_gitlab_posts_then_it_reports_it_and_exits_
 
     name = type(failure).__name__
     assert capsys.readouterr().err == f"Could not post the MR comment: {name}\n"
-
-
-# A TimeoutError raised in getresponse() is not a URLError; the Bitbucket poster reports it by
-# its type name, as GitLab does, and exits 0.
-def test_given_a_timeout_in_getresponse_when_bitbucket_posts_then_it_reports_it_and_exits_0(
-    bitbucket, monkeypatch, tmp_path, capsys
-):
-    # The fixture's variables, with a fresh copy of the poster whose _urlopen is the real one.
-    module = _load("bitbucket_pr_comment_getresponse", CI / "bitbucket_pr_comment.py")
-    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
-
-    assert module.main(_report(tmp_path, b"# Review\n")) == 0
-
-    assert capsys.readouterr().err == "Could not post the PR comment: TimeoutError\n"
-
-
-def test_given_a_timeout_in_getresponse_when_gitlab_posts_then_it_reports_it_and_exits_0(
-    gitlab, monkeypatch, tmp_path, capsys
-):
-    _fail_in_getresponse(monkeypatch, TimeoutError("timed out"))
-
-    assert gitlab.main(_report(tmp_path, b"# Review\n")) == 0
-
-    assert capsys.readouterr().err == "Could not post the MR comment: TimeoutError\n"
 
 
 @pytest.mark.parametrize(
@@ -1631,17 +1605,6 @@ _ESCAPED_MENTION_IDS = [
 ]
 # A backslash that stays visible (an escaped backslash, or one before a letter) starts no name.
 _NOT_AN_ESCAPED_MENTION = "@\\\\_victim @\\victim"
-_RENDERED = re.compile(
-    r"\\([!-/:-@\[-`{-~])|&(?:#[0-9]+;?|#[xX][0-9A-Fa-f]+;?|[A-Za-z][A-Za-z0-9]*;)"
-)
-
-
-def _rendered(text):
-    """Text as Markdown draws it: escapes and character references decoded in one pass."""
-    return _RENDERED.sub(
-        lambda match: match.group(1) if match.group(1) is not None else html.unescape(match[0]),
-        text,
-    )
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
@@ -1685,30 +1648,20 @@ def test_given_an_escaped_brace_after_an_at_sign_when_gitlab_builds_the_body_the
 
 
 @pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
-def test_given_a_backslash_that_starts_no_name_when_the_body_is_built_then_it_is_unchanged(
-    monkeypatch, poster
+@pytest.mark.parametrize(
+    "text",
+    [_NOT_AN_ESCAPED_MENTION, _NOT_A_MENTION],
+    ids=["backslash-that-starts-no-name", "references-that-spell-no-mention"],
+)
+def test_given_text_that_spells_no_mention_when_the_body_is_built_then_it_is_unchanged(
+    monkeypatch, poster, text
 ):
     monkeypatch.syspath_prepend(str(CI))
     module = importlib.import_module(poster)
 
-    body = module.body_for(
-        f"# Review\n\n{_NOT_AN_ESCAPED_MENTION}\n", "appsec-code-reviewer", "", {}
-    )
+    body = module.body_for(f"# Review\n\n{text}\n", "appsec-code-reviewer", "", {})
 
-    assert f"\n{_NOT_AN_ESCAPED_MENTION}\n" in body
-    assert _ZWSP not in body
-
-
-@pytest.mark.parametrize("poster", ["bitbucket_pr_comment", "gitlab_mr_comment"])
-def test_given_html_references_that_spell_no_mention_when_the_body_is_built_then_they_are_unchanged(
-    monkeypatch, poster
-):
-    monkeypatch.syspath_prepend(str(CI))
-    module = importlib.import_module(poster)
-
-    body = module.body_for(f"# Review\n\n{_NOT_A_MENTION}\n", "appsec-code-reviewer", "", {})
-
-    assert f"\n{_NOT_A_MENTION}\n" in body
+    assert f"\n{text}\n" in body
     assert _ZWSP not in body
 
 
@@ -1832,3 +1785,184 @@ def test_given_a_tier_2_heading_of_any_level_when_the_body_is_built_then_the_tec
     assert "Summary" in body
     assert "full technical detail" not in body
     assert "full technical detail" not in module.body_for(leading, "appsec-code-reviewer", "")
+
+
+# ── The GitHub poster and issue filer: lenient reading, a post never fails the job ─────────────
+#
+# Like ci/gitlab_mr_comment.py and ci/bitbucket_pr_comment.py, .github/scripts/post_pr_comment.py
+# reads the report with errors="replace" and turns a failed post into a warning and exit 0, so
+# only gate_report.py decides the job result in warn and fail mode alike.
+
+NOT_UTF8_REPORT = (
+    b"**HIGH**\n\n### Top Issues\n\n- **[CR-001]** Leak \xff here\n\n"
+    b"#### [CR-001] \xe2\x80\x94 Leak \xff\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n"
+)
+
+
+def _post(monkeypatch, tmp_path, report_bytes, gh_status=0, token="test-token"):
+    module = _load("post_pr_comment", MIRRORED / "post_pr_comment.py")
+    report = tmp_path / "report.md"
+    report.write_bytes(report_bytes)
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("THREATLINT_HOME", str(tmp_path / "no-app"))
+    if token:
+        monkeypatch.setenv("GH_TOKEN", token)
+    calls = []
+
+    def run(command, **_):
+        calls.append(command)
+        if command[:3] == ["gh", "auth", "token"]:
+            return SimpleNamespace(returncode=1, stdout="", stderr="not logged in")
+        return SimpleNamespace(returncode=gh_status, stdout="", stderr="HTTP 403: forbidden")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    argv = ["post_pr_comment.py", "--report", str(report), "--pr", "7"]
+    monkeypatch.setattr(sys, "argv", argv + ["--run-url", "https://github.test/run/1"])
+    try:
+        module.main()
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+    return code, [call for call in calls if call[:3] == ["gh", "pr", "comment"]]
+
+
+def test_given_a_report_that_is_not_utf8_when_the_pr_comment_is_posted_then_it_posts_and_exits_0(
+    monkeypatch, tmp_path, capsys
+):
+    code, posts = _post(monkeypatch, tmp_path, NOT_UTF8_REPORT)
+
+    assert code in (0, None)
+    assert len(posts) == 1
+    assert posts[0][3] == "7" and posts[0][4] == "--body"
+    assert "�" in posts[0][5]
+
+
+@pytest.mark.parametrize(
+    "gh_status, token", [(1, "test-token"), (0, "")], ids=["refused", "no-token"]
+)
+def test_given_a_post_that_cannot_be_made_when_the_pr_comment_runs_then_it_warns_and_exits_0(
+    monkeypatch, tmp_path, capsys, gh_status, token
+):
+    code, _ = _post(monkeypatch, tmp_path, NOT_UTF8_REPORT, gh_status=gh_status, token=token)
+
+    assert code in (0, None)
+    err = capsys.readouterr().err
+    assert "WARNING:" in err and "PR comment" in err
+
+
+def test_given_a_missing_report_when_the_pr_comment_runs_then_it_warns_and_exits_0(
+    monkeypatch, tmp_path, capsys
+):
+    module = _load("post_pr_comment", MIRRORED / "post_pr_comment.py")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "post_pr_comment.py",
+            "--report",
+            str(tmp_path / "none.md"),
+            "--pr",
+            "7",
+            "--run-url",
+            "u",
+        ],
+    )
+    try:
+        module.main()
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+
+    assert code in (0, None)
+    assert "WARNING:" in capsys.readouterr().err
+
+
+def test_given_a_report_that_is_not_utf8_when_issues_are_extracted_then_its_findings_are_read(
+    tmp_path,
+):
+    module = _load("create_issues", MIRRORED / "create_issues.py")
+    report = tmp_path / "report.md"
+    report.write_bytes(NOT_UTF8_REPORT)
+
+    findings = module.extract_findings(str(report))
+
+    assert [(f["id"], f["severity"], f["confidence"]) for f in findings] == [
+        ("CR-001", "HIGH", "CONFIRMED")
+    ]
+
+
+# ── The SARIF converter: a report it cannot decode or open never fails the job ─────────────────
+#
+# Every "Convert report to SARIF" step (the per-agent workflows, the composite action, the Azure
+# templates) runs to_sarif.py without continue-on-error, so it reads leniently like the posters
+# and warns when the report cannot be opened: only gate_report.py decides the job result.
+
+
+def _to_sarif(monkeypatch, report, output):
+    module = _load("to_sarif", MIRRORED / "to_sarif.py")
+    argv = ["to_sarif.py", "--report", str(report), "--output", str(output), "--tool", "t"]
+    monkeypatch.setattr(sys, "argv", argv)
+    try:
+        module.main()
+        return 0
+    except SystemExit as exc:
+        return exc.code
+
+
+def test_given_a_report_that_is_not_utf8_when_converted_to_sarif_then_it_writes_sarif_and_exits_0(
+    monkeypatch, tmp_path
+):
+    report = tmp_path / "report.md"
+    report.write_bytes(NOT_UTF8_REPORT)
+    output = tmp_path / "out.sarif"
+
+    code = _to_sarif(monkeypatch, report, output)
+
+    assert code in (0, None)
+    results = json.loads(output.read_text(encoding="utf-8"))["runs"][0]["results"]
+    assert [result["ruleId"] for result in results] == ["CR-001"]
+
+
+def test_given_a_report_that_cannot_be_opened_when_converted_to_sarif_then_it_warns_and_exits_0(
+    monkeypatch, tmp_path, capsys
+):
+    output = tmp_path / "out.sarif"
+
+    code = _to_sarif(monkeypatch, tmp_path, output)  # A directory: open() raises OSError.
+
+    assert code in (0, None)
+    assert "WARNING:" in capsys.readouterr().err
+    assert not output.exists()
+
+
+# ── Every ID the gate can block on reaches Code Scanning and the issue filer ───────────────────
+#
+# gate_report.py reads any capital-letter ID prefix (threat-delta's DELTA-001 and NEW-001,
+# privacy's PD-001, ...). A finding that fails the gate also gets a SARIF result and an issue.
+
+DELTA_REPORT = (
+    "#### [DELTA-001] — Token leak returns\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n\n"
+    "#### [TM-002] — Prior finding\n**Severity**: LOW\n**Confidence**: PLAUSIBLE\n"
+)
+
+
+def test_given_a_delta_finding_when_converted_to_sarif_then_it_is_a_result():
+    module = _load("to_sarif", MIRRORED / "to_sarif.py")
+    gate = _load("gate_report", MIRRORED / "gate_report.py")
+
+    found = [(f["id"], f["severity"]) for f in module.extract_findings(DELTA_REPORT)]
+
+    assert found == [("DELTA-001", "HIGH"), ("TM-002", "LOW")]
+    assert [m.group(1) for m in gate.HEADING_RE.finditer(DELTA_REPORT)] == ["DELTA-001", "TM-002"]
+
+
+def test_given_a_delta_finding_when_issues_are_extracted_then_it_is_filed(tmp_path):
+    module = _load("create_issues", MIRRORED / "create_issues.py")
+    report = tmp_path / "report.md"
+    report.write_text(DELTA_REPORT, encoding="utf-8")
+
+    found = [(f["id"], f["severity"]) for f in module.extract_findings(str(report))]
+
+    assert found == [("DELTA-001", "HIGH"), ("TM-002", "LOW")]

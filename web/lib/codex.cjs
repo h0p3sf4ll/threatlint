@@ -52,6 +52,12 @@ const CHILD_ENV_NAMES = new Set([
   'APPDATA',
   'LOCALAPPDATA',
 ]);
+/**
+ * What this process is doing with Codex: runs counts the reviews in progress, and signIn is true while
+ * a Settings sign-in (codex-login.cjs) holds the CLI's login. A device sign-in starts by signing Codex
+ * out, so a review and a sign-in in the same profile refuse each other.
+ */
+const activity = { runs: 0, signIn: false };
 
 function executable({
   env = process.env,
@@ -130,7 +136,14 @@ function status({
           : /API key/i.test(result)
             ? 'API key'
             : 'account';
-        resolve({ installed: true, loggedIn, source: loggedIn ? `Codex login (${method})` : null });
+        // Only Codex's own "Not logged in" proves there is no login; a timeout or another failure
+        // cannot tell, and says so with unknown.
+        resolve({
+          installed: true,
+          loggedIn,
+          source: loggedIn ? `Codex login (${method})` : null,
+          ...(!loggedIn && !/^Not logged in\b/im.test(result) ? { unknown: true } : {}),
+        });
       },
     );
   });
@@ -216,6 +229,8 @@ async function runCodex({
   if (!codexPath)
     throw new Error('Codex CLI is not installed. Install Codex, run `codex login`, then retry.');
   if (signal?.aborted) throw Object.assign(new Error('Run cancelled'), { name: 'AbortError' });
+  if (activity.signIn)
+    throw new Error('Codex sign-in is in progress in Settings. Finish or cancel it, then retry.');
   const imageDir = images.length
     ? fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-codex-images-'))
     : null;
@@ -227,6 +242,7 @@ async function runCodex({
     fs.writeFileSync(file, Buffer.from(image.data, 'base64'), { mode: 0o600 });
     return file;
   });
+  activity.runs++;
   try {
     return await new Promise((resolve, reject) => {
       const child = spawnImpl(
@@ -272,7 +288,11 @@ async function runCodex({
           if (lifecycle.settled) return;
           if (code === 0 && completed && !failed && lastMessage.trim())
             return finish(null, lastMessage);
-          const login = /login|auth/i.test(stderr) ? ' Run `codex login` and retry.' : '';
+          const login = /login|auth/i.test(stderr)
+            ? env.THREATLINT_PROFILE_WORKER === '1'
+              ? ' Sign in to Codex again in Settings.'
+              : ' Run `codex login` and retry.'
+            : '';
           finish(new Error(`Codex run did not complete.${login}`));
         },
       });
@@ -297,11 +317,13 @@ async function runCodex({
       child.stdin.end(promptText(systemPrompt, history, userMessage));
     });
   } finally {
+    activity.runs--;
     if (imageDir) fs.rmSync(imageDir, { recursive: true, force: true });
   }
 }
 
 module.exports = {
+  activity,
   runCodex,
   status,
   executable,

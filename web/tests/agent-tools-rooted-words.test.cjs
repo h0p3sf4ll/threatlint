@@ -14,29 +14,14 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const childProcess = require('node:child_process');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const WINDOWS = process.platform === 'win32';
 
 /** A private copy of tools.cjs whose execFile is a recorder, so no command really runs. */
-function loadToolsWithFakeExecFile() {
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args });
-    process.nextTick(() => callback(null, { stdout: 'fake-output\n', stderr: '' }));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadToolsWithFakeExecFile = () => loadRecordedTools({ stdout: 'fake-output\n', raw: true });
 
 /**
  * Runs fn with every file-system call the tools make answered on the text alone and never made:

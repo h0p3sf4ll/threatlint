@@ -1,4 +1,4 @@
-"""Native Anthropic Messages streaming for Claude and Bedrock API keys.
+"""Native Anthropic Messages streaming for Claude, Bedrock and Microsoft Foundry API keys.
 
 Only complete, successful turns enter the bounded, read-only tool loop. HTTP
 errors never expose response bodies or credential-bearing exception messages.
@@ -342,7 +342,7 @@ _CACHE_REJECTED = frozenset({400, 422})
 
 def _cache_fallback_allowed(endpoint: str) -> bool:
     """Whether a first-turn HTTP 400 or 422 may be retried once without cache_control: on every
-    route but the direct Anthropic API (in Python, that is the Bedrock runtime endpoint)."""
+    route but the direct Anthropic API (in Python, the Bedrock runtime and Microsoft Foundry endpoints)."""
     return endpoint != ANTHROPIC_MESSAGES_URL
 
 
@@ -393,16 +393,23 @@ def run_agent(
 ) -> str:
     """Run the existing read-only tools using native Messages request/response blocks."""
     from .bedrock import endpoint as bedrock_endpoint  # noqa: PLC0415
+    from . import foundry  # noqa: PLC0415
     from urllib.parse import urlsplit  # noqa: PLC0415
 
-    # Defense in depth for callers: provider credentials only reach fixed AWS/Anthropic routes.
+    # Defense in depth for callers: provider credentials only reach fixed Anthropic, AWS and Microsoft Foundry
+    # routes. The host's first label picks a candidate (a Bedrock region or a Foundry resource, each validated
+    # strictly), and the endpoint must equal, character for character, the URL built from it: no other scheme,
+    # port, user, path, query, fragment, case or extra label passes.
     if endpoint != ANTHROPIC_MESSAGES_URL:
         try:
             host = urlsplit(endpoint).hostname or ""
-            region = (
-                host.split(".")[1] if host.startswith("bedrock-runtime.") and "." in host else ""
-            )
-            valid = endpoint == bedrock_endpoint(region)
+            label, _, domain = host.partition(".")
+            if domain == foundry.HOST_SUFFIX:
+                valid = endpoint == foundry.messages_url(label)
+            elif label == "bedrock-runtime":
+                valid = endpoint == bedrock_endpoint(domain.split(".")[0])
+            else:
+                valid = False
         except ValueError:
             valid = False
         if not valid:

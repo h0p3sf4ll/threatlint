@@ -11,7 +11,6 @@ variant means deleting the row. The checkers work on text, not on parsed YAML, b
 workflow installs pytest only: a check that needs PyYAML would be skipped on every CI run.
 """
 
-import base64
 import json
 import os
 import re
@@ -24,6 +23,7 @@ from pathlib import Path
 
 import pytest
 from test_ci_azure_per_agent_surface import INTERNAL_TEMPLATE, composed_text
+from helpers.ci_workflows import indent as _indent
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = "<reviewed-commit-sha>"
@@ -184,10 +184,6 @@ BY_NAME = {variant.name: variant for variant in VARIANTS}
 
 
 # --- Reading the variants as text --------------------------------------------------------------
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
 
 
 def nested_blocks(text, key, item=False):
@@ -660,7 +656,8 @@ SCRIPT_ROOTS = ('"$TL_ROOT/', '"$TL_SCRIPTS/', ".threatlint/")
 def script_root_problems(text):
     """Threatlint's helper scripts run from the pinned Threatlint checkout, not from the caller's
     repository, which has no .github/scripts of its own."""
-    scripts = set(re.findall(r"python3 (\"?[^\s\"]+\.py)", text))
+    # Options such as -E may come before the script: `python3 -E "$TL_ROOT/x.py"` is read too.
+    scripts = set(re.findall(r"python3(?:[ \t]+-[A-Za-z]+)*[ \t]+(\"?[^\s\"]+\.py)", text))
     return sorted(f"runs {script}" for script in scripts if not script.startswith(SCRIPT_ROOTS))
 
 
@@ -905,7 +902,7 @@ def diff_base_problems(text):
 # variable for every later step (TL_ROOT, the report, the gate).
 SPEAKS_FOR_OTHERS = re.compile(
     r"anthropic\.Anthropic\(|@anthropic-ai/claude-code|threatlint detect-xshell"
-    r"|python3 \"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
+    r"|python3(?:[ \t]+-[A-Za-z]+)*[ \t]+\"?\S*(?:appsec_api|gate_report|threatlint_chat)\.py"
 )
 SETTABLE = re.compile(r"(?m)^( *)target:[ \t]*\n(?:\1 +\S.*\n)*?\1 +settableVariables:")
 # settableVariables limits only ##vso[task.setvariable]; restricted mode refuses most other
@@ -1057,10 +1054,6 @@ DRIFT = {
     ("gitlab-template", "env-only"): ["$[[ inputs.comment ]]"],
     # PR chat goes through appsec_api.py, which also knows lmstudio; the runner does not.
     ("azure-pr-chat", "vocabulary"): ["provider: claude|openai|github-models|lmstudio"],
-    # The allowedAuthors check reads the comment's author with `python3 -c` in the default working
-    # directory, with SYSTEM_ACCESSTOKEN and the provider keys in its env, so a json.py there runs
-    # first. Owner: the package isolation's P1-7b, which gives this line -I.
-    ("azure-pr-chat", "script-root"): [INLINE_PROBLEM],
     # The reply step runs threatlint_chat.py, which prints the model's answer, with no restriction
     # on the variables it may set or the logging commands it may run. Owner: the decision-9 Part 1
     # package (P1-7b), which owns this template; the per-agent pipelines and the steps template
@@ -1331,7 +1324,7 @@ def test_given_the_internal_per_agent_template_when_a_wrapper_is_read_then_each_
         assert composed != (ROOT / variant.path).read_text(encoding="utf-8")
         assert composed.count("\n") > job.count("\n"), variant.name
         assert "${{ parameters.jobName }}" not in composed, variant.name
-        assert 'python3 "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
+        assert 'python3 -E "$TL_ROOT/.github/scripts/appsec_api.py" \\\n' in composed, variant.name
 
 
 def test_given_the_chain_findings_wrapper_when_it_hands_on_its_defaults_then_the_job_allows_them():
@@ -1505,109 +1498,6 @@ def test_given_two_commits_when_the_runner_plans_a_run_then_the_base_is_the_prev
     assert base != head
 
 
-def shell_commands(block):
-    """The commands of a YAML script list: each `- ` item, a `- |` item being the block under it."""
-    commands, depth = [], None
-    for line in block.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        item = re.match(r"^( *)- (.*)$", line)
-        if item and depth in (None, len(item[1])):
-            depth = len(item[1])
-            commands.append("" if item[2].strip() == "|" else item[2])
-        else:
-            commands[-1] += f"\n{line.strip()}"
-    return [command.strip() for command in commands]
-
-
-# Stands in for git: records its arguments and the configuration its environment carries.
-RECORDING_GIT = """#!/bin/sh
-{
-  printf 'argv'
-  for argument in "$@"; do printf ' <%s>' "$argument"; done
-  printf '\\n'
-  env | grep '^GIT_CONFIG_' | sort
-  printf 'end\\n'
-} >> "$GIT_LOG"
-"""
-
-
-def _bitbucket_fetch(tmp_path, token):
-    """The shared pipeline's commands up to the checkout of Threatlint, as (argv, environment)
-    of every git call, followed by the GIT_CONFIG_* variables left behind for the next command."""
-    (_, block), *_ = nested_blocks(BY_NAME["bitbucket-shared"].text(), "script")
-    commands = shell_commands(block)
-    last = next(n for n, command in enumerate(commands) if "checkout -q FETCH_HEAD" in command)
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    (tools / "git").write_text(RECORDING_GIT, encoding="utf-8", newline="\n")
-    (tools / "git").chmod(0o755)
-    log, after = tmp_path / "git.log", tmp_path / "after.txt"
-    env = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
-    env.update({"GIT_LOG": str(log), "BITBUCKET_WORKSPACE": "acme", "THREATLINT_REF": "a" * 40})
-    if token:
-        env["THREATLINT_CLONE_TOKEN"] = token
-    # Bitbucket runs a step's commands as one script that stops at the first failure.
-    script = "\n".join(
-        ["set -e", *commands[: last + 1], f"env | grep '^GIT_CONFIG_' > '{after}' || true"]
-    )
-
-    result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, env=env, cwd=tmp_path
-    )
-
-    assert result.returncode == 0, result.stderr
-    calls = [record.splitlines() for record in log.read_text(encoding="utf-8").split("end\n")]
-    return [(lines[0], lines[1:]) for lines in calls if lines], after.read_text(encoding="utf-8")
-
-
-def _subcommand(argv):
-    return next(word for word in ("init", "fetch", "checkout") if f"<{word}>" in argv)
-
-
-@POSIX_SHELL
-def test_given_a_private_mirror_when_bitbucket_fetches_threatlint_then_git_gets_the_token_by_env(
-    tmp_path,
-):
-    token = "mirror-token-0123456789"
-    encoded = base64.b64encode(f"x-token-auth:{token}".encode()).decode()
-
-    calls, left_behind = _bitbucket_fetch(tmp_path, token)
-
-    arguments = "\n".join(argv for argv, _ in calls)
-    carried = {_subcommand(argv): environment for argv, environment in calls}
-    # Nothing secret is on a command line, where the process list would show it.
-    assert token not in arguments and encoded not in arguments and "Authorization" not in arguments
-    assert "<fetch>" in arguments and "<https://bitbucket.org/acme/threatlint.git>" in arguments
-    # The header reaches the fetch through git's environment, and only the fetch.
-    assert carried == {
-        "init": [],
-        "fetch": [
-            "GIT_CONFIG_COUNT=1",
-            "GIT_CONFIG_KEY_0=http.extraHeader",
-            f"GIT_CONFIG_VALUE_0=Authorization: Basic {encoded}",
-        ],
-        "checkout": [],
-    }
-    # Later git commands, the runner and the agent do not inherit it.
-    assert left_behind == ""
-
-
-@POSIX_SHELL
-def test_given_a_public_mirror_when_bitbucket_fetches_threatlint_then_no_header_is_sent(tmp_path):
-    calls, left_behind = _bitbucket_fetch(tmp_path, token="")
-
-    assert [environment for _, environment in calls] == [[], [], []]
-    assert not any("Authorization" in argv for argv, _ in calls)
-    assert left_behind == ""
-
-
-def test_given_a_yaml_script_list_when_its_commands_are_read_then_blocks_stay_whole():
-    block = "  # a note\n  - one && two\n  - |\n    if x; then\n      y\n    fi\n  - three\n"
-
-    assert shell_commands(block) == ["one && two", "if x; then\ny\nfi", "three"]
-
-
 @pytest.mark.parametrize("mode, code", [("warn", 0), ("fail", 1), ("", 2)])
 def test_given_a_report_over_the_threshold_when_the_gate_runs_then_only_a_named_mode_decides(
     tmp_path, mode, code
@@ -1743,15 +1633,15 @@ MUTATIONS = [
     (
         "azure-steps",
         "secrets",
-        "npx --yes",
-        'echo "$ANTHROPIC_API_KEY"; npx --yes',
+        '"$claude_dir/node_modules/.bin/claude"',
+        'echo "$ANTHROPIC_API_KEY"; "$claude_dir/node_modules/.bin/claude"',
         ["$ANTHROPIC_API_KEY"],
     ),
     (
         "azure-steps",
         "secrets",
-        'python3 "$TL_ROOT/.github/scripts/gate_report.py"',
-        'python3 "$TL_ROOT/.github/scripts/gate_report.py" --token "$(System.AccessToken)"',
+        'python3 -E "$TL_ROOT/.github/scripts/gate_report.py"',
+        'python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --token "$(System.AccessToken)"',
         ["$(System.AccessToken)"],
     ),
     (
@@ -1802,22 +1692,23 @@ MUTATIONS = [
     (
         "azure-pr-chat",
         "script-root",
-        'python3 "$TL_ROOT/.github/scripts/threatlint_chat.py"',
-        "python3 .github/scripts/threatlint_chat.py",
-        ["runs .github/scripts/threatlint_chat.py", INLINE_PROBLEM],
+        'python3 -E "$TL_ROOT/.github/scripts/threatlint_chat.py"',
+        "python3 -E .github/scripts/threatlint_chat.py",
+        ["runs .github/scripts/threatlint_chat.py"],
     ),
+    # Only the model program needs the guard: the push and pull-request programs run under -I.
     (
         "azure-auto-fix",
         "script-root",
         CHECKOUT_GUARD + "\n",
         "",
-        [STDIN_PROBLEM, STDIN_PROBLEM, STDIN_PROBLEM],
+        [STDIN_PROBLEM],
     ),
     (
         "azure-pr-review",
         "script-root",
-        "python3 - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
-        "python3 << 'PYEOF'\n",
+        "python3 -E - << 'PYEOF'\n" + " " * 10 + CHECKOUT_GUARD + "\n",
+        "python3 -E << 'PYEOF'\n",
         [STDIN_PROBLEM],
     ),
     (
@@ -1883,16 +1774,24 @@ MUTATIONS = [
     ),
     # The other direction: once a drifted variant is fixed, its DRIFT row stops matching.
     ("gitlab-template", "vocabulary", "[claude, openai]", "[claude, openai, github-models]", []),
-    # The pull-request program alone without its guard line.
+    # The pull-request program alone without its -I.
     (
         "azure-auto-fix",
         "script-root",
-        f"python3 - << 'PYEOF'\n          {CHECKOUT_GUARD}\n          # The line above takes the"
-        " working directory, the caller's checkout, off sys.path: a json.py",
-        "python3 - << 'PYEOF'\n          # a json.py",
+        "python3 -I - << 'PYEOF'\n          # -I: neither the working directory, the caller's"
+        " checkout, nor PYTHONPATH is on sys.path,\n          # so no module there (json.py",
+        "python3 - << 'PYEOF'\n          # so no module there (json.py",
         [STDIN_PROBLEM],
     ),
-    ("azure-pr-chat", "script-root", "$(python3 -c 'import", "$(python3 -I -c 'import", []),
+    # The allowedAuthors check without its -I: SYSTEM_ACCESSTOKEN and the provider keys are in its
+    # env, and a json.py in the default working directory would run first.
+    (
+        "azure-pr-chat",
+        "script-root",
+        "$(python3 -I -c 'import",
+        "$(python3 -c 'import",
+        [INLINE_PROBLEM],
+    ),
     # azure-steps: the mode heredoc without -I, and the comment heredoc without -I and its guard
     # line, each show one problem.
     (
@@ -2202,6 +2101,8 @@ steps:
       container: host
   - script: python3 "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
     displayName: Gate
+  - script: python3 -E "$TL_ROOT/.github/scripts/gate_report.py" --report "$REPORT_FILE"
+    displayName: Gate with -E
   - script: threatlint detect-xshell scan --path .
     displayName: 'Detect'
   - bash: npx --yes "@anthropic-ai/claude-code@$TL_CLAUDE_VERSION" -p "$prompt"
@@ -2481,6 +2382,12 @@ BROKEN = {
         lambda: script_root_problems(BROKEN_AZURE + BROKEN_RUNNER_STEP),
         ["runs .github/scripts/gate_report.py", "runs ci/bitbucket_pr_comment.py"],
     ),
+    "helper scripts after an option run from the caller's checkout": (
+        lambda: script_root_problems(
+            "python3 -E .github/scripts/gate_report.py --report r\npython3 -s -E ci/x.py\n"
+        ),
+        ["runs .github/scripts/gate_report.py", "runs ci/x.py"],
+    ),
     "a wider tool list": (
         lambda: tool_problems(BROKEN_GITHUB, "Read,Grep,Glob,Bash"),
         ["allows Read,Write,Bash"],
@@ -2502,6 +2409,8 @@ BROKEN = {
             "Run review (OpenAI) may run any logging command",
             "Gate can set any variable",
             "Gate may run any logging command",
+            "Gate with -E can set any variable",
+            "Gate with -E may run any logging command",
             "Detect can set any variable",
             "Detect may run any logging command",
             "Run Claude Code can set any variable",

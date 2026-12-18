@@ -30,7 +30,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -41,7 +41,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:d274dc6ffb8446b5428007414d5f9e431bd95665d40f208c75b654388e709959",
+              "script": "sha256:bb659b60195a2ce3e0d55e503db25c95d281c96040e3694f4ab4ebf689da5878",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -54,7 +54,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -66,7 +66,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:72b1f3e0a34bea84975a0550edbbd9e28c6ceaaff9dcf2c21db72f6b4ae91ad0",
+              "script": "sha256:b2a396e852251e6b724625074639de232398f54cf8982cdf24ac214b75d86cc2",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -82,7 +82,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:f7114ef286caa2ff2362a5b4af6ebf15f1e78c5bf3b592394deb5191a599b360"
+              "script": "sha256:69a66763872e8286890914d78b11da812b8bb1361e1d5557d99e9985d5072038"
             },
             {
               "condition": "always()",
@@ -96,7 +96,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -160,7 +160,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -226,7 +226,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -237,7 +237,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:ddcc638d6ca77ed15568ee3359e52cc71ac5b639aa6ddd786420e9a4eb795cc8",
+              "script": "sha256:963404671e9c4916b12db467bf4269d0b04db27e23f491894a54777d83115655",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -250,7 +250,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -262,7 +262,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:1783fd0b012e6bab83a9d3d78dadd9e38df05c0c8234d9387989cd0f93271757",
+              "script": "sha256:1b97418317e4aebae11b61446dc21aad7c9016cdcfe3a7f71ab44877681c5d5a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -278,7 +278,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:3b28719a4fe24e6fb7bc31936b6fa00707a07f385290305a11e9a4b6f9743331"
+              "script": "sha256:06ccfa621092c3a39be3075381df853614608094d086bae4433735758b3d8e44"
             },
             {
               "condition": "always()",
@@ -292,7 +292,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -356,7 +356,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -415,7 +415,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:83edc4cf8e51db14f06e052b143106a0c9979bfb5b5b69a34f33afa384d5d220"
+              "script": "sha256:4e5bafcae3dbffe5888a34e04e97aeec419d10a96b3656acd9e8307afd5d1a81"
             },
             {
               "condition": "ne('${{ parameters.reportArtifact }}', '')",
@@ -439,7 +439,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET_SEVERITY": "${{ parameters.targetSeverity }}"
               },
-              "script": "sha256:02fab3581945bb430fa05a1e1f0ef0ae70282ac688653a27ea5fc4d096f98bbf",
+              "script": "sha256:78313575df40ad1e0e73c6035afb312cd02c24867dbf485d8ed1c9bb84cc7f0b",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -455,7 +455,7 @@
               "env": {
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)"
               },
-              "script": "sha256:db67623808c0ccbeda1cf81ed76887a3086a440f493310f1ced58214c2472201"
+              "script": "sha256:17d68630d35242c9346b06bac76a9bc5e1e9f679d7b9675f3b767768e3445a78"
             },
             {
               "condition": "eq(variables['HAS_CHANGES'], 'true')",
@@ -464,7 +464,7 @@
                 "SYSTEM_ACCESSTOKEN": "$(System.AccessToken)",
                 "TL_BASE_BRANCH": "${{ parameters.baseBranch }}"
               },
-              "script": "sha256:507f959622431da92a186a27648edc1fa365212f8324160323606b345f2cb5ea"
+              "script": "sha256:7f177a6fc64b2b7c3bee2020f2569a3329f1dd0bc5e06a0319d487bb590fcc3d"
             },
             {
               "artifact": "appsec-auto-fix-changes-$(Build.BuildId)",
@@ -540,7 +540,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -551,7 +551,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:71328b6f14a9e2c2f4a9bdb2021755ead265ce77d1a53927cdb841a0d397d014",
+              "script": "sha256:dfa94641e5f4c5387b0ce64260968e6bea7f8dcf1fe3da6d8285403f9bead028",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -564,7 +564,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -576,7 +576,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:947dab36a183b2fcf70fc57fb0d62de2c18201ba6363c97fd05ddc1496b5c453",
+              "script": "sha256:75fdb83fe1d9f4d274ec0149f24123691b0fcea582af572f5d50189782bce929",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -592,7 +592,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:4e02d77849bb9ff1488c038ebf7c22556ca41ce2225fa646e504bde5d9e41028"
+              "script": "sha256:8d29871152fb5c02aafef55dd9fd2160cd1d4f64b76c295e0b877e2ea101cf45"
             },
             {
               "condition": "always()",
@@ -606,7 +606,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -670,7 +670,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -736,7 +736,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -747,7 +747,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.frameworks }}"
               },
-              "script": "sha256:e390f2eb048c368c23f6ced312fc066767bb7b5ba8f79bba20817ba5c4caa736",
+              "script": "sha256:dc3c20a9f08352e92ae8a32407d4941683931972c5ea6efa7ac801ab0571170e",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -760,7 +760,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -772,7 +772,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.frameworks }}"
               },
-              "script": "sha256:a18b558185d197548fa80dc0a72ee09db02e995e89c3916502a78801ab484122",
+              "script": "sha256:90471efc7a3aecc66d59138c859b2a59e2c70c3b2c5231d930f62358947bed14",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -788,7 +788,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:aaef33c540b63b5c4b6155c3498040a269be040e9da15dd51502b3f22602e8a3"
+              "script": "sha256:73873bd1d85ac7016f7e41d1dff1717bbd5dfa55c4777d21a103bd796f98ff2f"
             },
             {
               "condition": "always()",
@@ -802,7 +802,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -866,7 +866,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -937,7 +937,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -948,7 +948,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:a197a0c3f65a976ffbd6f61278124cba67b560c13b8201928e44d9eb2a6edc8c",
+              "script": "sha256:179708c8d46ba1956148b581bcb75de1b3cd5e4d5641d06de16d80b5dea7e9ed",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -961,7 +961,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -973,7 +973,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:9da210783eadd535cae70fb5a8a9de9f8d618cc7441ccc872833c4b0d428957b",
+              "script": "sha256:ea0a9c6cbbfcbf3588d332bbe2f16a8e1a97a38fa622446d0ee3ce4f884d69a8",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -989,7 +989,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:0f77dda2083bb38777811a9b5b9ea76b5b00cb404f1c76498822b4f3785b9553"
+              "script": "sha256:cc612b4db977142ce3ec3e84b8fe866bc87835492a405f8673f8e7fe8497bd86"
             },
             {
               "condition": "always()",
@@ -1003,7 +1003,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1067,7 +1067,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -1156,7 +1156,7 @@
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
               "displayName": "Install Anthropic SDK",
-              "script": "sha256:67edddcd229adcfb09b8a7730a119b73a82a15e71104e395745a4417669f61ea"
+              "script": "sha256:e59034b5800e173c3d63311591d64bd0f31e9dcd93791fc42ab99f93b9f902b7"
             },
             {
               "condition": "eq('${{ parameters.provider }}', 'claude')",
@@ -1176,7 +1176,7 @@
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
               "displayName": "Install OpenAI SDK",
-              "script": "sha256:7ab6bdbc8b08546a2744840ee9f2298249107b1acb41fade8f33a0e04d0018ca"
+              "script": "sha256:6ee4f8ad4167660ad79ec895cc85df5f3608010141632e058dbe134d66e7bae6"
             },
             {
               "condition": "in('${{ parameters.provider }}', 'openai', 'github-models')",
@@ -1187,7 +1187,7 @@
                 "PROVIDER": "${{ parameters.provider }}",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:7995dc912f094b59e4dd255f22b4295497407f1ca43461b7899cbf88ef3454ea",
+              "script": "sha256:e9f1314cf5d91538947dcbde20bbe203e0ab7051b70470475434531a12822512",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1208,7 +1208,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:254599743491140fde2ab7f0e6e90f5a2c662ff50623e94f604952be18fefaeb"
+              "script": "sha256:d9a1f01dd421691eb8c1b4275456e0c0857a6d824d007722a176ae04eaa5f0c6"
             },
             {
               "condition": "always()",
@@ -1222,7 +1222,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1292,7 +1292,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -1369,7 +1369,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -1380,7 +1380,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:b376c6b14daa98c55d9c32fcf3ee2b094f9a4ab6137ac7c489e79044a6278128",
+              "script": "sha256:1cb56a243c7fbf67249dac06e75cd4c9776f5a5e72e7f13047ed3569117a19eb",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1393,7 +1393,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -1405,7 +1405,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:1f62aa581abc70b81287a6a300464b8d1ca9b1c0369b5ab4096d186b4205c4dc",
+              "script": "sha256:32655beca75e57c7c04f596b3ada363a0a5dbf0f96f311d9af5a942d42d04774",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1421,7 +1421,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:02c1a95362f4d3daf8ef494c54662cc4975d36ff8f15cc1faf4af37352360b5a"
+              "script": "sha256:492b0919f757aa09b30f18cba5f909570decdcec481cce0b38ee6ca35a60b245"
             },
             {
               "condition": "always()",
@@ -1435,7 +1435,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1499,7 +1499,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -1565,7 +1565,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -1575,7 +1575,7 @@
                 "REPORT_FILE": "$(REPORT_FILE)",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:5f532bf142cd0b110704d6814b0e7be1e6ff4c7ea9f558dae14ef60646cf1651",
+              "script": "sha256:4bb7de128839c3ed638db25ca8e95bf688cedfd771caf18be18f5fe08816929a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1588,7 +1588,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -1599,7 +1599,7 @@
                 "PROVIDER": "${{ parameters.provider }}",
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:e39c2b710f77c62fcf9e90b90c4e4746db2ab00ff2d5be003d6fa5371d78532a",
+              "script": "sha256:ae3cd6ede4577f1a04750177aeb426eef11dc616886bd1c439264102e2621630",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1615,7 +1615,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:e44ea77ec79f94ab5420952311e8d1edacf9d91820b8d5153c09a69c8b7c3f1c"
+              "script": "sha256:9d89c740b7bc5cbf4a41eab67f9726e3792e523ebcd9e4b4d0424a20b0bf9104"
             },
             {
               "condition": "always()",
@@ -1629,7 +1629,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:6168ae9456ddf1fa4773356331522be3fd834ac2755e36fdeaf84661758a6f0c",
+              "script": "sha256:1d39e249ecbc2b61fb2074416643ce36c280ee51f66eb937d4bf8e4ba77f16be",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1693,7 +1693,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -1759,7 +1759,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -1770,7 +1770,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:3e7d69459c624c436241fef399e7135bffdac4c506830f0eff3535f68a64b203",
+              "script": "sha256:f45895f71044ef30400f56e866d7dda50651c30f6d460a3d96063089237f87c4",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1783,7 +1783,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -1795,7 +1795,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:3af517e13ca5c4716a9d80b4ce33cfa5f3c68ff96d5d86563568a7168dfb6031",
+              "script": "sha256:281aea1a385d2e4f2a0b8d352206294e897de0c1036461c95a04a40d971b773f",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1811,7 +1811,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:746a36b18aca1f5980881d7ca3a69675105c78966c6b6980d69d2c2a75522b84"
+              "script": "sha256:b45d52476bcb96836ab2a045a5268b2706eb84c0310d32d08407ae9c37c9d726"
             },
             {
               "condition": "always()",
@@ -1825,7 +1825,7 @@
             {
               "condition": "always()",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:a5d32f1d58c6206268ea888829ae302e3f3e424b36142239bd3a441bd3aefb79",
+              "script": "sha256:a9f0dad5863ab26ae3083a494eb4f33a1246ffc7d97059df50653b2cd228e99c",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1889,7 +1889,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -1960,7 +1960,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -1971,7 +1971,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:028a8baa44258ba5cf7d528074802e054acfbe6fd515220b9dc6dfa77a43bb50",
+              "script": "sha256:1941a90246d6b35904883904cc77ed672a4bfaf57c60e08b6c4e909657256f65",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -1984,7 +1984,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -1996,7 +1996,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": ""
               },
-              "script": "sha256:8d619d41e526d03fb600e73f75d115d15f2672e56b3ac9efb01a8fda3a81a9f9",
+              "script": "sha256:a67cdef04eeaf1bdfee380829a2126764ea3a2c25f98afb0ec8036cd63059ff9",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -2012,7 +2012,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:f8a7f1345f75c49a66d1bf4c361b21b93de03100519b93432b4b79d311307cb7"
+              "script": "sha256:51b7e715ae5d89118d72b6401f4dea4a5cb4cb7eba6f66369d9c14a1fed6c848"
             },
             {
               "condition": "always()",
@@ -2026,7 +2026,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -2090,7 +2090,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },
@@ -2156,7 +2156,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:4eea81ebb0a2e55c7355280d79f7f3e16013ade47f7c2e37e80a1bd53d283333"
+              "script": "sha256:4601edbf5c78fd44e950b769ffacaa18c5eed2e6ca255a3462698516a2094a43"
             },
             {
               "condition": "and(succeeded(), eq('${{ parameters.provider }}', 'claude'))",
@@ -2168,7 +2168,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:df8fc65b30f0101500920087c10e987186814787a55057cb3896265623c81c14",
+              "script": "sha256:378b0b911fcb93426b692812f2596bdaf284ac9dc8a7edc894434bb016a448c6",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -2181,7 +2181,7 @@
               "env": {
                 "TL_MODEL": "${{ parameters.model }}"
               },
-              "script": "sha256:c6525fab2543c1778b4439d8c5a5c3e9c3b1851f9ecef43c1e33253fbc2819a5"
+              "script": "sha256:3bdfa67e389abf41f49d13fccbb906e2a3fb8a78c8a7f8a58532e3cca4c01538"
             },
             {
               "condition": "and(succeeded(), in('${{ parameters.provider }}', 'openai', 'github-models'))",
@@ -2194,7 +2194,7 @@
                 "TL_MODEL": "${{ parameters.model }}",
                 "TL_TARGET": "${{ parameters.target }}"
               },
-              "script": "sha256:8d5333e097c82ab9af07ee4b9248ff1efa38765c991a8416e720d8165e18671b",
+              "script": "sha256:e9ce4efbd613d5bf699bd91f340aa048f879193cc5102770bc31c3a4088fa70d",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -2210,7 +2210,7 @@
             {
               "condition": "always()",
               "displayName": "Convert report to SARIF",
-              "script": "sha256:7fd958a14865e991bcf29b746df06db7aa03b43e954c7db7d1c38bb404762fb9"
+              "script": "sha256:e152fe6312e6b6c672bb525db888c738eac57c337b1d2726d677a5365b444883"
             },
             {
               "condition": "always()",
@@ -2224,7 +2224,7 @@
             {
               "condition": "and(always(), ne(variables['GATE_SEVERITY'], ''))",
               "displayName": "Gate on severity threshold",
-              "script": "sha256:f020a9d97f59e17c06eab69f10a3fc2171f280894ceec10006576fb1a5763d6d",
+              "script": "sha256:e4471f03cc1fe89bc2bbd0ef9f2c34801a4b6e34fcc48f651ea7177b8c43291a",
               "target": {
                 "commands": "restricted",
                 "settableVariables": "none"
@@ -2288,7 +2288,7 @@
           "type": "string"
         },
         {
-          "default": "$(System.AccessToken)",
+          "default": "",
           "name": "githubToken",
           "type": "string"
         },

@@ -4,32 +4,17 @@ const { describe, it } = require('node:test');
 // On Windows the tools' git builder reads the profile folder: a made-up one (private-home.cjs).
 require('./helpers/private-home.cjs').usePrivateHome();
 const assert = require('node:assert/strict');
-const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { startedArguments } = require('./helpers/windows-command-line.cjs');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 
 /**
  * A private copy of tools.cjs whose execFile records each call and answers with `stdout`, so no git
  * process runs. tools.cjs binds execFile when it loads, so the fake is in place for that require only.
  */
-function loadTools(stdout = 'fake-output\n') {
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args: startedArguments(args, options), options });
-    setImmediate(() => callback(null, { stdout, stderr: '' }));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadTools = (stdout = 'fake-output\n') =>
+  loadRecordedTools({ stdout, schedule: setImmediate });
 
 function repository(t, files = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-inventory-pins-'));
@@ -43,6 +28,28 @@ function repository(t, files = {}) {
 
 /** The relative paths a git call was asked to search: everything after the `--` separator. */
 const searched = call => call.args.slice(call.args.indexOf('--') + 1);
+
+/** Makes both stat forms fail with ENOENT for `failing` until the test ends. */
+function failStat(t, failing) {
+  const error = () =>
+    Object.assign(new Error(`ENOENT: no such file or directory, stat '${failing}'`), {
+      code: 'ENOENT',
+    });
+  const { statSync } = fs,
+    { stat } = fs.promises;
+  fs.statSync = (file, ...rest) => {
+    if (path.resolve(String(file)) === failing) throw error();
+    return statSync(file, ...rest);
+  };
+  fs.promises.stat = async (file, ...rest) => {
+    if (path.resolve(String(file)) === failing) throw error();
+    return stat(file, ...rest);
+  };
+  t.after(() => {
+    fs.statSync = statSync;
+    fs.promises.stat = stat;
+  });
+}
 
 function trySymlink(target, link, type) {
   try {
@@ -161,19 +168,19 @@ describe('Feature: the Grep file selection', () => {
     assert.deepEqual(searched(calls[0]), ['big/exact.txt']);
   });
 
-  it('Scenario: Given 3,001 small files, when Grep runs, then 30 ordered git calls carry the first 3,000 sorted paths', async t => {
+  it('Scenario: Given 3,001 small files and a stat that fails on the last, when Grep runs, then 30 ordered git calls carry the first 3,000 sorted paths and results return instead of a tool error', async t => {
     const files = {};
     for (let index = 0; index < 3001; index++)
       files[`d${index % 7}/f${String(index).padStart(4, '0')}.txt`] = 'x\n';
     const root = repository(t, files);
-    const expected = Object.keys(files)
-      .sort((a, b) => (a < b ? -1 : Number(a > b)))
-      .slice(0, 3000);
+    const sorted = Object.keys(files).sort((a, b) => (a < b ? -1 : Number(a > b)));
+    // Grep stops checking file sizes once it has 3,000 files, so the 3,001st is never stat'ed.
+    failStat(t, path.join(root, sorted[3000]));
     const { tools, calls } = loadTools();
     const result = await tools.executeTool('Grep', { pattern: 'x' }, root);
     assert.equal(result, 'fake-output\n'.repeat(30));
     assert.equal(calls.length, 30);
-    assert.deepEqual(calls.map(searched).flat(), expected);
+    assert.deepEqual(calls.map(searched).flat(), sorted.slice(0, 3000));
     assert.ok(calls.every(call => searched(call).length === 100));
   });
 
@@ -192,25 +199,7 @@ describe('Feature: the Grep file selection', () => {
 
   it('Scenario: Given a file whose stat fails before the 3,000th eligible file, when Grep runs, then the reply is the stat error', async t => {
     const root = repository(t, { 'a/one.txt': 'x\n', 'a/two.txt': 'x\n', 'b/three.txt': 'x\n' });
-    const failing = path.join(root, 'a', 'two.txt');
-    const error = () =>
-      Object.assign(new Error(`ENOENT: no such file or directory, stat '${failing}'`), {
-        code: 'ENOENT',
-      });
-    const { statSync } = fs,
-      { stat } = fs.promises;
-    fs.statSync = (file, ...rest) => {
-      if (path.resolve(String(file)) === failing) throw error();
-      return statSync(file, ...rest);
-    };
-    fs.promises.stat = async (file, ...rest) => {
-      if (path.resolve(String(file)) === failing) throw error();
-      return stat(file, ...rest);
-    };
-    t.after(() => {
-      fs.statSync = statSync;
-      fs.promises.stat = stat;
-    });
+    failStat(t, path.join(root, 'a', 'two.txt'));
     const { tools, calls } = loadTools();
     const result = await tools.executeTool('Grep', { pattern: 'x' }, root);
     assert.ok(

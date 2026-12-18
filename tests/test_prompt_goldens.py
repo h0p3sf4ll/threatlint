@@ -623,18 +623,10 @@ def test_given_windows_when_the_installers_write_agent_files_then_they_are_crlf_
         assert b"\r" not in data, copied
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS behaviour")
-def test_given_macos_when_the_installers_write_agent_files_then_every_file_is_lf():
-    """Defect, pinned as it is today (it differs from Windows): agent files and the copied commands
-    and skills are LF."""
-    for client, data in [*_installed_agent_files(), *_copied_files()]:
-        assert b"\r" not in data, client
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux behaviour")
-def test_given_linux_when_the_installers_write_agent_files_then_every_file_is_lf():
-    """Defect, pinned as it is today (it differs from Windows): agent files and the copied commands
-    and skills are LF."""
+@pytest.mark.skipif(sys.platform == "win32", reason="macOS and Linux behaviour")
+def test_given_macos_or_linux_when_the_installers_write_agent_files_then_every_file_is_lf():
+    """Defect, pinned as it is today (it differs from Windows): on macOS and Linux agent files and
+    the copied commands and skills are LF."""
     for client, data in [*_installed_agent_files(), *_copied_files()]:
         assert b"\r" not in data, client
 

@@ -240,7 +240,6 @@ function createAuth0Management({
     listMembers: org =>
       pages(`organizations/${identifier(org, ORGANIZATION)}/members`, 'members', true),
     getUser: user => request('GET', `users/${subject(user)}`, undefined, { missing: true }),
-    usersByEmail: email => request('GET', `users-by-email?email=${encodeURIComponent(email)}`),
     getOrganizationByName: name =>
       request('GET', `organizations/name/${encodeURIComponent(name)}`, undefined, {
         missing: true,

@@ -19,6 +19,7 @@ const FIELDS = new Set([
   'efforts',
   'codexDaybreak',
   'bedrockRegion',
+  'foundryResource',
   'lmstudioUrl',
   'remoteAuthorizations',
 ]);
@@ -59,6 +60,14 @@ function normalizePreferences(value) {
     (bedrockRegion.trim() && !/^[a-z]{2,5}(?:-[a-z0-9]+)+-\d{1,2}$/.test(bedrockRegion.trim()))
   )
     throw new HttpError('Enter a valid AWS region');
+  // A Microsoft Foundry resource name (it becomes <name>.services.ai.azure.com), never a URL.
+  const foundryResource = value.foundryResource === undefined ? '' : value.foundryResource;
+  if (
+    typeof foundryResource !== 'string' ||
+    foundryResource.length > 64 ||
+    (foundryResource.trim() && !/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$/i.test(foundryResource.trim()))
+  )
+    throw new HttpError('Enter a Microsoft Foundry resource name such as my-foundry');
   if (
     value.lmstudioUrl !== undefined &&
     (typeof value.lmstudioUrl !== 'string' || value.lmstudioUrl.length > 2048)
@@ -78,6 +87,8 @@ function normalizePreferences(value) {
     ...(efforts ? { efforts } : {}),
     codexDaybreak: value.codexDaybreak ?? false,
     bedrockRegion: bedrockRegion.trim(),
+    // Only when set, so a preferences file without Foundry stays as it was.
+    ...(foundryResource.trim() ? { foundryResource: foundryResource.trim().toLowerCase() } : {}),
     lmstudioUrl,
   };
 }

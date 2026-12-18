@@ -22,26 +22,12 @@ const {
   readWindowsCommandLine,
   startedArguments,
 } = require('./helpers/windows-command-line.cjs');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 
 const WINDOWS = process.platform === 'win32';
 
 /** A private copy of tools.cjs whose execFile is a recorder, so no command really runs. */
-function loadToolsWithFakeExecFile() {
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args: startedArguments(args, options), raw: args, options });
-    process.nextTick(() => callback(null, { stdout: 'fake-output\n', stderr: '' }));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadToolsWithFakeExecFile = () => loadRecordedTools({ stdout: 'fake-output\n' });
 
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-winpaths-')));

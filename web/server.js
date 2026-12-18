@@ -264,6 +264,17 @@ function createWorkbench(options = {}) {
   server.once('listening', () => {
     if (awsParameters.autoLoad()) void awsParameters.pull().catch(() => {});
   });
+  // A sign-in signs Codex out, so it waits for every review, review set and agent job in this
+  // worker, not only a Codex child running now. Read at request time: some are registered below.
+  const codexLogin = require('./lib/codex-login.cjs').registerCodexLoginRoutes(app, {
+    ...options.integrations?.codexLogin,
+    reviewsActive: () =>
+      sets.active ||
+      socketOperations > 0 ||
+      mcpActivity.active > 0 ||
+      sidekick.active ||
+      runtime.active === true,
+  });
   registerModelPreferenceRoutes(app, { store });
   registerUiPreferenceRoutes(app, { store });
   const sources = registerSourceRoutes(app, { store, scm, integrations: options.integrations });
@@ -426,6 +437,7 @@ function createWorkbench(options = {}) {
     res.json({
       busy:
         activeRequestCount() > 0 ||
+        codexLogin.active ||
         mcpActivity.active > 0 ||
         socketOperations > 0 ||
         sets.active ||
@@ -467,6 +479,7 @@ function createWorkbench(options = {}) {
 
   async function close() {
     awsParameters.close();
+    codexLogin.close();
     pipeline.abortAll();
     // Every set of every kind, and a kept review's ServiceNow update retry (avit-runs.cjs).
     const setsClosing = Promise.all([sets.close(), avitRuns.closeRetries()]);

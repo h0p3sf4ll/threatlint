@@ -9,12 +9,13 @@ import urllib.error
 import urllib.parse
 
 import pytest
+from helpers.integrations import Fake, http_error, run
 
 from threatlint import avit_resolve as ar
 from threatlint import cli
 from threatlint import parameter_store
 from threatlint import servicenow as sn
-from threatlint.integrations import common as base, reviewable, verbs
+from threatlint.integrations import common as base, reviewable
 from threatlint.integrations.findings_management import defectdojo
 from threatlint.integrations.scanning import sonarqube
 from threatlint.integrations.common import IntegrationError
@@ -22,47 +23,6 @@ from threatlint.integrations.common import IntegrationError
 DOJO = "https://dojo.example.test"
 SONAR = "https://sonar.example.test"
 DOCX = b"PK-docx"
-
-
-def run(args) -> int:
-    """Dispatch like the CLI: the parser stores the integration on the namespace."""
-    args.integration = reviewable()[args.command]
-    return verbs.cmd_integration(args)
-
-
-class Fake:
-    """Records every call; `routes` maps (method, path-prefix) to a response or a callable."""
-
-    def __init__(self, routes):
-        self.routes, self.calls = routes, []
-
-    def __call__(self, url, *, label, headers, method="GET", data=None, hints=None):
-        parts = urllib.parse.urlsplit(url)
-        self.calls.append(
-            {
-                "method": method,
-                "path": parts.path,
-                "query": dict(urllib.parse.parse_qsl(parts.query)),
-                "data": data,
-                "headers": headers,
-                "url": url,
-            }
-        )
-        for (route_method, prefix), response in sorted(
-            self.routes.items(), key=lambda entry: -len(entry[0][1])
-        ):
-            if route_method == method and parts.path.startswith(prefix):
-                return response(self.calls[-1]) if callable(response) else response
-        raise AssertionError(f"unexpected {method} {url}")
-
-    def writes(self):
-        return [(call["method"], call["path"]) for call in self.calls if call["method"] != "GET"]
-
-
-def http_error(status):
-    error = IntegrationError(f"HTTP {status}")
-    error.status = status
-    return error
 
 
 FINDING = {

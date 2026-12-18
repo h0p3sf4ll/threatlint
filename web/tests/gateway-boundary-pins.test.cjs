@@ -14,13 +14,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const net = require('node:net');
 const express = require('express');
 const { WebSocket, WebSocketServer } = require('ws');
 const { createWebApp } = require('../web-server.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { createManagementFixture } = require('./helpers/auth0-management.cjs');
 const { loadPatched } = require('./helpers/patched-module.cjs');
+const { closedPort, boundPort } = require('./helpers/ports.cjs');
 
 const COMPANIES = [{ slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' }];
 const WORKER_TOKEN = 'fixture-boundary-worker-token';
@@ -73,44 +73,6 @@ async function within(promise, awaited, ms = 10_000) {
 
 function listen(server, port = 0) {
   return new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
-}
-
-/**
- * A loopback port nothing listens on, for a worker port that refuses connections: one the system
- * gave this test and that it closed again.
- */
-async function closedPort() {
-  const reserve = net.createServer();
-  await listen(reserve);
-  const port = reserve.address().port;
-  await new Promise(resolve => reserve.close(resolve));
-  return port;
-}
-
-/**
- * A loopback port that stays bound until the gateway serves it: holder listens on port 0, and
- * serveOn(server) hands holder's listening handle to server (server.listen(handle)). Reserving a
- * port, closing it and listening again later let a test file running in parallel take it first
- * (EADDRINUSE under load). close() releases the port when it was never handed over.
- */
-async function boundPort() {
-  const holder = net.createServer();
-  await listen(holder);
-  let handedOver = false;
-  return {
-    port: holder.address().port,
-    serveOn: server =>
-      new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(holder, () => {
-          server.off('error', reject);
-          handedOver = true;
-          resolve();
-        });
-      }),
-    close: () =>
-      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
-  };
 }
 
 /** Waits until check() is true, polling on real timers, or fails with message after ms. */
@@ -459,10 +421,12 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'POST /auth/logout [3]',
       'GET /auth/organizations [3]',
       'POST /auth/organizations [3]',
+      'POST /auth/invitations/accept [3,3,3,3]',
       'USE /auth [2]',
       'GET /vendor/auth0-spa-js.js [2]',
       'GET /login [2]',
       'GET /login.html [2]',
+      'GET /invite [2]',
       'GET /login.js [2]',
       'GET /auth0-client.js [2]',
       'GET /login.css [2]',
@@ -471,7 +435,12 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'GET /c/:slug /c/:slug/ /c/:slug/login [3]',
       'USE * [3]',
       'GET /api/access [3]',
-      'GET /api/access/candidates [3]',
+      'GET /api/access/invitations [3]',
+      'POST /api/access/invitations [3,3]',
+      'POST /api/access/invitations/:id/resend [3]',
+      'DELETE /api/access/invitations/:id [3]',
+      'POST /api/access/invitations/:id/approve [3,3]',
+      'POST /api/access/invitations/:id/decline [3,3]',
       'POST /api/access/members [3,3]',
       'DELETE /api/access/members/:subject [3]',
       'management',
@@ -635,6 +604,10 @@ describe("Feature: the worker proxy relays a worker's reply without its cookies 
       'referrer-policy',
     ])
       assert.equal(response.headers[name], own.get(name), name);
+    assert.match(
+      own.get('content-security-policy'),
+      /connect-src 'self' ws: wss: https:\/\/tenant\.auth0\.test/,
+    );
     assert.equal(response.headers['cache-control'], 'no-store');
     assert.equal(response.headers['x-frame-options'], 'DENY');
     assert.equal(response.headers['access-control-allow-origin'], '*');
@@ -1055,7 +1028,8 @@ describe('Feature: the gateway shuts down in a fixed order', () => {
     const stalled = deferred(),
       gate = deferred();
     let stalling = false;
-    const target = `/api/v2/users/${encodeURIComponent('github|member')}`;
+    // The member list the role change reads from Auth0 inside organizations.serialize.
+    const target = '/api/v2/organizations/org_Acme/members';
     const gateway = await startGateway(t, {
       managed: true,
       managementGate: url => {

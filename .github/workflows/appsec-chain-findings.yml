@@ -213,8 +213,9 @@ jobs:
             --output "$REPORT_FILE"
 
       # ─── Upload artifact ──────────────────────────────────────────────────
+      # With nothing collected there is no report: the collect step's notice is the run's result.
       - name: Upload chain report
-        if: always()
+        if: always() && steps.collect.outputs.count != '0'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: appsec-chain-findings-report-${{ github.run_id }}
@@ -242,8 +243,9 @@ jobs:
         continue-on-error: true
 
       # ─── Gate: warn (default) or fail on chains at or above threshold ──────
+      # Skipped when nothing was collected: no report was written, and that run is a no-op.
       - name: Gate on severity threshold
-        if: always() && env.GATE_SEVERITY != ''
+        if: always() && env.GATE_SEVERITY != '' && steps.collect.outputs.count != '0'
         run: |
           python3 .github/scripts/gate_report.py \
             --report "$REPORT_FILE" \

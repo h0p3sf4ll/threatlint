@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { isCommandSafe, safeResolvePath, executeTool } = require('../lib/tools.cjs');
-const { startedArguments } = require('./helpers/windows-command-line.cjs');
+const { loadRecordedTools } = require('./helpers/tools-recorder.cjs');
 
 // linkless is directory without the link to an outside folder: on Windows git status, git ls-files
 // and git grep are refused in a folder that holds one (decision 7 of the git isolation).
@@ -142,23 +142,7 @@ describe('Actual repository tool boundary', () => {
  * A private copy of tools.cjs whose execFile is a recorder, so no program starts. tools.cjs binds
  * execFile when it loads, so the fake is in place for that require only.
  */
-function loadToolsWithRecorder() {
-  const childProcess = require('node:child_process');
-  const modulePath = require.resolve('../lib/tools.cjs');
-  const original = childProcess.execFile;
-  const calls = [];
-  delete require.cache[modulePath];
-  childProcess.execFile = (file, args, options, callback) => {
-    calls.push({ file, args: startedArguments(args, options), options });
-    process.nextTick(() => callback(null, { stdout: 'ok\n', stderr: '' }));
-  };
-  try {
-    return { tools: require(modulePath), calls };
-  } finally {
-    childProcess.execFile = original;
-    delete require.cache[modulePath];
-  }
-}
+const loadToolsWithRecorder = () => loadRecordedTools();
 
 // Every git subcommand the Bash validator allows, with arguments, and the words the tool puts
 // before them: the argument list git starts with, which a failing command echoes to the model.

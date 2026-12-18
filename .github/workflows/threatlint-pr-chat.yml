@@ -110,4 +110,4 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TL_PROVIDER: ${{ inputs.provider || vars.THREATLINT_CHAT_PROVIDER || 'claude' }}
           TL_MODEL: ${{ inputs.model || vars.THREATLINT_CHAT_MODEL || '' }}
-        run: python3 .threatlint/.github/scripts/threatlint_chat.py --platform github
+        run: python3 -E .threatlint/.github/scripts/threatlint_chat.py --platform github

@@ -11,12 +11,12 @@ import hashlib
 import os
 import re
 import subprocess
-import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers.git_scratch import Evidence, Scratch, environments_started
 
 from threatlint import agent_tools
 
@@ -310,24 +310,11 @@ def test_given_a_grep_tool_call_when_it_runs_then_the_parent_environment_is_inhe
     assert calls[0][1]["cwd"] == str(repo)
 
 
-def _environments_started(monkeypatch) -> list[dict[str, str]]:
-    """The environment of every program the tools start from now on, through the _run_program
-    seam; nothing starts, and each program answers "ok"."""
-    environments = []
-
-    def run(args, **options):
-        environments.append(options["env"])
-        return SimpleNamespace(stdout="ok", stderr="", returncode=0)
-
-    monkeypatch.setattr(agent_tools, "_run_program", run)
-    return environments
-
-
 def _temporary_folders_started(repo: Path, monkeypatch, temp: str, tmp: str) -> list[dict]:
     """TEMP and TMP as each program the Bash tool starts (git, and cat) gets them."""
     monkeypatch.setenv("TEMP", temp)
     monkeypatch.setenv("TMP", tmp)
-    environments = _environments_started(monkeypatch)
+    environments = environments_started(monkeypatch)
     for command in ("git status", "cat src/app.py"):
         assert agent_tools._tool_bash(str(repo), command) == "ok"
     assert len(environments) == 2
@@ -683,15 +670,18 @@ def test_given_a_file_over_2_mb_when_read_then_it_is_refused(repo):
     assert result == "Error: file exceeds the 2 MB inspection limit"
 
 
-def test_given_more_than_500_glob_matches_when_globbed_then_500_sorted_paths_return_silently(repo):
+def test_given_more_glob_matches_than_the_cap_when_globbed_then_the_first_sorted_paths_return_silently(
+    repo, monkeypatch
+):
+    # Real files on a real glob; the cap is lowered so the smoke stays cheap. The 500 itself is
+    # pinned by the 12,000-match test below.
+    monkeypatch.setattr(agent_tools, "_MAX_GLOB_RESULTS", 5)
     folder = repo / "many"
     folder.mkdir()
-    for n in range(501):
+    for n in reversed(range(6)):
         (folder / f"f{n:04d}.txt").write_bytes(b"")
     lines = agent_tools._tool_glob(str(repo), "many/*.txt").split("\n")
-    assert len(lines) == 500
-    assert lines[0] == os.path.join("many", "f0000.txt")
-    assert lines[-1] == os.path.join("many", "f0499.txt")
+    assert lines == [os.path.join("many", f"f{n:04d}.txt") for n in range(5)]
 
 
 def test_given_12000_glob_matches_when_globbed_then_the_checks_stop_at_the_cap_and_the_output_is_unchanged(
@@ -833,9 +823,18 @@ def test_given_a_model_tool_call_when_dispatched_then_handlers_coerce_or_refuse(
         "ls -LR .",
         "ls -lL src",
         "ls --deref src",
+        # git runs core.alternateRefsCommand from the repository's own configuration for these.
+        "git log --alternate-refs -p",
+        "git log --alternate-refs",
+        "git rev-list --alternate-refs",
+        "git rev-list --all --alternate-refs --count",
+        "git show --alternate-refs HEAD",
+        "git shortlog --alternate-refs",
+        "git blame --alternate-refs src/app.py",
+        "git rev-list --alternate=x",
     ],
 )
-def test_given_a_symlink_following_option_when_bash_runs_then_it_is_refused_unexecuted(
+def test_given_a_symlink_following_or_alternate_refs_option_when_bash_runs_then_it_is_refused_unexecuted(
     repo, recorded_run, command
 ):
     calls = recorded_run()
@@ -893,36 +892,6 @@ def test_given_the_tool_schemas_when_offered_to_models_then_the_names_and_parame
         "Grep": (["pattern"], ["flags", "path", "pattern"]),
         "Glob": (["pattern"], ["pattern"]),
     }
-
-
-@pytest.mark.parametrize(
-    ("command", "tail"),
-    [
-        ("cat src/app.py", ["cat", "src/app.py"]),
-        ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
-        # On Windows find.exe expands a wildcard itself, so no find word may hold one there.
-        pytest.param(
-            "find . -name '*.py'",
-            ["find", ".", "-name", "*.py"],
-            marks=pytest.mark.skipif(os.name == "nt", reason="a find wildcard on Windows"),
-        ),
-        pytest.param(
-            "find src -name '*.py' -type f",
-            ["find", "src", "-name", "*.py", "-type", "f"],
-            marks=pytest.mark.skipif(os.name == "nt", reason="a find wildcard on Windows"),
-        ),
-        ("grep -rn token src", ["grep", "-rn", "token", "src"]),
-        ("git log -p", ["log", "--no-ext-diff", "--no-textconv", "-p"]),
-        ("git rev-list --all", ["rev-list", "--all"]),
-        ("git log -- '*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "*.py"]),
-        ("git ls-files 'src/*.py'", ["ls-files", "src/*.py"]),
-    ],
-)
-def test_given_an_honest_inspection_command_when_validated_then_it_runs_with_its_arguments(
-    repo, command, tail
-):
-    argv = agent_tools._validate_bash(str(repo), command)
-    assert argv[-len(tail) :] == tail
 
 
 def test_given_a_wildcard_operand_that_climbs_out_when_bash_runs_then_it_is_refused_unexecuted(
@@ -989,28 +958,6 @@ def test_given_a_long_option_that_is_not_files0_from_when_validated_then_it_pass
     assert agent_tools._validate_bash(str(repo), command) == argv
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git log --alternate-refs -p",
-        "git log --alternate-refs",
-        "git rev-list --alternate-refs",
-        "git rev-list --all --alternate-refs --count",
-        "git show --alternate-refs HEAD",
-        "git shortlog --alternate-refs",
-        "git blame --alternate-refs src/app.py",
-        "git rev-list --alternate=x",
-    ],
-)
-def test_given_git_alternate_refs_when_bash_runs_then_it_is_refused_unexecuted(
-    repo, recorded_run, command
-):
-    # git runs core.alternateRefsCommand from the repository's own configuration for it.
-    calls = recorded_run()
-    assert agent_tools._tool_bash(str(repo), command) == OPTION_REFUSAL
-    assert calls == []
-
-
 @pytest.mark.parametrize("command", ["git log -p", "git rev-list --all", "git status"])
 def test_given_an_allowed_git_command_when_validated_then_the_alternate_refs_command_is_emptied(
     repo, command
@@ -1034,113 +981,6 @@ def _git_version() -> tuple[int, int]:
     return (int(found[1]), int(found[2])) if found else (0, 0)
 
 
-class _Scratch:
-    """A temporary folder with marker scripts, made-up outside files and scratch repositories. Its
-    own git calls read no system or global configuration; the tool's git reads a private HOME."""
-
-    def __init__(self, folder: Path, monkeypatch):
-        self.folder = folder
-        home = folder / "home"
-        home.mkdir()
-        empty = folder / "empty-global"
-        empty.write_text("", encoding="utf-8")
-        (folder / "markers").mkdir()
-        # The Bash tool passes HOME on: a home of its own, so no developer setting is read.
-        monkeypatch.setenv("HOME", str(home))
-        self.env = {
-            "PATH": os.environ.get("PATH", ""),
-            "HOME": str(home),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": str(empty),
-            "GIT_TERMINAL_PROMPT": "0",
-            "GIT_AUTHOR_NAME": "Scratch Author",
-            "GIT_AUTHOR_EMAIL": "author@scratch.invalid",
-            "GIT_COMMITTER_NAME": "Scratch Author",
-            "GIT_COMMITTER_EMAIL": "author@scratch.invalid",
-            "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
-            "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
-        }
-        if os.name == "nt":
-            self.env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
-
-    @staticmethod
-    def text(path: Path | str) -> str:
-        """A path as git and a POSIX shell read it on every system: forward slashes."""
-        return str(path).replace("\\", "/")
-
-    def git(self, cwd: Path, *args: str, data: bytes | None = None) -> str:
-        result = subprocess.run(
-            ["git", *args], cwd=cwd, env=self.env, input=data, capture_output=True, check=False
-        )
-        assert result.returncode == 0, result.stderr.decode(errors="replace")
-        return result.stdout.decode().strip()
-
-    @staticmethod
-    def write(path: Path, text: str) -> Path:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
-        return path
-
-    @staticmethod
-    def append(path: Path, text: str) -> None:
-        with path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-
-    def marker_at(self, path: Path, name: str) -> str:
-        """A marker script at path whose whole effect is to write markers/<name>."""
-        marker = self.text(self.folder / "markers" / name)
-        self.write(path, f'#!/bin/sh\necho "$0 $*" >> "{marker}"\n')
-        path.chmod(0o755)
-        return self.text(path)
-
-    def marker(self, name: str) -> str:
-        return self.marker_at(self.folder / "bin" / f"tlmark-{name}", name)
-
-    def markers(self) -> list[str]:
-        return sorted(entry.name for entry in (self.folder / "markers").iterdir())
-
-    def clear(self) -> None:
-        for entry in (self.folder / "markers").iterdir():
-            entry.unlink()
-
-    def repo(self, name: str) -> Path:
-        """A repository with two committed files and a clean work tree."""
-        root = self.folder / name
-        root.mkdir()
-        self.git(root, "init", "-q", "-b", "main")
-        self.write(root / "a.txt", "alpha one\n")
-        self.write(root / "b.txt", "beta one\n")
-        self.git(root, "add", "-A")
-        self.git(root, "commit", "-q", "-m", "base")
-        return root
-
-    @staticmethod
-    def loose(git_dir: Path, kind: str, body: bytes) -> str:
-        """Writes one loose object by hand, as git hash-object -w would, and returns its id."""
-        data = f"{kind} {len(body)}".encode() + b"\0" + body
-        oid = hashlib.sha1(data).hexdigest()
-        path = git_dir / "objects" / oid[:2] / oid[2:]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(zlib.compress(data))
-        return oid
-
-
-@dataclass(frozen=True)
-class _Evidence:
-    """What shows that git acted: a marker it started, text it printed, or text it left out."""
-
-    marker: str = ""
-    prints: str = ""
-    hides: str = ""
-
-    def acted(self, scratch: _Scratch, output: str) -> bool:
-        if self.marker:
-            return self.marker in scratch.markers()
-        if self.prints:
-            return self.prints in output
-        return self.hides not in output
-
-
 @dataclass(frozen=True)
 class _Case:
     """One hostile setting: the variables that each stop it, the git version it needs, and why it
@@ -1155,7 +995,7 @@ class _Case:
     since_each: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
-def _commit(scratch: _Scratch, root: Path, tree: str, parents: list[str], message: str) -> str:
+def _commit(scratch: Scratch, root: Path, tree: str, parents: list[str], message: str) -> str:
     """A commit object written by hand (no hook, editor or signing program can run)."""
     who = "Scratch Author <author@scratch.invalid> 1767225600 +0000"
     lines = [f"tree {tree}", *(f"parent {parent}" for parent in parents)]
@@ -1163,7 +1003,7 @@ def _commit(scratch: _Scratch, root: Path, tree: str, parents: list[str], messag
     return scratch.loose(root / ".git", "commit", body.encode())
 
 
-def _partial_clone(scratch: _Scratch, extra_configuration: str = "") -> Path:
+def _partial_clone(scratch: Scratch, extra_configuration: str = "") -> Path:
     """A partial clone made by hand: HEAD's commit and tree are there, its blob is not, and the
     promisor remote's upload-pack program is a marker script."""
     server = scratch.folder / "server"
@@ -1184,8 +1024,8 @@ def _partial_clone(scratch: _Scratch, extra_configuration: str = "") -> Path:
     return root
 
 
-def _lazy_fetch(scratch: _Scratch):
-    return _partial_clone(scratch), "git show HEAD:a.txt", _Evidence(marker="uploadpack")
+def _lazy_fetch(scratch: Scratch):
+    return _partial_clone(scratch), "git show HEAD:a.txt", Evidence(marker="uploadpack")
 
 
 # The interim table's rows are gone but two: the rows that kept git from starting a program
@@ -1273,7 +1113,7 @@ def _prove_case(tmp_path: Path, monkeypatch, case: _Case) -> None:
         # a stale index, and then has no reason to run post-index-change again).
         folder = tmp_path / f"run{len(runs)}"
         folder.mkdir()
-        scratch = _Scratch(folder, monkeypatch)
+        scratch = Scratch(folder, monkeypatch)
         root, command, evidence = case.build(scratch)
         variables = {k: v for k, v in _FULL_VARIABLES.items() if k not in drop_variables}
         monkeypatch.setattr(agent_tools, "_GIT_NETWORK_VARIABLES", variables)
@@ -1296,7 +1136,7 @@ def test_given_a_control_that_never_acts_when_its_case_runs_then_the_case_fails_
 ):
     case = _Case(
         "a-control-that-never-acts",
-        lambda scratch: (scratch.repo("plain"), "git log -1", _Evidence(marker="never")),
+        lambda scratch: (scratch.repo("plain"), "git log -1", Evidence(marker="never")),
     )
     with pytest.raises(pytest.fail.Exception, match="git exited with status 0"):
         _prove_case(tmp_path, monkeypatch, case)
@@ -1336,7 +1176,7 @@ def test_given_a_text_conversion_driver_when_bash_runs_git_blame_on_windows_then
             "on Linux and macOS the tools pass no temporary folder: git takes /tmp, as before"
         )
     _without_the_tools_git_directory(monkeypatch)
-    scratch = _Scratch(tmp_path, monkeypatch)
+    scratch = Scratch(tmp_path, monkeypatch)
     root = scratch.repo("converted")
     scratch.write(root / ".gitattributes", "d.txt diff=tlconv\n")
     scratch.write(root / "d.txt", "delta one\n")
@@ -1369,7 +1209,7 @@ def test_given_a_text_conversion_driver_when_bash_runs_git_blame_on_windows_then
         )
 
 
-def _honest_history(scratch: _Scratch) -> Path:
+def _honest_history(scratch: Scratch) -> Path:
     """Three commits, a renamed file, a staged change, a work-tree change and an untracked file."""
     root = scratch.repo("honest")
     scratch.write(root / "a.txt", "alpha one\nalpha two\n")
@@ -1383,7 +1223,7 @@ def _honest_history(scratch: _Scratch) -> Path:
     return root
 
 
-def _honest_filtered(scratch: _Scratch) -> Path:
+def _honest_filtered(scratch: Scratch) -> Path:
     """Git LFS-style settings with a made-up filter: a script that passes its input through with
     shell builtins only and writes a marker, so a test sees that the filter still runs."""
     root = _honest_history(scratch)
@@ -1417,7 +1257,7 @@ def test_given_git_lfs_style_settings_when_bash_runs_git_status_without_the_tool
     # With the tool's own git directory turned off, git reads the repository's .git and its own
     # filters run: the same answer, so the next scenario's empty marker list is the isolation's.
     _without_the_tools_git_directory(monkeypatch)
-    scratch = _Scratch(tmp_path, monkeypatch)
+    scratch = Scratch(tmp_path, monkeypatch)
     root = _honest_filtered(scratch)
     scratch.clear()
     assert agent_tools._tool_bash(str(root), "git status --porcelain") == " M a.txt\n?? new.txt\n"
@@ -1429,7 +1269,7 @@ def test_given_git_lfs_style_settings_when_bash_runs_git_status_then_the_tools_o
 ):
     # The tool's own git directory defines no filter driver, so the attribute names none: git hashes
     # the file as it is (the made-up filter passes its input through, so the answer is the same).
-    scratch = _Scratch(tmp_path, monkeypatch)
+    scratch = Scratch(tmp_path, monkeypatch)
     root = _honest_filtered(scratch)
     scratch.clear()
     assert agent_tools._tool_bash(str(root), "git status --porcelain") == " M a.txt\n?? new.txt\n"

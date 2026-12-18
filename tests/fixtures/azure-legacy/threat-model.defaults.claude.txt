@@ -1,5 +1,5 @@
 # azure-pipelines/threat-model.yml, Claude step, parameters: defaults (tests/test_ci_azure_per_agent_scripts.py)
-parameters: {"createWorkItems": false, "deep": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "$(System.AccessToken)", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "target": "", "threatlintRepository": "threatlint"}
+parameters: {"createWorkItems": false, "deep": false, "gateMode": "warn", "gateSeverity": "CRITICAL", "githubToken": "", "minIssueSeverity": "HIGH", "model": "", "provider": "claude", "target": "", "threatlintRepository": "threatlint"}
 
 === step 4: Run threat model (Claude)
 exit: "0"

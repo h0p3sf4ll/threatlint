@@ -30,6 +30,7 @@ import re
 from pathlib import Path
 
 import pytest
+from helpers.ci_workflows import indent as _indent
 
 ROOT = Path(__file__).resolve().parents[1]
 AZURE = ROOT / "azure-pipelines"
@@ -58,10 +59,6 @@ SCRIPT_KEYS = ("script", "bash", "pwsh", "powershell")
 
 class YamlSubsetError(ValueError):
     """The file uses YAML this reader does not understand: extend the reader, do not guess."""
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
 
 
 def _significant(line):
@@ -535,9 +532,13 @@ THREATLINT_CHECKOUT = {
 def _reads_the_repository(script):
     """A script that reads the caller's files: a Claude program that builds context or a diff,
     appsec_api.py, or the deterministic detector."""
-    if "threatlint detect-xshell" in script or re.search(r"python3 \S*appsec_api\.py", script):
+    if "threatlint detect-xshell" in script or re.search(
+        r"python3 (?:-[A-Za-z]+ )*\S*appsec_api\.py", script
+    ):
         return True
-    return "python3 - <<" in script and ("['git'" in script or "inside_checkout(" in script)
+    return bool(re.search(r"python3 (?:-[A-Za-z]+ )*- <<", script)) and (
+        "['git'" in script or "inside_checkout(" in script
+    )
 
 
 @pytest.mark.parametrize("stem", PER_AGENT)
@@ -564,7 +565,8 @@ def test_given_a_per_agent_pipeline_when_read_then_its_helpers_come_from_the_pin
     assert job_variables(job)["TL_ROOT"] == "$(Pipeline.Workspace)/s/.threatlint"
     for step in scripts:
         name = step["displayName"]
-        helpers = re.findall(r"python3 (\"?[^\s\"]+\.py)", step["script"])
+        # Options such as -E may come before the script: `python3 -E "$TL_ROOT/x.py"`.
+        helpers = re.findall(r"python3 (?:-[A-Za-z]+ )*(\"?[^\s\"]+\.py)", step["script"])
         assert all(helper.startswith('"$TL_ROOT/.github/scripts/') for helper in helpers), name
         # Only a step that reads the repository runs in it.
         reads = _reads_the_repository(step["script"])
@@ -609,6 +611,46 @@ def test_given_chain_findings_usage_note_when_read_then_each_job_id_it_names_sti
         "AppsecSecretsScan": "azure-pipelines/secrets-scan.yml",
         "AppsecDetectXShell": "azure-pipelines/detect-xshell.yml",
     }
+
+
+RESOURCE_CHECKOUT = "checkout: ${{ parameters.threatlintRepository }}"
+
+
+def _checks_out_the_resource(path):
+    """The file checks out the Threatlint resource itself or through a job template it calls."""
+    if RESOURCE_CHECKOUT in path.read_text(encoding="utf-8"):
+        return True
+    jobs = load(path).get("jobs") or []
+    templates = [job.get("template") for job in jobs if isinstance(job, dict)]
+    return any(
+        RESOURCE_CHECKOUT in (path.parent / template).read_text(encoding="utf-8")
+        for template in templates
+        if template
+    )
+
+
+@pytest.mark.parametrize(
+    "name", sorted(path.name for path in AZURE.glob("*.yml") if _checks_out_the_resource(path))
+)
+def test_given_a_template_that_checks_out_threatlint_when_read_then_it_takes_the_resource_alias(
+    name,
+):
+    # The README tells a caller that imported Threatlint under another alias to pass it as
+    # threatlintRepository. Azure refuses a template call with an undeclared parameter, and
+    # without one the job checks out the alias `threatlint`, which that pipeline does not declare.
+    path = AZURE / name
+    document = load(path)
+    declared = {parameter["name"]: parameter for parameter in document["parameters"]}
+
+    assert declared.get("threatlintRepository") == {
+        "name": "threatlintRepository",
+        "type": "string",
+        "default": "threatlint",
+    }
+    for job in document["jobs"]:
+        if "template" in job:
+            passed = job["parameters"]["threatlintRepository"]
+            assert passed == "${{ parameters.threatlintRepository }}", job["template"]
 
 
 READER_SAMPLE = """\

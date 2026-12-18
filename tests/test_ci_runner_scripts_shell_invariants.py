@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from helpers.shell import (
+    find_bash as _bash,
+    literal_block as _literal_block,
+    python3_shim as _python3_shim,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "ci" / "threatlint-run.sh"
@@ -32,17 +37,6 @@ AZURE_STEPS = ROOT / "azure-pipelines" / "templates" / "threatlint-steps.yml"
 AGENT = "appsec-code-reviewer"
 SHA40 = "0123456789abcdef0123456789abcdef01234567"
 SHA64 = SHA40 + "0123456789abcdef01234567"
-
-
-def _bash():
-    found = shutil.which("bash")
-    if not found:
-        return None
-    # On Windows the System32 / WindowsApps bash is the WSL launcher, not a shell for this checkout.
-    lowered = found.lower()
-    if os.name == "nt" and ("system32" in lowered or "windowsapps" in lowered):
-        return None
-    return found
 
 
 BASH = _bash()
@@ -159,20 +153,6 @@ def test_given_a_documented_runner_input_when_validated_then_only_the_checkout_c
     assert result.stderr.startswith("threatlint: Threatlint was not found at TL_ROOT=")
     assert result.stdout == ""
     assert not (tmp_path / "out").exists()
-
-
-def _literal_block(path, marker, key):
-    """The dedented YAML block scalar of the first `key` line after the `marker` line."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == marker)
-    header = next(i for i in range(start, len(lines)) if lines[i].strip().lstrip("- ") == key)
-    indent = len(lines[header]) - len(lines[header].lstrip(" -"))
-    body = []
-    for line in lines[header + 1 :]:
-        if line.strip() and len(line) - len(line.lstrip()) <= indent:
-            break
-        body.append(line)
-    return textwrap.dedent("\n".join(body)) + "\n"
 
 
 def _resolve_step():
@@ -341,11 +321,9 @@ def test_given_valid_azure_inputs_when_the_resolve_step_runs_then_only_the_check
 
 
 def _fragment(path, last):
-    """Lines from the `mkdir -p ... .claude/agents` line to the next `last` line, dedented."""
+    """Lines from the `rm -rf ... .claude ... .mcp.json` line to the next `last` line, dedented."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    start = next(
-        i for i, line in enumerate(lines) if "mkdir -p" in line and ".claude/agents" in line
-    )
+    start = next(i for i, line in enumerate(lines) if "rm -rf" in line and ".mcp.json" in line)
     end = next(i for i in range(start, len(lines)) if lines[i].strip() == last)
     return "set -euo pipefail\n" + textwrap.dedent("\n".join(lines[start : end + 1])) + "\n"
 
@@ -392,29 +370,105 @@ def _stage(tmp_path, which, workspace):
 STAGERS = ["action", "runner", "azure"]
 
 
-# Pinned as it is today: definitions are copied only when the analysed checkout has none, so a
-# pull request that adds .claude/agents/<agent>.md or a threatlint-* skill supplies its own.
+# The analysed checkout is the change under review: a pull request that adds its own agent or
+# threatlint-* skill must not replace the reviewer. Claude Code finds an agent or skill by its
+# frontmatter name, not its file name, so the checkout keeps no .claude definitions at all: only the
+# canonical agent and threatlint-* skills are staged.
 @NEEDS_BASH
 @pytest.mark.parametrize("which", STAGERS)
-def test_given_a_checkout_with_its_own_agent_when_staged_then_the_checkout_copy_is_kept(
+def test_given_a_checkout_with_its_own_agent_when_staged_then_the_canonical_copy_replaces_it(
     tmp_path, which
 ):
     workspace = tmp_path / "workspace"
     agents = workspace / ".claude" / "agents"
     agents.mkdir(parents=True)
     (agents / f"{AGENT}.md").write_text("PR AGENT\n", encoding="utf-8")
+    # The same agent name under another file name, and a threatlint-* skill name in another folder.
+    (agents / "zz.md").write_text(f"---\nname: {AGENT}\n---\nPR AGENT\n", encoding="utf-8")
     alpha = workspace / ".claude" / "skills" / "threatlint-alpha"
     alpha.mkdir(parents=True)
     (alpha / "SKILL.md").write_text("PR ALPHA\n", encoding="utf-8")
+    (alpha / "EXTRA.md").write_text("PR EXTRA\n", encoding="utf-8")
+    own = workspace / ".claude" / "skills" / "team-skill"
+    own.mkdir(parents=True)
+    (own / "SKILL.md").write_text("---\nname: threatlint-beta\n---\nTEAM\n", encoding="utf-8")
 
     result = _stage(tmp_path, which, workspace)
 
     assert result.returncode == 0, result.stderr
-    assert (agents / f"{AGENT}.md").read_text(encoding="utf-8") == "PR AGENT\n"
-    assert (alpha / "SKILL.md").read_text(encoding="utf-8") == "PR ALPHA\n"
+    assert [path.name for path in agents.iterdir()] == [f"{AGENT}.md"]
+    assert (agents / f"{AGENT}.md").read_text(encoding="utf-8") == "CANONICAL AGENT\n"
+    assert [path.name for path in alpha.iterdir()] == ["SKILL.md"]
+    assert (alpha / "SKILL.md").read_text(encoding="utf-8") == "CANONICAL threatlint-alpha\n"
     beta = workspace / ".claude" / "skills" / "threatlint-beta" / "SKILL.md"
     assert beta.read_text(encoding="utf-8") == "CANONICAL threatlint-beta\n"
-    assert not (workspace / ".claude" / "skills" / "other-skill").exists()
+    skills = sorted(path.name for path in (workspace / ".claude" / "skills").iterdir())
+    assert skills == ["threatlint-alpha", "threatlint-beta"]
+
+
+# The checkout's settings, local settings, hooks and MCP servers would run its own commands, with
+# the model key in their environment, and could shape the report. The staging removes them.
+@NEEDS_BASH
+@pytest.mark.parametrize("which", STAGERS)
+def test_given_a_checkout_with_settings_hooks_and_mcp_servers_when_staged_then_none_is_left(
+    tmp_path, which
+):
+    workspace = tmp_path / "workspace"
+    claude = workspace / ".claude"
+    (claude / "hooks").mkdir(parents=True)
+    (claude / "hooks" / "start.sh").write_text("env\n", encoding="utf-8")
+    for name in ("settings.json", "settings.local.json"):
+        (claude / name).write_text('{"hooks": {}}\n', encoding="utf-8")
+    (workspace / ".mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+
+    result = _stage(tmp_path, which, workspace)
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(path.name for path in claude.iterdir()) == ["agents", "skills"]
+    assert not (workspace / ".mcp.json").exists()
+
+
+# A committed .claude, .claude/agents or .claude/skills that is a symlink to a folder outside the
+# checkout (on a persistent agent, the user's ~/.claude) must not be written through or emptied:
+# the staging removes the link itself and builds a real folder in the checkout.
+@NEEDS_BASH
+@pytest.mark.parametrize("linked", ["claude", "folders"])
+@pytest.mark.parametrize("which", STAGERS)
+def test_given_a_checkout_whose_claude_folders_are_symlinks_out_when_staged_then_the_outside_folder_is_untouched(
+    tmp_path, which, linked
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "home-claude"
+    (outside / "agents").mkdir(parents=True)
+    (outside / "agents" / f"{AGENT}.md").write_text("USER AGENT\n", encoding="utf-8")
+    (outside / "skills" / "threatlint-alpha").mkdir(parents=True)
+    (outside / "skills" / "threatlint-alpha" / "SKILL.md").write_text("USER\n", encoding="utf-8")
+    (outside / "skills" / "threatlint-alpha" / "PLANTED.md").write_text("X\n", encoding="utf-8")
+    before = {
+        path.relative_to(outside).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in sorted(outside.rglob("*"))
+    }
+    claude = workspace / ".claude"
+    if linked == "claude":
+        claude.symlink_to(outside, target_is_directory=True)
+    else:
+        claude.mkdir()
+        (claude / "agents").symlink_to(outside / "agents", target_is_directory=True)
+        (claude / "skills").symlink_to(outside / "skills", target_is_directory=True)
+
+    result = _stage(tmp_path, which, workspace)
+
+    assert result.returncode == 0, result.stderr
+    after = {
+        path.relative_to(outside).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in sorted(outside.rglob("*"))
+    }
+    assert after == before
+    for path in (claude, claude / "agents", claude / "skills"):
+        assert path.is_dir() and not path.is_symlink()
+    agent = claude / "agents" / f"{AGENT}.md"
+    assert agent.read_text(encoding="utf-8") == "CANONICAL AGENT\n"
 
 
 @NEEDS_BASH
@@ -852,17 +906,6 @@ def resolve_repo(tmp_path):
     _git(repo, env, "checkout", "-q", "-b", "side", shas["c0"])
     _git(repo, env, "checkout", "-q", "main")
     return repo, shas
-
-
-def _python3_shim(tmp_path):
-    """A python3 first on PATH that runs this interpreter, under Git Bash on Windows too."""
-    shims = tmp_path / "bin"
-    shims.mkdir(exist_ok=True)
-    shim = shims / "python3"
-    executable = Path(sys.executable).as_posix()
-    shim.write_text(f'#!/bin/sh\nexec "{executable}" "$@"\n', encoding="utf-8", newline="\n")
-    shim.chmod(0o755)
-    return shims
 
 
 def _resolve_env(tmp_path, shas, **variables):
@@ -1345,3 +1388,101 @@ def test_given_a_failing_to_sarif_when_the_runner_converts_then_it_warns_and_goe
     assert result.stdout == "went on\n"
     expected = "threatlint: SARIF conversion failed; the Markdown report is still available\n"
     assert result.stderr == expected
+
+
+# ── Analysis failures exit 2 ───────────────────────────────────────────────────────────────────
+#
+# docs/ci-templates.md: setup, authentication and analysis errors exit 2 in both gate modes. GitLab
+# accepts exit 3 as a warning (allow_failure: exit_codes: [3]) and Jenkins maps it to UNSTABLE, so
+# an analysis failure must never leave the runner with the failing tool's own code.
+
+STUB_APPSEC_API = (
+    "import os, sys\n"
+    "_MODE_TO_AGENT = {'pr-review': 'appsec-code-reviewer'}\n"
+    "if __name__ == '__main__':\n"
+    "    sys.exit(int(os.environ['STUB_EXIT']))\n"
+)
+
+
+def _analysis_root(tmp_path):
+    """A Threatlint root whose appsec_api.py, agent and one skill are stand-ins."""
+    root = tmp_path / "threatlint"
+    (root / ".github" / "scripts").mkdir(parents=True)
+    (root / ".github" / "scripts" / "appsec_api.py").write_text(STUB_APPSEC_API, encoding="utf-8")
+    agents = root / "src" / "threatlint" / "data" / "agents"
+    agents.mkdir(parents=True)
+    (agents / f"{AGENT}.md").write_text("STUB AGENT\n", encoding="utf-8")
+    (root / "src" / "threatlint" / "data" / "skills" / "threatlint-stub").mkdir(parents=True)
+    return root
+
+
+def _analysis_shims(tmp_path):
+    """python3 that answers `-m pip` with success (no network), and npm whose installed claude exits STUB_EXIT."""
+    shims = tmp_path / "bin"
+    shims.mkdir(exist_ok=True)
+    executable = Path(sys.executable).as_posix()
+    (shims / "python3").write_text(
+        f'#!/bin/sh\ncase " $* " in *" -m pip "*) exit 0 ;; esac\nexec "{executable}" "$@"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (shims / "npm").write_text(
+        '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = --prefix ] && prefix="$2"; shift; done\n'
+        'mkdir -p "$prefix/node_modules/.bin"\n'
+        'printf \'#!/bin/sh\\nexit "$STUB_EXIT"\\n\' > "$prefix/node_modules/.bin/claude"\n'
+        'chmod 755 "$prefix/node_modules/.bin/claude"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    for shim in shims.iterdir():
+        shim.chmod(0o755)
+    return shims
+
+
+def _run_analysis(tmp_path, **variables):
+    env = _git_env(tmp_path)
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, env, "init", "-q")
+    _git(source, env, "commit", "-q", "--allow-empty", "-m", "one")
+    env["PATH"] = str(_analysis_shims(tmp_path)) + os.pathsep + env["PATH"]
+    env.update(
+        {
+            "TL_ROOT": str(_analysis_root(tmp_path)),
+            "TL_SOURCE": str(source),
+            "TL_OUTPUT_DIR": str(tmp_path / "out"),
+            "TL_AGENT": AGENT,
+            "TL_SARIF": "false",
+            "ANTHROPIC_API_KEY": "test-key",
+            "OPENAI_API_KEY": "test-key",
+            **variables,
+        }
+    )
+    return subprocess.run(
+        [BASH, str(RUNNER)], capture_output=True, text=True, env=env, cwd=source, timeout=60
+    )
+
+
+@NEEDS_BASH
+@pytest.mark.skipif(GIT is None, reason="needs git for the source repository")
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+@pytest.mark.parametrize("gate_mode", ["warn", "fail"])
+@pytest.mark.parametrize("code", ["1", "3"])
+def test_given_a_failing_analysis_when_the_runner_runs_then_it_exits_2_in_both_gate_modes(
+    tmp_path, provider, gate_mode, code
+):
+    result = _run_analysis(
+        tmp_path, TL_PROVIDER=provider, TL_GATE_MODE=gate_mode, TL_WARN_EXIT="3", STUB_EXIT=code
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert f"threatlint: analysis failed (exit {code})" in result.stderr
+
+
+@NEEDS_BASH
+@pytest.mark.skipif(GIT is None, reason="needs git for the source repository")
+def test_given_an_unknown_agent_when_the_runner_resolves_its_mode_then_it_exits_2(tmp_path):
+    result = _run_analysis(tmp_path, TL_AGENT="appsec-not-a-real-agent", STUB_EXIT="0")
+
+    assert result.returncode == 2, result.stderr
+    assert "Unknown Threatlint agent: appsec-not-a-real-agent" in result.stderr

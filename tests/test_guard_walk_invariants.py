@@ -14,11 +14,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from helpers.guard_files import EVAL_LINE, junction as _junction, write as _write
 
 from threatlint import guard
 from threatlint.guard import scanning
-
-EVAL_LINE = "result = eval(user_input)\n"
 
 
 def _rglob_oracle(root):
@@ -31,12 +30,6 @@ def _rglob_oracle(root):
         and path.is_file()
         and scanning._scannable(path)
     ]
-
-
-def _write(path, text=EVAL_LINE):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
 
 
 def _relative(root, paths):
@@ -229,13 +222,6 @@ def test_given_two_hundred_nested_folders_when_walked_then_the_deepest_file_is_y
     found = _walked(tmp_path)
 
     assert found == _rglob_oracle(tmp_path) == [deepest]
-
-
-def _junction(link, target):
-    """A Windows directory junction, which the walk treats as a folder rather than a link."""
-    import _winapi
-
-    _winapi.CreateJunction(str(target), str(link))
 
 
 _WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")

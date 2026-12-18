@@ -33,8 +33,9 @@ SECURITY_SEVERITY = {
     "INFORMATIONAL": "1.0",
 }
 
-# The finding ID prefixes of the reports this converter reads; SA is the architecture review's.
-PREFIXES = "TM|CR|DA|IC|CI|AR|AU|SS|TS|FC|SA"
+# Any capital-letter finding ID prefix (TM, CR, SA, threat-delta's DELTA and NEW, ...), the same
+# form gate_report.py's HEADING_RE reads, so every finding that can fail the gate gets a result.
+PREFIXES = "[A-Z][A-Z0-9]*"
 
 FINDING_PATTERN = re.compile(
     rf"^#### \[((?:{PREFIXES})-\d+)\] — (.+)$",
@@ -212,12 +213,14 @@ def main():
     parser.add_argument("--commit-sha", default="", help="Git commit SHA for provenance")
     args = parser.parse_args()
 
+    # Read leniently, as the posters do: a stray byte becomes U+FFFD instead of a traceback, and a
+    # report that cannot be opened is a warning, so only the gate decides the job result.
     try:
-        with open(args.report, encoding="utf-8") as f:
+        with open(args.report, encoding="utf-8", errors="replace") as f:
             report_text = f.read()
     except OSError as e:
-        print(f"ERROR: Cannot read report: {e}", file=sys.stderr)
-        sys.exit(1)
+        print(f"WARNING: Cannot read report; no SARIF written: {e}", file=sys.stderr)
+        return
 
     findings = extract_findings(report_text)
     if not findings:

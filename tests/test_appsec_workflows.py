@@ -31,13 +31,14 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Callable, NamedTuple
 
 import pytest
 
 from test_ci_contracts import script_bodies  # one reader of run: bodies
+from helpers.ci_workflows import indent as _indent
+from helpers.shell import python3_shim as _python3_shim
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -73,6 +74,9 @@ BASE_ACTION = (
     "appsec-secrets-scan.yml",
 )
 FULL_ACTION = tuple(name for name in MODEL_WORKFLOWS if name not in BASE_ACTION)
+# Report-only reviews run no gate: their reports have no finding headings the gate reads
+# (tests/test_ci_github_workflows_appsec_invariants.py pins why).
+REPORT_ONLY = ("appsec-attack-tree.yml", "appsec-red-team.yml")
 
 
 def find_bash(which=shutil.which, windows=os.name == "nt"):
@@ -121,10 +125,6 @@ NEEDS_BASH = pytest.mark.usefixtures("needs_bash")
 
 def read(name):
     return (WORKFLOWS / name).read_text(encoding="utf-8")
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
 
 
 # A fragment copy is a list of (line number, line). Section-header comments between steps and
@@ -254,7 +254,7 @@ FRAGMENTS = (
     Fragment("SARIF steps", MODEL_WORKFLOWS, _sarif_steps),
     Fragment(
         "gate step",
-        MODEL_WORKFLOWS,
+        tuple(name for name in MODEL_WORKFLOWS if name not in REPORT_ONLY),
         lambda name, lines: _step(lines, "Gate on severity threshold"),
     ),
 )
@@ -270,12 +270,27 @@ RECORDED = {
             "      github.event.pull_request.draft == false &&",
         ),
     ),
+    # Red team runs no gate, so a repo-wide APPSEC_GATE_MODE=fail must not enable its review.
+    ("Model review configuration job", "appsec-red-team.yml"): (
+        (
+            "          APPSEC_GATE_MODE: ${{ vars.APPSEC_GATE_MODE }}",
+            "          APPSEC_GATE_MODE: ''  # No gate here, so a repo-wide fail gate must not "
+            "enable this review.",
+        ),
+    ),
     # Chain findings offers only the openai provider, and only when it collected prior findings.
     ("OpenAI setup pair", "appsec-chain-findings.yml"): (
         (_OPENAI, "        if: env.PROVIDER == 'openai' && steps.collect.outputs.count != '0'"),
     ),
     ("OpenAI SDK install step", "appsec-chain-findings.yml"): (
         (_OPENAI, "        if: env.PROVIDER == 'openai' && steps.collect.outputs.count != '0'"),
+    ),
+    # Chain findings writes no report, so runs no gate, when it collected nothing to chain.
+    ("gate step", "appsec-chain-findings.yml"): (
+        (
+            "        if: always() && env.GATE_SEVERITY != ''",
+            "        if: always() && env.GATE_SEVERITY != '' && steps.collect.outputs.count != '0'",
+        ),
     ),
     # PR review records alerts against the pull request head it reviewed.
     ("SARIF steps", "appsec-pr-review.yml"): (
@@ -776,17 +791,10 @@ def test_given_a_model_workflow_when_its_convert_step_is_read_then_a_failure_fai
     assert "        continue-on-error: true" in upload.splitlines()
 
 
-def _python3_shim(tmp_path):
-    """A python3 first on PATH that runs this interpreter, under Git Bash on Windows too."""
-    shims = tmp_path / "bin"
-    shims.mkdir(exist_ok=True)
-    shim = shims / "python3"
-    executable = Path(sys.executable).as_posix()
-    shim.write_text(f'#!/bin/sh\nexec "{executable}" "$@"\n', encoding="utf-8", newline="\n")
-    shim.chmod(0o755)
-    return shims
-
-
+# The "SARIF steps" fragment pins every model workflow's convert step to the first copy, but for
+# its SARIF path, tool name and pr-review's recorded --commit-sha expression; the shell scenarios
+# run that first copy and pr-review's, the one recorded difference.
+CONVERT_COPIES = (MODEL_WORKFLOWS[0], "appsec-pr-review.yml")
 FAILING_TO_SARIF = "import sys\nsys.exit(1)\n"
 RECORDING_TO_SARIF = "import sys\nopen('called', 'w').write(' '.join(sys.argv[1:]))\n"
 
@@ -815,7 +823,7 @@ def _run_convert(tmp_path, name, converter, report):
 
 
 @NEEDS_BASH
-@pytest.mark.parametrize("name", MODEL_WORKFLOWS)
+@pytest.mark.parametrize("name", CONVERT_COPIES)
 def test_given_a_failing_to_sarif_when_a_model_workflow_converts_then_the_step_fails(
     tmp_path, name
 ):
@@ -825,7 +833,7 @@ def test_given_a_failing_to_sarif_when_a_model_workflow_converts_then_the_step_f
 
 
 @NEEDS_BASH
-@pytest.mark.parametrize("name", MODEL_WORKFLOWS)
+@pytest.mark.parametrize("name", CONVERT_COPIES)
 def test_given_no_report_when_a_model_workflow_converts_then_the_step_passes_without_converting(
     tmp_path, name
 ):
@@ -1348,8 +1356,8 @@ REF_CHECK_MUTATIONS = [
     pytest.param(
         REUSABLE,
         lambda name, text: text.replace(
-            "          python3 - <<'PY'\n",
-            "          # ${{ secrets.ANTHROPIC_API_KEY }}\n          python3 - <<'PY'\n",
+            "          python3 -I - <<'PY'\n",
+            "          # ${{ secrets.ANTHROPIC_API_KEY }}\n          python3 -I - <<'PY'\n",
             1,
         ),
         "plan holds a secret",

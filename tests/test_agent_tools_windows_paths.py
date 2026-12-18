@@ -53,6 +53,13 @@ def repo(tmp_path):
             marks=pytest.mark.skipif(WINDOWS, reason="a find wildcard on Windows"),
         ),
         ("git log -- 'src/*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "src/*.py"]),
+        ("wc -l src/app.py", ["wc", "-l", "src/app.py"]),
+        ("find src -name '*.py' -type f", ["find", "src", "-name", "*.py", "-type", "f"]),
+        ("grep -rn token src", ["grep", "-rn", "token", "src"]),
+        ("git log -p", ["log", "--no-ext-diff", "--no-textconv", "-p"]),
+        ("git rev-list --all", ["rev-list", "--all"]),
+        ("git log -- '*.py'", ["log", "--no-ext-diff", "--no-textconv", "--", "*.py"]),
+        ("git ls-files 'src/*.py'", ["ls-files", "src/*.py"]),
         # On Windows a word shaped like a drive-relative path (a:b) is refused whatever it is for,
         # so a pattern that starts with one letter and a colon is written with a bracket there.
         pytest.param(
@@ -157,13 +164,16 @@ def junction(repo):
         "cat 'lnk. '",
         "cat 'lnk./outside.txt'",
         r"cat 'lnk.\outside.txt'",
+        "cat 'lnk:x'",
+        "cat 'lnk:x/outside.txt'",
     ],
 )
-def test_given_a_junction_out_spelled_with_trailing_dots_or_spaces_when_validated_on_windows_then_it_is_refused(
+def test_given_a_junction_out_spelled_with_trailing_dots_spaces_or_a_stream_when_validated_on_windows_then_it_is_refused(
     repo, junction, command
 ):
     # Path.exists and Path.resolve read the word through Win32, as the started program does, so
-    # the trimmed name reaches the junction and the containment check refuses it.
+    # the trimmed name reaches the junction and the containment check refuses it. For a stream
+    # (lnk:x) the object before the colon is the one checked.
     with pytest.raises(ValueError, match=OUTSIDE_REFUSAL):
         agent_tools._validate_bash(str(repo), command)
 
@@ -389,14 +399,6 @@ def test_given_a_drive_relative_word_on_another_drive_when_bash_runs_on_windows_
     assert result == "Error: " + OUTSIDE_REFUSAL
     assert recorded_file_system.started == []
     assert not any("secret" in call for call in recorded_file_system.calls)
-
-
-@pytest.mark.parametrize("command", ["cat 'lnk:x'", "cat 'lnk:x/outside.txt'"])
-def test_given_a_stream_on_a_junction_out_when_validated_on_windows_then_the_object_before_the_colon_is_checked(
-    repo, junction, command
-):
-    with pytest.raises(ValueError, match=OUTSIDE_REFUSAL):
-        agent_tools._validate_bash(str(repo), command)
 
 
 SHARES = [

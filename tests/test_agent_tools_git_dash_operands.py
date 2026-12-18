@@ -16,24 +16,14 @@ from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
+from helpers.git_scratch import link_folder
 
 from threatlint import agent_tools
 
 WINDOWS = os.name == "nt"
 REFUSAL = f"Error: {agent_tools._OUTSIDE}"
-
-
-def link_folder(link: Path, target: Path) -> None:
-    """A link to a folder: a junction on Windows (no privilege needed), a symlink elsewhere."""
-    if WINDOWS:
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
 
 
 @pytest.fixture
@@ -108,23 +98,16 @@ ACCEPTED = [
 # something that exists), as in the Workbench: one with backslashes and no slash that names nothing
 # that exists is not judged, and git finds nothing there either.
 WINDOWS_ACCEPTED = [
-    "git log -- 'src\\..\\..\\nothere'",
-    "git blame -- 'x\\..\\..\\nothere'",
+    pytest.param(
+        command,
+        marks=pytest.mark.skipif(not WINDOWS, reason="a backslash is a separator only on Windows"),
+    )
+    for command in ["git log -- 'src\\..\\..\\nothere'", "git blame -- 'x\\..\\..\\nothere'"]
 ]
 
 
-@pytest.mark.skipif(not WINDOWS, reason="a backslash is a separator only on Windows")
-@pytest.mark.parametrize("command", WINDOWS_ACCEPTED)
-def test_given_a_git_word_without_a_leading_dash_with_backslashes_naming_nothing_when_bash_validates_it_then_git_starts(
-    scratch, command
-):
-    root, started = scratch
-    assert agent_tools._tool_bash(str(root), command) == "ok"
-    assert len(started) == 1
-
-
-@pytest.mark.parametrize("command", ACCEPTED)
-def test_given_a_dash_leading_git_word_that_stays_inside_or_holds_no_separator_when_bash_validates_it_then_git_starts(
+@pytest.mark.parametrize("command", [*ACCEPTED, *WINDOWS_ACCEPTED])
+def test_given_a_git_word_that_stays_inside_holds_no_separator_or_names_nothing_when_bash_validates_it_then_git_starts(
     scratch, command
 ):
     root, started = scratch

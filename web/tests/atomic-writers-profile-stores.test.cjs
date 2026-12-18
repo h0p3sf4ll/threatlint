@@ -9,9 +9,8 @@ const { createStore } = require('../lib/store.cjs');
 const { createConversations } = require('../lib/chat.cjs');
 const { createDashboardStore } = require('../lib/metrics.cjs');
 const { createScanImports } = require('../lib/scan-import.cjs');
+const { TEMPORARY_SUFFIX, onPlatform } = require('./helpers/atomic-write.cjs');
 
-// A profile store's temporary file is "<store file>.<random UUID>.tmp".
-const TEMPORARY_SUFFIX = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 const SCAN_FIXTURE = path.join(__dirname, 'fixtures', 'scan-import', 'invicti.json');
 
 function directory(t) {
@@ -21,17 +20,6 @@ function directory(t) {
 }
 
 const leftovers = root => fs.readdirSync(root).filter(name => name.endsWith('.tmp'));
-
-/** Runs action with process.platform reading as `platform` until it settles, then restores it. */
-async function onPlatform(platform, action) {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
-  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
-  try {
-    return await action();
-  } finally {
-    Object.defineProperty(process, 'platform', descriptor);
-  }
-}
 
 /**
  * Each profile store as { name, file, write(n) }: write(n) performs the nth write through the
@@ -154,68 +142,6 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
       }
     }
     await Promise.allSettled(background);
-  });
-
-  it('Scenario: Given each profile store already written when a later rename fails then the same error surfaces, the store file is unchanged and no temporary file remains', async t => {
-    const root = directory(t);
-    const { stores, background } = profileStores(root);
-    for (const store of stores) {
-      await store.write(1);
-      // Let a background scan-import job finish its own saves before the rename starts failing.
-      await Promise.allSettled(background);
-      const before = fs.readFileSync(store.file);
-      const failure = Object.assign(new Error('injected rename failure'), { code: 'EIO' });
-      const { renameSync } = fs;
-      const rename = t.mock.method(fs, 'renameSync', (from, to) => {
-        if (String(to) !== store.file) return renameSync.call(fs, from, to);
-        throw failure;
-      });
-      await assert.rejects(
-        async () => store.write(2),
-        error => error === failure,
-        store.name,
-      );
-      rename.mock.restore();
-      assert.deepEqual(fs.readFileSync(store.file), before, store.name);
-      assert.deepEqual(leftovers(path.dirname(store.file)), [], store.name);
-    }
-    await Promise.allSettled(background);
-  });
-
-  it('Scenario: Given each profile store on a POSIX platform when it is written then each UUID temporary file is set to 0600 and never the store file', async t => {
-    const root = directory(t);
-    const { stores, background } = profileStores(root);
-    for (const store of stores) {
-      const chmod = t.mock.method(fs, 'chmodSync', () => {});
-      await onPlatform('linux', async () => {
-        await store.write(1);
-        await Promise.allSettled(background);
-      });
-      const calls = chmod.mock.calls
-        .map(call => call.arguments)
-        .filter(([file]) => String(file).startsWith(store.file));
-      chmod.mock.restore();
-      assert.ok(calls.length >= 1, store.name);
-      for (const [file, mode] of calls) {
-        assert.match(String(file).slice(store.file.length), TEMPORARY_SUFFIX, store.name);
-        assert.equal(mode, 0o600, store.name);
-      }
-    }
-  });
-
-  it('Scenario: Given each profile store when process.platform reads win32 at write time then chmodSync is never called', async t => {
-    const root = directory(t);
-    const { stores, background } = profileStores(root);
-    for (const store of stores) {
-      const chmod = t.mock.method(fs, 'chmodSync', () => {});
-      await onPlatform('win32', async () => {
-        await store.write(1);
-        await Promise.allSettled(background);
-      });
-      const count = chmod.mock.callCount();
-      chmod.mock.restore();
-      assert.equal(count, 0, store.name);
-    }
   });
 
   it('Scenario: Given each profile store already written on a POSIX platform when the volume refuses chmod with EPERM then the write succeeds, the store file holds the new bytes and no temporary file remains', async t => {

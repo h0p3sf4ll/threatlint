@@ -21,11 +21,15 @@ For private repositories, confirm that the saved source connection has access to
 
 ## Company sign-in fails, or my settings look different
 
-Confirm the intended organization, provider identity, and signed-in profile in the top bar. Your personal, company, and desktop profiles have separate settings. Company access requires an administrator to add the identity you use; a matching email domain does not enroll you automatically.
+Confirm the intended organization, provider identity, and signed-in profile in the top bar. Your personal, company, and desktop profiles have separate settings. Company access requires an invitation from an administrator; a matching email domain does not enroll you automatically.
 
 See [Profiles and saved settings](profiles.md). Do not create a second provider identity to recover settings from the first.
 
-If an administrator's **Find account** search returns no match, sign in once with the intended provider, then use the exact email it records, including letter case. A different spelling or provider identity is a separate lookup.
+If you were invited but cannot open the organization:
+
+- "This invitation is no longer valid" means the link was used, revoked or expired (after 7 days). Ask your administrator to send a new one.
+- "An administrator of this organization needs to confirm this account" means the email of the account you signed in with is not the invited address, is missing, or is not verified, or the invitation is for the Administrator role. Ask an administrator to approve it under **Pending invitations**.
+- If the invitation email did not arrive, check your spam folder, then ask the administrator to choose **Resend**.
 
 ## A model review cannot start
 

@@ -20,6 +20,7 @@ const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const acorn = require('acorn');
+const { pageScripts, walk } = require('./helpers/acorn-walk.cjs');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 
@@ -83,23 +84,6 @@ const LIBRARIES = new Set(['DOMPurify', 'marked', 'DOMParser']);
 
 function parse(source) {
   return acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script', locations: true });
-}
-
-function walk(root, visit) {
-  const ancestors = [];
-  const step = node => {
-    visit(node, ancestors);
-    ancestors.push(node);
-    for (const key of Object.keys(node)) {
-      if (key === 'loc') continue;
-      const value = node[key];
-      for (const child of Array.isArray(value) ? value : [value]) {
-        if (child && typeof child.type === 'string') step(child);
-      }
-    }
-    ancestors.pop();
-  };
-  step(root);
 }
 
 const memberName = node =>
@@ -494,9 +478,6 @@ function kernelRules(file, source) {
   return { problems, reads: reads.length > 0 };
 }
 
-/** The same-origin scripts a page loads, in order. */
-const pageScripts = html => [...html.matchAll(/<script src="\/([^"]+)"/g)].map(match => match[1]);
-
 describe('Feature: the kernel is one frozen namespace that scripts bind first and load after', () => {
   it('Scenario: Given every script in web/public, when parsed, then ui-kernel.js assigns a frozen namespace without fetch once, and every user binds it first, once, as window.ThreatlintKernel, and loads after /ui-kernel.js in index.html', () => {
     const order = pageScripts(read('index.html'));
@@ -644,6 +625,11 @@ const URL_SINKS = [
     "$('aws-verification-url').href = verificationUrl",
     "the kernel's checkedHttpsUrl",
   ],
+  [
+    'codex-login.js',
+    "$('codex-verification-url').href = url",
+    "the kernel's checkedHttpsUrl, after the server's auth.openai.com allowlist",
+  ],
   ['finding-intelligence.js', 'link.href = url', BLOB],
   [
     'fpreview-run.js',
@@ -679,6 +665,11 @@ const URL_SINKS = [
     'login.js',
     "location.replace(slug ? `/c/${window.ThreatlintAuth.normalizeCompanySlug(slug)}/` : '/')",
     'a company path from a normalized slug, or /',
+  ],
+  [
+    'login.js',
+    "location.replace(`${pendingInvitation() ? '/invite' : '/login'}?choose=1&notice=organization-denied`)",
+    'one of two fixed same-origin paths with a fixed query',
   ],
   ['login.js', "location.replace('/')", 'a fixed same-origin path'],
   ['login.js', "location.assign('/login?workspace=personal')", 'a fixed same-origin path'],

@@ -59,9 +59,9 @@
         <legend>Type</legend>
         <div class="blog-chips">
           <input class="sr-only" type="radio" name="post-type" id="type-all" checked>
-          <label for="type-all">All <span class="blog-filter-count">7</span></label>
+          <label for="type-all">All <span class="blog-filter-count">8</span></label>
           <input class="sr-only" type="radio" name="post-type" id="type-security-briefing">
-          <label for="type-security-briefing">Security briefing <span class="blog-filter-count">5</span></label>
+          <label for="type-security-briefing">Security briefing <span class="blog-filter-count">6</span></label>
           <input class="sr-only" type="radio" name="post-type" id="type-product-tour">
           <label for="type-product-tour">Product tour <span class="blog-filter-count">2</span></label>
         </div>
@@ -71,15 +71,24 @@
         <span class="blog-select"><select id="blog-month">
           <option value="all" selected>All months</option>
           <optgroup label="2026">
-            <option value="2026-12">December 2026 (4)</option>
+            <option value="2026-12">December 2026 (5)</option>
             <option value="2026-11">November 2026 (3)</option>
           </optgroup>
         </select></span>
       </div>
     </div>
     <div class="blog-archive">
-      <section class="month-group has-product-tour has-security-briefing" id="month-2026-12" aria-labelledby="month-2026-12-title">
-        <h2 class="month-heading" id="month-2026-12-title"><span>December 2026</span><small>4 posts</small></h2>
+      <section class="month-group has-security-briefing has-product-tour" id="month-2026-12" aria-labelledby="month-2026-12-title">
+        <h2 class="month-heading" id="month-2026-12-title"><span>December 2026</span><small>5 posts</small></h2>
+        <a class="post-card type-security-briefing" href="/blog/ai-red-teaming-demystified/">
+          <img src="/assets/blog/ai-red-teaming-one-channel.svg" width="960" height="360" alt="">
+          <div>
+            <div class="section-kicker">SECURITY BRIEFING · <time datetime="2026-12-18">DEC 18, 2026</time></div>
+            <h3>AI red teaming, demystified: anything your AI reads can give it orders</h3>
+            <p>A model cannot tell your instructions from an attacker's. The one idea behind AI red teaming, a guided practice run on Lakera's Agent Breaker and PortSwigger's labs, and ten tests, one per OWASP Top 10 risk for LLM applications, that any defender can run against a staging bot in an afternoon.</p>
+            <span class="post-card-meta"><img src="/assets/authors/amelio-wright.jpg" width="28" height="28" alt="">Amelio Wright, MBA · 16 min read</span>
+          </div>
+        </a>
         <a class="post-card type-product-tour" href="/blog/product-tour/">
           <img src="/assets/blog/product-tour-map.svg" width="960" height="360" alt="">
           <div>
@@ -148,7 +157,7 @@
         </a>
       </section>
       <p class="blog-empty">No posts match these filters. Choose another type or month.</p>
-      <p class="blog-results">Showing <span class="blog-results-shown"></span> of 7 posts</p>
+      <p class="blog-results">Showing <span class="blog-results-shown"></span> of 8 posts</p>
     </div>
     <!-- blog-archive:end -->
   </main>

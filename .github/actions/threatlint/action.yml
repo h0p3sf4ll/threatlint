@@ -11,8 +11,9 @@
 #
 # Every caller-supplied value reaches shell steps through env, never through ${{ }} interpolation
 # inside a run block. Agents are analysis-only: the action never pushes, commits, or edits source.
-# For provider=claude the canonical agent/skill definitions are copied into the workspace .claude/
-# directory (only where the caller has not defined its own) so claude-code-action can load them.
+# For provider=claude the workspace's .claude/ directory and .mcp.json are removed and .claude/ is
+# rebuilt with only the canonical agent/skill definitions, so claude-code-action loads Threatlint's
+# own and none of the checkout's agents, skills, settings, hooks or MCP servers.
 
 name: Threatlint AppSec agent
 description: Run a Threatlint application-security agent and gate the job on finding severity.
@@ -177,13 +178,16 @@ runs:
       run: |
         set -euo pipefail
         source_root="$(cd "$TL_ROOT" && pwd)"
+        # The checkout is the change under review, so Claude Code must find no project definitions of its making: an agent
+        # or skill it defines (by frontmatter name, whatever the file name) would decide its own verdict, and its settings,
+        # hooks or MCP servers would run its commands with the key set. The workspace's .claude and .mcp.json are removed
+        # (a symlinked .claude as the link itself, never its target), and .claude then holds only the canonical files.
+        rm -rf "$GITHUB_WORKSPACE/.claude" "$GITHUB_WORKSPACE/.mcp.json"
         mkdir -p "$GITHUB_WORKSPACE/.claude/agents" "$GITHUB_WORKSPACE/.claude/skills"
-        if [ ! -f "$GITHUB_WORKSPACE/.claude/agents/$TL_AGENT.md" ]; then
-          cp "$source_root/src/threatlint/data/agents/$TL_AGENT.md" "$GITHUB_WORKSPACE/.claude/agents/"
-        fi
+        cp "$source_root/src/threatlint/data/agents/$TL_AGENT.md" "$GITHUB_WORKSPACE/.claude/agents/"
         for skill in "$source_root"/src/threatlint/data/skills/threatlint-*; do
           name="$(basename "$skill")"
-          [ -e "$GITHUB_WORKSPACE/.claude/skills/$name" ] || cp -R "$skill" "$GITHUB_WORKSPACE/.claude/skills/$name"
+          cp -R "$skill" "$GITHUB_WORKSPACE/.claude/skills/$name"
         done
 
     - name: Run Threatlint agent (Claude)
@@ -232,15 +236,17 @@ runs:
       run: |
         set -euo pipefail
         # pip starts in an empty temporary folder with -E, so neither a pip/ in the checkout nor PYTHONPATH can stand in for pip
-        # while a key is set. -E ignores the other PYTHON* variables too, except PYTHONUSERBASE, which site still reads so pip can
-        # install to the user site: never point PYTHONUSERBASE into the checkout. The EXIT trap removes the folder; keep it the only EXIT trap.
+        # while a key is set; appsec_api.py and every later Threatlint script also start with -E, so PYTHONPATH cannot put a
+        # secrets.py or argparse.py ahead of the standard library for them. -E ignores the other PYTHON* variables too, except
+        # PYTHONUSERBASE, which site still reads so pip can install to the user site: never point PYTHONUSERBASE into the checkout.
+        # The EXIT trap removes the folder; keep it the only EXIT trap.
         pip_dir="$(mktemp -d)"; trap 'rm -rf "$pip_dir"' EXIT; (cd "$pip_dir" && python3 -E -m pip install --quiet --disable-pip-version-check openai)
         args=(--mode "$TL_MODE" --provider "$TL_PROVIDER" --output "$TL_REPORT")
         [ -n "$TL_MODEL" ] && args+=(--model "$TL_MODEL")
         [ -n "$TL_TARGET" ] && args+=(--target "$TL_TARGET")
         [ -n "$TL_FINDINGS" ] && args+=(--findings "$TL_FINDINGS")
         [ "$TL_MODE" = "pr-review" ] && args+=(--base "$TL_BASE" --head "$TL_HEAD")
-        python3 "$TL_SCRIPTS/appsec_api.py" "${args[@]}"
+        python3 -E "$TL_SCRIPTS/appsec_api.py" "${args[@]}"
 
     # ─── Publish ────────────────────────────────────────────────────────────
     - name: Upload Threatlint report
@@ -264,7 +270,7 @@ runs:
         TL_HEAD: ${{ steps.resolve.outputs.head }}
       run: |
         if [ -f "$TL_REPORT" ]; then
-          python3 "$TL_SCRIPTS/to_sarif.py" --report "$TL_REPORT" --output "$TL_SARIF" --tool "$TL_AGENT" --commit-sha "$TL_HEAD"
+          python3 -E "$TL_SCRIPTS/to_sarif.py" --report "$TL_REPORT" --output "$TL_SARIF" --tool "$TL_AGENT" --commit-sha "$TL_HEAD"
           echo "ready=true" >> "$GITHUB_OUTPUT"
         else
           echo "No report — skipping SARIF conversion."
@@ -289,7 +295,7 @@ runs:
         TL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         if [ -f "$TL_REPORT" ]; then
-          python3 "$TL_SCRIPTS/post_pr_comment.py" --report "$TL_REPORT" --pr "$TL_PR" --run-url "$TL_RUN_URL"
+          python3 -E "$TL_SCRIPTS/post_pr_comment.py" --report "$TL_REPORT" --pr "$TL_PR" --run-url "$TL_RUN_URL"
         else
           echo "No report — skipping PR comment."
         fi
@@ -305,7 +311,7 @@ runs:
         TL_GATE_MODE: ${{ inputs.gate-mode }}
       run: |
         # gate_report.py warns (warn mode) or fails (fail mode) on findings and when there is no readable report.
-        python3 "$TL_SCRIPTS/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
+        python3 -E "$TL_SCRIPTS/gate_report.py" --report "$TL_REPORT" --severity "$TL_GATE" --mode "$TL_GATE_MODE"
 
 branding:
   icon: shield

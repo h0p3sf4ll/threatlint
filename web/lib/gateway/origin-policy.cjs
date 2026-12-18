@@ -26,10 +26,11 @@ function webOrigin(value) {
 /** Whether req may reach the gateway at origin; a mutation must also carry exactly that Origin. */
 function originAllowed(origin, req, mutation = false) {
   // Universal Login and logout return by cross-site top-level navigation. The SPA SDK validates callback state.
+  // /invite is opened from the invitation email, another site; its token stays in the fragment.
   const entryNavigation =
     !mutation &&
     req.method === 'GET' &&
-    (['/', '/login', '/login.html'].includes(req.path) ||
+    (['/', '/login', '/login.html', '/invite'].includes(req.path) ||
       /^\/c\/[^/]+\/?(?:login)?$/.test(req.path)) &&
     req.headers['sec-fetch-mode'] === 'navigate' &&
     req.headers['sec-fetch-dest'] === 'document';

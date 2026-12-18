@@ -12,12 +12,23 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest
+from helpers.ci_workflows import (
+    read,
+    value,
+    jobs,
+    steps,
+    mapping,
+    triggers,
+    step_named,
+    flat,
+    run_shell,
+    fake_bin,
+    shell_env,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -27,116 +38,6 @@ POSIX_SHELL = pytest.mark.skipif(
     os.name == "nt" or not BASH,
     reason="Runs real workflow shell, which targets Linux runners and needs a POSIX bash",
 )
-
-
-def read(name):
-    return (WORKFLOWS / name).read_text(encoding="utf-8")
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip(" "))
-
-
-def _block_under(lines, start, column):
-    block = []
-    for line in lines[start + 1 :]:
-        if line.strip() and _indent(line) <= column:
-            break
-        block.append(line)
-    return block
-
-
-def value(text, name, column):
-    """`name:` at exactly `column`: its inline scalar, or its nested block dedented."""
-    lines = text.splitlines()
-    for number, line in enumerate(lines):
-        match = re.match(rf"^ {{{column}}}{re.escape(name)}:(?:[ \t]+(.*))?$", line)
-        if not match:
-            continue
-        inline = (match[1] or "").strip()
-        if inline and inline not in ("|", "|-", ">", ">-"):
-            return inline
-        block = "\n".join(_block_under(lines, number, column))
-        return textwrap.dedent(block).strip("\n") + "\n"
-    return None
-
-
-def jobs(text):
-    lines = text.splitlines()
-    start = lines.index("jobs:")
-    found = {}
-    for number in range(start + 1, len(lines)):
-        match = re.fullmatch(r"  ([\w-]+):", lines[number])
-        if match:
-            found[match[1]] = "\n".join(_block_under(lines, number, 2))
-    return found
-
-
-def steps(job):
-    """Each step of a job, with its leading `- ` turned into spaces so keys sit at column 8."""
-    found = []
-    inside = False
-    for line in job.splitlines():
-        if line == "    steps:":
-            inside = True
-            continue
-        if not inside:
-            continue
-        if line.strip() and _indent(line) <= 4:
-            break
-        if line.startswith("      - "):
-            found.append(["        " + line[8:]])
-        elif found and not line.lstrip().startswith("#"):
-            found[-1].append(line)
-    return ["\n".join(step) for step in found]
-
-
-def mapping(block):
-    return dict(re.findall(r"(?m)^([\w-]+):[ \t]*(.*?)[ \t]*$", block or ""))
-
-
-def triggers(text):
-    return set(mapping(value(text, "on", 0)))
-
-
-def step_named(text, job_name, prefix):
-    found = [step for step in steps(jobs(text)[job_name]) if value(step, "name", 8)]
-    return next(step for step in found if value(step, "name", 8).startswith(prefix))
-
-
-def flat(expression):
-    return " ".join(expression.split())
-
-
-def run_shell(script, cwd, env, shell_bash=False):
-    path = Path(cwd) / "step.sh"
-    path.write_text(script, encoding="utf-8", newline="\n")
-    options = ["--noprofile", "--norc", "-eo", "pipefail"] if shell_bash else ["-e"]
-    return subprocess.run(
-        [BASH, *options, path.as_posix()],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-
-def fake_bin(tmp_path, name, body):
-    folder = tmp_path / "fakebin"
-    folder.mkdir(exist_ok=True)
-    tool = folder / name
-    tool.write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
-    tool.chmod(0o755)
-    return folder
-
-
-def shell_env(tmp_path, fakes=None, **variables):
-    path = os.environ.get("PATH", "")
-    if fakes:
-        path = f"{fakes}{os.pathsep}{path}"
-    return {"PATH": path, "HOME": tmp_path.as_posix(), "LC_ALL": "C", **variables}
 
 
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
@@ -159,12 +60,6 @@ def test_given_a_workflow_file_when_read_as_bytes_then_it_is_strict_utf8_with_lf
 
     data.decode("utf-8", errors="strict")
     assert b"\r" not in data
-
-
-def test_given_the_repository_attributes_when_read_then_text_files_keep_lf():
-    lines = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
-
-    assert "* text=auto eol=lf" in lines
 
 
 SCANNER = "security-scanner.yml"
@@ -351,7 +246,7 @@ def test_given_the_pr_chat_when_it_checks_out_code_then_it_never_takes_the_pull_
     ]
     assert not re.search(r"python|git |\.threatlint/", value(run[0], "run", 8))
     assert value(run[1], "run", 8) == (
-        "python3 .threatlint/.github/scripts/threatlint_chat.py --platform github"
+        "python3 -E .threatlint/.github/scripts/threatlint_chat.py --platform github"
     )
     assert mapping(value(job, "permissions", 4)) == {
         "contents": "read",

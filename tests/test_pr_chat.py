@@ -1,6 +1,5 @@
 """Unit tests for the PR conversation script and the warn/fail gate. No network access."""
 
-import importlib.util
 import io
 import json
 import subprocess
@@ -9,15 +8,9 @@ import urllib.error
 from pathlib import Path
 
 import pytest
+from helpers.scripts import load as _load
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 chat = _load("threatlint_chat", ROOT / ".github/scripts/threatlint_chat.py")

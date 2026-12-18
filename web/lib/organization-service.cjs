@@ -21,6 +21,9 @@ function digest(value) {
 /**
  * Creates and discovers Auth0 organizations for the gateway. Creation requests are journaled in
  * organization-operations.json, read and written through `documents` (the file adapter unless one is given).
+ * A created organization is saved to the organization records (organization-records/index.cjs: the
+ * team library's Supabase project in production) before the creation completes; without records
+ * that can save it, nobody can create an organization.
  */
 function createOrganizationService({
   directory,
@@ -28,8 +31,11 @@ function createOrganizationService({
   companies,
   management,
   grantCreator,
+  records,
   documents: documentsAdapter,
 } = {}) {
+  if (typeof records?.saveOrganizations !== 'function')
+    throw new TypeError('Organization creation requires the organization records');
   const documents = documentsOption(documentsAdapter);
   const file = path.join(directory, 'organization-operations.json');
   let operations = [],
@@ -172,6 +178,8 @@ function createOrganizationService({
           'Organization creation requires an administrator-configured sign-in connection',
           503,
         );
+      if (!records.available)
+        throw fail(records.reason || "Organization creation requires Threatlint's database.", 503);
       const name = input.name.trim(),
         key = digest(JSON.stringify([issuer, identity.subject, input.idempotencyKey]));
       let operation = operations.find(item => item.key === key);
@@ -285,6 +293,19 @@ function createOrganizationService({
       requireManagement();
       await grantCreator(identity, company);
       requireManagement();
+      // Idempotent: a retry of this request saves the same organization again.
+      try {
+        await records.saveOrganizations([company]);
+      } catch (cause) {
+        throw Object.assign(
+          fail(
+            "Organization creation could not be saved to Threatlint's database. Retry this creation request shortly.",
+            503,
+          ),
+          { cause, retryAfter: 5 },
+        );
+      }
+      requireManagement();
       companies.remember(company);
       if (!operation.complete) update({ complete: true });
       return company;
@@ -292,7 +313,7 @@ function createOrganizationService({
   }
   return Object.freeze({
     available: !!management,
-    canCreate: !!management?.connections.length,
+    canCreate: !!management?.connections.length && records.available,
     memberships,
     member,
     create,

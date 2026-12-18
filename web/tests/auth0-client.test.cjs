@@ -182,21 +182,31 @@ test('callback processing relies on SDK validation, then exchanges only the acce
   assert.equal(calls.find(call => call.kind === 'history').url, 'https://app.threatlint.dev/');
 });
 
-test('failed SDK state validation never creates a server session and clears processed callback parameters', async () => {
-  const { auth, calls } = setup({
-    search: '?code=invalid&state=mismatch',
-    callbackError: new Error('State mismatch'),
-  });
-  await assert.rejects(auth.completeRedirect(), /State mismatch/);
-  assert.equal(
-    calls.some(call => call.kind === 'token'),
-    false,
+test('a failed or refused callback never creates a server session and clears its parameters and pending company', async () => {
+  const refused = Object.assign(
+    new Error('user github|42 is not part of the org_acme organization'),
+    {
+      error: 'access_denied',
+    },
   );
-  assert.equal(
-    calls.some(call => call.url === '/auth/session'),
-    false,
-  );
-  assert.equal(calls.filter(call => call.kind === 'history').length, 1);
+  for (const [search, callbackError, pendingCompany] of [
+    ['?code=invalid&state=mismatch', new Error('State mismatch'), undefined],
+    ['?error=access_denied&state=state', refused, 'acme'],
+  ]) {
+    const { auth, calls, hints } = setup({ search, callbackError, pendingCompany });
+    // login.js tells the two apart by the SDK's own error code, so it must reach the page intact.
+    await assert.rejects(auth.completeRedirect(), error => error === callbackError);
+    assert.equal(
+      calls.some(call => call.kind === 'token'),
+      false,
+    );
+    assert.equal(
+      calls.some(call => call.url === '/auth/session'),
+      false,
+    );
+    assert.equal(calls.filter(call => call.kind === 'history').length, 1);
+    assert.equal(hints.has('threatlint.auth.pending-company.v1'), false);
+  }
 });
 
 test('incomplete callbacks and rejected bearer tokens never redirect into the workbench', async () => {
@@ -515,4 +525,28 @@ test('explicit personal workspace choice survives the SDK transaction without gr
     ],
     undefined,
   );
+});
+
+test('Scenario: Given a personal sign-in that just completed, when the invitation access token is asked for, then the cached personal token is returned without an organization, and a company page or an empty token is refused', async () => {
+  const personal = setup({ search: '?code=code&state=state' });
+  await personal.auth.completeRedirect();
+  const before = personal.calls.length;
+  assert.equal(await personal.auth.accessToken(), 'api-access-token');
+  assert.deepEqual(
+    personal.calls.slice(before).map(call => [call.kind, call.options]),
+    [['token', undefined]],
+  );
+  assert.equal(
+    personal.calls.filter(call => call.kind === 'login').length,
+    0,
+    'no new sign-in starts',
+  );
+  const company = setup({ pathname: '/c/acme/login' });
+  await assert.rejects(
+    company.auth.accessToken(),
+    /Open the invitation link from your email again/,
+  );
+  assert.equal(company.calls.filter(call => call.kind === 'token').length, 0);
+  const empty = setup({ token: '' });
+  await assert.rejects(empty.auth.accessToken(), /did not return an access token/);
 });

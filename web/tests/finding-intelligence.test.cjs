@@ -18,6 +18,7 @@ const {
 } = require('../lib/finding-intelligence-previews.cjs');
 const { assessChainPriority } = require('../lib/finding-intelligence-graph.cjs');
 const { registerFindingIntelligenceRoutes } = require('../lib/routes/finding-intelligence.cjs');
+const { verifiedEvidence: verified } = require('./helpers/intelligence-ledger.cjs');
 
 function ingestion(overrides = {}) {
   return {
@@ -44,16 +45,6 @@ function ingestion(overrides = {}) {
       },
     ],
     ...overrides,
-  };
-}
-function verified(quote, extra = {}) {
-  return {
-    path: 'api.js',
-    line: 10,
-    quote,
-    verification: 'verified',
-    verificationMethod: 'Manual source and caller review in the bound revision',
-    ...extra,
   };
 }
 function review(store, id, overrides = {}) {

@@ -19,17 +19,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers.git_scratch import link_folder, write
 
 from threatlint import agent_tools
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 REFUSAL = f"Error: {agent_tools._OUTSIDE}"
-
-
-def write(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
-    return path
 
 
 def hand_made_repository(base: Path, name: str = "repo") -> Path:
@@ -72,17 +67,6 @@ def test_given_a_folder_with_a_git_folder_when_bash_starts_git_then_git_dir_name
     assert options["cwd"] == str(root)
     # The argument list is the validator's, as before.
     assert argv == agent_tools._validate_bash(str(root), "git status")
-
-
-def test_given_a_folder_without_git_data_when_bash_starts_git_then_git_dir_is_dot_git_and_no_work_tree_is_named(
-    tmp_path, started
-):
-    root = tmp_path / "plain"
-    write(root / "a.txt", "alpha\n")
-    agent_tools._tool_bash(str(root), "git status")
-    [(_argv, options)] = started
-    assert options["env"]["GIT_DIR"] == ".git" and "GIT_WORK_TREE" not in options["env"]
-    assert options["cwd"] == str(root)
 
 
 def forged_gitfile(base: Path) -> Path:
@@ -391,16 +375,6 @@ def crafted_index(root: Path, names: list[str]) -> None:
         entry += struct.pack(">H", min(len(encoded), 0xFFF)) + encoded
         body += entry + b"\0" * (8 - (len(entry) % 8))
     (root / ".git" / "index").write_bytes(body + hashlib.sha1(body).digest())
-
-
-def link_folder(link: Path, target: Path) -> None:
-    """A link to a folder: a junction on Windows (no privilege needed), a symlink elsewhere."""
-    if os.name == "nt":
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
 
 
 @needs_git

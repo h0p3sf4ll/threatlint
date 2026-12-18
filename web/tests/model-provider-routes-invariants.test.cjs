@@ -3,7 +3,7 @@
 /**
  * Feature: each Workbench model provider resolves its own credential, model and host.
  *
- * Characterization pins for providerRequest across all ten model providers, written before the
+ * Characterization pins for providerRequest across all fourteen model providers, written before the
  * route registry replaced its per-provider maps. Every scenario runs with the credential variables
  * cleared and HOME / USERPROFILE pointed at a decoy folder, so the developer's own keys, Claude
  * settings, Codex login and model policy never take part. Copilot's "no token" case runs in a fresh
@@ -438,8 +438,42 @@ describe('Feature: providerRequest checks in a fixed order and names each refusa
           model: ' openai.gpt-x',
           effort: 'bogus',
         }),
-      refused('Choose Daybreak Blue on Bedrock for OpenAI models'),
+      refused('Choose Bedrock (other models) for models other than Claude'),
     );
+    assert.throws(
+      () =>
+        providerRequest({
+          provider: 'bedrock',
+          bedrockApiKey: 'k',
+          model: 'us.openai.gpt-daybreak-blue-5.6-sol',
+          effort: 'bogus',
+        }),
+      refused('Choose Daybreak Blue on Bedrock for the Daybreak Blue model'),
+    );
+    assert.throws(
+      () =>
+        providerRequest({
+          provider: 'bedrock-models',
+          bedrockApiKey: 'k',
+          model: 'global.anthropic.claude-opus-5-5',
+          effort: 'bogus',
+        }),
+      refused('Choose Amazon Bedrock under Claude for Claude models'),
+    );
+  });
+
+  it('Scenario: Given Claude on Bedrock with a Claude ID, a cross-region profile, an ARN or a bare ID when resolved then each is accepted', () => {
+    for (const model of [
+      'anthropic.claude-opus-5-5',
+      'us.anthropic.claude-sonnet-5-5',
+      'global.anthropic.claude-haiku-5-5',
+      'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc',
+      'claude-opus-5-5',
+    ])
+      assert.equal(
+        providerRequest({ provider: 'bedrock', bedrockApiKey: 'k', model }).model,
+        model,
+      );
   });
 
   it('Scenario: Given an unsupported effort and a remote HTTP LM Studio URL when resolved then the effort is named before the URL', () => {
@@ -897,10 +931,14 @@ describe('Feature: the settings providers list and effort lookups', () => {
     assert.deepEqual(Object.keys(sources), [
       'claude',
       'bedrock',
+      'foundry-claude',
       'daybreak',
       'daybreak-bedrock',
       'openai',
       'gemini',
+      'grok',
+      'bedrock-models',
+      'foundry',
       'copilot',
       'claude-code',
       'codex',
@@ -1060,5 +1098,22 @@ describe('Feature: the Semgrep false-positive bridge passes only its own provide
       });
       assert.deepEqual(Object.keys(calls[0]).sort(), [...SNOW].sort(), provider);
     }
+  });
+
+  it('Scenario: Given every session key and a Claude Code token when the shared review runs on Claude Code then the CLI environment carries only that token, as CLAUDE_CODE_OAUTH_TOKEN', async () => {
+    const { reviewSemgrepAvit } = require('../lib/scan-import.cjs');
+    const calls = [];
+    await reviewSemgrepAvit('AVIT0042599', {
+      body: { ...SESSION, claudeCodeToken: 'sk-ant-oat01-session', provider: 'claude-code' },
+      credentials: CREDENTIALS,
+      integrations: {
+        threatlintCli: async (args, options) => {
+          calls.push(options.env);
+          return { code: 0, stdout: completed, stderr: '' };
+        },
+      },
+    });
+    assert.deepEqual(Object.keys(calls[0]).sort(), [...SNOW, 'CLAUDE_CODE_OAUTH_TOKEN'].sort());
+    assert.equal(calls[0].CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat01-session');
   });
 });

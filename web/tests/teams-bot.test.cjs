@@ -50,18 +50,6 @@ const routes = Object.fromEntries(
 );
 
 describe('Teams bot file structure', () => {
-  it('teams-app/ directory exists', () => {
-    assert.ok(fs.existsSync(TEAMS_APP_DIR), `Directory not found: ${TEAMS_APP_DIR}`);
-  });
-
-  it('bot.js exists', () => {
-    assert.ok(fs.existsSync(BOT_FILE), 'bot.js not found');
-  });
-
-  it('manifest.json exists', () => {
-    assert.ok(fs.existsSync(MANIFEST_FILE), 'manifest.json not found');
-  });
-
   it('package.json exists and has start script', () => {
     const pkgPath = path.join(TEAMS_APP_DIR, 'package.json');
     assert.ok(fs.existsSync(pkgPath), 'teams-app/package.json not found');
@@ -71,11 +59,8 @@ describe('Teams bot file structure', () => {
 });
 
 describe('Teams bot command routing', () => {
-  it('preserves existing commands and routes each specialist to its own agent', () => {
+  it('preserves existing commands, in the expected order, and routes each specialist to its own agent', () => {
     assert.deepEqual(routes, EXPECTED_ROUTES);
-  });
-
-  it('Scenario: Given bot.js, when COMMAND_TO_AGENT is read, then its commands keep the expected order', () => {
     assert.deepEqual(Object.keys(routes), EXPECTED_COMMANDS);
   });
 
