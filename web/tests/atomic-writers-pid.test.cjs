@@ -93,7 +93,8 @@ async function fakeGitHub(url) {
 /**
  * Each credential writer that names its temporary file after the process id, as
  * { name, strict, file, newline, write(n), marker(n) }: write(n) saves the nth value through the
- * writer's public API, and marker(n) is text only that save puts in the file. A strict writer set
+ * writer's public API, and marker(n) is text only that save puts in the file (a field saved beside
+ * the credential: the credential itself is sealed, secrets-at-rest.test.cjs). A strict writer set
  * a file mode before Phase 3, so it still fails when the volume refuses chmod. Every writer left is
  * strict: the one that saved anyway (aws-parameters.json) was removed with the Parameter Store page.
  */
@@ -113,26 +114,27 @@ function pidWriters(t) {
       write: async n =>
         writeServiceNow({
           instance: 'https://dev.service-now.com',
-          clientId: 'client-id',
+          clientId: `client-id-${n}`,
           clientSecret: `snow-secret-${n}`,
         }),
-      marker: n => `snow-secret-${n}`,
+      marker: n => `client-id-${n}`,
     },
     {
       name: 'semgrep',
       strict: true,
       file: path.join(home, 'semgrep.json'),
       newline: true,
-      write: async n => writeSemgrep({ token: `semgrep-token-${n}`, deployment: 'example' }),
-      marker: n => `semgrep-token-${n}`,
+      write: async n => writeSemgrep({ token: `semgrep-token-${n}`, deployment: `example-${n}` }),
+      marker: n => `example-${n}`,
     },
     {
       name: 'scanners',
       strict: true,
       file: path.join(home, 'defectdojo.json'),
       newline: true,
-      write: async n => writeConfig('dojo', { url: 'https://dojo.test', token: `dojo-token-${n}` }),
-      marker: n => `dojo-token-${n}`,
+      write: async n =>
+        writeConfig('dojo', { url: `https://dojo-${n}.test`, token: `dojo-token-${n}` }),
+      marker: n => `dojo-${n}.test`,
     },
     {
       name: 'github-app',

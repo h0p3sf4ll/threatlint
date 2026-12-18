@@ -121,7 +121,7 @@ def test_passive_checks_preserve_case_insensitive_multivalue_headers_and_https_l
 def test_dast_parser_keeps_description_and_existing_option_defaults(monkeypatch):
     monkeypatch.delenv(dast.sn.INSTANCE_ENV, raising=False)
     monkeypatch.setattr(
-        dast.sn, "saved_config", lambda: {"instance": "https://synthetic.service-now.com"}
+        dast.sn, "saved_config", lambda **_: {"instance": "https://synthetic.service-now.com"}
     )
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="command")

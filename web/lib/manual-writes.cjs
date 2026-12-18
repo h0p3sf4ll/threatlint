@@ -31,7 +31,9 @@ const SHOWN = 5;
  */
 function configuredInstance() {
   try {
-    return servicenow.validateInstanceUrl(readServiceNow().instance || orgValue('snowInstance'));
+    return servicenow.validateInstanceUrl(
+      readServiceNow({ secret: false }).instance || orgValue('snowInstance'),
+    );
   } catch {
     return null;
   }

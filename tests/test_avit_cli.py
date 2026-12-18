@@ -21,7 +21,7 @@ INSTANCE = "https://example.service-now.com"
 def parser(monkeypatch, tmp_path):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
     monkeypatch.delenv(sn.INSTANCE_ENV, raising=False)
-    monkeypatch.setattr(sn, "saved_config", lambda: {})
+    monkeypatch.setattr(sn, "saved_config", lambda **_: {})
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="command", required=True)
     sn.add_avit_parser(actions)

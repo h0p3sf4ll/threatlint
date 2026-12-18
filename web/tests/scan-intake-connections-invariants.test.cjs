@@ -144,9 +144,11 @@ describe('Feature: scanner base URLs and saved connections', () => {
         'the temporary file is written, then renamed',
       );
       assert.equal(scanners.configPath('dojo'), file);
-      const expected = `${JSON.stringify({ url: DOJO, token: 'dojo-token-0123' }, null, 2)}\n`;
-      assert.equal(fs.readFileSync(file, 'utf8'), expected);
-      assert.deepEqual(fs.readdirSync(home), ['defectdojo.json']);
+      // The token is sealed beside the URL, under the secrets.key the CLI shares (secrets-at-rest.test.cjs).
+      const text = fs.readFileSync(file, 'utf8');
+      const { encryptedToken } = JSON.parse(text);
+      assert.equal(text, `${JSON.stringify({ url: DOJO, encryptedToken }, null, 2)}\n`);
+      assert.deepEqual(fs.readdirSync(home).sort(), ['defectdojo.json', 'secrets.key']);
       assert.deepEqual(scanners.readConfig('dojo'), { url: DOJO, token: 'dojo-token-0123' });
       assert.equal(scanners.clearConfig('dojo'), true);
       assert.deepEqual(scanners.readConfig('dojo'), { url: '', token: '' });

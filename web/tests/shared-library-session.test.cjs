@@ -14,6 +14,7 @@ const path = require('node:path');
 const { describe, it } = require('node:test');
 const { createSupabaseClient } = require('../lib/shared-library/client.cjs');
 const { createSharedSession, TEXTS, NOTICES } = require('../lib/shared-library/session.cjs');
+const { sealedSessionTokens } = require('./helpers/supabase-fake.cjs');
 
 const HOST = 'abcdefghijklmnopqrst.supabase.co';
 const CONFIG = Object.freeze({
@@ -174,6 +175,8 @@ function setup(t, { members, secretBox = null, storageDir = temporary(t), config
 
 const saved = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
+const sealedTokens = file => sealedSessionTokens(file, HOST);
+
 async function signedIn(t, options) {
   const context = setup(t, options);
   await context.session.requestCode(EMAIL);
@@ -263,15 +266,17 @@ describe('Feature: signing in with the code', () => {
     assert.deepEqual(status.user, { id: ALICE, name: 'Alice', email: EMAIL });
     assert.deepEqual(status.consent, { needed: true });
     assert.equal(status.active, false);
-    assert.equal(status.protection, 'file');
+    assert.equal(status.protection, 'sealed');
     assert.equal(JSON.stringify(status).includes('access-1'), false);
     assert.equal(JSON.stringify(status).includes('refresh-1'), false);
     assert.deepEqual(fake.calls[1].body, { type: 'email', email: EMAIL, token: CODE });
     const stored = saved(file);
     assert.equal(stored.version, 1);
     assert.equal(stored.project, HOST);
-    assert.equal(stored.session.protection, 'file');
-    assert.equal(stored.session.refreshToken, 'refresh-1');
+    assert.equal(stored.session.protection, 'sealed');
+    for (const token of ['access-1', 'refresh-1'])
+      assert.equal(fs.readFileSync(file, 'utf8').includes(token), false);
+    assert.deepEqual(sealedTokens(file), { refreshToken: 'refresh-1', accessToken: 'access-1' });
     assert.equal(stored.session.userId, ALICE);
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(session.member(), { id: ALICE, name: 'Alice', email: EMAIL });
@@ -384,7 +389,7 @@ describe('Feature: access tokens stay fresh through one refresh at a time', () =
     advance((HOUR - 30) * 1000);
     const seenOnDisk = [];
     fake.onToken = token => {
-      if (token === 'access-2') seenOnDisk.push(saved(file).session.refreshToken);
+      if (token === 'access-2') seenOnDisk.push(sealedTokens(file).refreshToken);
     };
     const tokens = await Promise.all(Array.from({ length: 5 }, () => session.accessToken()));
     assert.deepEqual(tokens, Array(5).fill('access-2'));
@@ -395,7 +400,7 @@ describe('Feature: access tokens stay fresh through one refresh at a time', () =
     // The membership read after the refresh used access-2, and the file held refresh-2 by then.
     assert.ok(seenOnDisk.length >= 1);
     assert.deepEqual([...new Set(seenOnDisk)], ['refresh-2']);
-    assert.equal(saved(file).session.accessToken, 'access-2');
+    assert.equal(sealedTokens(file).accessToken, 'access-2');
   });
 
   it('Scenario: Given a token the database refused when the work is retried then it is refreshed once, and a refusal of an old token does not refresh again', async t => {
@@ -538,7 +543,7 @@ describe('Feature: a sign-out is never undone by work still in flight', () => {
     assert.equal(settled, false);
     answer.resolve();
     await settling;
-    assert.equal(saved(file).session.refreshToken, 'refresh-2');
+    assert.equal(sealedTokens(file).refreshToken, 'refresh-2');
     assert.equal(await pending, 'access-2');
     // Nothing in flight: it resolves at once.
     await session.settle();
@@ -610,22 +615,64 @@ describe('Feature: the saved file across restarts, projects and protection', () 
     assert.deepEqual(box.encrypted.sort(), ['access-1', 'refresh-1']);
   });
 
-  it('Scenario: Given a file that cannot be decrypted when the session loads then it is signed out with a notice, and a new sign-in replaces it', async t => {
-    const box = fakeBox();
-    const { make, file } = await signedIn(t, { secretBox: box });
-    box.broken = true;
+  for (const [protection, options, lose, recover] of [
+    [
+      'safeStorage',
+      () => ({ secretBox: fakeBox() }),
+      box => (box.broken = true),
+      box => (box.broken = false),
+    ],
+    [
+      'sealed',
+      () => ({}),
+      (_, storageDir) => fs.rmSync(path.join(storageDir, 'secrets.key')),
+      () => {},
+    ],
+  ])
+    it(`Scenario: Given a ${protection} file that cannot be decrypted when the session loads then it is signed out with a notice, the ciphertext stays, and a new sign-in replaces it`, async t => {
+      const { secretBox } = options();
+      const { make, file, storageDir, logs } = await signedIn(t, { secretBox });
+      lose(secretBox, storageDir);
+      const stored = saved(file).session;
+      const again = make();
+      await again.load();
+      const status = again.status();
+      assert.equal(status.state, 'signed_out');
+      assert.equal(status.notice, NOTICES.unreadable);
+      assert.ok(
+        logs.includes('Shared library: the saved sign-in could not be decrypted; sign in again.'),
+      );
+      await rejection(again.accessToken());
+      assert.deepEqual(saved(file).session, stored);
+      recover(secretBox);
+      await again.requestCode(EMAIL);
+      await again.verifyCode(EMAIL, CODE);
+      assert.equal(again.status().state, 'signed_in');
+      assert.equal(again.status().notice, undefined);
+      assert.equal(saved(file).session.protection, protection);
+      assert.equal(await again.accessToken(), 'access-2');
+    });
+
+  it('Scenario: Given plain tokens an older build saved when the session loads then they are stored again sealed and it stays signed in without asking the project', async t => {
+    const { make, file, fake } = await signedIn(t);
+    const { email, userId, expiresAt, member } = saved(file).session;
+    const legacy = {
+      protection: 'file',
+      email,
+      userId,
+      refreshToken: 'refresh-1',
+      accessToken: 'access-1',
+      expiresAt,
+      member,
+    };
+    fs.writeFileSync(file, JSON.stringify({ ...saved(file), session: legacy }));
+    const calls = fake.calls.length;
     const again = make();
-    await again.load();
-    const status = again.status();
-    assert.equal(status.state, 'signed_out');
-    assert.equal(status.notice, NOTICES.unreadable);
-    await rejection(again.accessToken());
-    box.broken = false;
-    await again.requestCode(EMAIL);
-    await again.verifyCode(EMAIL, CODE);
-    assert.equal(again.status().state, 'signed_in');
-    assert.equal(again.status().notice, undefined);
-    assert.equal(saved(file).session.protection, 'safeStorage');
+    assert.equal(await again.accessToken(), 'access-1');
+    assert.equal(saved(file).session.protection, 'sealed');
+    assert.equal(fs.readFileSync(file, 'utf8').includes('refresh-1'), false);
+    assert.deepEqual(sealedTokens(file), { refreshToken: 'refresh-1', accessToken: 'access-1' });
+    assert.equal(fake.calls.length, calls);
   });
 
   it('Scenario: Given a safeStorage file and no secretBox when the session starts then it is signed out with a notice and the ciphertext is never rewritten in a weaker form', async t => {

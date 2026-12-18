@@ -478,4 +478,33 @@ function fakeSupabase({ members = [ALICE, BOB], users = [] } = {}) {
   return project;
 }
 
-module.exports = { fakeSupabase, refusal, ALICE, BOB, CODE, PROJECT_URL, PROJECT_ENV };
+/**
+ * The tokens of the sealed sign-in in a shared-library.json (protection 'sealed'), opened with the
+ * secrets.key beside it under the binding the session uses: store 'shared-library', the user id, the
+ * project host.
+ */
+function sealedSessionTokens(file, host) {
+  const { createSecretBox, readSecret } = require('../../lib/secret-box.cjs');
+  const { session } = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+  const options = {
+    box: createSecretBox(require('node:path').dirname(file), { hasSealedData: () => true }),
+    store: 'shared-library',
+    recordKey: session.userId,
+    context: [['project', host]],
+  };
+  return {
+    refreshToken: readSecret(session, 'refreshToken', options),
+    accessToken: readSecret(session, 'accessToken', options),
+  };
+}
+
+module.exports = {
+  fakeSupabase,
+  refusal,
+  sealedSessionTokens,
+  ALICE,
+  BOB,
+  CODE,
+  PROJECT_URL,
+  PROJECT_ENV,
+};
