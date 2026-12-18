@@ -6,7 +6,9 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
 
 - a last name that is not there is tried as "<name>.exe" and "<name>.lnk" (cat Fe opens Fe.exe),
   for a word, an attached value, a part after a colon, a link's target and the Grep tool's path
-  (_windows_tried_names).
+  (_windows_tried_names);
+- a WSL symbolic link and an app execution alias, reparse points that os.lstat reports as plain
+  files, are followed where they point (_windows_unread_link).
 
 Every row plants its links in the test's own temporary folder and starts no program: only
 _validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
@@ -584,3 +586,85 @@ def test_given_a_name_that_is_not_there_when_validated_then_trying_it_costs_at_m
     assert 2 <= tried - plain <= 4, (tried, plain)
     tried, plain = counts("cat src/a.txt src/a.js")
     assert tried == plain, (tried, plain)
+
+
+# ---------------------------------------------------------------------------------------------
+# B: a WSL symbolic link and an app execution alias (finding M-5 of the seventh correctness
+# review, and the alias this fix measured).
+
+UNREAD_LINKS = [
+    "cat Wlx",
+    "cat ./Wlx",
+    "head -n 1 Wlx",
+    "grep -n x Wlx",
+    "cat src/../Wlx",
+    "ls Wld",
+    "cat Wld/marker.txt",
+    "cat 'Wld\\marker.txt'",
+    "ls Wld/..",
+    "grep -rn x Wld",
+    "grep --file=Wlx alpha src/a.txt",
+    "git log -- Wld/marker.txt",
+    "git show HEAD:Wlx",
+    "git blame --contents Wlx -- src/a.txt",
+    # One that leads into the folder is refused too: nothing here can read where it leads.
+    "cat Win",
+    # Under a name an MSYS2 program tries, and the app execution alias.
+    "cat Wle",
+    "cat Wapp",
+]
+
+
+@pytest.mark.parametrize("command", UNREAD_LINKS)
+def test_given_a_wsl_symbolic_link_or_an_app_execution_alias_when_a_word_names_it_or_goes_through_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    unread, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, unread, command)
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize(
+    ("tool", "path"),
+    [
+        ("Grep", "Wlx"),
+        ("Grep", "Wld"),
+        ("Grep", "Wld/marker.txt"),
+        ("Grep", "Wle"),
+        ("Grep", "Wapp"),
+        ("Read", "Wlx"),
+        ("Read", "Wld/marker.txt"),
+        ("Read", "Wapp"),
+        ("Glob", "Wld/*"),
+    ],
+)
+def test_given_a_wsl_symbolic_link_or_an_app_execution_alias_when_grep_read_or_glob_gets_a_path_through_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    unread, monkeypatch, tool, path
+):
+    def asked(patched):
+        if tool == "Grep":
+            return _grep_tool(patched, unread.repo, path)
+        arguments = {"file_path": path} if tool == "Read" else {"pattern": path}
+        return agent_tools._execute_tool(str(unread.repo), tool, arguments), []
+
+    (answer, started), beyond, followed = _recorded(monkeypatch, unread, asked)
+    assert (answer, started) == (OUTSIDE, []), (tool, path)
+    assert beyond == [] and followed == [], (tool, path, beyond, followed)
+
+
+def test_given_wsl_symbolic_links_when_glob_lists_their_folder_then_it_leaves_them_out(unread):
+    assert agent_tools._tool_glob(str(unread.repo), "W*") == "(no matches)"
+
+
+# The same with a stand-in for the system's report, which runs where no such link can be made: a
+# tag that says the name stands for another place (0xA0000099, an unknown name surrogate, too).
+@pytest.mark.parametrize("tag", [LX_SYMLINK, APP_EXEC_LINK, 0xA0000099])
+def test_given_a_file_the_system_reports_as_a_reparse_point_that_stands_for_another_place_when_a_word_or_a_tool_names_it_then_it_gets_the_outside_refusal(
+    folder, monkeypatch, tag
+):
+    _tagged(monkeypatch, folder.repo / "src" / "a.txt", tag)
+    for command in ("cat src/a.txt", "grep -n alpha src/a.txt", "git log -- src/a.txt"):
+        assert _judged(monkeypatch, folder.repo, command)[0] == "outside", (hex(tag), command)
+    assert agent_tools._tool_read(str(folder.repo), "src/a.txt") == OUTSIDE
+    assert _grep_tool(monkeypatch, folder.repo, "src/a.txt") == (OUTSIDE, [])
+    assert agent_tools._tool_glob(str(folder.repo), "src/a.t*") == "(no matches)"

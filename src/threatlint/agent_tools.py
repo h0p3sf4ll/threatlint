@@ -769,6 +769,32 @@ def _windows_refused_path(repo_root: str, file_path: str) -> bool:
 
 _WINDOWS_LINK_HOPS = 32
 _IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+# A Windows app execution alias: a file that stands for a program elsewhere.
+_IO_REPARSE_TAG_APPEXECLINK = 0x8000001B
+# The bit of a reparse tag that says the name stands for another named place (a name surrogate):
+# a symbolic link, a junction, and a WSL symbolic link (0xA000001D) carry it.
+_REPARSE_TAG_NAME_SURROGATE = 0x20000000
+
+
+def _windows_unread_link(status) -> bool:
+    """Whether a name the walks have looked at (os.lstat) is a reparse point that stands for
+    another place and that the checks cannot read as a link or a junction: one whose tag is a name
+    surrogate other than a symbolic link's or a junction's (a WSL symbolic link, which a checkout
+    made from WSL or Cygwin leaves for every link), or an app execution alias. os.lstat reports
+    such a name as a plain file and os.readlink cannot read it, while a program built on the MSYS2
+    runtime follows both where they point (cat Wlx, ls Wld). So it counts as a link that leaves
+    the root, and a word through it is refused with _OUTSIDE. Every other tag (a cloud file, a
+    deduplicated or compressed file) is the system's own way to hold a file's contents, the same
+    for every program: such a name stays a plain name."""
+    tag = getattr(status, "st_reparse_tag", 0) or 0
+    if stat.S_ISLNK(status.st_mode) or tag in (
+        0,
+        _IO_REPARSE_TAG_MOUNT_POINT,
+        _IO_REPARSE_TAG_SYMLINK,
+    ):
+        return False
+    return bool(tag & _REPARSE_TAG_NAME_SURROGATE) or tag == _IO_REPARSE_TAG_APPEXECLINK
 
 
 def _windows_device_last(path: str) -> bool:
@@ -875,6 +901,8 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
             if budget is not None and not parts:
                 budget.missing_last = (candidate, hops)
             return _windows_unseen(candidate, error)
+        if _windows_unread_link(status):
+            return True
         if not (
             stat.S_ISLNK(status.st_mode)
             or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
@@ -1139,6 +1167,8 @@ def _windows_walk_names(
                     continue
             current, looking = candidate, False
             continue
+        if _windows_unread_link(status):
+            raise ValueError(_OUTSIDE)
         if not (
             stat.S_ISLNK(status.st_mode)
             or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
@@ -1259,7 +1289,8 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
     with os.readlink and decided on its text (_windows_refused) before anything opens it; a target
     in the namespace form of a drive path (\\\\?\\C:\\x) names that drive path. More than
     _WINDOWS_LINK_HOPS links count as such a target. A part that cannot be looked at ends the walk,
-    as it ends every later check. The Workbench's linkReachesShare follows the same rule. In Bash's
+    as it ends every later check. A name that is a reparse point the checks cannot read as a link
+    (_windows_unread_link) counts as such a target too, in every walk. The Workbench's linkReachesShare follows the same rule. In Bash's
     checks (with a budget) a path inside the root, spelled through the root as the tool received it
     or as the checks use it, is walked at the folder's edge (_windows_counted_walk), and one that
     leaves the root on its own text only to its first name outside the root, which is never looked
@@ -1292,6 +1323,8 @@ def _windows_link_reaches_share(repo_root: str, full: str) -> bool:
             status = os.lstat(candidate)
         except (OSError, ValueError):
             return False
+        if _windows_unread_link(status):
+            return True
         if not (
             stat.S_ISLNK(status.st_mode)
             or getattr(status, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
