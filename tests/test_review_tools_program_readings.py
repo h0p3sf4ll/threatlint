@@ -6,7 +6,8 @@ judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py
 
 - a last name that is not there is tried as "<name>.exe" and "<name>.lnk" (cat Fe opens Fe.exe),
   for a word, an attached value, a part after a colon, a link's target and the Grep tool's path
-  (_windows_tried_names);
+  (_windows_tried_names), the name taken as written, a trailing dot or space kept (cat Nd. opens
+  Nd..exe: the eighth reviews);
 - a WSL symbolic link and an app execution alias, reparse points that os.lstat reports as plain
   files, are followed where they point (_windows_unread_link);
 - a link's target is read name by name in the names such a program opens: the characters it maps,
@@ -195,7 +196,12 @@ def linked(folder) -> SimpleNamespace:
       G4 -> L\\marker.txt., G8 -> L\\marker.txt and a space, G9 -> src\\..\\Q.\\marker.txt,
       G11 -> L\\.\\marker.txt. and Gin -> src/a.txt, which stays in;
     - under the name an MSYS2 program opens for a lone surrogate: G<U+27B3> to top/marker.txt and
-      H<U+27B3> to top."""
+      H<U+27B3> to top;
+    - under a name an MSYS2 program tries for a name with a trailing dot or space: Nd..exe,
+      "Ns .exe", Nq..exe (next to the file Nq), sub/Nd2..exe, Np..exe, Nx...exe, Nv..lnk,
+      "Nw .lnk" and Nm..exe, Nf..exe, Ng..exe (to top/out/mis, fil and dir), all out of the
+      folder; K10 -> Nd., K11 -> "Ns " and Kv -> Nv.; and, which no program opens for "Nu." and
+      "Ne.", Nu..exe.lnk and the folder link Ne..exe."""
     repo = folder.repo
     for name, target in (
         ("Fe.exe", "..\\marker.txt"),
@@ -234,10 +240,31 @@ def linked(folder) -> SimpleNamespace:
         ("G11", "L\\.\\marker.txt."),
         ("Gin", "src/a.txt"),
         ("G\u27b3", "..\\marker.txt"),
+        ("Nd..exe", "..\\marker.txt"),
+        ("Ns .exe", "..\\marker.txt"),
+        ("Nq..exe", "..\\marker.txt"),
+        ("sub/Nd2..exe", "..\\..\\marker.txt"),
+        ("Np..exe", "..\\marker.txt"),
+        ("Nx...exe", "..\\marker.txt"),
+        ("Nv..lnk", "..\\marker.txt"),
+        ("Nw .lnk", "..\\marker.txt"),
+        ("Nm..exe", "..\\out\\mis"),
+        ("Nf..exe", "..\\out\\fil"),
+        ("Ng..exe", "..\\out\\dir"),
+        ("K10", "Nd."),
+        ("K11", "Ns "),
+        ("Kv", "Nv."),
+        ("Nu..exe.lnk", "..\\marker.txt"),
     ):
         _link(repo / name, target)
-    for name, target in (("T7", "CC:x\\up"), ("Q", "..\\out"), ("H\u27b3", "..")):
+    for name, target in (
+        ("T7", "CC:x\\up"),
+        ("Q", "..\\out"),
+        ("H\u27b3", ".."),
+        ("Ne..exe", "..\\out"),
+    ):
         _link(repo / name, target, folder=True)
+    (repo / "Nq").write_text("inside\n", encoding="ascii")
     (folder.out / "dir").mkdir()
     return folder
 
@@ -392,11 +419,20 @@ def _tagged(monkeypatch, at: Path, tag: int) -> None:
     monkeypatch.setattr(os, "lstat", tagged)
 
 
+# Every call that looks a path up, for the stand-ins that record such calls and make none.
+LOOKUPS = [(os, name) for name in ("lstat", "stat", "readlink", "scandir", "listdir")] + [
+    (ntpath, name)
+    for name in ("_getfinalpathname", "_nt_readlink", "exists", "lexists", "isdir", "isfile")
+    if hasattr(ntpath, name)
+]
+
+
 # ---------------------------------------------------------------------------------------------
 # The words these readings leave alone.
 
 # A name that is not there, a search word, and a plain file, a link that stays in the folder and
-# a folder under a name an MSYS2 program tries; a name with a trailing dot, which it does not try.
+# a folder under a name an MSYS2 program tries; a name with a trailing dot or space, which it
+# tries as written (Fe..exe, "Fe .exe"), where nothing is.
 HONEST = [
     "cat missing.txt",
     "cat src/missing.txt",
@@ -623,6 +659,130 @@ def test_given_links_under_a_tried_name_to_a_missing_name_a_file_and_a_folder_ou
         seen[name] = (verdict, _judged(monkeypatch, linked.repo, command)[0], used)
     assert len(set(seen.values())) == 1, seen
     assert seen["Fm"][:2] == ("outside", "outside"), seen
+
+
+# The name is tried as it is written: a trailing dot or space is kept, where Win32, and so every
+# lookup of the checks, trims it (findings M8-1 and M8-3 of the eighth correctness review, MUST-1
+# and MUST-3 of the eighth security review).
+TRIED_KEPT_NAMES = [
+    "cat Nd.",
+    "cat 'Ns '",
+    "cat ND.",
+    "cat Nx..",
+    # Next to a plain file Nq, which the name with the dot does not name for such a program.
+    "cat Nq.",
+    "head -n 1 ./Nd.",
+    "ls -l Nd.",
+    "grep -n x Nd.",
+    "cat sub/Nd2.",
+    "cat 'sub\\Nd2.'",
+    "cat src/../Nd.",
+    "cat {repo}/Nd.",
+    "cat '{repo_backslash}\\Nd.'",
+    # ".lnk" for such a name, and the last name of a link's target.
+    "cat Nv.",
+    "cat 'Nw '",
+    "cat K10",
+    "cat K11",
+    "cat Kv",
+    # An attached value, a part after a colon and a git blame file value.
+    "grep -n --file=Np. src/a.txt",
+    "grep -nfNp. alpha src/a.txt",
+    "grep -n alpha --exclude-from=Np. src/a.txt",
+    "git log -- Nd.",
+    "git show HEAD:Nd.",
+    "git blame --contents Nd. -- src/a.txt",
+]
+
+
+@pytest.mark.parametrize("command", TRIED_KEPT_NAMES)
+def test_given_a_link_out_of_the_folder_under_a_name_an_msys2_program_tries_for_a_name_with_a_trailing_dot_or_space_when_a_word_names_it_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    linked, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, linked, _filled(linked, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize("path", ["Nd.", "Ns ", "Nv.", "sub/Nd2.", "K10", "Kv"])
+def test_given_a_link_out_of_the_folder_under_a_name_an_msys2_program_tries_for_a_name_with_a_trailing_dot_or_space_when_the_grep_tool_gets_it_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    linked, monkeypatch, path
+):
+    def tool(patched):
+        return _grep_tool(patched, linked.repo, path)
+
+    (answer, started), beyond, followed = _recorded(monkeypatch, linked, tool)
+    assert (answer, started) == (OUTSIDE, []), path
+    assert beyond == [] and followed == [], (path, beyond, followed)
+
+
+# Measured with the real programs: "Nu." is tried as Nu..exe and Nu..lnk, never as Nu..exe.lnk; a
+# folder under a tried name is not opened; and Fe.exe is tried for "Fe", not for "Fe.".
+@pytest.mark.parametrize("word", ["Nu.", "Ne.", "Fe.", "'Fe '", "Fl.", "Z.exe."])
+def test_given_names_an_msys2_program_does_not_try_for_a_name_with_a_trailing_dot_or_space_when_a_word_or_the_grep_tool_names_it_then_it_runs(
+    linked, monkeypatch, word
+):
+    assert _judged(monkeypatch, linked.repo, f"cat {word}")[0] == "runs", word
+    assert _grep_tool(monkeypatch, linked.repo, word.strip("'"))[0] == "started", word
+
+
+@pytest.mark.parametrize("program", ["cat", "git log --", "grep alpha --file="])
+def test_given_links_under_a_name_tried_for_a_name_with_a_trailing_dot_to_a_missing_name_a_file_and_a_folder_outside_when_a_word_names_each_then_the_verdict_and_the_count_are_the_same(
+    linked, monkeypatch, program
+):
+    seen = {}
+    for name in ("Nm.", "Nf.", "Ng."):
+        command = f"{program} {name}".replace("= ", "=")
+        verdict, used = _judged(monkeypatch, linked.repo, command, lifted=True)
+        seen[name] = (verdict, _judged(monkeypatch, linked.repo, command)[0], used)
+    assert len(set(seen.values())) == 1, seen
+    assert seen["Nm."][:2] == ("outside", "outside"), seen
+
+
+def _share_link(monkeypatch, at: Path) -> list[tuple[str, str]]:
+    """From now on the name at is, for os.lstat and os.readlink, a link to a share on a host that
+    does not exist: a stand-in, since no such link is ever made or followed here. Returned: every
+    lookup, from now on, of a path that is not on a drive; each is recorded and not made."""
+    calls: list[tuple[str, str]] = []
+    share = "\\\\host.invalid\\s\\x"
+
+    def stand_in(name, original):
+        def call(path, *args, **kwargs):
+            text = os.fspath(path) if not isinstance(path, int) else "C:"
+            if not re.match(r"[A-Za-z]:", text.removeprefix("\\\\?\\")):
+                calls.append((name, text))
+                raise OSError(2, "a share, not looked up", text, 3)
+            if _key(text) == _key(at) and name == "lstat":
+                return SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_reparse_tag=0xA000000C)
+            if _key(text) == _key(at) and name == "readlink":
+                return share
+            return original(path, *args, **kwargs)
+
+        return call
+
+    for module, name in LOOKUPS:
+        monkeypatch.setattr(module, name, stand_in(name, getattr(module, name)))
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("link", "command"),
+    [
+        ("sd..exe", "cat sd."),
+        ("sv..lnk", "cat sv."),
+        ("sw .exe", "cat 'sw '"),
+        ("sd..exe", "grep -n --file=sd. src/a.txt"),
+        ("sd..exe", "git show HEAD:sd."),
+    ],
+)
+def test_given_a_link_to_a_share_under_a_name_an_msys2_program_tries_for_a_name_with_a_trailing_dot_or_space_when_a_word_or_the_grep_tool_names_it_then_it_gets_the_outside_refusal_and_nothing_looks_up_the_share(
+    folder, monkeypatch, link, command
+):
+    calls = _share_link(monkeypatch, folder.repo / link)
+    assert _judged(monkeypatch, folder.repo, command)[0] == "outside", command
+    path = link.rsplit(".", 1)[0]
+    assert _grep_tool(monkeypatch, folder.repo, path) == (OUTSIDE, []), path
+    assert calls == [], (command, calls)
 
 
 def test_given_a_name_that_is_not_there_when_validated_then_trying_it_costs_at_most_four_lookups_more_and_a_name_that_is_there_costs_none(
@@ -995,11 +1155,6 @@ def test_given_a_pattern_with_a_lone_surrogate_on_windows_when_the_grep_tool_get
 # recorded and answered "not found" without being made.
 
 DEVICE = re.compile(r"(?:CON|NUL|PRN|AUX|COM[0-9]|LPT[0-9])(?:\.[^\\/]*)?[ .]*", re.IGNORECASE)
-LOOKUPS = [(os, name) for name in ("lstat", "stat", "readlink", "scandir", "listdir")] + [
-    (ntpath, name)
-    for name in ("_getfinalpathname", "_nt_readlink", "exists", "lexists", "isdir", "isfile")
-    if hasattr(ntpath, name)
-]
 
 
 def _device_lookups(monkeypatch) -> list[tuple[str, str]]:

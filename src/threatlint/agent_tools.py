@@ -973,10 +973,12 @@ def _msys_name(name: str) -> str:
 # before it gives up, measured with Git for Windows' cat, head, tail, wc, cut, grep and ls: ".exe"
 # (cat Fe opens Fe.exe, cat a.txt opens a.txt.exe), unless the name ends in ".exe" or ".lnk"
 # already, and ".lnk" (cat Fl opens Fl.lnk, cat Fe.exe opens Fe.exe.lnk), in any case of the
-# letters and ".exe" first. Only for a last name, of a word or of a link's target, and never for
-# one that ends in a dot or a space; a folder under such a name is not opened (ls E with a junction
-# E.exe fails), and a ".lnk" name only when it is a link (a plain file there is opened only as a
-# Windows shortcut with the read-only attribute, which no clone sets).
+# letters and ".exe" first. Only for a last name, of a word or of a link's target, and added to
+# the name as written, a trailing dot or space kept (cat Fd. opens Fd..exe, cat Fv. opens
+# Fv..lnk, cat 'Fw ' opens "Fw .lnk"); never ".lnk" after an added ".exe" (cat Fz does not open
+# Fz.exe.lnk). A folder under such a name is not opened (ls E with a junction E.exe fails), and a
+# ".lnk" name only when it is a link (a plain file there is opened only as a Windows shortcut
+# with the read-only attribute, which no clone sets).
 _MSYS_TRIED = (".exe", ".lnk")
 
 
@@ -1150,7 +1152,8 @@ def _windows_walk_names(
     on the MSYS2 runtime opens, which keeps a trailing dot or space of a name: such a name is
     compared with the names its folder lists (_windows_lists); one that is there refuses the word
     with _OUTSIDE, since nothing can look at it or below it, and one that is not there ends the
-    lookups, as it stops the program. With tried, the names are ones such a program opens, and a
+    lookups, as it stops the program, unless it is the last name and tried. With tried, the names
+    are ones such a program opens, and a
     last name that is not there, of the names or of a link's target, is followed under each name
     the program tries that is there (_windows_tried_names: cat Fe opens Fe.exe), as a walk of its
     own after the hops links followed so far; one that is there counts as the name being there."""
@@ -1193,17 +1196,20 @@ def _windows_walk_names(
                 raise ValueError(_OUTSIDE)
             current, looking = candidate, False
             continue
+        status = None
         if opened and part.endswith((".", " ")):
+            # Win32 trims such a name, so os.lstat would answer for its twin: the folder's
+            # listing answers instead, and a name it does not hold is one that is not there.
             if _windows_lists(current, part):
                 raise ValueError(_OUTSIDE)
-            current, looking = candidate, False
-            continue
-        try:
-            status = os.lstat(candidate)
-        except (OSError, ValueError) as error:
-            if _windows_unseen(candidate, error):
-                raise ValueError(_OUTSIDE) from None
-            if tried and not parts and not part.endswith((".", " ")):
+        else:
+            try:
+                status = os.lstat(candidate)
+            except (OSError, ValueError) as error:
+                if _windows_unseen(candidate, error):
+                    raise ValueError(_OUTSIDE) from None
+        if status is None:
+            if tried and not parts:
                 # Each name the program tries is judged, not only the first that is there.
                 found = [
                     _windows_walk_names(repo_root, current, [name], opened, True, hops)[1]
@@ -1278,7 +1284,8 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
     link followed before the ".." after it), and, for a word that holds a ".." name, with every
     ".." applied on the text first too, as the program reads a word with a backslash or a drive.
     A walk that leaves the root after following a link refuses the word with _OUTSIDE, and so does
-    a name with a trailing dot or space that its folder lists (_windows_lists). Returned:
+    a name with a trailing dot or space that its folder lists (_windows_lists); one it does not
+    list is a name that is not there, tried as every such last name is (cat Fd.). Returned:
     the place outside the root the names reach on their own text, or None, and whether the names
     lead to something that exists, which makes a word without a slash a path (cat UU:x). A mapped
     name that does not exist stops the program, and ends the lookups here: a search word that
