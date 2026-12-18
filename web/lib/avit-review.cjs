@@ -13,6 +13,10 @@
  *   PDF exists. When ServiceNow does not complete the update, the finished review is kept (pending-writebacks.cjs),
  *   replacing any earlier kept review of the AVIT.
  * - retryWriteback: the ServiceNow update of a kept review again, without a new review or a checkout.
+ *
+ * scmEnv is the Workbench's source-control hand-off (scm-handoff.cjs: THREATLINT_SCM_CREDENTIALS). Only the
+ * commands that reach a repository get it: `avit checkout`, `avit close-removed` and `avit fix-pr`. `avit fetch`,
+ * prepare-fix, prepare-tuning and resolve never do, and no token is ever in argv.
  */
 
 const fs = require('node:fs');
@@ -312,6 +316,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
     target,
     repo,
     env,
+    scmEnv = {},
     profile,
     targetPath,
     keepForRetry = async () => null,
@@ -460,7 +465,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
             '--yes',
             ...profile,
           ],
-          { env },
+          { env: { ...env, ...scmEnv } },
         );
       } catch {
         return step(
@@ -518,6 +523,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
       semgrep,
       missingSemgrepToken,
       env,
+      scmEnv = {},
       instance,
       profile,
       signal,
@@ -574,7 +580,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
       url = avitRecordUrl(instance, avit, fs.readFileSync(path.join(work, 'avit.md'), 'utf8'));
       step('checkout', 'Cloning the AVIT repository and branch');
       const checkout = await cli(['avit', 'checkout', avit, ...profile, '--dir', repo], {
-        env,
+        env: { ...env, ...scmEnv },
         signal,
       });
       const cloned = checkoutOutcome(checkout);
@@ -584,7 +590,10 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
         // A deleted repository: verified with Azure DevOps by the CLI, then closed with no report.
         step('resolving', 'Repository not found; confirming it was deleted');
         const removed = await writeback(
-          () => cli(['avit', 'close-removed', avit, '--yes', ...profile], { env }),
+          () =>
+            cli(['avit', 'close-removed', avit, '--yes', ...profile], {
+              env: { ...env, ...scmEnv },
+            }),
           { signal },
         );
         // Closed with no report: an earlier kept review of this AVIT must not be written over the closure.
@@ -812,6 +821,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
               target,
               repo,
               env,
+              scmEnv,
               profile,
               targetPath,
               keepForRetry,

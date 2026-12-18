@@ -160,6 +160,8 @@ function avitReviewFixture(t, options = {}) {
     updateLane: options.updateLane,
     integrations: {
       threatlintCli,
+      // The Workbench's source-control hand-off for the set (scm-handoff.cjs), when a scenario gives one.
+      ...(options.scmCredentials ? { scmCredentials: options.scmCredentials } : {}),
       semgrepVersion: async () => (options.semgrep === undefined ? '1.186.0' : options.semgrep),
       keepAwake: () => () => {},
       removeAvitTemporaryDirectory: async (work, removeOptions) => {

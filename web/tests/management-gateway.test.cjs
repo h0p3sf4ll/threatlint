@@ -242,6 +242,7 @@ it('checks profile pinning before shared routes and activates source credentials
   });
   assert.ok(activated.status < 300, JSON.stringify(activated.body));
   assert.deepEqual(f.seen[0].body, {
+    connectionId: id,
     provider: 'github',
     token: 'fixture-source-token',
     organization: 'acme',
@@ -329,6 +330,53 @@ it('Scenario: Given an organization tracker connection on the gateway, when a me
   });
   assert.equal(f.seen[1].url, '/api/issue-trackers/jira/triage');
   assert.deepEqual(f.seen[1].body, { references: 'SEC-7' });
+});
+
+describe('Feature: The member worker is handed the organization source-control connections for CLI runs', () => {
+  it(
+    'Scenario: Given a saved source connection, when a member starts Sidekick work or polls it, then ' +
+      'only the start hands the worker the resolved row, without a password or private key',
+    async t => {
+      const f = await fixture(t);
+      const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+      const analyst = await f.signIn('analyst');
+      const saved = await f.call('/api/management/connections', {
+        method: 'POST',
+        cookie: admin.cookie,
+        json: {
+          name: 'Engineering source',
+          kind: 'scm',
+          provider: 'github',
+          organization: 'acme',
+          token: 'fixture-source-token',
+        },
+      });
+      assert.ok(saved.status < 300, JSON.stringify(saved.body));
+      await f.call('/api/sidekick/jobs', { method: 'POST', cookie: analyst.cookie, json: {} });
+      assert.deepEqual(f.seen[0], {
+        url: '/internal/management/scm',
+        body: {
+          connections: [
+            {
+              id: saved.body.connection.id,
+              provider: 'github',
+              apiBase: 'https://api.github.com',
+              organization: 'acme',
+              kind: 'pat',
+              token: 'fixture-source-token',
+            },
+          ],
+        },
+      });
+      assert.equal(f.seen[1].url, '/api/sidekick/jobs');
+      f.seen.length = 0;
+      await f.call('/api/sidekick/jobs/fixture-job', { cookie: analyst.cookie });
+      assert.deepEqual(
+        f.seen.map(entry => entry.url),
+        ['/api/sidekick/jobs/fixture-job'],
+      );
+    },
+  );
 });
 
 it('pulls shared issues only for authorized members and pins profile selectors before any provider or worker read', async t => {
@@ -438,13 +486,13 @@ it('discovers and pulls ServiceNow only through the requesting member’s leased
   );
 });
 
-describe('Feature: A managed source reaches the member runtime as provider, token and organization only', () => {
+describe('Feature: A managed source reaches the member runtime as its activation input only', () => {
   const GATEWAY = path.join(__dirname, '..', 'lib', 'management-gateway.cjs');
   const ROUTES = path.join(__dirname, '..', 'lib', 'routes', 'management.cjs');
 
   it(
-    'Scenario: Given a stored source connection with further fields, when the gateway activates it, ' +
-      'then the worker receives exactly provider, token and organization',
+    'Scenario: Given an activation input with further fields, when the gateway activates it, ' +
+      'then the worker receives only the activation fields, never a password or private key',
     async t => {
       const bodies = [];
       const worker = http.createServer((req, res) => {
@@ -481,28 +529,58 @@ describe('Feature: A managed source reaches the member runtime as provider, toke
       const extra = {
         baseUrl: 'https://git.corp.example',
         apiBase: 'https://git.corp.example/api',
-        email: 'dev@example.test',
         kind: 'scm',
         name: 'Engineering source',
+        password: 'fixture-entra-password',
+        privateKey: 'fixture-app-private-key',
       };
       await options.activateSource(
         {},
-        { provider: 'gitlab', token: 'fixture-source-token', organization: 'acme', ...extra },
+        {
+          connectionId: 'row-1',
+          provider: 'gitlab',
+          token: 'fixture-source-token',
+          organization: 'acme',
+          ...extra,
+        },
       );
       await options.activateSource(
         {},
-        { provider: 'github', token: 'fixture-other-token', ...extra },
+        {
+          connectionId: 'row-2',
+          provider: 'azure-devops',
+          token: 'fixture-minted-token',
+          tokenType: 'bearer',
+          expiresAt: 1_900_000_000_000,
+          organization: 'acme',
+          ...extra,
+        },
       );
       assert.deepEqual(bodies, [
         {
           url: '/internal/management/source',
-          body: { provider: 'gitlab', token: 'fixture-source-token', organization: 'acme' },
+          body: {
+            connectionId: 'row-1',
+            provider: 'gitlab',
+            token: 'fixture-source-token',
+            organization: 'acme',
+            baseUrl: 'https://git.corp.example',
+          },
         },
         {
           url: '/internal/management/source',
-          body: { provider: 'github', token: 'fixture-other-token' },
+          body: {
+            connectionId: 'row-2',
+            provider: 'azure-devops',
+            token: 'fixture-minted-token',
+            tokenType: 'bearer',
+            expiresAt: 1_900_000_000_000,
+            organization: 'acme',
+            baseUrl: 'https://git.corp.example',
+          },
         },
       ]);
+      assert.doesNotMatch(JSON.stringify(bodies), /fixture-entra-password|fixture-app-private-key/);
     },
   );
 });
