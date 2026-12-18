@@ -270,6 +270,66 @@ it('releases the runtime lease on a private report miss', async t => {
   assert.equal(f.released(), 1);
 });
 
+it('Scenario: Given an organization tracker connection on the gateway, when a member opens Metrics or triages tickets, then the member worker is handed the chosen tracker row first, other companies get none, and no browser sees the token', async t => {
+  const f = await fixture(t);
+  const admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator');
+  const analyst = await f.signIn('analyst');
+  const outsider = await f.signIn('outsider', 'org_Beta456', 'administrator');
+  const jira = {
+    name: 'Security Jira',
+    kind: 'tracker',
+    provider: 'jira',
+    baseUrl: 'https://acme.atlassian.net',
+    username: 'security@example.test',
+    project: 'SEC',
+    triageQuery: 'project = SEC AND labels = security',
+    token: 'fixture-gateway-jira-token',
+    isDefault: true,
+  };
+  const saved = await f.call('/api/management/connections', {
+    method: 'POST',
+    cookie: admin.cookie,
+    json: jira,
+  });
+  assert.ok(saved.status < 300, JSON.stringify(saved.body));
+  // A management route reads the registry itself: nothing is handed to a worker.
+  await f.call('/api/management/connections', { cookie: analyst.cookie });
+  assert.deepEqual(f.seen, []);
+  const metrics = await f.call('/api/trackers', { cookie: analyst.cookie });
+  assert.doesNotMatch(JSON.stringify(metrics.body), /fixture-gateway-jira-token/);
+  assert.deepEqual(
+    f.seen.map(entry => entry.url),
+    ['/internal/management/trackers', '/api/trackers'],
+  );
+  assert.deepEqual(f.seen[0].body, {
+    connections: [
+      {
+        provider: 'jira',
+        token: 'fixture-gateway-jira-token',
+        baseUrl: 'https://acme.atlassian.net',
+        username: 'security@example.test',
+        project: 'SEC',
+        triageQuery: 'project = SEC AND labels = security',
+        kind: 'tracker',
+        enabled: true,
+        isDefault: true,
+      },
+    ],
+  });
+  f.seen.length = 0;
+  await f.call('/api/issue-trackers/jira/triage', {
+    method: 'POST',
+    cookie: outsider.cookie,
+    json: { references: 'SEC-7' },
+  });
+  assert.deepEqual(f.seen[0], {
+    url: '/internal/management/trackers',
+    body: { connections: [] },
+  });
+  assert.equal(f.seen[1].url, '/api/issue-trackers/jira/triage');
+  assert.deepEqual(f.seen[1].body, { references: 'SEC-7' });
+});
+
 it('pulls shared issues only for authorized members and pins profile selectors before any provider or worker read', async t => {
   const f = await fixture(t),
     admin = await f.signIn('admin', COMPANY.auth0OrganizationId, 'administrator'),

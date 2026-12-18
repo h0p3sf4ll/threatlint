@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -206,5 +207,61 @@ describe('Feature: ticket triage and Metrics use the Integrations connection of 
     assert.equal(fs.existsSync(path.join(harness.home, 'tracker-jira.json')), false);
     const trackers = await harness.api('/api/trackers');
     assert.equal(trackers.body.trackers.find(item => item.id === 'jira').connected, true);
+  });
+
+  it('Scenario: Given a hosted profile worker, when the gateway hands it the organization trackers, then triage uses the handed-over row, never returns its token, and an empty hand-off disconnects it', async t => {
+    const token = crypto.randomBytes(16).toString('hex');
+    const headers = { 'x-threatlint-worker': token };
+    const calls = [];
+    const harness = await startWorkbench(t, {
+      env: { THREATLINT_PROFILE_WORKER: '1', THREATLINT_WORKER_TOKEN: token },
+      integrations: {
+        fetchImpl: async (url, options = {}) => {
+          calls.push({ url: String(url), options });
+          return Response.json({
+            key: 'SEC-7',
+            fields: { summary: 'Injection', status: { statusCategory: { key: 'new' } } },
+          });
+        },
+      },
+    });
+    const triage = () =>
+      harness.request('POST', '/api/issue-trackers/jira/triage', { references: 'SEC-7' }, headers);
+    // Before any hand-off the worker has no tracker, and its own registry is never read.
+    const before = await triage();
+    assert.equal(before.status, 412);
+    assert.equal(before.body.error, 'Connect Jira in Settings → Integrations first');
+    // Only the gateway's worker credential may hand trackers over.
+    const handoff = connections =>
+      harness.request('POST', '/internal/management/trackers', { connections }, headers);
+    assert.equal(
+      (await harness.request('POST', '/internal/management/trackers', { connections: [JIRA] }))
+        .status,
+      403,
+    );
+    assert.equal((await handoff('not-a-list')).status, 400);
+    const handed = await handoff([
+      { ...JIRA, id: 'other', isDefault: false, token: 'fixture-other-token' },
+      { ...JIRA, isDefault: true, triageQuery: 'project = SEC AND labels = security' },
+    ]);
+    assert.deepEqual(handed.body, { ok: true, count: 1 });
+    const settings = await harness.request(
+      'GET',
+      '/api/issue-trackers/jira/settings',
+      undefined,
+      headers,
+    );
+    assert.equal(settings.body.source, 'integrations');
+    assert.doesNotMatch(JSON.stringify(settings.body), /fixture-jira-token/);
+    const accepted = await triage();
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    assert.doesNotMatch(JSON.stringify(accepted.body), /fixture-jira-token/);
+    assert.equal(
+      calls[0].options.headers.Authorization,
+      `Basic ${Buffer.from('analyst@example.test:fixture-jira-token').toString('base64')}`,
+    );
+    assert.deepEqual((await handoff([])).body, { ok: true, count: 0 });
+    assert.equal((await triage()).status, 412);
+    assert.equal(fs.existsSync(path.join(harness.home, 'tracker-jira.json')), false);
   });
 });

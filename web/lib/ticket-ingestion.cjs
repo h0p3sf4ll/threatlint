@@ -116,6 +116,35 @@ function managedRows(rows) {
   }
   return chosen;
 }
+/** The fields of a managedRows() row that ticket ingestion reads, each a string when present. */
+const HANDOFF_FIELDS = Object.freeze([
+  'provider',
+  'token',
+  'baseUrl',
+  'username',
+  'project',
+  'repository',
+  'organization',
+  'triageQuery',
+]);
+/**
+ * The trackers a hosted gateway hands its member's profile worker (POST /internal/management/trackers):
+ * the managedRows() row of each provider, reduced to HANDOFF_FIELDS. Applied the same way on both sides,
+ * so a worker keeps at most one row per provider and nothing a browser could send.
+ */
+function trackerHandoff(rows) {
+  return Object.values(managedRows(rows)).map(row => ({
+    ...Object.fromEntries(
+      HANDOFF_FIELDS.filter(field => typeof row[field] === 'string').map(field => [
+        field,
+        row[field],
+      ]),
+    ),
+    kind: 'tracker',
+    enabled: true,
+    isDefault: true,
+  }));
+}
 /**
  * The connection triage and Metrics use for a tracker, validated again before any token is sent: the
  * managedRows() row of its provider among `connections()` (the management store's rows, tokens
@@ -454,6 +483,7 @@ module.exports = {
   publicConfig,
   savedConnection,
   managedRows,
+  trackerHandoff,
   isConnected,
   validate,
   normalize,

@@ -238,6 +238,7 @@ describe('Feature: worker-only /internal routes stay hidden outside profile work
   const routes = [
     ['GET', '/internal/management/report/00000000-0000-4000-8000-000000000000'],
     ['POST', '/internal/management/source'],
+    ['POST', '/internal/management/trackers'],
     ['GET', '/internal/management/servicenow/source'],
     ['POST', '/internal/management/servicenow/page'],
     ['GET', '/internal/activity'],
