@@ -14,10 +14,17 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { WINDOWS, scratch, verdict } = require('./helpers/review-tool-words.cjs');
+const {
+  WINDOWS,
+  loadToolsWithFakeExecFile,
+  plant,
+  scratch,
+  verdict,
+} = require('./helpers/review-tool-words.cjs');
 
 const ONLY_WINDOWS = 'only Windows compares names without regard to case';
 const KELVIN = '\u212a';
+const NOT_KEPT = 'this file system does not keep the two names apart';
 
 /**
  * In a scratch folder: tok, the folder the tool reviews, with src/a.txt, and beside it the folder
@@ -47,6 +54,59 @@ describe('Feature: the reviewed folder spelled in another case is the folder', (
       const upper = path.join(top, 'TOK', 'src', 'a.txt');
       for (const word of ['../TOK/src/a.txt', '../Tok/src/a.txt', upper])
         assert.equal(await verdict(repo, `cat '${word}'`), 'runs', word);
+    },
+  );
+});
+
+describe('Feature: on Windows a folder whose name only JavaScript folds into the folder\u2019s is outside it', () => {
+  it(
+    'Scenario: Given beside the folder tok a folder named to and U+212A (KELVIN SIGN), which ' +
+      'the file system keeps apart from tok, when Bash runs cat with marker.txt in it, written ' +
+      'with slashes, with backslashes and by its full path, ls with the folder and grep -rn m ' +
+      'with it, then each gets the outside refusal: the checks compare names without regard to ' +
+      'case for the letters A to Z alone, as every Windows volume does, where toLowerCase ' +
+      'reads U+212A as k',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { top, repo, twin, kept } = foldedFixture(t);
+      if (!kept) return t.skip(NOT_KEPT);
+      for (const command of [
+        `cat ../${twin}/marker.txt`,
+        `cat '..\\${twin}\\marker.txt'`,
+        `cat '${path.join(top, twin, 'marker.txt')}'`,
+        `ls ../${twin}`,
+        `grep -rn m ../${twin}`,
+      ])
+        assert.equal(await verdict(repo, command), 'outside', command);
+    },
+  );
+
+  it(
+    'Scenario: Given the same folder beside tok, and in tok a junction J to it, when the Read ' +
+      'and Grep tools are given ../(that name)/marker.txt and J/marker.txt, and Bash runs cat ' +
+      'J/marker.txt, then Read and Grep refuse with their own sentences and Bash gives the ' +
+      'refusal of a link that escapes: a link whose target is spelled with U+212A does not ' +
+      'lead into the folder',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { top, repo, twin, kept } = foldedFixture(t);
+      if (!kept) return t.skip(NOT_KEPT);
+      plant(path.join(top, twin), path.join(repo, 'J'));
+      for (const word of [`../${twin}/marker.txt`, 'J/marker.txt']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Read', { file_path: word }, repo),
+          'Error: file not found or access outside the repository denied',
+          word,
+        );
+        assert.equal(
+          await tools.executeTool('Grep', { pattern: 'm', path: word }, repo),
+          'Error: search path is outside the repository',
+          word,
+        );
+        assert.equal(calls.length, 0, word);
+      }
+      assert.equal(await verdict(repo, 'cat J/marker.txt'), 'escapes');
     },
   );
 });

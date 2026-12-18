@@ -51,12 +51,34 @@ const READ_COMMANDS = new Set([
 ]);
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', '__pycache__', 'release']);
 
+/**
+ * A text with the letters A to Z in lower case and every other character as it is: the one
+ * folding of names every Windows volume is sure to make. A volume compares names with a table of
+ * its own, written when it was formatted, and JavaScript's toLowerCase folds more than any of
+ * them: it reads U+212A (KELVIN SIGN) as k, U+212B as U+00E5 and U+2126 as U+03C9, which a volume
+ * keeps apart, so two names it calls equal can be two folders.
+ */
+const lettersFolded = text => text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
+
+/**
+ * Whether `candidate` is `root` or a path in it, on their text. On Windows path.relative compares
+ * the two with toLowerCase, so it takes a folder beside the root whose name differs from the
+ * root's by such a character for the root itself (C:\work\to<U+212A> for C:\work\tok), and every
+ * check then judged a path into that folder as inside the root. So there the candidate must also
+ * spell the root's own path, with only the letters A to Z in either case (lettersFolded). A root
+ * spelled with another letter in another case is therefore outside, which refuses a word that
+ * the system would open in the root; no check can know the volume's own table.
+ */
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
-  return (
-    relative === '' ||
-    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-  );
+  if (
+    relative !== '' &&
+    (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+  )
+    return false;
+  if (process.platform !== 'win32') return true;
+  const base = path.resolve(root);
+  return lettersFolded(path.resolve(candidate).slice(0, base.length)) === lettersFolded(base);
 }
 
 /**
@@ -136,7 +158,7 @@ function rootSpellings(given, root) {
  * target that is, by its text, one of them, or starts with one followed by a separator, is the root
  * the checks use followed by the rest of the target, and the walk goes on from there as for any
  * target, counting as before. The text is compared as inside() compares a path with the root (in
- * any case on Windows, where either separator counts), as readlink gives it (a \\?\ before a drive
+ * either case of the letters A to Z on Windows, where either separator counts), as readlink gives it (a \\?\ before a drive
  * path dropped), and never made normal first, since a '..' on a path above the root can land
  * elsewhere than the system lands: a rest that holds '..' is not read so either. Every other target
  * is as read, and so is every target without a budget or with no spelling on it. A target written
@@ -146,7 +168,7 @@ function rootSpellings(given, root) {
 function throughRootSpelling(budget, root, target) {
   if (!budget?.spellings || !path.isAbsolute(target) || inside(root, target)) return target;
   const fold =
-    process.platform === 'win32' ? text => text.replace(/\//g, '\\').toLowerCase() : text => text;
+    process.platform === 'win32' ? text => lettersFolded(text.replace(/\//g, '\\')) : text => text;
   const split = separators();
   for (const spelling of budget.spellings()) {
     if (fold(target.slice(0, spelling.length)) !== fold(spelling)) continue;
@@ -814,12 +836,13 @@ function openedPath(root, arg, budget = undefined) {
 
 /**
  * How many of `parts`, read from the drive or share root `anchor`, spell the names of `root` (in
- * any case on Windows, with '' and '.' between them), or 0 when they do not.
+ * either case of the letters A to Z on Windows, as inside() compares them, with '' and '.' between
+ * them), or 0 when they do not.
  */
 function throughRoot(root, anchor, parts) {
   const same =
     process.platform === 'win32'
-      ? (a, b) => a.toLowerCase() === b.toLowerCase()
+      ? (a, b) => lettersFolded(a) === lettersFolded(b)
       : (a, b) => a === b;
   const rootAnchor = path.parse(root).root;
   if (!same(path.resolve(rootAnchor), anchor)) return 0;
