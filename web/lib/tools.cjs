@@ -80,8 +80,9 @@ function inside(root, candidate) {
  * up a name outside the root (onRootPath). Outside it the checks look up one name only, on Windows:
  * the first name outside the root of a word without '/' that leaves the root on its own text, with
  * one lstat, counted whatever it answers (looksLikePath), and nothing beyond it; where the word has
- * two readings (windowsReadings), that name in each; and where that name is the word's last and
- * is missing, the same name with .exe, which an MSYS2 program opens for it (triedNames).
+ * two readings (windowsReadings), that name in each; and where that name is missing, the names an
+ * MSYS2 program tries for it (triedNames): the same name with .lnk, and before that with .exe
+ * where it is the word's last.
  */
 const PATH_LOOKUP_LIMIT = 4096;
 const TEXT_PER_LOOKUP = 1024;
@@ -621,10 +622,13 @@ function triedNames(file, last = true) {
 // counts as there. Nothing beyond that name is looked up, and the text checks refuse such a path.
 // On Windows the question is asked of each reading of the word (windowsReadings), so a word
 // without '/' that names nothing as Win32 reads it ('UU:x', a stream of a file UU) is a path when
-// the name an MSYS2 program opens for it exists. Where the first name outside the root is the
-// word's last name, the program opens it with .exe when it is missing ('src\..\..\om' opens
-// om.exe), so that name is asked too, with one more lstat, and counts one more lookup whether or
-// not it is asked: the count stays the same whatever lies outside.
+// the name an MSYS2 program opens for it exists. Where the first name outside the root is
+// missing, the program tries other names for it (triedNames): with .lnk wherever the name stands
+// in the word ('src\..\..\Xo\marker.txt' goes through a link Xo.lnk), and before that with
+// .exe where it is the word's last name ('src\..\..\om' opens om.exe). So each tried name is
+// asked too, with one more lstat, only when the names before it are missing, and counts one more
+// lookup whether or not it is asked: the count stays the same whatever lies outside. Anything
+// under a tried name counts as there, a plain file named name.lnk too, which no program opens.
 function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined) {
   const shape = /^(?:\/|\.\.?$|\.\.?[\\/]|~[\\/])/;
   if (shape.test(arg) || shape.test(walk) || arg.includes('/')) return true;
@@ -632,16 +636,13 @@ function looksLikePath(repoPath, arg, form = arg, walk = arg, budget = undefined
   const outside =
     budget && process.platform === 'win32' ? firstOutsideName(repoPath, file) : undefined;
   if (outside === undefined) return exists(budget, file, repoPath);
-  // Where that name is the word's last, an MSYS2 program opens it with .exe when it is missing
-  // (triedNames): that name counts too, whatever is there, and is asked only then.
-  const twin =
-    outside === file ? triedNames(outside).find(name => /\.exe$/i.test(name)) : undefined;
-  lookUp(budget, 1, outside);
-  if (twin) lookUp(budget, 1, twin);
+  // The names an MSYS2 program tries when that name is missing (triedNames): each counts too,
+  // whatever is there, and is asked only then.
+  const names = [outside, ...triedNames(outside, outside === file)];
+  for (const name of names) lookUp(budget, 1, name);
   // A reserved device name is never the last name of a lookup: it counts as there, unasked.
   if (isWindowsDevice(path.basename(outside))) return true;
-  return [outside, twin].some(name => {
-    if (!name) return false;
+  return names.some(name => {
     try {
       fs.lstatSync(name);
       return true;

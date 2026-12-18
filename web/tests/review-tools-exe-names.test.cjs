@@ -525,7 +525,7 @@ describe('Feature: on Windows a word that leaves the folder to a name that is on
       "is) and 'src\\..\\..\\o1' (a file o1 is), when Bash checks cat with each with every " +
       'file-system call recorded, then the count is the same for all three, and the only calls ' +
       'outside the folder and off its own path are one lstat of the name and at most one lstat ' +
-      'of the name with .exe',
+      'each of the name with .exe and with .lnk',
     async t => {
       if (!WINDOWS) return t.skip(ONLY_WINDOWS);
       const { repo, top } = exeFixture(t);
@@ -543,6 +543,64 @@ describe('Feature: on Windows a word that leaves the folder to a name that is on
           .map(call => `${call.name} ${path.relative(top, call.file)}`);
         const expected = [`lstatSync ${name}`];
         if (name !== 'o1') expected.push(`lstatSync ${name}.exe`);
+        if (name === 'no') expected.push(`lstatSync ${name}.lnk`);
+        assert.deepEqual(outside, expected, word);
+      }
+      assert.equal(new Set(counts.map(count => count.toFixed(6))).size, 1, String(counts));
+    },
+  );
+});
+
+describe('Feature: on Windows a word that leaves the folder to a name that is only there with .lnk', () => {
+  it(
+    'Scenario: Given beside the repository Fol.lnk, a link to a file, and Xo.lnk, a link made ' +
+      'as a file link to a folder, and no name Fol or Xo there, when Bash runs head -n 1 ' +
+      "'src\\..\\..\\Fol', cat 'src\\..\\..\\FOL', grep -n --file='src\\..\\..\\Fol' " +
+      "src/a.txt, ls 'src\\..\\..\\Xo' and cat 'src\\..\\..\\Xo\\marker.txt', then each " +
+      'gets the outside refusal: the program opens the first name outside the folder with ' +
+      ".lnk, wherever it stands in the word; and cat 'src\\..\\..\\nope\\x' runs, since " +
+      'no such name is there',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      for (const command of [
+        "head -n 1 'src\\..\\..\\Fol'",
+        "cat 'src\\..\\..\\FOL'",
+        "grep -n --file='src\\..\\..\\Fol' src/a.txt",
+        "ls 'src\\..\\..\\Xo'",
+        "cat 'src\\..\\..\\Xo\\marker.txt'",
+      ])
+        assert.equal(await verdict(made.repo, command), 'outside', command);
+      assert.equal(await verdict(made.repo, "cat 'src\\..\\..\\nope\\x'"), 'runs');
+    },
+  );
+
+  it(
+    "Scenario: Given the words 'src\\..\\..\\X\\zz' for X one of Xo (Xo.lnk is there), no " +
+      '(nothing is) and od (a folder), when Bash checks cat with each with every file-system ' +
+      'call recorded, then the count is the same for all three, and the only calls outside the ' +
+      'folder and off its own path are one lstat of the name and, where it is missing, one of ' +
+      'the name with .lnk: a name before the last is never asked with .exe',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const made = lnkFixture(t);
+      if (!made.links) return t.skip(NO_LINKS);
+      const { repo, top } = made;
+      fs.mkdirSync(path.join(top, 'od'));
+      const counts = [];
+      for (const name of ['Xo', 'no', 'od']) {
+        const word = `src\\..\\..\\${name}\\zz`;
+        counts.push(judged(repo, [word]).used);
+        const { tools } = loadToolsWithFakeExecFile();
+        const { calls } = await recorded(() =>
+          tools.executeTool('Bash', { command: `cat '${word}'` }, repo),
+        );
+        const outside = calls
+          .filter(call => !within(repo, call.file) && !within(call.file, repo))
+          .map(call => `${call.name} ${path.relative(top, call.file)}`);
+        const expected = [`lstatSync ${name}`];
+        if (name !== 'od') expected.push(`lstatSync ${name}.lnk`);
         assert.deepEqual(outside, expected, word);
       }
       assert.equal(new Set(counts.map(count => count.toFixed(6))).size, 1, String(counts));
