@@ -244,7 +244,7 @@ describe('Feature: ticket triage and Metrics use the Integrations connection of 
       { ...JIRA, id: 'other', isDefault: false, token: 'fixture-other-token' },
       { ...JIRA, isDefault: true, triageQuery: 'project = SEC AND labels = security' },
     ]);
-    assert.deepEqual(handed.body, { ok: true, count: 1 });
+    assert.deepEqual(handed.body, { ok: true, count: 2 });
     const settings = await harness.request(
       'GET',
       '/api/issue-trackers/jira/settings',

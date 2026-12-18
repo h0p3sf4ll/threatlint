@@ -464,7 +464,7 @@ it('filters saved ServiceNow issues by persisted instance rather than the tempor
   });
   await f.app.loadIssueSources();
   const connection = tracker('servicenow-avit-instance', 'servicenow-avit', {
-    name: 'ServiceNow AVIT — example.service-now.com',
+    name: 'ServiceNow AVR — example.service-now.com',
     pullOnly: true,
   });
   f.app.state.connections = [tracker('github'), connection];

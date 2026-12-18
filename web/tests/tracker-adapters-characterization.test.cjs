@@ -494,7 +494,7 @@ describe('Feature: Probe request shape per provider', () => {
     });
   }
 
-  it('Scenario: Given the ServiceNow AVIT source, when testConnection runs, then it is refused with 409 before any request', async () => {
+  it('Scenario: Given the ServiceNow AVR source, when testConnection runs, then it is refused with 409 before any request', async () => {
     const { fetchImpl, calls } = recorder();
     await assert.rejects(trackers.testConnection(SERVICENOW, { fetchImpl }), {
       status: 409,
@@ -555,7 +555,7 @@ describe('Feature: Closure proof reference per provider', () => {
 });
 
 describe('Feature: Pull filters per provider', () => {
-  it('Scenario: Given the ServiceNow AVIT source, when pullFilters runs with an issue type, then only the state is returned', () => {
+  it('Scenario: Given the ServiceNow AVR source, when pullFilters runs with an issue type, then only the state is returned', () => {
     assert.deepEqual(trackers.pullFilters(SERVICENOW, {}), { state: 'all' });
     assert.deepEqual(trackers.pullFilters(SERVICENOW, { state: 'open', issueType: 'Bug' }), {
       state: 'open',

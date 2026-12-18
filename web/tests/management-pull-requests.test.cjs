@@ -13,7 +13,7 @@ const { bootShell } = require('./helpers/shell-fixture.cjs');
 const INSTANCE = 'https://acme.service-now.com';
 const SNOW = {
   id: 'servicenow-avit',
-  name: 'ServiceNow AVIT',
+  name: 'ServiceNow AVR',
   kind: 'tracker',
   provider: 'servicenow-avit',
   credentialSource: 'servicenow-settings',
