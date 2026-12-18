@@ -174,6 +174,38 @@ describe('Feature: the worker proxy checks the session again after the lease', (
     }
   });
 
+  it('Scenario: Given an admitted upgrade with beforeUpgrade when its socket stays open then the hand-off runs again every refresh period, and never once the socket closes', async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const request = http.request;
+    http.request = () => ({ on() {}, end() {} });
+    t.after(() => {
+      http.request = request;
+    });
+    let handed = 0;
+    const { deps: options } = deps({
+      beforeUpgrade: async () => {
+        handed++;
+      },
+      handoffRefreshMs: 1000,
+    });
+    const closers = [];
+    const target = {
+      ...socket(),
+      once: (event, listener) => event === 'close' && closers.push(listener),
+    };
+    await createWorkerProxy(options).upgrade(
+      { url: '/', headers: { origin: ORIGIN.origin } },
+      target,
+      Buffer.alloc(0),
+    );
+    assert.equal(handed, 1);
+    t.mock.timers.tick(2000);
+    assert.equal(handed, 3);
+    for (const close of closers) close();
+    t.mock.timers.tick(5000);
+    assert.equal(handed, 3);
+  });
+
   it('Scenario: Given a request whose client left while the worker was leased when acquire returns then the lease is released and nothing is answered', async () => {
     const { calls, deps: options } = deps();
     const res = response();

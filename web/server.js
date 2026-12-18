@@ -54,7 +54,13 @@ const { registerScannerRoutes } = require('./lib/routes/scanners.cjs');
 const { registerManagementRoutes } = require('./lib/routes/management.cjs');
 const { createSavedSourceActivator, pickActivation } = require('./lib/saved-sources.cjs');
 const { activationInput, activationAuth } = require('./lib/connection-activation.cjs');
-const { scmHandoff, handoffFor, acceptHandoff, NO_HANDOFF } = require('./lib/scm-handoff.cjs');
+const {
+  scmHandoff,
+  handoffFor,
+  heldRows,
+  acceptHandoff,
+  NO_HANDOFF,
+} = require('./lib/scm-handoff.cjs');
 const { privateHostsAllowed } = require('./lib/pinned-https.cjs');
 const { sealSecretsAtStart } = require('./lib/seal-at-start.cjs');
 const { createSecurityScanner } = require('./lib/security-scanner.cjs');
@@ -195,12 +201,13 @@ function createWorkbench(options = {}) {
   // The source-control hand-off of each CLI run that reaches a repository (scm-handoff.cjs): a local
   // Workbench resolves its own Integrations rows for every run, minting Entra and GitHub App tokens in this
   // process; a hosted profile worker uses the rows the gateway resolved and posted for the request (POST
-  // /internal/management/scm, below), held in memory only and replaced on every post.
-  let hostedScm = [];
+  // /internal/management/scm, below), held in memory only, replaced on every post and used only while
+  // fresh (heldRows: no expired token, nothing older than HELD_MS).
+  let hostedScm = { rows: [], at: 0 };
   const scmCredentials =
     options.integrations?.scmCredentials ||
     (async () => {
-      if (process.env.THREATLINT_PROFILE_WORKER === '1') return handoffFor(hostedScm);
+      if (process.env.THREATLINT_PROFILE_WORKER === '1') return handoffFor(heldRows(hostedScm));
       if (!management) return NO_HANDOFF;
       const network = {
         fetchImpl: options.integrations?.fetchImpl,
@@ -326,7 +333,8 @@ function createWorkbench(options = {}) {
   // gateway keeps: before each request that may need a tracker, the gateway hands the worker the rows
   // triage and Metrics use (POST /internal/management/trackers, below), held in memory only. A legacy
   // tracker-<id>.json is still read when there is no row.
-  let hostedTrackers = [];
+  let hostedTrackers = [],
+    hostedTrackerChoices = [];
   const trackerConnections = async () =>
     process.env.THREATLINT_PROFILE_WORKER === '1'
       ? hostedTrackers
@@ -358,6 +366,9 @@ function createWorkbench(options = {}) {
     scanImports,
     integrations: options.integrations,
     connections: trackerConnections,
+    ...(process.env.THREATLINT_PROFILE_WORKER === '1'
+      ? { choices: async () => hostedTrackerChoices }
+      : {}),
   });
   registerDesignInputRoutes(app, { designInputs });
   registerScannerRoutes(app, { scannerBatch, scannerRuns, integrations: secretIntegrations });
@@ -453,7 +464,8 @@ function createWorkbench(options = {}) {
     const rows = req.body?.connections;
     if (!Array.isArray(rows) || rows.length > 10)
       return res.status(400).json({ error: 'Invalid tracker connections' });
-    hostedTrackers = require('./lib/ticket-ingestion.cjs').handoffRows(rows);
+    hostedTrackers = issueTrackers.handoffRows(rows);
+    hostedTrackerChoices = issueTrackers.acceptChoices(req.body?.choices);
     res.json({ ok: true, count: hostedTrackers.length });
   });
   // The gateway's source-control connections for this profile's CLI runs, already resolved (a minted token,
@@ -465,8 +477,8 @@ function createWorkbench(options = {}) {
     const rows = req.body?.connections;
     if (!Array.isArray(rows) || rows.length > 64)
       return res.status(400).json({ error: 'Invalid source-control connections' });
-    hostedScm = acceptHandoff({ connections: rows });
-    res.json({ ok: true, count: hostedScm.length });
+    hostedScm = { rows: acceptHandoff({ connections: rows }), at: Date.now() };
+    res.json({ ok: true, count: hostedScm.rows.length });
   });
   app.get('/internal/management/servicenow/source', (_req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')

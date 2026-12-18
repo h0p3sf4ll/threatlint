@@ -232,19 +232,26 @@ describe('Feature: ticket triage and Metrics use the Integrations connection of 
     assert.equal(before.status, 412);
     assert.equal(before.body.error, 'Connect Jira in Settings → Integrations first');
     // Only the gateway's worker credential may hand trackers over.
-    const handoff = connections =>
-      harness.request('POST', '/internal/management/trackers', { connections }, headers);
+    const handoff = (connections, choices) =>
+      harness.request('POST', '/internal/management/trackers', { connections, choices }, headers);
     assert.equal(
       (await harness.request('POST', '/internal/management/trackers', { connections: [JIRA] }))
         .status,
       403,
     );
     assert.equal((await handoff('not-a-list')).status, 400);
-    const handed = await handoff([
-      { ...JIRA, id: 'other', isDefault: false, token: 'fixture-other-token' },
-      { ...JIRA, isDefault: true, triageQuery: 'project = SEC AND labels = security' },
-    ]);
-    assert.deepEqual(handed.body, { ok: true, count: 2 });
+    // Only the default carries a token here; every Jira connection is a choice by name, with no token.
+    const handed = await handoff(
+      [{ ...JIRA, isDefault: true, triageQuery: 'project = SEC AND labels = security' }],
+      [
+        { id: JIRA.id, provider: 'jira', name: JIRA.name, isDefault: true },
+        { id: 'other', provider: 'jira', name: 'Jira operations', token: 'fixture-other-token' },
+        { id: 'third', provider: 'jira', name: 'Jira platform' },
+        { id: 'issues', provider: 'github-issues', name: 'Application issues' },
+        { id: 7, provider: 'jira', name: 'malformed' },
+      ],
+    );
+    assert.deepEqual(handed.body, { ok: true, count: 1 });
     const settings = await harness.request(
       'GET',
       '/api/issue-trackers/jira/settings',
@@ -252,6 +259,12 @@ describe('Feature: ticket triage and Metrics use the Integrations connection of 
       headers,
     );
     assert.equal(settings.body.source, 'integrations');
+    assert.deepEqual(settings.body.connections, [
+      { id: JIRA.id, name: JIRA.name, isDefault: true },
+      { id: 'other', name: 'Jira operations', isDefault: false },
+      { id: 'third', name: 'Jira platform', isDefault: false },
+    ]);
+    assert.doesNotMatch(JSON.stringify(settings.body), /fixture-other-token/);
     assert.doesNotMatch(JSON.stringify(settings.body), /fixture-jira-token/);
     const accepted = await triage();
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));

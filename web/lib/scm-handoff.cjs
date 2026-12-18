@@ -24,7 +24,9 @@
  *   child's output; handoffFor(connections) builds the same from rows already resolved (the worker's).
  * - skipped lists { id, reason } with fixed reasons only, never a minter's or a token's text.
  * - acceptHandoff(body) is the worker's check of rows the gateway resolved (/internal/management/scm):
- *   only the hand-off's own fields of each well-formed row are kept.
+ *   only the hand-off's own fields of each well-formed row are kept. heldRows(held, now) is what a run
+ *   started now may use of them: nothing once the hand-off is older than HELD_MS (the gateway re-hands an
+ *   open socket every five minutes), and never a row whose minted token has expired.
  */
 
 const { HttpError } = require('./http.cjs');
@@ -38,6 +40,7 @@ const { redactor } = require('./redaction.cjs');
 const SCM_CREDENTIALS_ENV = 'THREATLINT_SCM_CREDENTIALS';
 const MAX_HANDOFF_CHARS = 30_000;
 const REMINT_MS = 10 * 60_000;
+const HELD_MS = 15 * 60_000;
 const GITLAB_URL = 'https://gitlab.com';
 const GITHUB_API = 'https://api.github.com';
 const TOO_LARGE =
@@ -214,8 +217,16 @@ function acceptHandoff(body) {
   );
 }
 
+/** The rows of a hand-off held since `held.at` that a run started at `now` may use. */
+function heldRows(held, now = Date.now()) {
+  if (!held?.rows?.length || !(now - held.at < HELD_MS)) return [];
+  return held.rows.filter(row => row.expiresAt === undefined || row.expiresAt > now);
+}
+
 module.exports = {
   scmHandoff,
+  heldRows,
+  HELD_MS,
   handoffFor,
   NO_HANDOFF,
   resolveHandoff,

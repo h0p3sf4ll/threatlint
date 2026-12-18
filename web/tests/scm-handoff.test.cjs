@@ -241,6 +241,21 @@ describe('Feature: The worker keeps only the hand-off the gateway resolved', () 
     ]);
     assert.deepEqual(acceptHandoff({}), []);
   });
+
+  const PAT = { id: 'a1', provider: 'azure-devops', organization: 'contoso', token: TOKEN };
+  const MINTED = { ...PAT, id: 'a2', tokenType: 'bearer', expiresAt: NOW + 60_000 };
+  // name: (held since, run starts at, ids a run may use)
+  for (const [name, at, now, ids] of [
+    ['a fresh hand-off', NOW, NOW, ['a1', 'a2']],
+    ['a minted token that has expired', NOW, NOW + 60_000, ['a1']],
+    ['a hand-off older than HELD_MS', NOW - HELD_MS, NOW, []],
+  ])
+    it(`Scenario: Given ${name}, when a run starts, then it may use only ${JSON.stringify(ids)}`, () => {
+      assert.deepEqual(
+        heldRows({ rows: [PAT, MINTED], at }, now).map(item => item.id),
+        ids,
+      );
+    });
 });
 
 describe('Feature: Only the review commands that reach a repository get the hand-off', () => {
