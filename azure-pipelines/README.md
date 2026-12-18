@@ -82,7 +82,7 @@ Their parameters differ from the generic templates:
 | `gateMode` | `warn` | Same warn/fail choice |
 | `createWorkItems` | `false` | Not supported: `true` only logs a warning that no work items were created |
 | `minIssueSeverity` | `HIGH` | Work-item threshold, independent of gating |
-| `githubToken` | `$(System.AccessToken)` | Generic default is empty; override with a real GitHub token for GitHub Models |
+| `githubToken` | empty | As in the generic templates; pass a GitHub credential for GitHub Models. It defaulted to `$(System.AccessToken)`, which sent the Azure DevOps job token to GitHub Models |
 | `threatlintRepository` | `threatlint` | The alias of the Threatlint repository resource the job checks out |
 
 Analysis templates accept `provider` (`claude`, `openai`, `github-models`),
@@ -152,6 +152,10 @@ from changing files that later steps read.
   under another alias, pass it, for example `threatlintRepository: tl`;
   otherwise Azure refuses the whole run when it is queued, because the job
   checks out a repository alias the pipeline does not declare.
+- **GitHub Models credential.** `githubToken` no longer defaults to
+  `$(System.AccessToken)`. A pipeline with `provider: github-models` must pass a
+  GitHub credential as `githubToken`; without one the model step stops with
+  `GH_TOKEN or GITHUB_TOKEN must be set for github-models provider.`
 - **Pin the resource.** A resource with no `ref`, or a branch `ref`, follows
   that branch, so it picks up every Threatlint change as soon as it merges.
   Pin `ref` to a reviewed commit SHA.

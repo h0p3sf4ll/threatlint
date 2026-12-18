@@ -1146,6 +1146,45 @@ def test_given_create_work_items_when_the_work_item_step_runs_then_it_warns_and_
     assert JOB_TOKEN not in json.dumps(step.env)
 
 
+@pytest.mark.parametrize("provider", ["github-models", "openai"])
+@pytest.mark.parametrize("stem", PER_AGENT)
+def test_given_the_default_github_token_when_a_model_step_is_rendered_then_it_holds_no_job_token(
+    stem, provider, checkout, tmp_path
+):
+    # githubToken defaulted to $(System.AccessToken), an Azure DevOps token: with github-models
+    # appsec_api.py sent it as the API key to GitHub Models, and with openai it sat unused in the
+    # model step. The default is now empty, so a caller passes a GitHub credential or none.
+    rendered, values, _ = prepare(
+        stem, "defaults", tmp_path, checkout, overrides={"provider": provider}
+    )
+
+    assert values["githubToken"] == ""
+    model_steps = [step for step in rendered.steps if "OPENAI_API_KEY" in step.env]
+    assert model_steps, stem
+    for step in model_steps:
+        assert step.env["GH_TOKEN"] == "", step.name
+    for step in rendered.steps:
+        assert JOB_TOKEN not in json.dumps(step.env), step.name
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "azure-pipelines").rglob("*.yml")
+        if "- name: githubToken" in path.read_text(encoding="utf-8")
+    ),
+)
+def test_given_an_azure_template_when_read_then_its_github_token_defaults_to_empty(path):
+    # Every template, chain-findings.yml (which the renderer does not follow) included: the job
+    # token is never a GitHub credential, so no default sends it to GitHub Models.
+    document = parse((ROOT / path).read_text(encoding="utf-8"))
+
+    (declared,) = [item for item in document["parameters"] if item["name"] == "githubToken"]
+
+    assert declared.get("default") == ""
+
+
 def test_given_the_golden_folder_when_listed_then_it_holds_exactly_the_cases_run():
     expected = {f"{stem}.{case}.{part}.txt" for stem, case in CASES for part in ("claude", "steps")}
 

@@ -39,7 +39,7 @@ parameters:
     default: ''
   - name: githubToken
     type: string
-    default: $(System.AccessToken)
+    default: ''
   - name: dependsOn
     type: object
     default: []

@@ -19,7 +19,7 @@ parameters:
     default: ''
   - name: githubToken
     type: string
-    default: $(System.AccessToken)
+    default: ''
   - name: model
     type: string
     default: ''
