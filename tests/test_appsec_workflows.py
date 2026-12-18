@@ -73,6 +73,9 @@ BASE_ACTION = (
     "appsec-secrets-scan.yml",
 )
 FULL_ACTION = tuple(name for name in MODEL_WORKFLOWS if name not in BASE_ACTION)
+# Report-only reviews run no gate: their reports have no finding headings the gate reads
+# (tests/test_ci_github_workflows_appsec_invariants.py pins why).
+REPORT_ONLY = ("appsec-attack-tree.yml", "appsec-red-team.yml")
 
 
 def find_bash(which=shutil.which, windows=os.name == "nt"):
@@ -254,7 +257,7 @@ FRAGMENTS = (
     Fragment("SARIF steps", MODEL_WORKFLOWS, _sarif_steps),
     Fragment(
         "gate step",
-        MODEL_WORKFLOWS,
+        tuple(name for name in MODEL_WORKFLOWS if name not in REPORT_ONLY),
         lambda name, lines: _step(lines, "Gate on severity threshold"),
     ),
 )

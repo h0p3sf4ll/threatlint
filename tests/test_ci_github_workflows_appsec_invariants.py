@@ -1169,6 +1169,17 @@ def test_given_the_fleet_step_when_run_then_targets_are_written_as_data(
 
 
 GATED = [name for name in APPSEC if "- name: Gate on severity threshold" in read(name)]
+# Report-only reviews: their reports hold scenarios and attack-tree leaves, not "[XX-NNN] —" finding
+# headings, so a gate would parse no finding and pass every run. Each names its agent and its CI
+# prompt template (module, constant).
+REPORT_ONLY = {
+    "appsec-attack-tree.yml": (
+        "appsec-attack-tree",
+        "_appsec_prompts_modeling",
+        "ATTACK_TREE_TEMPLATE",
+    ),
+    "appsec-red-team.yml": ("appsec-red-team", "_appsec_prompts_modeling", "RED_TEAM_TEMPLATE"),
+}
 
 
 def _gate_step(name):
@@ -1178,7 +1189,26 @@ def _gate_step(name):
 
 
 def test_given_the_appsec_workflows_when_gates_are_listed_then_every_review_has_one():
-    assert set(GATED) == set(APPSEC) - {"appsec-auto-fix.yml"}
+    assert set(GATED) == set(APPSEC) - {"appsec-auto-fix.yml"} - set(REPORT_ONLY)
+
+
+@pytest.mark.parametrize("name", sorted(REPORT_ONLY))
+def test_given_a_report_only_review_when_read_then_it_runs_no_gate_its_report_cannot_feed(name):
+    """A gate here would pass every run. If the templates gain finding headings, restore the gate."""
+    agent, module, constant = REPORT_ONLY[name]
+    gate = load_script("gate_report")
+    agent_text = (ROOT / "src" / "threatlint" / "data" / "agents" / f"{agent}.md").read_text(
+        encoding="utf-8"
+    )
+    ci_template = getattr(load_script(module), constant)
+    text = read(name)
+    (job,) = model_jobs(text).values()
+
+    for template in (agent_text, ci_template):
+        assert gate.parse_findings(template.replace("NNN", "001")) == []
+    assert name not in GATED
+    assert "python3 .github/scripts/gate_report.py" not in text
+    assert not {"GATE_SEVERITY", "GATE_MODE"} & set(mapping(value(job, "env", 4)))
 
 
 # Chain findings writes no report when it collected nothing to chain, so its gate skips that run.

@@ -25,6 +25,9 @@ AUTOMATIC_WORKFLOWS = [
     "appsec-scheduled",
     "appsec-secrets-scan",
 ]
+# Report-only: red-team scenarios have no finding headings for the gate to read
+# (tests/test_ci_github_workflows_appsec_invariants.py).
+REPORT_ONLY = {"appsec-red-team"}
 
 
 def test_unconfigured_automatic_template_reports_an_explicit_skip():
@@ -96,8 +99,11 @@ def test_automatic_workflows_gate_only_model_review_on_read_only_preflight(workf
     assert "HAS_OPENAI_KEY: ${{ secrets.OPENAI_API_KEY != '' }}" in configuration
     assert "python3 .github/scripts/appsec_configuration.py" in configuration
     assert "needs.configuration.outputs.enabled == 'true'" in review
-    assert "Gate on severity threshold" in review
-    assert "GATE_MODE:" in review
+    if workflow in REPORT_ONLY:
+        assert "Gate on severity threshold" not in review
+    else:
+        assert "Gate on severity threshold" in review
+        assert "GATE_MODE:" in review
     if workflow == "appsec-pr-review":
         assert "github.event.pull_request.draft == false" in configuration
         assert "github.event.pull_request.draft == false" in review

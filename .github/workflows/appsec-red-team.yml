@@ -50,10 +50,6 @@ jobs:
     env:
       PROVIDER: ${{ vars.APPSEC_PROVIDER || 'claude' }}
       MIN_ISSUE_SEVERITY: ${{ vars.APPSEC_MIN_ISSUE_SEVERITY || 'HIGH' }}
-      # Empty or unset falls back to CRITICAL, so the gate always runs.
-      GATE_SEVERITY: ${{ vars.APPSEC_GATE_SEVERITY || 'CRITICAL' }}
-      # warn (default): findings are annotated and the job stays green. fail: the job fails.
-      GATE_MODE: ${{ vars.APPSEC_GATE_MODE || 'warn' }}
       REPORT_FILE: /tmp/appsec-red-team-report.md
 
     steps:
@@ -149,14 +145,9 @@ jobs:
           sarif_file: /tmp/appsec-red-team.sarif
         continue-on-error: true
 
-      # ─── Gate: warn (default) or fail on findings at or above threshold ─────
-      - name: Gate on severity threshold
-        if: always() && env.GATE_SEVERITY != ''
-        run: |
-          python3 .github/scripts/gate_report.py \
-            --report "$REPORT_FILE" \
-            --severity "$GATE_SEVERITY" \
-            --mode "$GATE_MODE"
+      # ─── No gate: report-only ─────────────────────────────────────────────
+      # The report holds scenarios, not "[XX-NNN] —" finding headings, so gate_report.py would
+      # read no finding and pass every run. APPSEC_GATE_SEVERITY and APPSEC_GATE_MODE do not apply.
 
       # ─── Create GitHub issues ─────────────────────────────────────────────
       - name: Create GitHub issues for findings
