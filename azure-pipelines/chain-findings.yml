@@ -40,6 +40,9 @@ parameters:
   - name: githubToken
     type: string
     default: ''
+  - name: threatlintRepository
+    type: string
+    default: threatlint
   - name: dependsOn
     type: object
     default: []
@@ -57,4 +60,5 @@ jobs:
       anthropicApiKey: ${{ parameters.anthropicApiKey }}
       openaiApiKey: ${{ parameters.openaiApiKey }}
       githubToken: ${{ parameters.githubToken }}
+      threatlintRepository: ${{ parameters.threatlintRepository }}
       dependsOn: ${{ parameters.dependsOn }}

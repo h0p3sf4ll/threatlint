@@ -149,7 +149,8 @@ from changing files that later steps read.
 
 - **Resource alias.** The job checks out the resource named by
   `threatlintRepository` (default `threatlint`). If you imported Threatlint
-  under another alias, pass it, for example `threatlintRepository: tl`;
+  under another alias, pass it to every per-agent template, `chain-findings.yml`
+  included, for example `threatlintRepository: tl`;
   otherwise Azure refuses the whole run when it is queued, because the job
   checks out a repository alias the pipeline does not declare.
 - **GitHub Models credential.** `githubToken` no longer defaults to

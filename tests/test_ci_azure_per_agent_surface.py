@@ -611,6 +611,46 @@ def test_given_chain_findings_usage_note_when_read_then_each_job_id_it_names_sti
     }
 
 
+RESOURCE_CHECKOUT = "checkout: ${{ parameters.threatlintRepository }}"
+
+
+def _checks_out_the_resource(path):
+    """The file checks out the Threatlint resource itself or through a job template it calls."""
+    if RESOURCE_CHECKOUT in path.read_text(encoding="utf-8"):
+        return True
+    jobs = load(path).get("jobs") or []
+    templates = [job.get("template") for job in jobs if isinstance(job, dict)]
+    return any(
+        RESOURCE_CHECKOUT in (path.parent / template).read_text(encoding="utf-8")
+        for template in templates
+        if template
+    )
+
+
+@pytest.mark.parametrize(
+    "name", sorted(path.name for path in AZURE.glob("*.yml") if _checks_out_the_resource(path))
+)
+def test_given_a_template_that_checks_out_threatlint_when_read_then_it_takes_the_resource_alias(
+    name,
+):
+    # The README tells a caller that imported Threatlint under another alias to pass it as
+    # threatlintRepository. Azure refuses a template call with an undeclared parameter, and
+    # without one the job checks out the alias `threatlint`, which that pipeline does not declare.
+    path = AZURE / name
+    document = load(path)
+    declared = {parameter["name"]: parameter for parameter in document["parameters"]}
+
+    assert declared.get("threatlintRepository") == {
+        "name": "threatlintRepository",
+        "type": "string",
+        "default": "threatlint",
+    }
+    for job in document["jobs"]:
+        if "template" in job:
+            passed = job["parameters"]["threatlintRepository"]
+            assert passed == "${{ parameters.threatlintRepository }}", job["template"]
+
+
 READER_SAMPLE = """\
 # comment
 parameters:
