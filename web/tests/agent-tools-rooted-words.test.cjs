@@ -43,8 +43,10 @@ function loadToolsWithFakeExecFile() {
  * existsSync is true only for a path in `present` (compared resolved and in lower case) once the
  * stand-in links in `links` (such a key mapped to an absolute target) are followed, lstat finds
  * such a link, a path in `present` and every folder that holds one (as no link), and nothing else,
- * stat finds nothing, realpath gives the resolved text with the links followed, and readlink gives a
- * link's target and fails the test for anything else.
+ * stat finds nothing, realpath gives the resolved text with the links followed, readlink gives a
+ * link's target and fails the test for anything else, and a folder lists (fs.promises.readdir, the
+ * walk for a link out of the folder that git status, git ls-files and git grep wait for) the names
+ * in it that lead to a path in `present` or are such a link, so no row lists a real drive.
  */
 async function withTextFileSystem(present, fn, links = new Map()) {
   const names = ['existsSync', 'realpathSync', 'statSync', 'lstatSync', 'readlinkSync'];
@@ -79,10 +81,23 @@ async function withTextFileSystem(present, fn, links = new Map()) {
     return holds(key(p)) ? { isSymbolicLink: () => false } : missing(p);
   };
   fs.readlinkSync = p => (links.has(key(p)) ? links.get(key(p)) : assert.fail(`readlink ${p}`));
+  const readdir = fs.promises.readdir;
+  fs.promises.readdir = async folder => {
+    const start = key(folder).replace(/[\\/]$/, '') + path.sep;
+    const listed = [...present, ...links.keys()].filter(file => file.startsWith(start));
+    return [...new Set(listed.map(file => file.slice(start.length).split(path.sep)[0]))].map(
+      name => ({
+        name,
+        isSymbolicLink: () => links.has(start + name),
+        isDirectory: () => !links.has(start + name) && holds(start + name + path.sep),
+      }),
+    );
+  };
   try {
     return await fn();
   } finally {
     Object.assign(fs, originals);
+    fs.promises.readdir = readdir;
   }
 }
 
