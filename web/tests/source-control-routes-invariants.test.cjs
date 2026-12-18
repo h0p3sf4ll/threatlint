@@ -347,7 +347,12 @@ describe('Feature: MCP source tools are a published contract', () => {
       const { shapes } = registered();
       const providers = ['github', 'azure-devops', 'bitbucket', 'bitbucket-server', 'gitlab'];
       assert.deepEqual(shapes.get('connect_source').provider.options, providers);
-      assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), providers);
+      // GitHub Enterprise sessions start from a saved Integrations connection, never from connect_source.
+      assert.deepEqual(Object.keys(SOURCE_MANAGER_CAPABILITIES.providers), [
+        ...providers,
+        'github-enterprise-cloud',
+        'github-enterprise-server',
+      ]);
       const mutating = [
         'connect_source',
         'reconnect_source',

@@ -15,7 +15,13 @@ for (const name of [
   'THREATLINT_GITHUB_API_URL',
 ])
   delete process.env[name];
-const { createGitHubApp, appJwt, configPath } = require('../lib/github-app.cjs');
+const {
+  createGitHubApp,
+  appJwt,
+  configPath,
+  installationFor,
+  clearInstallationTokens,
+} = require('../lib/github-app.cjs');
 const { createWorkbench } = require('../server.js');
 
 const APP_ID = '1000001',
@@ -139,7 +145,7 @@ describe('GitHub App JWT and tokens', () => {
     });
     await assert.rejects(
       app.installationToken({ ...CONFIG, apiUrl: 'http://api.github.com' }),
-      /https/,
+      /HTTPS API URL/,
     );
     await assert.rejects(
       app.installationToken(CONFIG),
@@ -148,6 +154,108 @@ describe('GitHub App JWT and tokens', () => {
         !error.message.includes(APP_ID) &&
         !error.message.includes(KEY_FILE),
     );
+  });
+});
+
+describe('Feature: GitHub App API URLs follow the GitHub host rule and custom hosts are pinned', () => {
+  const ENDPOINTS = JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, '..', '..', 'tests', 'fixtures', 'github-endpoints.json'),
+      'utf8',
+    ),
+  );
+  const ROW = { appId: APP_ID, installationId: INSTALLATION_ID, baseUrl: '', privateKey: PEM };
+
+  it('Scenario: Given every refused API URL of the shared fixture, when a token is minted, then it is refused before any request', async () => {
+    const github = fakeGitHub();
+    const app = createGitHubApp({ fetch: github.fetch });
+    // Saved values are trimmed and a blank one means github.com, so those cases do not apply here.
+    const refused = ENDPOINTS.cases.filter(
+      item => item.expected === null && item.input && item.input === item.input.trim(),
+    );
+    for (const { input } of refused)
+      await assert.rejects(
+        app.installationToken({ ...CONFIG, apiUrl: input }),
+        /Configure a valid GitHub HTTPS API URL/,
+        input,
+      );
+    assert.deepEqual(github.calls, []);
+  });
+
+  it('Scenario: Given a saved connection whose PEM is a string, when its token is minted twice and then cleared, then it signs without a key file, caches, and mints again', async () => {
+    const github = fakeGitHub({ tokens: [`ghs_one${'a'.repeat(30)}`, `ghs_two${'b'.repeat(30)}`] });
+    const first = await installationFor(ROW, { fetchImpl: github.fetch });
+    assert.equal(first.token, `ghs_one${'a'.repeat(30)}`);
+    assert.equal((await installationFor(ROW, { fetchImpl: github.fetch })).token, first.token);
+    assert.equal(github.calls.length, 1);
+    const [, payload, signature] = github.calls[0].init.headers.Authorization.slice(7).split('.');
+    const [header] = github.calls[0].init.headers.Authorization.slice(7).split('.');
+    assert.equal(decode(payload).iss, APP_ID);
+    assert.ok(
+      crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(`${header}.${payload}`),
+        publicKey,
+        Buffer.from(signature, 'base64url'),
+      ),
+    );
+    clearInstallationTokens(ROW);
+    assert.equal(
+      (await installationFor(ROW, { fetchImpl: github.fetch })).token,
+      `ghs_two${'b'.repeat(30)}`,
+    );
+    await assert.rejects(
+      installationFor({ ...ROW, privateKey: '' }, { fetchImpl: github.fetch }),
+      /private key/,
+    );
+  });
+
+  for (const [address, allowPrivate, outcome] of [
+    ['140.82.112.4', false, 'allowed'],
+    ['10.0.0.5', true, 'allowed'],
+    ['10.0.0.5', false, 'private'],
+    ['127.0.0.1', true, 'refused'],
+    ['169.254.169.254', true, 'refused'],
+  ])
+    it(`Scenario: Given a GitHub Enterprise Server App resolving to ${address} with private networks ${allowPrivate ? 'allowed' : 'refused'}, when a token is minted, then it is ${outcome}`, async () => {
+      const github = fakeGitHub();
+      const lookups = [];
+      const lookup = async host => {
+        lookups.push({ host, fetched: github.calls.length });
+        return [{ address, family: 4 }];
+      };
+      const app = createGitHubApp({ fetch: github.fetch, lookup, allowPrivate });
+      const minting = app.installationToken({
+        ...CONFIG,
+        apiUrl: 'https://github.example.com/api/v3',
+      });
+      if (outcome === 'allowed') {
+        assert.equal((await minting).token, TOKEN);
+        assert.equal(
+          github.calls[0].url.startsWith('https://github.example.com/api/v3/app/'),
+          true,
+        );
+      } else {
+        await assert.rejects(minting, error =>
+          outcome === 'private'
+            ? error.status === 400 && /private network/.test(error.message)
+            : error.status === 502,
+        );
+        assert.deepEqual(github.calls, []);
+      }
+      assert.deepEqual(lookups, [{ host: 'github.example.com', fetched: 0 }]);
+    });
+
+  it('Scenario: Given a github.com or GHE.com App, when a token is minted, then no name is looked up', async () => {
+    for (const apiUrl of ['https://api.github.com', 'https://api.sample.ghe.com']) {
+      const github = fakeGitHub();
+      const lookup = async () => assert.fail('looked up a fixed GitHub host');
+      await createGitHubApp({ fetch: github.fetch, lookup }).installationToken({
+        ...CONFIG,
+        apiUrl,
+      });
+      assert.equal(new URL(github.calls[0].url).origin, apiUrl);
+    }
   });
 });
 

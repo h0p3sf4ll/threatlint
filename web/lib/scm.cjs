@@ -8,7 +8,7 @@
  * execFile and lookup accept either Node callbacks or promise-returning functions.
  * The default HTTPS transport pins validated public DNS answers without a proxy.
  *
- * connect({ provider, token, organization?, email?, baseUrl? }) -> Promise<connection summary>
+ * connect({ provider, token, tokenType?, organization?, email?, baseUrl? }) -> Promise<connection summary>
  * list() -> connection summaries; disconnect(id) -> boolean (idempotent).
  * repositories(id, { search?, page? }) / branches(id, repositoryId, { page? })
  *   -> Promise<{ repositories|branches, page, hasMore }>, at most 100 items.
@@ -22,7 +22,9 @@
  * Errors expose only static message/code/status/statusCode, never a raw cause.
  *
  * Supply a GitHub fine-grained PAT or installation token with Contents: read and
- * Metadata: read, an Azure DevOps PAT with Code: Read (vso.code), a Bitbucket Cloud API token
+ * Metadata: read (tokenType 'installation' names an App installation token up front), an Azure DevOps PAT with
+ * Code: Read (vso.code) or a Microsoft Entra access token (tokenType 'bearer', up to 8192 characters, sent as
+ * Bearer and refreshable in place), a Bitbucket Cloud API token
  * (read:repository:bitbucket, used with the Atlassian account email) or workspace/project/repository
  * access token (Bearer) for one workspace, a Bitbucket Data Center HTTP access token (Bearer), or a GitLab
  * personal, group or project access token with read_api and read_repository (Bearer; Git uses oauth2). Providers do
@@ -31,27 +33,31 @@
  * are GET; no push, submodules, LFS downloads, or credential store.
  * ADO organization and Bitbucket workspace are slugs, NOT URLs; GitHub organization optionally filters
  * discovered owners; a GitLab organization is an optional group full path (acme/platform) that limits discovery
- * to that group and its subgroups. Custom hosts are Bitbucket Data Center and GitLab Self-Managed/Dedicated
- * (gitlab.com when baseUrl is omitted): an https:// base URL whose DNS answers must be public unless the host
- * allows private addresses (desktop and local installs; never a hosted profile worker unless its operator opts
- * in). GitHub Enterprise and Azure DevOps Server are unsupported.
+ * to that group and its subgroups. GitHub Enterprise Cloud with data residency (github-enterprise-cloud, baseUrl
+ * https://api.SUBDOMAIN.ghe.com) and GitHub Enterprise Server (github-enterprise-server, baseUrl
+ * https://HOST/api/v3) take the GitHub token forms; their API URL is parsed as lib/github-endpoints.cjs parses it
+ * and repositories live under the matching web origin. Custom hosts are GitHub Enterprise Server, Bitbucket Data
+ * Center and GitLab Self-Managed/Dedicated (gitlab.com when baseUrl is omitted): an https:// base URL whose DNS
+ * answers must be public unless the host allows private addresses (lib/pinned-https.cjs privateHostsAllowed:
+ * desktop and local installs; never a hosted profile worker unless its operator opts in). Azure DevOps Server is
+ * unsupported.
  */
 
 const { randomUUID } = require('node:crypto');
 const { execFile: nativeExecFile } = require('node:child_process');
 const { lookup: nativeLookup } = require('node:dns');
 const fs = require('node:fs/promises');
-const https = require('node:https');
-const { isIP } = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 const { withProgramSearch } = require('./program-search.cjs');
+const { invoke, resolveHost, httpsFetch, privateHostsAllowed } = require('./pinned-https.cjs');
 const {
   PAGE_SIZE,
   MAX_PAGE,
   MAX_REPOSITORIES,
   CONTROLS,
+  EMAIL,
   SourceManagerError,
   failure,
   encode,
@@ -63,6 +69,8 @@ const azureAdapter = require('./scm-providers/azure-devops.cjs');
 const bitbucketAdapter = require('./scm-providers/bitbucket.cjs');
 const bitbucketServerAdapter = require('./scm-providers/bitbucket-server.cjs');
 const gitlabAdapter = require('./scm-providers/gitlab.cjs');
+const githubEnterpriseCloudAdapter = require('./scm-providers/github-enterprise-cloud.cjs');
+const githubEnterpriseServerAdapter = require('./scm-providers/github-enterprise-server.cjs');
 
 const API_TIMEOUT_MS = 15_000;
 const LIST_TIMEOUT_MS = 30_000;
@@ -110,6 +118,18 @@ const SOURCE_MANAGER_CAPABILITIES = Object.freeze({
       baseUrlOptional: true,
       organizationOptional: true,
     }),
+    'github-enterprise-cloud': Object.freeze({
+      apiOrigin: null,
+      gitOrigin: null,
+      tokenPermissions: 'Contents: read; Metadata: read',
+      baseUrlRequired: true,
+    }),
+    'github-enterprise-server': Object.freeze({
+      apiOrigin: null,
+      gitOrigin: null,
+      tokenPermissions: 'Contents: read; Metadata: read',
+      baseUrlRequired: true,
+    }),
   }),
   pageSize: PAGE_SIZE,
   maxPage: MAX_PAGE,
@@ -121,7 +141,7 @@ const SOURCE_MANAGER_CAPABILITIES = Object.freeze({
   azureInventoryTimeoutMs: AZURE_INVENTORY_TIMEOUT_MS,
   gitTimeoutMs: GIT_TIMEOUT_MS,
   gitMaxBuffer: GIT_MAX_BUFFER,
-  customHosts: Object.freeze(['bitbucket-server', 'gitlab']),
+  customHosts: Object.freeze(['bitbucket-server', 'gitlab', 'github-enterprise-server']),
   readOnly: true,
   credentials: 'session-memory-only',
   successfulCheckoutCleanup: 'caller',
@@ -137,6 +157,16 @@ function objectInput(value, keys) {
   )
     throw failure('SCM_INVALID_INPUT');
   return value;
+}
+/** 8-4096 printable ASCII characters; a Microsoft Entra access token (tokenType 'bearer') may run to 8192. */
+function assertToken(token, tokenType) {
+  if (
+    typeof token !== 'string' ||
+    token.length < 8 ||
+    token.length > (tokenType === 'bearer' ? 8192 : 4096) ||
+    /[^\x21-\x7e]/.test(token)
+  )
+    throw failure('SCM_INVALID_TOKEN');
 }
 function pageNumber(value = 1) {
   if (typeof value === 'string' && /^[1-9]\d{0,2}$/.test(value)) value = Number(value);
@@ -229,161 +259,6 @@ async function deadline(connection, timeoutMs, work, parentSignal) {
   }
 }
 
-// Support both standard Node callback functions and async injected test seams.
-function invoke(fn, args) {
-  return new Promise((resolve, reject) => {
-    const done = (error, ...values) => {
-      if (error) reject(error);
-      else resolve(values.length > 1 ? values : values[0]);
-    };
-    try {
-      // Electron wraps execFile for ASAR support with a zero-arity function.
-      // Its return value is a ChildProcess, not completion of the Git command.
-      // Always supply the callback; promise-based injected transports ignore it.
-      const result = fn(...args, done);
-      if (result && typeof result.then === 'function') result.then(resolve, reject);
-    } catch (error) {
-      reject(error);
-    }
-  });
-}
-function publicAddress(address) {
-  if (isIP(address) === 4) {
-    const [a, b, c] = address.split('.').map(Number);
-    return !(
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) ||
-      (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-      (a === 203 && b === 0 && c === 113)
-    );
-  }
-  if (isIP(address) !== 6) return false;
-  const [first, second] = address.split(':').map(part => Number.parseInt(part || '0', 16));
-  return (
-    first >= 0x2000 &&
-    first <= 0x3fff &&
-    first !== 0x2002 &&
-    first !== 0x3fff &&
-    !(first === 0x2001 && (second < 0x200 || second === 0xdb8))
-  );
-}
-// Expand any IPv6 spelling (compressed, expanded, zoned, dotted tail) into its eight 16-bit groups.
-function ipv6Groups(address) {
-  let text = address.replace(/%.*$/, '');
-  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
-  if (dotted) {
-    const [a, b, c, d] = dotted.slice(1).map(Number);
-    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
-  }
-  const [head, tail] = text.split('::');
-  const left = head ? head.split(':') : [];
-  const right = tail ? tail.split(':') : [];
-  const groups =
-    tail === undefined
-      ? left
-      : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
-  return groups.map(group => Number.parseInt(group, 16));
-}
-// Loopback, link-local and unspecified addresses, including the IPv4 forms embedded in IPv6
-// (mapped, translated, compatible, NAT64, 6to4 and Teredo) and every IPv6 spelling.
-function reservedAddress(address) {
-  if (isIP(address) === 4) return /^(?:127\.|0\.|169\.254\.)/.test(address);
-  if (isIP(address) !== 6) return true;
-  const g = ipv6Groups(address);
-  const v4 = (high, low) => reservedAddress(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
-  const zero = count => g.slice(0, count).every(group => group === 0);
-  return (
-    (zero(7) && g[7] <= 1) ||
-    (g[0] & 0xffc0) === 0xfe80 ||
-    (zero(5) && (g[5] === 0 || g[5] === 0xffff) && v4(g[6], g[7])) ||
-    (zero(4) && g[4] === 0xffff && g[5] === 0 && v4(g[6], g[7])) ||
-    (g[0] === 0x64 && g[1] === 0xff9b && g[2] <= 1 && v4(g[6], g[7])) ||
-    (g[0] === 0x2002 && v4(g[1], g[2])) ||
-    (g[0] === 0x2001 && g[1] === 0 && v4(g[6] ^ 0xffff, g[7] ^ 0xffff))
-  );
-}
-async function resolveHost(
-  lookup,
-  host,
-  signal,
-  { allowPrivate = false, customHost = false } = {},
-) {
-  signal.throwIfAborted();
-  const results = await invoke(lookup, [host, { all: true, verbatim: true }]);
-  signal.throwIfAborted();
-  if (
-    !Array.isArray(results) ||
-    !results.length ||
-    results.length > 32 ||
-    results.some(result => !result || result.family !== isIP(result.address))
-  )
-    throw failure('SCM_PROVIDER_FAILED');
-  // Loopback, link-local and unspecified addresses are never a source server, even where private networks are allowed.
-  const reserved = reservedAddress;
-  if (
-    results.some(
-      result => !publicAddress(result.address) && (!allowPrivate || reserved(result.address)),
-    )
-  ) {
-    // Only a user-entered custom host gets the specific explanation; fixed cloud origins keep the generic error.
-    throw failure(
-      customHost &&
-        !allowPrivate &&
-        results.every(result => publicAddress(result.address) || !reserved(result.address))
-        ? 'SCM_PRIVATE_HOST'
-        : 'SCM_PROVIDER_FAILED',
-    );
-  }
-  return [
-    ...new Map(
-      results.map(result => [result.address, { address: result.address, family: result.family }]),
-    ).values(),
-  ];
-}
-
-// Unlike global fetch, HTTPS request supports a pinned lookup without undici or
-// another dependency. No redirect handling, proxy, cookies, or automatic unzip.
-async function httpsFetch(lookup, urlString, init) {
-  const url = new URL(urlString);
-  const addresses = await resolveHost(lookup, url.hostname, init.signal, {
-    allowPrivate: init.allowPrivate === true,
-    customHost: init.customHost === true,
-  });
-  return new Promise((resolve, reject) => {
-    const request = https.request(
-      url,
-      {
-        method: init.method || 'GET',
-        headers: init.headers,
-        signal: init.signal,
-        agent: false,
-        maxHeaderSize: 16 * 1024,
-        lookup(host, options, callback) {
-          if (host !== url.hostname) return callback(failure('SCM_PROVIDER_FAILED'));
-          if (options?.all) callback(null, addresses);
-          else callback(null, addresses[0].address, addresses[0].family);
-        },
-      },
-      response =>
-        resolve({
-          status: response.statusCode,
-          headers: response.headers,
-          body: response,
-          url: urlString,
-          redirected: false,
-        }),
-    );
-    request.once('error', reject);
-    request.end();
-  });
-}
-
 function apiUrl(connection, pathname, query = {}) {
   const base =
     connection.apiBase || SOURCE_MANAGER_CAPABILITIES.providers[connection.provider].apiOrigin;
@@ -405,8 +280,8 @@ function apiUrl(connection, pathname, query = {}) {
 }
 
 /**
- * A repository's web and clone URLs must sit under the origin its connection owns: the custom host's base URL, or
- * the provider's fixed Git origin. Git receives the credential only for a clone URL that passed this check.
+ * A repository's web and clone URLs must sit under the origin its connection owns: the web origin its endpoint
+ * named (GitHub Enterprise), else the custom host's base URL, or the provider's fixed Git origin. Git receives the credential only for a clone URL that passed this check.
  * The decision is made on the parsed URL: its origin is the owned origin and its resolved path starts with the owned
  * path. A value the parser had to rewrite (dot segments, encoded dots, backslashes, letter case, a default port) is
  * refused, because Git's own URL matching resolves it too and the scoped header would reach the rewritten path.
@@ -415,7 +290,9 @@ function apiUrl(connection, pathname, query = {}) {
  */
 function assertOwned(connection, value) {
   const owned =
-    connection.apiBase || SOURCE_MANAGER_CAPABILITIES.providers[connection.provider]?.gitOrigin;
+    connection.webBase ||
+    connection.apiBase ||
+    SOURCE_MANAGER_CAPABILITIES.providers[connection.provider]?.gitOrigin;
   let url, base;
   try {
     url = new URL(value);
@@ -470,7 +347,8 @@ function remember(connection, repositories) {
  *   blankOptional           a blank organization or base URL means none
  *   acceptsEmail            an email is accepted with the token
  *   organization(value)     validate the organization; throw SCM_INVALID_ORGANIZATION
- *   endpoint(baseUrl)       -> { apiBase, customHost }; throw SCM_INVALID_INPUT or SCM_INVALID_HOST
+ *   endpoint(baseUrl)       -> { apiBase, webBase?, customHost }; throw SCM_INVALID_INPUT or SCM_INVALID_HOST.
+ *                           webBase, when the web and Git origin differs from the API base, owns repository URLs
  *   apiScope(connection, basePath) -> the path every API request must start with, or null for the base path
  *   accept, extraHeaders    the API Accept value and any further API headers
  *   apiAuthorization(connection), gitAuthorization(connection) -> Authorization values
@@ -488,6 +366,8 @@ function remember(connection, repositories) {
  *   defaultBranch           optional (ctx, connection, repo, signal) -> branch, when listings carry none
  *   collectorFields(connection) -> the credential fields beyond provider, token, account, organization and email
  *   refresh                 optional { canRefresh(connection), probe(ctx, connection) }
+ *   tokenTypes              optional list of the tokenType values connect accepts ('installation', 'bearer');
+ *                           without it, a tokenType is refused
  *   inventoryBudget         may request the 'inventory' budget
  *
  * Ownership: an adapter keeps its own paging state under connection.paging; the core owns nextPage, complete,
@@ -504,6 +384,8 @@ const ADAPTERS = Object.freeze({
   bitbucket: bitbucketAdapter,
   'bitbucket-server': bitbucketServerAdapter,
   gitlab: gitlabAdapter,
+  'github-enterprise-cloud': githubEnterpriseCloudAdapter,
+  'github-enterprise-server': githubEnterpriseServerAdapter,
 });
 /** The provider's adapter; a provider without one fails closed and never falls through to another. */
 function scmAdapter(provider) {
@@ -699,12 +581,10 @@ function createSourceManagers(options = {}) {
     )
       throw failure('SCM_INVALID_INPUT');
   }
-  // Private networks are allowed only for a custom host (Bitbucket Data Center, GitLab Self-Managed). A hosted profile worker
-  // keeps the public-only rule unless its operator opts in, so one tenant cannot reach the host's network.
-  const allowPrivateHosts =
-    options.allowPrivateHosts ??
-    (!process.env.THREATLINT_PROFILE_WORKER ||
-      process.env.THREATLINT_SCM_ALLOW_PRIVATE_HOSTS === '1');
+  // Private networks are allowed only for a custom host (GitHub Enterprise Server, Bitbucket Data Center, GitLab
+  // Self-Managed). A hosted profile worker keeps the public-only rule unless its operator opts in, so one tenant
+  // cannot reach the host's network.
+  const allowPrivateHosts = options.allowPrivateHosts ?? privateHostsAllowed();
   const lookup = options.lookup || nativeLookup;
   const fetch = options.fetch || ((url, init) => httpsFetch(lookup, url, init));
   const execFile = options.execFile || nativeExecFile;
@@ -786,8 +666,8 @@ function createSourceManagers(options = {}) {
     loadPage: loadRepositoryPage,
   });
   const connect = publicAsync(async (input = {}) => {
-    objectInput(input, ['provider', 'token', 'organization', 'email', 'baseUrl']);
-    const { provider, token } = input;
+    objectInput(input, ['provider', 'token', 'tokenType', 'organization', 'email', 'baseUrl']);
+    const { provider, token, tokenType } = input;
     if (
       typeof provider !== 'string' ||
       !Object.hasOwn(SOURCE_MANAGER_CAPABILITIES.providers, provider)
@@ -797,13 +677,9 @@ function createSourceManagers(options = {}) {
     const optional = value => (adapter.blankOptional && value === '' ? undefined : value);
     const organization = optional(input.organization),
       baseUrl = optional(input.baseUrl);
-    if (
-      typeof token !== 'string' ||
-      token.length < 8 ||
-      token.length > 4096 ||
-      /[^\x21-\x7e]/.test(token)
-    )
-      throw failure('SCM_INVALID_TOKEN');
+    if (tokenType !== undefined && !(adapter.tokenTypes || []).includes(tokenType))
+      throw failure('SCM_INVALID_INPUT');
+    assertToken(token, tokenType);
     adapter.organization(organization);
     const email = input.email === undefined || input.email === '' ? undefined : input.email;
     if (
@@ -811,11 +687,11 @@ function createSourceManagers(options = {}) {
       (!adapter.acceptsEmail ||
         typeof email !== 'string' ||
         email.length > 254 ||
-        !/^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$/.test(email))
+        !EMAIL.test(email))
     )
       throw failure('SCM_INVALID_EMAIL');
-    const { apiBase, customHost } = adapter.endpoint(baseUrl);
-    const host = apiBase ? new URL(apiBase).host : adapter.host;
+    const { apiBase, webBase, customHost } = adapter.endpoint(baseUrl);
+    const host = webBase || apiBase ? new URL(webBase || apiBase).host : adapter.host;
     // Fires only for an adapter whose host is null and whose endpoint() returned no apiBase (a broken adapter).
     if (!host) throw failure('SCM_PROVIDER_FAILED');
     if (connections.size + pendingConnections >= MAX_CONNECTIONS) throw failure('SCM_LIMIT');
@@ -824,9 +700,11 @@ function createSourceManagers(options = {}) {
       id: randomUUID(),
       provider,
       token,
+      tokenType,
       organization: organization?.toLowerCase(),
       email,
       apiBase,
+      webBase,
       customHost,
       allowPrivate: customHost && allowPrivateHosts,
       host,
@@ -899,13 +777,7 @@ function createSourceManagers(options = {}) {
       token = input.token;
     const refresh = scmAdapter(connection.provider).refresh;
     if (!refresh?.canRefresh(connection)) throw failure('SCM_INVALID_INPUT');
-    if (
-      typeof token !== 'string' ||
-      token.length < 8 ||
-      token.length > 4096 ||
-      /[^\x21-\x7e]/.test(token)
-    )
-      throw failure('SCM_INVALID_TOKEN');
+    assertToken(token, connection.tokenType);
     // Validate the new installation token before touching the active session. Repositories and the
     // selected branch stay bound to this ID; checkout still verifies current access and commit via API.
     const probe = { ...connection, token, controller: new AbortController() };

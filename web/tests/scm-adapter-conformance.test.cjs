@@ -35,6 +35,9 @@ const COLLECTOR = JSON.parse(
   fs.readFileSync(path.join(FIXTURES, 'scm-collector-credentials.json'), 'utf8'),
 );
 const provider = item => item.input.provider;
+/** A GitHub-family setup with a user token: connect proves it on /user and loads no repository page. */
+const userToken = item => item.expect.listPath.endsWith('/user/repos');
+const githubFamily = item => provider(item).startsWith('github');
 
 describe('Feature: Every source provider is run through the conformance suite', () => {
   it(
@@ -272,8 +275,7 @@ for (const item of SETUPS) {
       // A GitHub 403 on /user means an installation token, so the GitHub setups refuse on their listing instead.
       it(`Scenario: Given every answer is ${label}, when connecting, then ${code} ${status} with no provider text`, async t => {
         const { manager } = world(t, {
-          installation:
-            item.installation || (item.name === 'github-user' && label.startsWith('403')),
+          installation: item.installation || (userToken(item) && label.startsWith('403')),
           handle: url =>
             label.startsWith('403') && url.pathname === '/user' ? undefined : answer(),
         });
@@ -295,9 +297,9 @@ for (const item of SETUPS) {
         const handler = forgedListing(item, forge);
         const { manager } = world(t, { installation: item.installation, handle: handler });
         const connecting = manager.connect(item.input);
-        // github-user connects on /user and loads no repository page; every other setup loads its first page
-        // during connect, so connect itself must refuse the record.
-        if (item.name === 'github-user') {
+        // A user-token GitHub setup connects on /user and loads no repository page; every other setup loads its
+        // first page during connect, so connect itself must refuse the record.
+        if (userToken(item)) {
           const { id } = await connecting;
           assert.equal(
             handler.served,
@@ -483,6 +485,9 @@ describe('Feature: No source provider reaches another provider origin or credent
               false,
               `${a.item.name} reached ${b.item.name} ${origin}`,
             );
+          // The GitHub products (github.com, GHE.com, Enterprise Server) share GitHub's Git username, each on its
+          // own origin, which the check above holds apart.
+          if (githubFamily(a.item) && githubFamily(b.item)) continue;
           for (const user of a.users)
             assert.equal(
               b.users.has(user),

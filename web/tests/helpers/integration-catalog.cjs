@@ -31,6 +31,8 @@ const SOURCE_FIELDS = [
   'fixPullRequests',
 ];
 const FLAGS = ['xshellFleet', 'fixPullRequests'];
+// Workbench-only source-manager providers (GitHub Enterprise): no Python gate, fleet or Connect source form names them.
+const WORKBENCH_FIELDS = SOURCE_FIELDS.filter(field => !FLAGS.includes(field));
 
 function httpsOrigin(value) {
   if (value === null) return true;
@@ -59,11 +61,15 @@ function validateCatalog(value) {
   if (value?.version !== 1) throw new Error('integrations.json: version must be 1');
   if (!Array.isArray(value.sourceProviders) || !Array.isArray(value.modelProviders))
     throw new Error('integrations.json: sourceProviders and modelProviders must be lists');
-  uniqueIds(value.sourceProviders.map(provider => provider?.id));
+  const workbench = value.workbenchSourceProviders ?? [];
+  if (!Array.isArray(workbench))
+    throw new Error('integrations.json: workbenchSourceProviders must be a list');
+  uniqueIds([...value.sourceProviders, ...workbench].map(provider => provider?.id));
   uniqueIds(value.modelProviders);
-  for (const provider of value.sourceProviders) {
+  for (const provider of [...value.sourceProviders, ...workbench]) {
+    const fields = workbench.includes(provider) ? WORKBENCH_FIELDS : SOURCE_FIELDS;
     const where = `integrations.json: ${provider.id}`;
-    const extra = Object.keys(provider).filter(key => !SOURCE_FIELDS.includes(key));
+    const extra = Object.keys(provider).filter(key => !fields.includes(key));
     if (extra.length) throw new Error(`${where} has unexpected fields: ${extra.join(', ')}`);
     for (const key of ['label', 'shortLabel']) {
       const label = provider[key];
@@ -77,7 +83,7 @@ function validateCatalog(value) {
         throw new Error(`${where}.${key} must be an https origin or null`);
     if (typeof provider.tokenPermissions !== 'string' || !provider.tokenPermissions.trim())
       throw new Error(`${where}.tokenPermissions must be nonempty text`);
-    for (const flag of FLAGS)
+    for (const flag of FLAGS.filter(name => fields.includes(name)))
       if (typeof provider[flag] !== 'boolean')
         throw new Error(`${where}.${flag} must be true or false`);
   }
@@ -97,6 +103,11 @@ function sourceProviderIds(catalog, flag) {
     .map(provider => provider.id);
 }
 
+/** The Workbench-only source-manager provider ids, in catalog order. */
+function workbenchSourceProviderIds(catalog) {
+  return (catalog.workbenchSourceProviders ?? []).map(provider => provider.id);
+}
+
 function modelProviderIds(catalog) {
   return [...catalog.modelProviders];
 }
@@ -110,6 +121,7 @@ module.exports = {
   loadCatalog,
   validateCatalog,
   sourceProviderIds,
+  workbenchSourceProviderIds,
   modelProviderIds,
   sourceProvider,
 };

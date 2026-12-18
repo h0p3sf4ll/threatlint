@@ -2,7 +2,15 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { TOKEN, EMAIL, SERVER, SETUPS, json, world } = require('./helpers/scm-fixture.cjs');
+const {
+  TOKEN,
+  EMAIL,
+  SERVER,
+  SETUPS,
+  json,
+  world,
+  gitHeader,
+} = require('./helpers/scm-fixture.cjs');
 
 // Characterization of web/lib/scm.cjs per provider, on synthetic answers only (helpers/scm-fixture.cjs).
 const setup = name => SETUPS.find(item => item.name === name);
@@ -109,7 +117,7 @@ describe('Feature: Token echoes are refused for every provider', () => {
   };
   const branchList = (name, form) => url => {
     const path = url.pathname;
-    if (name.startsWith('github') && path === '/repos/octocat/svc/branches')
+    if (name.startsWith('github') && path.endsWith('/repos/octocat/svc/branches'))
       return json([{ name: form }]);
     if (name === 'azure-devops' && path.endsWith('/refs'))
       return json({ value: [{ name: `refs/heads/${form}` }] });
@@ -521,4 +529,85 @@ describe('Feature: Request and listing time budgets', () => {
       assert.deepEqual(executions, []);
     },
   );
+});
+
+describe('Feature: Token types name a GitHub App installation or a Microsoft Entra access token', () => {
+  for (const [provider, fields, tokenType] of [
+    ['github', {}, 'bearer'],
+    ['azure-devops', { organization: 'contoso' }, 'installation'],
+    ['bitbucket', { organization: 'acme' }, 'bearer'],
+    ['gitlab', {}, 'installation'],
+    ['github', {}, 'user'],
+  ])
+    it(`Scenario: Given ${provider} with tokenType ${tokenType}, when connecting, then SCM_INVALID_INPUT and no request`, async t => {
+      const { manager, requests } = world(t);
+      await rejectsWith(
+        manager.connect({ provider, token: TOKEN, tokenType, ...fields }),
+        'SCM_INVALID_INPUT',
+        400,
+      );
+      assert.deepEqual(requests, []);
+    });
+
+  for (const [tokenType, length, accepted] of [
+    [undefined, 4096, true],
+    [undefined, 4097, false],
+    ['bearer', 8192, true],
+    ['bearer', 8193, false],
+  ])
+    it(`Scenario: Given an Azure DevOps ${tokenType || 'PAT'} of ${length} characters, when connecting, then it is ${accepted ? 'accepted' : 'refused with SCM_INVALID_TOKEN'}`, async t => {
+      const { manager } = world(t);
+      const connecting = manager.connect({
+        provider: 'azure-devops',
+        organization: 'contoso',
+        token: 'e'.repeat(length),
+        ...(tokenType ? { tokenType } : {}),
+      });
+      if (accepted) await connecting;
+      else await rejectsWith(connecting, 'SCM_INVALID_TOKEN', 400);
+    });
+
+  it(
+    'Scenario: Given an Azure DevOps Entra access token, when it lists, checks out and is ' +
+      'refreshed, then the API and Git use Bearer, and the refresh probes one project page and ' +
+      'keeps the session',
+    async t => {
+      const projects = url =>
+        url.pathname === '/contoso/_apis/projects' ? json({ value: [] }) : undefined;
+      const { manager, requests, executions } = world(t, { handle: projects });
+      const { id } = await manager.connect({ ...setup('azure-devops').input, tokenType: 'bearer' });
+      const [repo] = (await manager.repositories(id)).repositories;
+      await manager.checkout(id, { repositoryId: repo.id });
+      for (const request of requests)
+        assert.equal(request.init.headers.Authorization, `Bearer ${TOKEN}`);
+      const clone = executions.find(run => run.args.includes('clone'));
+      assert.equal(gitHeader(clone.env)[1], `Authorization: Bearer ${TOKEN}`);
+      const fresh = 'f'.repeat(5000);
+      const before = requests.length;
+      assert.equal((await manager.refreshCredential(id, { token: fresh })).id, id);
+      assert.deepEqual(
+        requests.slice(before).map(({ url, init }) => [url, init.headers.Authorization]),
+        [
+          [
+            'https://dev.azure.com/contoso/_apis/projects?api-version=7.1&%24top=1',
+            `Bearer ${fresh}`,
+          ],
+        ],
+      );
+      assert.equal(manager.credential(id).token, fresh);
+    },
+  );
+
+  for (const name of ['github-user', 'github-enterprise-server'])
+    it(`Scenario: Given ${name} connected with tokenType installation, when connecting, then /user is never asked and the session is a refreshable installation`, async t => {
+      const { manager, requests } = world(t, { installation: true });
+      const { id } = await manager.connect({ ...setup(name).input, tokenType: 'installation' });
+      assert.equal(
+        requests.some(request => new URL(request.url).pathname.endsWith('/user')),
+        false,
+      );
+      assert.equal(manager.credential(id).kind, 'installation');
+      await manager.refreshCredential(id, { token: 'r'.repeat(40) });
+      assert.equal(manager.credential(id).token, 'r'.repeat(40));
+    });
 });

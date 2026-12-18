@@ -12,6 +12,8 @@ const PAGE_SIZE = 100;
 const MAX_PAGE = 100;
 const MAX_REPOSITORIES = PAGE_SIZE * MAX_PAGE;
 const CONTROLS = /[\p{Cc}\p{Cf}]/u;
+/** An Atlassian account email (Bitbucket API token) or a Microsoft Entra sign-in name; Issue management reuses it. */
+const EMAIL = /^[^\s@:]{1,64}@[A-Za-z0-9.-]{1,189}\.[A-Za-z]{2,24}$/;
 const ERRORS = Object.freeze({
   SCM_INVALID_INPUT: [400, 'Invalid source manager input.'],
   SCM_INVALID_PROVIDER: [
@@ -186,6 +188,22 @@ function slugOrganization(value, required, maxLength) {
   if (typeof value !== 'string' || !ORGANIZATION_SLUG.test(value) || value.length > maxLength)
     throw failure('SCM_INVALID_ORGANIZATION');
 }
+const GITLAB_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/;
+/**
+ * A GitLab group or project full path, split into validated segments; URLs are built from these, segment by
+ * segment. The GitLab adapter and the Issue-management group pattern share it.
+ */
+function gitlabPath(value, min, max, maxLength, code) {
+  const parts = typeof value === 'string' && value.length <= maxLength ? value.split('/') : [];
+  if (
+    parts.length < min ||
+    parts.length > max ||
+    value.includes('..') ||
+    !parts.every(part => GITLAB_SEGMENT.test(part))
+  )
+    throw failure(code);
+  return parts;
+}
 /** Providers on a fixed cloud origin take no base URL. */
 function fixedEndpoint(baseUrl) {
   if (baseUrl !== undefined) throw failure('SCM_INVALID_INPUT');
@@ -197,6 +215,7 @@ module.exports = {
   MAX_PAGE,
   MAX_REPOSITORIES,
   CONTROLS,
+  EMAIL,
   ERRORS,
   SourceManagerError,
   failure,
@@ -211,5 +230,6 @@ module.exports = {
   serverBase,
   BITBUCKET_SLUG,
   slugOrganization,
+  gitlabPath,
   fixedEndpoint,
 };

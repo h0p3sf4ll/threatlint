@@ -31,7 +31,12 @@ const REQUIRED = {
   collectorFields: 'function',
   inventoryBudget: 'boolean',
 };
-const OPTIONAL = { defaultBranch: 'function', refresh: 'object' };
+const OPTIONAL = { defaultBranch: 'function', refresh: 'object', tokenTypes: 'object' };
+// The GitHub Enterprise adapters are the GitHub adapter with their own endpoint, parsed by the GitHub host rule.
+const REQUIRES = {
+  'github-enterprise-cloud': ['./shared.cjs', './github.cjs', '../github-endpoints.cjs'],
+  'github-enterprise-server': ['./shared.cjs', './github.cjs', '../github-endpoints.cjs'],
+};
 const providers = Object.keys(SOURCE_MANAGER_CAPABILITIES.providers);
 const adapterFiles = () =>
   fs
@@ -73,12 +78,13 @@ describe('Feature: Each source provider is one adapter file with the documented 
 
     it(
       `Scenario: Given the ${provider} adapter source, when scanned, then it requires only ` +
-        './shared.cjs and reaches no network, process, file system or environment itself',
+        `${(REQUIRES[provider] || ['./shared.cjs']).join(', ')} and reaches no network, process, ` +
+        'file system or environment itself',
       () => {
         const source = fs.readFileSync(path.join(FOLDER, `${provider}.cjs`), 'utf8');
         assert.deepEqual(
           [...source.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map(match => match[1]),
-          ['./shared.cjs'],
+          REQUIRES[provider] || ['./shared.cjs'],
         );
         for (const forbidden of [/\bprocess\./, /\bfetch\s*\(/, /\bimport\s*\(/, /\beval\s*\(/])
           assert.equal(forbidden.test(source), false, `${provider}: ${forbidden}`);

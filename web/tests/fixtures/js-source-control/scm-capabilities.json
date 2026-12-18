@@ -30,6 +30,18 @@
       "tokenPermissions": "Personal, group or project access token with read_api and read_repository",
       "baseUrlOptional": true,
       "organizationOptional": true
+    },
+    "github-enterprise-cloud": {
+      "apiOrigin": null,
+      "gitOrigin": null,
+      "tokenPermissions": "Contents: read; Metadata: read",
+      "baseUrlRequired": true
+    },
+    "github-enterprise-server": {
+      "apiOrigin": null,
+      "gitOrigin": null,
+      "tokenPermissions": "Contents: read; Metadata: read",
+      "baseUrlRequired": true
     }
   },
   "pageSize": 100,
@@ -44,7 +56,8 @@
   "gitMaxBuffer": 1048576,
   "customHosts": [
     "bitbucket-server",
-    "gitlab"
+    "gitlab",
+    "github-enterprise-server"
   ],
   "readOnly": true,
   "credentials": "session-memory-only",
