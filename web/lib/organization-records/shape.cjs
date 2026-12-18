@@ -45,6 +45,23 @@ function validEmail(value) {
   return typeof value === 'string' && value.length <= 254 && EMAIL.test(value);
 }
 
+/**
+ * Whether the signed-in email signedIn reaches the same mailbox as the invited email: equal ignoring
+ * case, or equal once each local part is cut at its first '+', so name+tag@example.com and
+ * name+@example.com are name@example.com. The domains must be equal; no provider's own rule (such as
+ * ignoring dots) applies. Only an exact match counts when either is not a valid email, a local part is
+ * quoted, or a local part is empty before its '+'.
+ */
+function sameMailbox(signedIn, invited) {
+  if (!validEmail(signedIn) || !validEmail(invited)) return false;
+  if (signedIn.toLowerCase() === invited.toLowerCase()) return true;
+  const [one, other] = [signedIn, invited].map(email => {
+    const at = email.lastIndexOf('@');
+    return [email.slice(0, at).split('+')[0], email.slice(at + 1)].map(part => part.toLowerCase());
+  });
+  return !!one[0] && !one[0].startsWith('"') && one[0] === other[0] && one[1] === other[1];
+}
+
 /** A refusal the service turns into its answer: error.refusal is the code. */
 function refusal(code, extra = {}) {
   return Object.assign(new Error(`Invitation refused (${code})`), { refusal: code, ...extra });
@@ -153,6 +170,7 @@ module.exports = {
   plainObject,
   keysOnly,
   validEmail,
+  sameMailbox,
   refusal,
   storeUnavailable,
   sealedOrganization,

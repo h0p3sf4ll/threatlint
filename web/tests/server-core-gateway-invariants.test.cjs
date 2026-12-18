@@ -755,6 +755,8 @@ describe('Feature: the gateway origin guard admits only its own origin', () => {
         ['a cross-site navigation to /login', 'GET', '/login', entry, 200],
         ['a cross-site navigation to /', 'GET', '/', entry, 200],
         ['a cross-site navigation to a company', 'GET', '/c/acme/login', entry, 200],
+        ['a cross-site navigation from an invitation email', 'GET', '/invite', entry, 200],
+        ['a cross-site fetch of /invite', 'GET', '/invite', crossSite, 403],
         ['a cross-site fetch of a company', 'GET', '/c/acme/login', crossSite, 403],
         ['a cross-site fetch of /login', 'GET', '/login', crossSite, 403],
         ['a cross-site frame of /login', 'GET', '/login', frame, 403],

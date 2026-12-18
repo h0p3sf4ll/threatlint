@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const { createInvitationService, TTL_MS, NOT_SENT } = require('../lib/invitation-service.cjs');
 const { createAccessControl } = require('../lib/rbac.cjs');
 const { createMailer } = require('../lib/mailer.cjs');
+const { sameMailbox } = require('../lib/organization-records/shape.cjs');
 const { createMailFixture } = require('./helpers/mailer.cjs');
 const { STORES, documentStore } = require('./helpers/organization-records.cjs');
 
@@ -309,6 +310,46 @@ for (const [name, open, options] of STORES)
         await assert.rejects(
           service.accept(identity('github|eve'), token, verified('bob@acme.test')),
           { status: 410, message: INVALID },
+        );
+      });
+
+      it('Scenario Outline: Given an invitation, when the invitee accepts with a verified email of the invited mailbox, then they join, and any other email waits for approval', async t => {
+        const { service, admin, mail, calls } = await fixture(t, open);
+        const unverified = email => ({ ...verified(email), emailVerified: false });
+        // [invited, role, signed-in details, status]; each row invites its own address.
+        const rows = [
+          ['ben@acme.test', 'viewer', verified('ben+gh@acme.test'), 'accepted'],
+          ['cy@acme.test', 'viewer', verified('cy+@acme.test'), 'accepted'],
+          ['dee+work@acme.test', 'viewer', verified('dee@acme.test'), 'accepted'],
+          ['eli@acme.test', 'viewer', verified('elias+gh@acme.test'), 'awaiting_approval'],
+          ['fay@acme.test', 'viewer', verified('fay+gh@example.com'), 'awaiting_approval'],
+          ['gus@acme.test', 'viewer', verified('gus+gh@mail.acme.test'), 'awaiting_approval'],
+          ['hal@acme.test', 'viewer', unverified('hal+gh@acme.test'), 'awaiting_approval'],
+          ['ida@acme.test', 'administrator', verified('ida+gh@acme.test'), 'awaiting_approval'],
+        ];
+        for (const [invited, role, details, status] of rows) {
+          await service.create(admin, { email: invited, role });
+          const subject = `github|${invited.split(/[+@]/)[0]}`;
+          assert.equal(
+            (await service.accept(identity(subject), mail.token(invited), details)).status,
+            status,
+            `${invited} signed in as ${details.email}`,
+          );
+        }
+        // A later verified sub-address sign-in replaces a held claim and joins.
+        assert.equal(
+          (
+            await service.accept(
+              identity('github|hal2'),
+              mail.token('hal@acme.test'),
+              verified('hal+gh@acme.test'),
+            )
+          ).status,
+          'accepted',
+        );
+        assert.deepEqual(
+          calls.map(call => call.subject),
+          ['github|ben', 'github|cy', 'github|dee', 'github|hal2'],
         );
       });
 
@@ -644,6 +685,31 @@ for (const [name, open, options] of STORES)
       });
     });
   });
+
+describe('Rule: a sub-address of the invited mailbox is the same mailbox', () => {
+  it('Scenario Outline: Given two email addresses, when they are compared, then only equal bases before any + at the same domain match', () => {
+    for (const [signedIn, invited, same] of [
+      ['bob@acme.test', 'bob@acme.test', true],
+      ['Bob+GH@ACME.test', 'bob@acme.test', true],
+      ['bob+@acme.test', 'bob+other@acme.test', true],
+      ['bob+a+b@acme.test', 'bob@acme.test', true],
+      ['b.ob@acme.test', 'bob@acme.test', false],
+      ['bobby@acme.test', 'bob@acme.test', false],
+      ['bob@acme.test', 'bob@example.com', false],
+      ['bob@mail.acme.test', 'bob@acme.test', false],
+      ['bob@xn--acme-9qa.test', 'bob@acme.test', false],
+      ['+gh@acme.test', '+@acme.test', false],
+      ['+GH@acme.test', '+gh@acme.test', true],
+      ['"bob+a"@acme.test', '"bob+b"@acme.test', false],
+      ['bob@acme', 'bob@acme', false],
+      ['bob@@acme.test', 'bob@acme.test', false],
+      ['', 'bob@acme.test', false],
+      [undefined, 'bob@acme.test', false],
+      ['bob@acme.test', null, false],
+    ])
+      assert.equal(sameMailbox(signedIn, invited), same, `${signedIn} and ${invited}`);
+  });
+});
 
 describe('Feature: the loopback development store keeps the gateway document', () => {
   it('Scenario: Given the database does not confirm a new or resent invitation, when it is sent, then no email goes out, the invitation is withdrawn or its earlier link given back', async t => {

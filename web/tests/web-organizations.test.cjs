@@ -675,7 +675,7 @@ describe('Feature: administrators invite members by email and the invitee joins 
     return { app, admin, member };
   }
 
-  it('Scenario: Given an administrator invites an address, when the invitee signs in with that verified email and accepts, then Auth0 makes them a member, the organization sign-in opens with the invited role, and the used link works for nobody else', async t => {
+  it('Scenario: Given an administrator invites an address, when the invitee signs in with a verified sub-address of it (name+tag@) and accepts, then Auth0 makes them a member, the organization sign-in opens with the invited role, and the used link works for nobody else', async t => {
     const { app, admin } = await acme(t);
     const invited = await app.invite(admin.cookie, {
       email: 'Invitee@Example.test',
@@ -700,7 +700,7 @@ describe('Feature: administrators invite members by email and the invitee joins 
     assert.equal(page.status, 200);
     assert.match(page.body, /<html/i);
     const invitee = await app.personal('github|invitee', {
-      email: 'invitee@example.test',
+      email: 'invitee+gh@example.test',
       email_verified: true,
     });
     assert.equal(app.management.memberships.get('org_Acme').has('github|invitee'), false);

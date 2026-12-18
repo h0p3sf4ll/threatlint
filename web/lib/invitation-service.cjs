@@ -11,14 +11,15 @@
  * 24 hours. Email addresses and names are encrypted before they are stored (organization-records/codec.cjs).
  *
  * Accepting needs a signed-in federated identity. When the account's email is verified and is the
- * invited address, the role is saved first, then Auth0 adds the membership, then the invitation is
- * accepted; a retry by the same identity repeats nothing harmful. Any other account, and every
- * administrator invitation, is held as awaiting_approval for that exact issuer and subject until an
- * administrator approves or declines it. A later claim replaces the held one, and approve and decline
- * name the subject they were shown, so a replaced claim is never approved by mistake. An identity an
- * administrator removed is always held for approval, shown as previously removed, and only an
- * administrator's approval restores it. Callers serialize these operations
- * (organizations.serialize), as they do every membership change.
+ * invited address, or a sub-address of its mailbox (name+tag@ for name@, see sameMailbox), the role
+ * is saved first, then Auth0 adds the membership, then the invitation is accepted; a retry by the
+ * same identity repeats nothing harmful. Any other account, and every administrator invitation, is
+ * held as awaiting_approval for that exact issuer and subject until an administrator approves or
+ * declines it. A later claim replaces the held one, and approve and decline name the subject they
+ * were shown, so a replaced claim is never approved by mistake. An identity an administrator
+ * removed is always held for approval, shown as previously removed, and only an administrator's
+ * approval restores it. Callers serialize these operations (organizations.serialize), as they do
+ * every membership change.
  *
  * A new or resent invitation is stored, and confirmed, before its email is sent, so a restart never
  * breaks a link already delivered. Each send carries an idempotency key for that invitation and
@@ -31,7 +32,12 @@ const { permittedSubject } = require('./auth0-config.cjs');
 const { unavailable: managementUnavailable } = require('./auth0-management.cjs');
 const { invitationMessage, unavailable: emailUnavailable } = require('./mailer.cjs');
 const { ROLES } = require('./rbac.cjs');
-const { storeUnavailable, keysOnly, validEmail } = require('./organization-records/shape.cjs');
+const {
+  storeUnavailable,
+  keysOnly,
+  validEmail,
+  sameMailbox,
+} = require('./organization-records/shape.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TTL_MS = 7 * DAY_MS;
@@ -413,7 +419,7 @@ function createInvitationService({
     // A removed identity is never admitted by its own email: an administrator decides.
     if (
       verified &&
-      email === item.email &&
+      sameMailbox(email, item.email) &&
       item.role !== 'administrator' &&
       !access.wasRemoved(member, company)
     ) {
