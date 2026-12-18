@@ -741,14 +741,23 @@ def _msys2_reading(quoted: str) -> str:
 def test_given_a_search_path_under_a_share_root_when_the_grep_tool_builds_its_windows_command_line_then_an_msys2_grep_reads_the_same_path(
     monkeypatch, root, operand
 ):
-    # Nothing is looked up: the containment check answers with the text of the made-up root, and
-    # the command line is recorded, not started.
+    # Nothing is looked up: the containment check and the root the checks use answer with the text
+    # of the made-up root, the walk of the names grep opens (_windows_grep_leaves, whose own rows
+    # are in test_review_tools_opened_names.py) is recorded and answers that nothing leaves, and
+    # the command line is recorded, not started. So the row reads the same on every system, and
+    # no share or drive is asked for anything.
     from pathlib import PureWindowsPath
 
-    started = []
+    started, walked = [], []
     monkeypatch.setattr(agent_tools, "_WINDOWS", True)
     monkeypatch.setattr(
         agent_tools, "_repository_path", lambda repo_root, path: PureWindowsPath(root) / path
+    )
+    monkeypatch.setattr(agent_tools, "_root_of", lambda repo_root: PureWindowsPath(repo_root))
+    monkeypatch.setattr(
+        agent_tools,
+        "_windows_walk_names",
+        lambda repo_root, start, names, *rest: walked.append((start, names)) or (None, False),
     )
     monkeypatch.setattr(
         agent_tools.subprocess,
@@ -758,6 +767,7 @@ def test_given_a_search_path_under_a_share_root_when_the_grep_tool_builds_its_wi
         ),
     )
     agent_tools._tool_grep(root, "TODO", "src")
+    assert walked == [(root, ["src"])]
     assert started == [
         agent_tools._windows_command_line(["grep", "-rnE", "-e", "TODO", "--", operand])
     ]
