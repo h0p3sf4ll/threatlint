@@ -20,7 +20,10 @@ function fakeHttps(
     const request = new EventEmitter();
     request.end = sent => {
       const pinned = new Promise(resolve =>
-        options.lookup(url.hostname, { all: true }, (error, addresses) => resolve(addresses)),
+        // Node hands lookup the bare name: an IPv6 literal without its URL brackets.
+        options.lookup(url.hostname.replace(/^\[|\]$/g, ''), { all: true }, (error, addresses) =>
+          resolve(addresses),
+        ),
       );
       const foreign = new Promise(resolve =>
         options.lookup('other.example.com', {}, error => resolve(error?.code)),
@@ -36,7 +39,9 @@ function fakeHttps(
 }
 
 describe('Feature: Custom hosts are reached only through the DNS pin', () => {
-  for (const [where, policy, address, outcome] of [
+  const V6 = 'https://[2606:4700:4700::1111]/api/v3/user';
+  // [where, policy, the address it resolves to, outcome, the URL (default URL_TEXT; an IPv6 literal resolves bare)]
+  for (const [where, policy, address, outcome, urlText = URL_TEXT] of [
     ['desktop', {}, '140.82.112.4', 'allowed'],
     ['desktop', {}, '10.0.0.5', 'allowed'],
     ['the hosted gateway', { hosted: true }, '140.82.112.4', 'allowed'],
@@ -58,6 +63,8 @@ describe('Feature: Custom hosts are reached only through the DNS pin', () => {
     ['desktop', {}, '::1', 'SCM_PROVIDER_FAILED'],
     ['desktop', {}, '::ffff:127.0.0.1', 'SCM_PROVIDER_FAILED'],
     ['desktop', {}, '0.0.0.0', 'SCM_PROVIDER_FAILED'],
+    ['desktop', {}, '2606:4700:4700::1111', 'allowed', V6],
+    ['desktop', {}, '::1', 'SCM_PROVIDER_FAILED', 'https://[::1]/api/v3/user'],
   ])
     it(`Scenario: Given ${where} and a host resolving to ${address}, when fetched, then ${outcome === 'allowed' ? 'the request connects to that address only' : `${outcome} before any request`}`, async t => {
       const requests = fakeHttps(t);
@@ -67,7 +74,7 @@ describe('Feature: Custom hosts are reached only through the DNS pin', () => {
         return [{ address, family: address.includes(':') ? 6 : 4 }];
       };
       const fetching = pinnedFetch(
-        URL_TEXT,
+        urlText,
         { headers: { Authorization: 'Bearer synthetic' } },
         { lookup, allowPrivate: privateHostsAllowed({ env: {}, ...policy }) },
       );
@@ -86,7 +93,11 @@ describe('Feature: Custom hosts are reached only through the DNS pin', () => {
         assert.equal(requests.length, 0);
       }
       assert.deepEqual(lookups, [
-        { host: 'git.example.com', options: { all: true, verbatim: true }, requested: 0 },
+        {
+          host: new URL(urlText).hostname.replace(/^\[|\]$/g, ''),
+          options: { all: true, verbatim: true },
+          requested: 0,
+        },
       ]);
     });
 
@@ -124,24 +135,37 @@ describe('Feature: Custom hosts are reached only through the DNS pin', () => {
       assert.equal(requests.length, 1);
     });
 
-  it('Scenario: Given a POST with a body and a Headers object, when fetched, then the method, headers and body are sent and the answer reads as a WHATWG Response', async t => {
-    const requests = fakeHttps(t, {
-      status: 201,
-      headers: { 'content-type': 'application/json', 'x-multi': ['a', 'b'] },
-      body: '{"token":"synthetic"}',
+  const form = () => {
+    const value = new FormData();
+    value.append('title', 'report.pdf');
+    value.append('file', new Blob(['%PDF-synthetic'], { type: 'application/pdf' }), 'report.pdf');
+    return value;
+  };
+  // [body kind, the body, the Content-Type sent (null: none), text the sent bytes contain]
+  for (const [kind, body, type, contains] of [
+    ['a string', () => 'form=1', null, 'form=1'],
+    ['a FormData', form, /^multipart\/form-data; boundary=/, 'name="file"; filename="report.pdf"'],
+  ])
+    it(`Scenario: Given a POST with ${kind} body and a Headers object, when fetched, then the method, headers and encoded body are sent and the answer reads as a WHATWG Response`, async t => {
+      const requests = fakeHttps(t, {
+        status: 201,
+        headers: { 'content-type': 'application/json', 'x-multi': ['a', 'b'] },
+        body: '{"token":"synthetic"}',
+      });
+      const response = await pinnedFetch(
+        URL_TEXT,
+        { method: 'POST', headers: new Headers({ 'X-One': '1' }), body: body() },
+        { lookup: async () => [{ address: '140.82.112.4', family: 4 }] },
+      );
+      assert.equal(requests[0].options.method, 'POST');
+      assert.equal(requests[0].options.headers['x-one'], '1');
+      if (type) assert.match(requests[0].options.headers['content-type'], type);
+      else assert.equal(requests[0].options.headers['content-type'], undefined);
+      assert.ok(String(requests[0].sent).includes(contains));
+      assert.equal(response.status, 201);
+      assert.equal(response.headers.get('x-multi'), 'a, b');
+      assert.deepEqual(await response.json(), { token: 'synthetic' });
     });
-    const response = await pinnedFetch(
-      URL_TEXT,
-      { method: 'POST', headers: new Headers({ 'X-One': '1' }), body: 'form=1' },
-      { lookup: async () => [{ address: '140.82.112.4', family: 4 }] },
-    );
-    assert.equal(requests[0].options.method, 'POST');
-    assert.equal(requests[0].options.headers['x-one'], '1');
-    assert.equal(requests[0].sent, 'form=1');
-    assert.equal(response.status, 201);
-    assert.equal(response.headers.get('x-multi'), 'a, b');
-    assert.deepEqual(await response.json(), { token: 'synthetic' });
-  });
 
   it('Scenario: Given a 204 answer, when fetched, then the Response has no body', async t => {
     fakeHttps(t, { status: 204, body: '' });

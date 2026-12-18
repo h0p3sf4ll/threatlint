@@ -107,6 +107,9 @@ const EXPORTS = {
     ['buildUserMessage', 'function'],
     ['redact', 'function'],
     ['redactSecrets', 'function'],
+    ['TICKET_TRACKERS', 'object'],
+    ['ticketReferences', 'function'],
+    ['fetchTickets', 'function'],
   ],
   './lib/servicenow.cjs': [
     ['access', 'function'],

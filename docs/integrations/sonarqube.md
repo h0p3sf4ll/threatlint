@@ -85,6 +85,17 @@ Parameter Store: `THREATLINT_SONAR_TOKEN_PARAMETER` or `sonarTokenParameter` in 
 using your AWS session (`--aws-profile`). Workbench shares the file; direct connections prefer
 saved values over environment. Tokens use HTTP Basic with an empty password; redirects are refused.
 
+The Workbench's own requests to SonarQube, the token check on save included, check the address before
+every request and connect only to the addresses they checked. Review sets and Post verdict run
+through the `threatlint` CLI, which does not repeat this check: their address is checked only when
+the connection is saved. A SonarQube server on a private network is allowed in
+the desktop app and local installs. A hosted, multi-tenant Workbench blocks private addresses, so
+one user can't reach the host's internal network; the request fails with "resolves to a private
+network address". An operator who runs a single-tenant hosted Workbench can set
+`THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1` to allow private servers. Loopback and link-local addresses
+(the cloud metadata address among them) are always refused, whether written in the URL or resolved
+from its name.
+
 ## Resolve
 
 SonarQube stores **no attachments**. Publish the report for authorized reviewers and supply its URL:

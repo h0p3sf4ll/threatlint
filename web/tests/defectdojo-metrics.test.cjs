@@ -99,6 +99,27 @@ test('DefectDojo metrics read bounded pages with token confined to the saved HTT
   assert.equal(result.items[0].disposition, 'OPEN');
 });
 
+for (const [address, allowPrivate, refusal] of [
+  ['169.254.169.254', true, { status: 502, message: 'DefectDojo findings request failed' }],
+  ['10.0.0.5', false, { status: 400, message: /resolves to a private network address/ }],
+])
+  test(`DefectDojo metrics refuse a saved host resolving to ${address} before any page is read`, async () => {
+    scanners.writeConfig('dojo', { url: 'https://dojo.example.test', token: 'synthetic-token' });
+    let fetched = 0;
+    await assert.rejects(
+      metrics.fetchMetrics({
+        fetchImpl: async () => {
+          fetched++;
+          return reply({ count: 0, results: [] });
+        },
+        lookup: async () => [{ address, family: 4 }],
+        allowPrivate,
+      }),
+      refusal,
+    );
+    assert.equal(fetched, 0);
+  });
+
 test('DefectDojo metrics read every finding, with no count limit', async () => {
   const total = 5250;
   const result = await metrics.fetchMetrics({
