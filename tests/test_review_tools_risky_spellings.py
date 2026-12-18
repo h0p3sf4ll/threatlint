@@ -231,6 +231,49 @@ def test_given_find_with_a_link_following_option_when_bash_runs_then_it_is_refus
 
 
 # ---------------------------------------------------------------------------------------------
+# ls and find options that print what a link itself holds, its name, its own text and its own
+# kind, ask the system for no link's target: they run.
+
+LINKS_OWN = [
+    "ls -l src",
+    "ls -la",
+    "ls -F src",
+    "ls --classify src",
+    "ls --file-type",
+    "ls -1F",
+    "ls -lp src",
+    "ls -l --indicator-style=slash src",
+    "ls -l --indicator-style=none src",
+    "ls -l --color src",
+    "ls -lh --time-style=long-iso src",
+    "ls -lH src",
+    "ls -g src",
+    "ls -n src",
+    "ls -lR .",
+    "ls -Ilog -F src",
+    "ls -w80 -F src",
+    "ls -lt src",
+    "ls -lS --sort=size src",
+    "ls -- -lF",
+    "find . -type l",
+    "find . -lname x",
+    "find src -newer src/a.txt",
+    "find src -samefile src/a.txt",
+    "find . -ls",
+    "find . -printf %y:%p:%l",
+    "find . -name xtype",
+    "find src -perm -u+r",
+]
+
+
+@pytest.mark.parametrize("command", LINKS_OWN)
+def test_given_an_ls_or_find_option_that_prints_what_a_link_itself_holds_when_bash_runs_then_it_runs(
+    repo, command
+):
+    assert _reply(repo, command) == RUNS
+
+
+# ---------------------------------------------------------------------------------------------
 # tail -f, -F and --follow wait for the file to grow until the tool's time limit. Before "--", a
 # word that starts with one "-" or with "+" and holds an f or F, and every abbreviation of
 # --follow, are refused as -f is.

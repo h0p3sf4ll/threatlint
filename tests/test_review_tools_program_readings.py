@@ -411,6 +411,12 @@ HONEST = [
     "cat 'E\\marker.txt'",
     "cat Fe.",
     "cat 'Fe '",
+    # Nothing is there under the names it tries for a name with a trailing dot or space either:
+    # a plain file tool.exe and a junction E.exe are there for "tool" and "E" only.
+    "cat tool.",
+    "cat 'note '",
+    "ls E.",
+    "cat src/a.txt..",
     "git log --oneline -3",
     "git show HEAD:missing.txt",
     # Search words that start with a backslash or with "..\\" and name nothing outside the folder.
@@ -422,6 +428,8 @@ HONEST = [
     "grep -n 'a\\..\\..\\b' src/a.txt",
     "grep -n '\\(alpha\\) ' src/a.txt",
     "grep -n 'x\\.' src/a.txt",
+    "git log -S '\\bfoo\\b' --oneline",
+    "git grep -n '\\d+'",
 ]
 
 
@@ -497,6 +505,40 @@ def test_given_links_that_stay_in_the_folder_when_read_and_glob_get_a_path_throu
 ):
     arguments = {"file_path": path} if tool == "Read" else {"pattern": path}
     assert agent_tools._execute_tool(str(linked.repo), tool, arguments) == answer
+
+
+# A path the model itself writes outside the folder that leads back into it (through a junction
+# there) is read as before: the answer still tells that the outside name leads back in.
+def test_given_a_junction_outside_the_folder_that_leads_back_into_it_when_read_and_grep_get_a_path_written_through_it_then_they_answer_as_before(
+    folder, monkeypatch
+):
+    _junction(folder.out / "back", folder.repo / "src")
+    assert agent_tools._tool_read(str(folder.repo), "../out/back/a.txt") == "1\talpha\n"
+    answer, started = _grep_tool(monkeypatch, folder.repo, "../out/back")
+    assert answer == "started" and len(started) == 1
+    assert agent_tools._tool_read(str(folder.repo), "../out/marker.txt") == OUTSIDE
+
+
+# Glob lists through a link that stays in the folder, and leaves out what lies beyond one that
+# leaves it.
+@pytest.mark.parametrize(
+    ("pattern", "listed"),
+    [
+        ("**/a.txt", ["in\\a.txt", _mapped("in:x") + "\\a.txt", "src\\a.txt"]),
+        ("*/*.txt", ["in\\a.txt", _mapped("in:x") + "\\a.txt", "src\\a.txt", "sub\\x.txt"]),
+        ("**/marker.txt", []),
+        ("s*/", ["src", "sub"]),
+        ("con*", []),
+        ("src/c*", []),
+    ],
+)
+def test_given_a_folder_with_links_when_glob_lists_it_then_it_lists_through_those_that_stay_in_and_nothing_beyond_one_that_leaves(
+    folder, pattern, listed
+):
+    answer = agent_tools._tool_glob(str(folder.repo), pattern)
+    assert answer == ("\n".join(listed) if listed else "(no matches)"), pattern
+    # A pattern written through a link that leaves the folder is refused whole.
+    assert agent_tools._tool_glob(str(folder.repo), "L/*") == OUTSIDE
 
 
 # ---------------------------------------------------------------------------------------------

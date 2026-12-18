@@ -181,6 +181,15 @@ HONEST = [
     "cat src/a.txt.",
     "cat 'src/a.txt '",
     "ls 'src /a.txt'",
+    # A name before the last that ends in a space or in two dots, and names made of dots and
+    # spaces only, where the folder holds no such name: each stops an MSYS2 program.
+    "ls src/.../",
+    "ls 'src/.. /..'",
+    "ls 'src/. /'",
+    "cat src/x../../src/a.txt",
+    "cat 'src/x /../a.txt'",
+    "grep -rn 'a ... b' src",
+    "grep -n '. ' src/a.txt",
 ]
 # The same where the folder holds the mapped names (Windows): the file and the link that stays in.
 HONEST_ON_WINDOWS = [
