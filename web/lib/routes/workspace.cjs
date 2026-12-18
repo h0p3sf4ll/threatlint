@@ -44,6 +44,16 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
           );
     }
   }
+  /** Whether a body instance is the one an environment ServiceNow secret was provided for. */
+  function environmentInstanceMatches(instance) {
+    const pinned = process.env.THREATLINT_SNOW_INSTANCE || '';
+    if (!pinned) return true;
+    try {
+      return servicenow.validateInstanceUrl(pinned) === instance;
+    } catch {
+      return false;
+    }
+  }
   const { sessions } = store;
   const workspaces = createWorkspaces({ store, integrations });
   const sessionFor = id =>
@@ -97,9 +107,12 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
       const instance = body.instance ? servicenow.validateInstanceUrl(body.instance) : '';
       const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
       const sent = await secretFromBody(body, 'clientSecret', secrets);
-      // An omitted secret keeps the saved one, so the masked field can be left untouched.
+      // An omitted secret keeps the saved one, so the masked field can be left untouched. A secret from
+      // the environment belongs to THREATLINT_SNOW_INSTANCE: it is tested only against that instance
+      // (or any, when no instance is pinned); another instance gets the file's own secret or none.
       const typed = sent === null ? '' : sent.trim();
-      const clientSecret = typed || current.clientSecret;
+      const clientSecret =
+        typed || (environmentInstanceMatches(instance) ? current.clientSecret : saved.clientSecret);
       if (clientId.length > 500 || clientSecret.length > 2000)
         throw new HttpError('ServiceNow client ID or secret is too long');
       if ((clientId || clientSecret) && !(instance && clientId && clientSecret))
