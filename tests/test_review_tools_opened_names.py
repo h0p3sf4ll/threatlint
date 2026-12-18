@@ -345,14 +345,22 @@ def test_given_a_search_word_with_a_mapped_character_on_windows_when_validated_t
 
 @pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")
 @pytest.mark.parametrize(
-    "command", ["git log --oneline -3", "grep -rn alpha src", "cat src/a.txt src/a.js", "ls -la"]
+    ("command", "missing"),
+    [
+        ("git log --oneline -3", 3),
+        ("grep -rn alpha src", 3),
+        ("cat src/a.txt src/a.js", 0),
+        ("ls -la", 2),
+    ],
 )
-def test_given_words_whose_names_an_msys2_program_opens_as_win32_does_on_windows_when_validated_then_the_command_counts_what_it_does_without_that_reading(
-    opened, monkeypatch, command
+def test_given_words_whose_names_an_msys2_program_opens_as_win32_does_on_windows_when_validated_then_the_command_counts_what_it_does_without_that_reading_and_two_lookups_more_for_each_name_that_is_not_there(
+    opened, monkeypatch, command, missing
 ):
+    # A name that is not there is asked under the two names an MSYS2 program tries for it.
     counted = _judged(monkeypatch, opened.repo, command)[1]
     monkeypatch.setattr(agent_tools, "_windows_judged_as_opened", lambda root, word: (None, False))
-    assert _judged(monkeypatch, opened.repo, command)[1] == counted, command
+    more = counted - _judged(monkeypatch, opened.repo, command)[1]
+    assert 2 * missing <= more <= 2.5 * missing, (command, more)
 
 
 @pytest.mark.skipif(not WINDOWS, reason="only an MSYS2 program on Windows maps these characters")

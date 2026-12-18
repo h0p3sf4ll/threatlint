@@ -205,6 +205,10 @@ class _PathBudget:
         # How many link targets that hold a ".." name the share walk has read
         # (_windows_judged_as_written).
         self.dotted_targets = 0
+        # Where the share walk of the word being judged ended at a last name that is not there,
+        # and after how many links: a program built on the MSYS2 runtime tries such a name under
+        # other names (_windows_tried_names). None when it did not end so.
+        self.missing_last: tuple[str, int] | None = None
 
 
 # The budget of the command _validate_bash is judging in this thread, or None (a path given to
@@ -865,6 +869,11 @@ def _windows_counted_walk(repo_root: str, start: str, full: str) -> bool:
             status = os.lstat(candidate)
         except (OSError, ValueError) as error:
             # A name that is not there ends the walk; one the system could not see refuses the word.
+            # A last name that is not there is one an MSYS2 program tries under other names, which
+            # the word is then judged in (_windows_judged_as_opened).
+            budget = _COMMAND_BUDGET.get()
+            if budget is not None and not parts:
+                budget.missing_last = (candidate, hops)
             return _windows_unseen(candidate, error)
         if not (
             stat.S_ISLNK(status.st_mode)
@@ -905,6 +914,54 @@ _MSYS_MAPPED = frozenset('"*:<>?|') | frozenset(chr(code) for code in range(1, 3
 def _msys_name(name: str) -> str:
     """A name of a word as a program built on the MSYS2 runtime opens it (_MSYS_MAPPED)."""
     return "".join(chr(0xF000 + ord(c)) if c in _MSYS_MAPPED else c for c in name)
+
+
+# What a program built on the MSYS2 runtime adds to the last name of a path that is not there
+# before it gives up, measured with Git for Windows' cat, head, tail, wc, cut, grep and ls: ".exe"
+# (cat Fe opens Fe.exe, cat a.txt opens a.txt.exe), unless the name ends in ".exe" or ".lnk"
+# already, and ".lnk" (cat Fl opens Fl.lnk, cat Fe.exe opens Fe.exe.lnk), in any case of the
+# letters and ".exe" first. Only for a last name, of a word or of a link's target, and never for
+# one that ends in a dot or a space; a folder under such a name is not opened (ls E with a junction
+# E.exe fails), and a ".lnk" name only when it is a link (a plain file there is opened only as a
+# Windows shortcut with the read-only attribute, which no clone sets).
+_MSYS_TRIED = (".exe", ".lnk")
+
+
+def _windows_tried_names(folder: str, name: str) -> list[str]:
+    """The names a program built on the MSYS2 runtime opens in folder, a folder inside the root
+    that a walk has reached, when name, the last name of its path, is not there (_MSYS_TRIED): each
+    one that is there and is no folder, asked with one os.lstat, which follows no link and counts
+    one lookup and its text before it is asked. Both are asked and both are judged, whichever the
+    program would take. One the system could not see (_windows_unseen) refuses the word."""
+    there: list[str] = []
+    for suffix in _MSYS_TRIED:
+        if suffix == ".exe" and name.lower().endswith(_MSYS_TRIED):
+            continue
+        other = folder + name + suffix if folder.endswith("\\") else folder + "\\" + name + suffix
+        _look_up(1, other)
+        try:
+            status = os.lstat(other)
+        except (OSError, ValueError) as error:
+            if _windows_unseen(other, error):
+                raise ValueError(_OUTSIDE) from None
+            continue
+        link = stat.S_ISLNK(status.st_mode) or bool(getattr(status, "st_reparse_tag", 0))
+        folder_there = stat.S_ISDIR(status.st_mode) or bool(
+            (getattr(status, "st_file_attributes", 0) or 0) & stat.FILE_ATTRIBUTE_DIRECTORY
+        )
+        if folder_there or (suffix == ".lnk" and not link):
+            continue
+        there.append(name + suffix)
+    return there
+
+
+def _windows_same_names(word: str) -> bool:
+    """Whether a program built on the MSYS2 runtime opens a word under the names Win32 opens:
+    decided on the text, nothing asked."""
+    opened, written = _windows_word_names(word, True)[2], _windows_word_names(word)[2]
+    return [name for name in opened if name not in ("", ".")] == [
+        name for name in written if name not in ("", ".")
+    ]
 
 
 def _windows_word_names(word: str, opened: bool = False) -> tuple[str, bool, list[str]]:
@@ -963,8 +1020,11 @@ def _windows_walk_as_written(repo_root: str, word: str) -> str | None:
     a word judged as a path is refused for (_check_path_word: a word that leaves the root and comes
     back). More than _WINDOWS_LINK_HOPS links refuse the word. A name that cannot be looked at ends
     the lookups, and the rest of the word is read on its text, step by step to the same edge. None
-    when the word stays in the root. The Workbench's linkReachesShare and openedPath walk a word the same way."""
-    return _windows_walk_names(repo_root, *_windows_names_as_written(repo_root, word))[0]
+    when the word stays in the root. The Workbench's linkReachesShare and openedPath walk a word the same way.
+    Where the word's names are the ones an MSYS2 program opens, a last name that is not there is
+    tried under the names such a program tries (_windows_tried_names)."""
+    start, names = _windows_names_as_written(repo_root, word)
+    return _windows_walk_names(repo_root, start, names, False, _windows_same_names(word))[0]
 
 
 # How many names of a folder's listing count one lookup (_windows_lists): reading a name from a
@@ -1004,7 +1064,12 @@ def _windows_lists(folder: str, name: str) -> bool:
 
 
 def _windows_walk_names(
-    repo_root: str, start: str, names: list[str], opened: bool = False
+    repo_root: str,
+    start: str,
+    names: list[str],
+    opened: bool = False,
+    tried: bool = False,
+    hops: int = 0,
 ) -> tuple[str | None, bool]:
     """_windows_walk_as_written's walk of names from the folder start: the place outside the root
     the names reach on their own text, or None, and whether every name was there to look at (so
@@ -1012,13 +1077,16 @@ def _windows_walk_names(
     on the MSYS2 runtime opens, which keeps a trailing dot or space of a name: such a name is
     compared with the names its folder lists (_windows_lists); one that is there refuses the word
     with _OUTSIDE, since nothing can look at it or below it, and one that is not there ends the
-    lookups, as it stops the program."""
+    lookups, as it stops the program. With tried, the names are ones such a program opens, and a
+    last name that is not there, of the names or of a link's target, is followed under each name
+    the program tries that is there (_windows_tried_names: cat Fe opens Fe.exe), as a walk of its
+    own after the hops links followed so far; one that is there counts as the name being there."""
     real = str(_root_of(repo_root))
     given = ntpath.normpath(repo_root)
     current = start
     # The names still to follow, the next one last.
     parts = names[::-1]
-    hops, looking = 0, True
+    looking = True
     while parts:
         part = parts.pop()
         if part in ("", "."):
@@ -1060,6 +1128,15 @@ def _windows_walk_names(
         except (OSError, ValueError) as error:
             if _windows_unseen(candidate, error):
                 raise ValueError(_OUTSIDE) from None
+            if tried and not parts and not part.endswith((".", " ")):
+                # Each name the program tries is judged, not only the first that is there.
+                found = [
+                    _windows_walk_names(repo_root, current, [name], opened, True, hops)[1]
+                    for name in _windows_tried_names(current, part)
+                ]
+                if any(found):
+                    current = candidate
+                    continue
             current, looking = candidate, False
             continue
         if not (
@@ -1124,18 +1201,42 @@ def _windows_judged_as_opened(repo_root: str, word: str) -> tuple[str | None, bo
     lead to something that exists, which makes a word without a slash a path (cat UU:x). A mapped
     name that does not exist stops the program, and ends the lookups here: a search word that
     holds such a character costs one lookup more. The Workbench judges a word in the same reading."""
-    opened, written = _windows_word_names(word, True)[2], _windows_word_names(word)[2]
-    if [name for name in opened if name not in ("", ".")] == [
-        name for name in written if name not in ("", ".")
-    ]:
-        # The same names, decided on the text: nothing is asked, the root not either.
-        return None, False
+    budget = _COMMAND_BUDGET.get()
+    opened = _windows_word_names(word, True)[2]
+    if _windows_same_names(word):
+        missing = budget.missing_last if budget is not None else None
+        if missing is None:
+            # The same names, decided on the text, and a last name that is there, or none the
+            # share walk reached: nothing is asked, the root not either.
+            return None, False
+        if ".." not in opened and _windows_in_either_root(repo_root, missing[0]):
+            # The share walk walked these very names to a last name that is not there: only the
+            # names such a program tries for it are left to judge, from where that walk ended.
+            if opened[-1] in ("", "."):
+                return None, False
+            folder, name = ntpath.split(missing[0])
+            found = [
+                _windows_walk_names(repo_root, folder, [tried], True, True, missing[1])[1]
+                for tried in _windows_tried_names(folder, name)
+            ]
+            return None, any(found)
     start = _windows_names_as_written(repo_root, word)[0]
-    left, found = _windows_walk_names(repo_root, start, opened, True)
+    left, found = _windows_walk_names(repo_root, start, opened, True, True)
     if left is None and ".." in opened:
-        left, on_text = _windows_walk_names(repo_root, *_windows_names_on_text(start, opened), True)
-        found = found or on_text
+        on_text = _windows_names_on_text(start, opened)
+        left, there = _windows_walk_names(repo_root, *on_text, True, True)
+        found = found or there
     return left, found
+
+
+def _windows_share_walk(repo_root: str, reading: str) -> bool:
+    """_windows_link_reaches_share for the reading of a word, an attached value or a part after a
+    colon that Bash's checks judge next, as written and as opened: what the walk tells them of
+    this word (budget.missing_last) starts cleared."""
+    budget = _COMMAND_BUDGET.get()
+    if budget is not None:
+        budget.missing_last = None
+    return _windows_link_reaches_share(repo_root, reading)
 
 
 def _windows_judged_as_written(repo_root: str, word: str, targets: int) -> str | None:
@@ -1360,7 +1461,7 @@ def _check_bash_argument(repo_root: str, argument: str, program: str) -> None:
             _look_up(0, operand)
             reading = _windows_reading(repo_root, operand)
             targets = _dotted_targets()
-            if reading is None or _windows_link_reaches_share(repo_root, reading):
+            if reading is None or _windows_share_walk(repo_root, reading):
                 raise ValueError(_OUTSIDE)
             # And the word as written, where a program can open another place than the reading: a
             # ".." after a link (cat L/../x).
@@ -1498,7 +1599,7 @@ def _check_git_blame_files(repo_root: str, args: list[str]) -> None:
         if _WINDOWS:
             reading = _windows_reading(repo_root, value)
             targets = _dotted_targets()
-            if reading is None or _windows_link_reaches_share(repo_root, reading):
+            if reading is None or _windows_share_walk(repo_root, reading):
                 raise ValueError(_OUTSIDE)
             form = reading
             left = _windows_judged_as_written(repo_root, value, targets)
@@ -1717,7 +1818,7 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
     forms = list(dict.fromkeys(forms))
     for form in forms if _WINDOWS else []:
         targets = _dotted_targets()
-        if _windows_link_reaches_share(repo_root, form):
+        if _windows_share_walk(repo_root, form):
             raise ValueError(_OUTSIDE)
         # And each part as written (_windows_walk_as_written): one that leaves the root on its own
         # text and comes back is refused as a path word is.
@@ -2194,7 +2295,8 @@ def _windows_grep_leaves(repo_root: str, search: Path) -> bool:
     (_windows_walk_names; nothing counts here, no budget being set)."""
     try:
         names = [_msys_name(name) for name in search.relative_to(_root_of(repo_root)).parts]
-        return _windows_walk_names(repo_root, str(_root_of(repo_root)), names, True)[0] is not None
+        root = str(_root_of(repo_root))
+        return _windows_walk_names(repo_root, root, names, True, True)[0] is not None
     except ValueError:
         return True
 

@@ -2,8 +2,11 @@
 
 Git for Windows' cat, head, tail, wc, cut, grep and ls are built on the MSYS2 runtime, and the
 seventh reviews measured more ways in which such a program opens another thing than the checks
-judged. These rows hold the words those readings must leave alone; the rows of each reading
-follow with the change that makes the checks read a word so.
+judged. Each is a reading the checks now make too (src/threatlint/agent_tools.py):
+
+- a last name that is not there is tried as "<name>.exe" and "<name>.lnk" (cat Fe opens Fe.exe),
+  for a word, an attached value, a part after a colon, a link's target and the Grep tool's path
+  (_windows_tried_names).
 
 Every row plants its links in the test's own temporary folder and starts no program: only
 _validate_bash and the Grep, Read and Glob tools run, the Grep tool with its program start
@@ -480,3 +483,104 @@ def test_given_links_that_stay_in_the_folder_when_read_and_glob_get_a_path_throu
 ):
     arguments = {"file_path": path} if tool == "Read" else {"pattern": path}
     assert agent_tools._execute_tool(str(linked.repo), tool, arguments) == answer
+
+
+# ---------------------------------------------------------------------------------------------
+# A: a last name that is not there is tried as <name>.exe and <name>.lnk (finding MUST-A of the
+# seventh security review and M-1 of the seventh correctness review).
+
+TRIED_NAMES = [
+    "cat Fe",
+    "cat ./Fe",
+    "cat FE",
+    "head -n 1 Fe",
+    "tail -n 1 Fe",
+    "cut -c1-7 Fe",
+    "grep -n x Fe",
+    "ls -l Fe",
+    "cat src/Ge",
+    "cat 'src\\Ge'",
+    "cat {repo}/Fe",
+    "cat '{repo_backslash}\\Fe'",
+    "cat src/../Fe",
+    "cat 'src\\..\\Fe'",
+    "cat 'nope\\..\\Fe'",
+    "cat '..\\repo\\Fe'",
+    "cat in/../Fe",
+    # A name with an extension, ".lnk", ".lnk" after ".exe" and after ".lnk", and a mapped name.
+    "cat a.txt",
+    "cat Fl",
+    "cat Z.exe",
+    "cat W.lnk",
+    "cat 'KK:e'",
+    # The last name of a link's target, and of the target of a name that was tried.
+    "cat Tex",
+    "cat chain1",
+    # An attached value, a part after a colon and a git blame file value.
+    "grep --file=Fe alpha src/a.txt",
+    "grep -nfFe alpha src/a.txt",
+    "grep --exclude-from=src/Ge alpha src/a.txt",
+    "git log -- Fe",
+    "git show HEAD:Fe",
+    "git show HEAD:src/Ge",
+    "git blame --contents Fe -- src/a.txt",
+]
+
+
+@pytest.mark.parametrize("command", TRIED_NAMES)
+def test_given_a_link_out_of_the_folder_under_a_name_an_msys2_program_tries_when_a_word_names_it_without_the_ending_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    linked, monkeypatch, command
+):
+    verdict, beyond, followed = _verdict_recorded(monkeypatch, linked, _filled(linked, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize("path", ["Fe", "./Fe", "src/Ge", "Fl", "a.txt", "Tex", "{repo}/Fe"])
+def test_given_a_link_out_of_the_folder_under_a_name_an_msys2_program_tries_when_the_grep_tool_gets_the_name_without_the_ending_then_it_gets_the_outside_refusal_and_no_grep_starts(
+    linked, monkeypatch, path
+):
+    def tool(patched):
+        return _grep_tool(patched, linked.repo, _filled(linked, path))
+
+    (answer, started), beyond, followed = _recorded(monkeypatch, linked, tool)
+    assert (answer, started) == (OUTSIDE, []), path
+    assert beyond == [] and followed == [], (path, beyond, followed)
+
+
+@pytest.mark.parametrize("path", ["tool", "note", "src/in", "E", "missing.txt", "Fe."])
+def test_given_a_file_a_link_that_stays_in_and_a_folder_under_names_an_msys2_program_tries_when_the_grep_tool_gets_the_name_without_the_ending_then_its_grep_starts(
+    linked, monkeypatch, path
+):
+    answer, started = _grep_tool(monkeypatch, linked.repo, path)
+    assert answer == "started" and len(started) == 1, path
+
+
+@pytest.mark.parametrize("program", ["cat", "git log --", "grep alpha --file="])
+def test_given_links_under_a_tried_name_to_a_missing_name_a_file_and_a_folder_outside_when_a_word_names_each_then_the_verdict_and_the_count_are_the_same(
+    linked, monkeypatch, program
+):
+    seen = {}
+    for name in ("Fm", "Ff", "Fd"):
+        command = f"{program} {name}".replace("= ", "=")
+        verdict, used = _judged(monkeypatch, linked.repo, command, lifted=True)
+        seen[name] = (verdict, _judged(monkeypatch, linked.repo, command)[0], used)
+    assert len(set(seen.values())) == 1, seen
+    assert seen["Fm"][:2] == ("outside", "outside"), seen
+
+
+def test_given_a_name_that_is_not_there_when_validated_then_trying_it_costs_at_most_four_lookups_more_and_a_name_that_is_there_costs_none(
+    folder, monkeypatch
+):
+    def counts(command: str) -> tuple[float, float]:
+        counted = _judged(monkeypatch, folder.repo, command)[1]
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                agent_tools, "_windows_judged_as_opened", lambda root, word: (None, False)
+            )
+            return counted, _judged(patched, folder.repo, command)[1]
+
+    tried, plain = counts("cat src/a.txt nope")
+    assert 2 <= tried - plain <= 4, (tried, plain)
+    tried, plain = counts("cat src/a.txt src/a.js")
+    assert tried == plain, (tried, plain)
