@@ -141,7 +141,8 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
   app.post(
     '/api/semgrep/settings',
     handle(async req => {
-      const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      // The token is typed or read from one Parameter Store reference (tokenParameter).
+      const token = ((await secretFromBody(req.body, 'token', secrets)) || '').trim();
       const current = threatlintConfig.readSemgrep();
       if (!token) return threatlintConfig.publicSemgrep();
       if (!/^[A-Za-z0-9._~+/=-]{20,200}$/.test(token))
@@ -154,11 +155,8 @@ function registerWorkspaceRoutes(app, { store, reports, build, integrations = {}
           redirect: 'error',
           signal: AbortSignal.timeout(15_000),
         });
-      } catch (error) {
-        throw new HttpError(
-          `Semgrep could not be reached: ${error.cause?.message || error.message}`,
-          502,
-        );
+      } catch {
+        throw new HttpError('Semgrep could not be reached. Check the network and try again.', 502);
       }
       if (!response.ok)
         throw new HttpError(`Semgrep rejected the token (HTTP ${response.status})`, 400);

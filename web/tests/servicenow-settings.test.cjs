@@ -227,6 +227,56 @@ describe('Saved Semgrep token', () => {
   });
 });
 
+describe('Feature: a Semgrep token can come from one Parameter Store reference', () => {
+  it('Scenario: Given tokenParameter, when the Semgrep token is saved, then the server reads it, validates it with Semgrep and saves it without returning it; an unreachable Semgrep answers a fixed 502', async () => {
+    const calls = [],
+      TOKEN = 'p'.repeat(64);
+    let reachable = true;
+    const wb = createWorkbench({
+      storageDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')),
+      integrations: {
+        readParameters: async names => ({ [names[0]]: TOKEN }),
+        fetchImpl: async (url, options) => {
+          calls.push({ url, auth: options.headers.Authorization, redirect: options.redirect });
+          if (!reachable) throw new Error('fixture-private-network-detail');
+          return Response.json({ deployments: [{ id: 1, slug: 'example_org' }] });
+        },
+      },
+    });
+    await new Promise(resolve => wb.server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${wb.server.address().port}/api/semgrep/settings`;
+    const post = body =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    try {
+      const saved = await post({ tokenParameter: { parameter: '/team/semgrep-token' } });
+      const text = await saved.text();
+      assert.equal(saved.status, 200, text);
+      assert.deepEqual(calls, [
+        {
+          url: 'https://semgrep.dev/api/v1/deployments',
+          auth: `Bearer ${TOKEN}`,
+          redirect: 'error',
+        },
+      ]);
+      assert.equal(text.includes(TOKEN), false);
+      assert.equal(require('../lib/threatlint-config.cjs').readSemgrep().token, TOKEN);
+      reachable = false;
+      const unreachable = await post({ token: 'q'.repeat(64) });
+      assert.equal(unreachable.status, 502);
+      assert.deepEqual(await unreachable.json(), {
+        error: 'Semgrep could not be reached. Check the network and try again.',
+      });
+      assert.equal(require('../lib/threatlint-config.cjs').readSemgrep().token, TOKEN);
+    } finally {
+      await wb.close();
+    }
+  });
+});
+
 describe('Saved Azure DevOps PAT and required setup', () => {
   it('configures the existing service-account parameter with metadata only and refuses a personal override', async () => {
     const calls = [],
