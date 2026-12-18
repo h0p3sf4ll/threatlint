@@ -385,6 +385,36 @@ describe('Feature: Bash ls and find forms that ask for nothing a link points at'
   scenarios(fixture, ['find . -executable', 'find . -type f -executable'], NOT_PERMITTED, REFUSED);
 });
 
+describe('Feature: Bash find prints and tests no kind of what a link points at', () => {
+  // GNU find's -xtype tests the kind of what a link points at, and %Y in a -printf format prints
+  // it (d, f, or N for a name that is not there), with any flag, width or precision between the
+  // percent sign and the letter.
+  const fixture = useFixture();
+  scenarios(
+    fixture,
+    [
+      'find . -xtype d',
+      'find . -xtype l',
+      'find -P . -maxdepth 1 -xtype f',
+      'find . -printf %Y',
+      "find . -printf '%Y %p'",
+      "find . -maxdepth 1 -type l -printf '%p -> %l (%Y)'",
+      'find . -printf %-3Y',
+      'find . -printf %5Y',
+      'find . -printf %+Y',
+      "find . -printf '% Y'",
+      'find . -printf %.3Y',
+      "find . -printf '%#Y'",
+      'find . -printf %y%Y',
+      'find . -printf %TY%Y',
+      'find . -printf %%%Y',
+      'find . -printf %p -printf %Y',
+    ],
+    NOT_PERMITTED,
+    REFUSED,
+  );
+});
+
 describe('Feature: Bash ls prints no kind of what a link points at', () => {
   // In the long format (-l, -g, -n, -o, --numeric-uid-gid, --full-time, --format=long) GNU ls
   // with the indicator style file-type or classify (-F, --file-type, --classify,

@@ -472,6 +472,37 @@ function lsMarksLinkTargets(rest) {
   return long && marked;
 }
 
+/**
+ * Whether a find -printf format holds the directive %Y, the kind of what a link points at: a
+ * percent sign, any flags, width and precision (%-3Y, %5Y, %+Y, %.3Y, %#Y), then Y. %% is a
+ * literal percent sign, and %A, %B, %C and %T take the next character as a time format (%TY is a
+ * year). Measured with GNU find 4.10.
+ */
+function printsLinkTargetKind(format) {
+  for (let at = format.indexOf('%'); at >= 0; at = format.indexOf('%', at)) {
+    at += 1;
+    while (/[-+ #0-9.]/.test(format[at] ?? '')) at += 1;
+    if (format[at] === 'Y') return true;
+    at += 'ABCT'.includes(format[at] ?? '%') ? 2 : 1;
+  }
+  return false;
+}
+
+/**
+ * Whether find is asked for what a link points at, though no word names the link: -xtype tests
+ * the kind of a link's target, and %Y in a -printf format prints it (d for a folder, f for a
+ * file, N for a name that is not there). With a link in the root that points out of it, either
+ * tells the existence and kind of a chosen name outside. Measured with GNU find 4.10 (Git for
+ * Windows), which the Workbench starts on every system. -lname and %l read the link's own text,
+ * %y its own kind, and -samefile and -newer the file a word names, which the path checks judge.
+ */
+function findAsksLinkTargets(rest) {
+  return rest.some(
+    (arg, at) =>
+      arg === '-xtype' || (arg === '-printf' && printsLinkTargetKind(rest[at + 1] ?? '')),
+  );
+}
+
 // Per-program argument checks; each returns true when an argument set must be rejected.
 const PROGRAM_DENY = {
   // git grep -O / --open-files-in-pager runs a pager program; refuse it in a short cluster or an abbreviated long form.
@@ -509,12 +540,15 @@ const PROGRAM_DENY = {
   // judges such a word as a name that does not exist, so on Windows no find word holds one either.
   // BSD find's -f takes the rest of a leading cluster as a start point (find -sf../outside); an L
   // there follows every link, and verifyCommandPaths refuses it as it refuses -L.
+  // -xtype and a %Y in a -printf format ask what a link points at (findAsksLinkTargets).
   find: rest =>
     rest.some(
       arg =>
         /^-(?:exec|execdir|ok|okdir|delete|fprint|fprintf|fls|files0-from|follow)/.test(arg) ||
         (process.platform === 'win32' && /["*?]/.test(arg)),
-    ) || leadingOptions(rest).some(arg => /^-[EHLPXdsx]*f/.test(arg)),
+    ) ||
+    leadingOptions(rest).some(arg => /^-[EHLPXdsx]*f/.test(arg)) ||
+    findAsksLinkTargets(rest),
   // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
   // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.
   // So does the long format together with an indicator style that marks kinds
