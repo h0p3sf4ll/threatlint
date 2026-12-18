@@ -11,7 +11,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const net = require('node:net');
 const { execFile } = require('node:child_process');
 const { createWebApp } = require('../web-server.cjs');
 const { createFileDocuments } = require('../lib/data/documents.cjs');
@@ -20,29 +19,10 @@ const { ROLE_CLAIM } = require('../lib/rbac.cjs');
 const { createAuth0Fixture } = require('./helpers/auth0.cjs');
 const { startLibraryWorker } = require('./helpers/library-worker.cjs');
 const { publishedReport, files, finding } = require('./helpers/library-conformance.cjs');
+const { boundPort } = require('./helpers/ports.cjs');
 
 const ACME = { slug: 'acme', name: 'Acme', auth0OrganizationId: 'org_Acme123' };
 const BETA = { slug: 'beta', name: 'Beta', auth0OrganizationId: 'org_Beta456' };
-
-async function boundPort() {
-  const holder = net.createServer();
-  await new Promise(resolve => holder.listen(0, '127.0.0.1', resolve));
-  let handedOver = false;
-  return {
-    port: holder.address().port,
-    serveOn: server =>
-      new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(holder, () => {
-          server.off('error', reject);
-          handedOver = true;
-          resolve();
-        });
-      }),
-    close: () =>
-      handedOver ? Promise.resolve() : new Promise(resolve => holder.close(() => resolve())),
-  };
-}
 
 /**
  * A gateway whose profile runtime is fake: acquire() (the proxy) is recorded and answers from a

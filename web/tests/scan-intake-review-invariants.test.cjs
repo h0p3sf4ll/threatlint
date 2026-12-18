@@ -20,6 +20,7 @@ const avitBatch = require('../lib/avit-batch.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 // Stands in for the Python PDF export, so no interpreter is started.
 const { convertToPdf } = require('./helpers/pdf.cjs');
+const { withEnvironment } = require('./helpers/fs-env.cjs');
 
 after(() => {
   fs.rmSync(SANDBOX, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
@@ -35,18 +36,6 @@ function temporaryDirectory(t, prefix) {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   });
   return root;
-}
-
-function withEnvironment(t, values) {
-  const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
-  const apply = entries => {
-    for (const [name, value] of Object.entries(entries)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-  apply(values);
-  t.after(() => apply(previous));
 }
 
 /** A repository with one reviewed lock file, a state directory and a session for it. */
