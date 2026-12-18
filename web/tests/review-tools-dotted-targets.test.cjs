@@ -22,6 +22,7 @@ const {
   KINDS,
   WINDOWS,
   judged,
+  loadToolsWithFakeExecFile,
   plant,
   recorded,
   scratch,
@@ -201,6 +202,45 @@ describe('Feature: on Windows a link target is walked also as an MSYS2 program w
       if (!made) return t.skip(NO_LINKS);
       for (const command of ['cat T1', 'grep m T1', 'git log -- T1', 'ls T7', 'cat T7/marker.txt'])
         assert.equal(await verdict(made.repo, command), 'escapes', command);
+    },
+  );
+});
+
+describe('Feature: Read and Grep refuse a link whose target the system cannot follow', () => {
+  it(
+    'Scenario: Given L, a junction out of the folder, Q, a folder link to ..\\out, and file ' +
+      'links whose target passes them under a name the system trims or cannot find (G1 to ' +
+      "Q.\\marker.txt, G4 to L\\marker.txt., G8 to 'L\\marker.txt ', G9 to " +
+      'src\\..\\Q.\\marker.txt, G11 to L\\.\\marker.txt.), when the Read and Grep tools are ' +
+      'given each on Windows, then each refuses with its own sentence and no program starts',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, out } = scratch(t, 'dotted-targets');
+      plant(out, path.join(repo, 'L'));
+      const links = [
+        ['..\\out', 'Q', 'dir'],
+        ['Q.\\marker.txt', 'G1', 'file'],
+        ['L\\marker.txt.', 'G4', 'file'],
+        ['L\\marker.txt ', 'G8', 'file'],
+        ['src\\..\\Q.\\marker.txt', 'G9', 'file'],
+        ['L\\.\\marker.txt.', 'G11', 'file'],
+      ];
+      if (!links.every(([target, link, type]) => plant(target, path.join(repo, link), type)))
+        return t.skip(NO_LINKS);
+      for (const word of ['G1', 'G4', 'G8', 'G9', 'G11']) {
+        const { tools, calls } = loadToolsWithFakeExecFile();
+        assert.equal(
+          await tools.executeTool('Read', { file_path: word }, repo),
+          'Error: file not found or access outside the repository denied',
+          word,
+        );
+        assert.equal(
+          await tools.executeTool('Grep', { pattern: 'm', path: word }, repo),
+          'Error: search path is outside the repository',
+          word,
+        );
+        assert.equal(calls.length, 0, word);
+      }
     },
   );
 });

@@ -13,10 +13,13 @@
  * made with the mapped character itself, which every file call takes as an ordinary one; the names
  * with a trailing dot or space are made with Node's own file calls, which keep a name as written
  * (the row that makes them checks that the folder lists them so, and skips where it does not).
+ * One row starts this Node itself, to read how Node writes a lone surrogate on a child's command
+ * line.
  */
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -373,6 +376,63 @@ describe('Feature: on Windows a word is judged also with the trailing dots and s
         rows.map(row => row.used),
         rows.map(() => rows[0].used),
       );
+    },
+  );
+});
+
+describe('Feature: a word that leaves the folder on its text to a name only an MSYS2 program opens', () => {
+  it(
+    'Scenario: Given, beside the repository, a folder and a file under the names an MSYS2 ' +
+      'program writes for qq:x and pp:x, and a folder rr. and a file ss. with a trailing dot, ' +
+      "when Bash runs cat '..\\qq:x\\marker.txt', ls '..\\qq:x', cat '..\\pp:x', cat " +
+      "'src\\..\\..\\pp:x', cat '..\\rr.\\marker.txt', ls '..\\rr.', cat '..\\ss.' and cat " +
+      "'src\\..\\..\\ss.' on Windows, then each gets the outside refusal: a word that leaves the " +
+      'folder is asked for its first outside name in each reading',
+    async t => {
+      if (!WINDOWS) return t.skip(ONLY_WINDOWS);
+      const { repo, top } = scratch(t, 'msys-names');
+      for (const name of [mapped('qq:x'), 'rr.']) {
+        fs.mkdirSync(path.join(top, name));
+        fs.writeFileSync(path.join(top, name, 'marker.txt'), 'm\n');
+      }
+      for (const name of [mapped('pp:x'), 'ss.']) fs.writeFileSync(path.join(top, name), 'm\n');
+      if (!fs.readdirSync(top).includes('rr.')) return t.skip('this folder keeps no trailing dot');
+      for (const command of [
+        "cat '..\\qq:x\\marker.txt'",
+        "ls '..\\qq:x'",
+        "cat '..\\pp:x'",
+        "cat 'src\\..\\..\\pp:x'",
+        "cat '..\\rr.\\marker.txt'",
+        "ls '..\\rr.'",
+        "cat '..\\ss.'",
+        "cat 'src\\..\\..\\ss.'",
+      ])
+        assert.equal(await verdict(repo, command), 'outside', command);
+    },
+  );
+});
+
+describe('Feature: a lone surrogate in a word is one character to the checks and the program', () => {
+  it(
+    'Scenario: Given a word that holds a lone high surrogate (F and U+D800), and in the ' +
+      'repository a link out of it under the name F and U+FFFD, when Node looks the word up, ' +
+      'writes it on the command line of a program it starts, and Bash runs cat with it, then the ' +
+      'lookup finds the name with U+FFFD, the started program reads U+FFFD, and Bash gives the ' +
+      'refusal of a link that escapes: the checks and the program read the same name',
+    async t => {
+      const { repo } = scratch(t, 'msys-names');
+      const word = `F${String.fromCharCode(0xd800)}`;
+      if (!plant('..\\marker.txt'.split('\\').join(path.sep), path.join(repo, 'F\ufffd'), 'file'))
+        return t.skip(NO_FILE_LINKS);
+      assert.ok(fs.lstatSync(path.join(repo, word)).isSymbolicLink());
+      const read = execFileSync(
+        process.execPath,
+        ['-p', 'process.argv[1].charCodeAt(1).toString(16)', word],
+        { encoding: 'utf8' },
+      );
+      assert.equal(read.trim(), 'fffd');
+      for (const command of [`cat ${word}`, `cat ./${word}`, `grep -n m ${word}`])
+        assert.equal(await verdict(repo, command), 'escapes', command);
     },
   );
 });
