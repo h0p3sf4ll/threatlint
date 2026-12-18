@@ -1177,6 +1177,11 @@ def _check_path_word(
     # program climbs past to its installation and the other drives (git excepted).
     if _WINDOWS and program != "git" and _windows_climbs_above_volume(repo_root, argument):
         raise ValueError(_OUTSIDE)
+    # A word that leaves the root on its own text and comes back is refused, as the Workbench
+    # refuses it: an MSYS2 program follows the names outside the root (cat ../x/../repo/src/a.js
+    # reads another folder when x is a link), which no check looks up.
+    if left is not None:
+        raise ValueError(_OUTSIDE)
     _repository_path(repo_root, form)
 
 
@@ -1474,9 +1479,11 @@ def _check_git_colon_parts(repo_root: str, args: list[str]) -> None:
         targets = _dotted_targets()
         if _windows_link_reaches_share(repo_root, form):
             raise ValueError(_OUTSIDE)
-        # And each part as written (_windows_walk_as_written).
+        # And each part as written (_windows_walk_as_written): one that leaves the root on its own
+        # text and comes back is refused as a path word is.
         for part in written[form]:
-            _windows_judged_as_written(repo_root, part, targets)
+            if _windows_judged_as_written(repo_root, part, targets) is not None:
+                raise ValueError(_OUTSIDE)
     for form in forms:
         _repository_path(repo_root, form)
 

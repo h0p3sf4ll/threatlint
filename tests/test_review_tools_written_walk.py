@@ -34,7 +34,7 @@ READINGS = ["native", "posix"] if WINDOWS else ["native"]
 POSIX_READING = ["posix"] if WINDOWS else ["native"]
 # The readings each refusal is pinned in.
 AFTER_A_LINK_READINGS = READINGS
-COMES_BACK_READINGS = POSIX_READING
+COMES_BACK_READINGS = READINGS
 DOTTED_TARGET_READINGS = POSIX_READING
 # The names next to the folder, each of three letters, so every word through them has one length:
 # missing, a file, a folder, and a link to another folder outside.
@@ -491,3 +491,59 @@ def test_given_a_link_that_stays_in_the_folder_on_windows_when_many_words_pass_i
     assert _judged(monkeypatch, written.repo, command)[0] == "outside"
     verdict, used = _judged(monkeypatch, written.repo, command, lifted=True)
     assert verdict == "runs" and used > agent_tools._PATH_LOOKUP_LIMIT, used
+
+
+# The same on Windows in the forms it alone reads as paths, and after a name that does not exist,
+# where the lookups end and the rest of the word is read on its text to the same edge.
+COMES_BACK_ON_WINDOWS = [
+    "cat '..\\xj\\..\\repo\\src\\marker.txt'",
+    "cat '..\\xj/../repo/src/marker.txt'",
+    "cat {repo}/../xj/../repo/src/marker.txt",
+    "cat '{repo_backslash}\\..\\out\\dir\\..\\..\\repo\\src\\a.txt'",
+    "git log -- '..\\xj\\..\\repo\\src\\a.js'",
+    "git blame '--contents=..\\xj\\..\\repo\\src\\a.js' -- src/a.js",
+    "cat nope/../../xj/../repo/src/a.js",
+]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="backslash and drive words are paths on Windows only")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize("command", COMES_BACK_ON_WINDOWS)
+def test_given_names_next_to_the_folder_on_windows_when_a_word_with_backslashes_or_a_drive_leaves_the_folder_on_its_own_text_and_comes_back_then_it_gets_the_outside_refusal_and_nothing_outside_is_looked_up(
+    written, reading, monkeypatch, command
+):
+    verdict, beyond, followed = _recorded(monkeypatch, written, _filled(written, command))
+    assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+@pytest.mark.parametrize("reading", READINGS, indirect=True)
+@pytest.mark.parametrize("program", ["cat", "git log --"])
+@pytest.mark.parametrize("padding", ["", PADDING], ids=["alone", "padded"])
+def test_given_names_next_to_the_folder_when_a_word_leaves_the_folder_through_a_missing_name_a_file_a_folder_or_a_link_there_and_comes_back_then_its_verdict_and_its_count_are_the_same_for_each(
+    written, reading, monkeypatch, program, padding
+):
+    seen = {}
+    for name in BEYOND:
+        command = f"{program} ../out/{name}/../../repo/src/a.txt {padding}".strip()
+        verdict, used = _judged(monkeypatch, written.repo, command, lifted=True)
+        bounded, _ = _judged(monkeypatch, written.repo, command)
+        seen[name] = (verdict, bounded, used)
+    assert len(set(seen.values())) == 1, seen
+    assert seen["mis"][:2] == ("outside", "outside"), seen
+
+
+@pytest.mark.skipif(not WINDOWS, reason="a backslash is a name character on Linux and macOS")
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize(
+    "command",
+    [
+        # No path: the reading names nothing that exists, in the folder or as its first name outside.
+        "grep 'x\\..\\..\\nope\\..\\repo\\y' src/a.txt",
+        "grep 'a\\..\\b' src/a.txt",
+    ],
+)
+def test_given_a_pattern_with_backslashes_and_dotdots_on_windows_that_names_nothing_when_validated_then_it_still_runs(
+    written, reading, monkeypatch, command
+):
+    assert _verdict(monkeypatch, written.repo, command) == "runs", command
