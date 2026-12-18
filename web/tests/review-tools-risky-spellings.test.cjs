@@ -469,6 +469,26 @@ describe('Feature: Bash ls prints no kind of what a link points at', () => {
     NOT_PERMITTED,
     REFUSED,
   );
+  // --hyperlink writes each name as a file:// address: the machine's host name and the full
+  // path the system resolves the name to, every link on the way followed.
+  scenarios(
+    fixture,
+    ['ls --hyperlink src', 'ls --hyperlink=always src', 'ls -l --hyper src', 'ls --hy'],
+    NOT_PERMITTED,
+    REFUSED,
+  );
+  scenarios(
+    fixture,
+    [
+      'ls --hyperlink=never src',
+      'ls --hyperlink=auto src',
+      'ls --hide=x src',
+      'ls -h src',
+      'ls --human-readable -l src',
+    ],
+    RUNS,
+    'ls starts',
+  );
 });
 
 describe('Feature: Bash rg starts no decompressor, prints no debug paths and reads no outside list', () => {

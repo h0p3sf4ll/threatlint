@@ -558,9 +558,18 @@ const PROGRAM_DENY = {
   // ls -L / --dereference reports what links point at; an L anywhere in a short cluster counts, as
   // in agent_tools.py _SYMLINK_FOLLOWING_FLAGS, because BSD ls (macOS) -I, -T and -w take no value.
   // So does the long format together with an indicator style that marks kinds
-  // (lsMarksLinkTargets).
+  // (lsMarksLinkTargets). --hyperlink (GNU ls 8.28 and later; any abbreviation) writes every name
+  // as a file:// address that holds the machine's host name and the full path the system
+  // resolves the name to, each link on the way followed: for a link out of the root, where a
+  // name outside it leads (measured with GNU ls 8.32). Its values never and auto (no terminal
+  // reads the output) write none, and are told by their first letters, as ls tells them.
   ls: rest =>
-    rest.some(arg => /^-[^-]*L/.test(arg) || arg.startsWith('--der')) || lsMarksLinkTargets(rest),
+    rest.some(
+      arg =>
+        /^-[^-]*L/.test(arg) ||
+        arg.startsWith('--der') ||
+        (abbreviates(arg, '--hyperlink') && !/=(?:n|au|t|i)/.test(arg)),
+    ) || lsMarksLinkTargets(rest),
   // sort pipes the data it sorts into --compress-program and writes --output and temporaries;
   // getopt takes any unique abbreviation, and -o or -T anywhere in a cluster (-k, -S and -t take
   // the rest of the cluster as their value, so "-to" sets the separator to o).
