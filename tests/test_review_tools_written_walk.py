@@ -98,7 +98,8 @@ def written(tmp_path, reading) -> SimpleNamespace:
     for index in range(160):
         (repo / "src" / "f" / f"{index}.txt").write_text("", encoding="ascii")
     out, elsewhere = top / "out", top / "elsewhere"
-    for folder in (out / "dir", out / "mis", elsewhere / "deep", elsewhere / "repo" / "src"):
+    # No mis: the rows through it name something that does not exist.
+    for folder in (out / "dir", elsewhere / "deep", elsewhere / "repo" / "src"):
         folder.mkdir(parents=True)
     for file in (top / "marker.txt", out / "fil", elsewhere / "fil"):
         file.write_text("outside\n", encoding="ascii")
@@ -115,6 +116,7 @@ def written(tmp_path, reading) -> SimpleNamespace:
     _relative_link(repo / "sub" / "rel", "../src/deep", True)
     _relative_link(repo / "S", "a/b/c/shallow/../marker.txt", False)
     _relative_link(repo / "Sd", "a/b/c/shallow/..", True)
+    assert not os.path.lexists(out / "mis")
     return SimpleNamespace(
         top=top,
         repo=repo,
@@ -390,6 +392,34 @@ def test_given_a_link_in_the_folder_on_windows_when_a_word_with_backslashes_a_dr
 ):
     verdict, beyond, followed = _recorded(monkeypatch, written, _filled(written, command))
     assert verdict == "outside", command
+    assert beyond == [] and followed == [], (command, beyond, followed)
+
+
+# A value attached to an option is not judged as a path: one that names a place outside the folder
+# on its text, and stays there, runs until the per-program option tables judge it (Release B). Only
+# its links are walked, and since fix 11 the walk's answer for one that comes back.
+ATTACHED_VALUES_NOT_JUDGED = [
+    "grep -n --file=../elsewhere/repo/src/marker.txt src/a.txt",
+    "grep -nf../elsewhere/repo/src/marker.txt src/a.txt",
+    "grep -n --exclude-from=../out/fil alpha src/a.txt",
+    "grep -n --file=../out/mis alpha src/a.txt",
+    "grep -n --file=src/../src/a.txt alpha src/a.js",
+    "grep -n --file=../repo/src/a.txt alpha src/a.js",
+    "grep -e../../x src/a.txt",
+    "head -n../x src/a.txt",
+]
+
+
+@pytest.mark.skipif(
+    not WINDOWS, reason="only the Windows checks walk a value attached to an option"
+)
+@pytest.mark.parametrize("reading", ["native"], indirect=True)
+@pytest.mark.parametrize("command", ATTACHED_VALUES_NOT_JUDGED)
+def test_given_a_value_attached_to_an_option_on_windows_when_it_stays_in_the_folder_or_stays_outside_it_on_its_text_then_it_still_runs_and_nothing_outside_is_looked_up(
+    written, reading, monkeypatch, command
+):
+    verdict, beyond, followed = _recorded(monkeypatch, written, command)
+    assert verdict == "runs", command
     assert beyond == [] and followed == [], (command, beyond, followed)
 
 
