@@ -174,15 +174,17 @@ _WINDOWS = os.name == "nt"
 # looked up on the file system: os.lstat, os.stat, an existence check and os.readlink each look up
 # one, and resolve() every name it walks; a call that follows a link also looks up every name of the
 # link's target, counted before it by a walk of its own on Linux and macOS (_follow_links) and by
-# the share walk on Windows (_windows_link_reaches_share). Each walk makes the lookups it counts and
-# the call it counts for at most as many again, so one command's checks make at most twice the
-# bound's lookups; the names of a call's own path count by its text. The root's own resolve(), which
-# the checks keep for the command, counts one each time it is asked again. A folder the command
-# line runs in is resolved at most once for a command and stays out of the count (_names_the_root):
-# no word chooses its names. Text counts too: every 1,024 characters of a word, an attached value or
-# a part after a colon that a check reads, and of a path it looks up, count one more, since reading
-# every tail of a long short-option cluster took seconds before any lookup. The honest commands of
-# the review corpus make at most 150. A command that needs more is refused with _OUTSIDE before the
+# the share walk on Windows (_windows_link_reaches_share), where a word that holds a ".." name, or
+# passes a link whose target holds one, is also walked as it is written, every step counting one
+# (_windows_walk_as_written). Each walk makes the lookups it counts and the call it counts for at
+# most as many again, so one command's checks make at most twice the bound's lookups; the names of
+# a call's own path count by its text. The root's own resolve(), which the checks keep for the
+# command, counts one each time it is asked again. A folder the command line runs in is resolved at
+# most once for a command and stays out of the count (_names_the_root): no word chooses its names.
+# Text counts too: every 1,024 characters of a word, an attached value or a part after a colon that
+# a check reads, and of a path it looks up, count one more, since reading every tail of a long
+# short-option cluster took seconds before any lookup. The honest commands of the review corpus
+# make at most 155. A command that needs more is refused with _OUTSIDE before the
 # lookup that would pass the bound, so no check is cut short and no command runs unchecked. The
 # Workbench's PATH_LOOKUP_LIMIT (web/lib/tools.cjs) is the same.
 _PATH_LOOKUP_LIMIT = 4096

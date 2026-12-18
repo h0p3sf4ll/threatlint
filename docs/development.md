@@ -1097,7 +1097,9 @@ lookup each too, before the call: on Linux and macOS by a walk of the checks'
 own that looks each name up with lstat and reads each link with readlink, as
 realpath and the system follow them (`followLinks` and `countRealpath`,
 `_follow_links`), and on Windows by the share walk, which walks every link on
-the way before any such call. A walk that follows more than 40 links on Linux
+the way before any such call, and in the command line by its walk of a word
+as written (below), where every step counts one, a `..` and a name it does
+not look up included. A walk that follows more than 40 links on Linux
 and macOS (Linux's own limit; macOS stops at 32), or more than 32 on Windows,
 is refused with the outside refusal (the Workbench's share walk answers with
 its refusal of a link that escapes, as before). Python's resolve() on Windows
@@ -1126,18 +1128,42 @@ of a link that escapes, the command line with its outside refusal): `cat jx`,
 where jx is a link to a missing folder outside, and a word that leaves
 through a link and comes back (`cat jx/../repo/src/a.txt`) are refused too. A
 walk that reaches it on the word's own text counts that step and stops, and
-the checks on the text decide the word. The runtimes differ on Windows for a
-word that leaves the folder on its text and comes back through another name
-(`cat ../x/../repo/src/a.js`, `cat '..\x\..\repo\src\a.js'` and
-`git log -- ../x/../repo/src/a.js` in a folder named `repo`): the command
-line reads a word as Windows opens it, every `..` applied on the text first,
-so such a word reaches no outside name and runs there, as before; the
-Workbench walks the names as written and refuses it on every system with its
-refusal of a link that escapes; and on Linux and macOS, where the system
-applies a `..` where the names before it lead, the command line refuses it
-too, with its outside refusal. `cat ../repo/src/a.js`, which comes back
-through the folder's own name, runs in both. On Windows no check looks up a name
-beyond that first outside name either, before the program starts. A word that
+the checks on the text decide the word. A word that leaves the folder on its
+text and comes back through another name (`cat ../x/../repo/src/a.js` and
+`git log -- ../x/../repo/src/a.js` in a folder named `repo`) is refused by
+both runtimes on every system, the Workbench with its refusal of a link that
+escapes and the command line with its outside refusal: both walk the names
+as written, and x may be a link. `cat ../repo/src/a.js`, which comes back
+through the folder's own name, runs in both. Written with backslashes
+(`cat '..\x\..\repo\src\a.js'`), the word is such a path on Windows
+alone, refused there by both; on Linux and macOS a backslash is a name
+character, so it is one plain file name in the folder, names nothing outside
+it, and runs. On Windows the command line reads every word twice, since the
+programs do not open a word alike. Win32 applies every `..` on the text
+before anything is opened: git, the Windows `find.exe`, and every program
+for a word that holds a backslash or a drive open that path
+(`_windows_reading`). Git for Windows' cat, head, tail, wc, cut, grep and ls
+are built on the MSYS2 runtime, which follows a link first and applies the
+`..` where it leads for a relative word written with `/`: `cat
+L/../marker.txt`, with L a link out of the folder, printed a file outside it
+while the text names one in the folder (measured with the real programs).
+Which build of a program a machine has, the checks do not know, so every
+word, attached value, git colon part and git blame file value of every
+program must stay in the folder in both readings: the command line also
+walks the names as written from the folder (`_windows_walk_as_written`, as
+the Workbench's `linkReachesShare` and `openedPath` walk a word), at the
+folder's edge as above. A `..` after a link that stays in the folder (`cat
+in/../src/a.js`) is judged where the link leads and on the text, and runs.
+The walk as written runs for a word that holds a `..` name, and for one that
+passes a link whose own target holds one: the system applies a `..` in a
+link's target on the text, and an MSYS2 program follows the target name by
+name, so a link to `a\b\c\shallow\..\marker.txt`, with shallow a link to
+the folder itself, is a file in the folder to the system and one in the
+folder above to `cat` (the Workbench on Windows reads a target on the text
+alone and still runs a word that names such a link: a difference left). Any
+other word is walked once, as before, with the same count. On Windows no
+check looks up a name beyond that first outside name either, before the
+program starts. A word that
 holds `/` is a path whatever exists, and is refused on its text. A word
 without `/` that leaves the folder on its own text (`src\..\..\outside\x`, or
 a pattern that starts with a backslash, `\bfoo`, read on the folder's drive)
@@ -1163,13 +1189,19 @@ folder itself. `threatlint run` gives the tools a repository's realpath
 (`_review_root` in `src/threatlint/cli.py`), so the folder as the user named
 it is none of the spellings above, and a user who works in a folder opened
 through a junction has junctions in it, made by npm or pnpm, whose targets
-are spelled through that name. It is the process's working folder on Windows,
-which keeps it as it was set, its links unresolved, and the shell's `PWD` on
-Linux and macOS, where the process's own is the physical path, and only a
-`PWD` that is absolute and holds no `.` or `..` name. It counts only when its
-realpath is the folder's, and it comes from the process alone, never from a
-word; a word's own absolute path is not read through it. A link target that a
-counted walk reads
+are spelled through that name. On Windows it is the process's working
+folder, `os.getcwd()`, which keeps the name as it was set, its links
+unresolved, only for a program started from PowerShell or cmd.exe: started
+from Git Bash, the MSYS2 runtime hands the program the folder's real path,
+and the name is in the shell's `PWD`, as a drive path written with `/`. So
+the command line takes `PWD` too: alone on Linux and macOS, where the
+process's own folder is the physical path, and on Windows as a second
+candidate after the process's folder. A `PWD` counts only when it is absolute
+and holds no `.` or `..` name, and on Windows only as a drive path that names
+no device, so a share or namespace path in it is never looked up. A candidate
+counts only when its realpath is the folder's, and it comes from the process
+alone, never from a word; a word's own absolute path is not read through it.
+A link target that a counted walk reads
 and that is, by its text, one of them, or starts with one followed by a
 separator, is read as the realpath followed by the rest of the target, and
 the walk goes on from there, counting as before; in the Workbench the
@@ -1180,10 +1212,10 @@ never made normal first: a target whose rest holds `..`, a spelling followed
 by more letters (`repox`), a spelling written with a `..` in it and a target
 through another folder behind the same link are judged as before. The
 spellings look up the folder only and do not depend on the command, so they
-stay out of its count; the command line resolves its working folder at most
-once for a command, only for a target spelled through it by its text, and
-outside the count too. The honest commands of the
-review corpus count at most 150 (1,972 commands, both runtimes, both roots;
+stay out of its count; the command line resolves each working-folder
+candidate at most once for a command, only for a target spelled through it
+by its text, and outside the count too. The honest commands of the
+review corpus count at most 155 (1,972 commands, both runtimes, both roots;
 at most 145 in the Workbench's Linux code and 100 in the command line's POSIX
 reading). Before the budget one command kept the checks busy for
 over a minute (`cat -n` before a 7,800-character chain of `src/../`, or 64
@@ -1202,6 +1234,11 @@ a root whose path has 8 names, or 150 and 180 in one of 15 names, is refused;
 and an option with an attached value longer than about 1,100 characters
 (`grep -e<pattern>`, whose every tail the Workbench reads) is refused by the
 Workbench, and one longer than about 1,350 by the command line on Windows.
+There the command line's walk of a word as written adds, in a root of 15
+names, about 4 lookups to a file named with a `..` (27 where it cost 23),
+about 21 to one named through a link and a `..`, and about 23 to one named
+through a relative link whose target holds a `..`; a file named without a
+`..`, through links whose targets hold none, costs what it did.
 The same pattern given as a word of its own (`grep -e <pattern>`) costs a few
 lookups. On Linux and macOS the walks add about 1 to 2 lookups a file in the
 Workbench and 2 to 3 in the command line: in a root of 16 names a command may
