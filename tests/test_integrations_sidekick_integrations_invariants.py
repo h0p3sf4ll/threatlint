@@ -18,7 +18,6 @@ import pytest
 from helpers.integrations import Fake, http_error, run
 
 from threatlint import cli
-from threatlint import servicenow as sn
 from threatlint.integrations import common as base
 from threatlint.integrations import verbs
 from threatlint.integrations.common import IntegrationError
@@ -282,7 +281,7 @@ def test_given_an_opener_replaced_after_import_when_requesting_then_the_new_one_
     monkeypatch,
 ):
     opener = RecordingOpener(b'{"ok": true}')
-    monkeypatch.setattr(sn, "_OPENER", opener)
+    monkeypatch.setattr(base, "_OPENER", opener)
     result = base.request(
         f"{DOJO}/api/v2/findings/1/", label="DefectDojo", headers={"Authorization": "Token t"}
     )
@@ -304,7 +303,7 @@ def test_given_an_opener_replaced_after_import_when_requesting_then_the_new_one_
 def test_given_an_empty_html_or_unreachable_answer_when_requesting_then_the_contract_holds(
     monkeypatch, outcome, expected
 ):
-    monkeypatch.setattr(sn, "_OPENER", RecordingOpener(outcome))
+    monkeypatch.setattr(base, "_OPENER", RecordingOpener(outcome))
     url = f"{DOJO}/api/v2/findings/1/"
     if expected is None:
         assert base.request(url, label="DefectDojo", headers={}) is None
@@ -319,7 +318,7 @@ def test_given_an_http_error_with_an_errors_list_when_requesting_then_status_and
 ):
     body = io.BytesIO(b'{"errors": [{"msg": "Insufficient privileges"}, {"msg": "Second"}]}')
     failure = urllib.error.HTTPError(f"{SONAR}/api/x", 403, "Forbidden", {}, body)
-    monkeypatch.setattr(sn, "_OPENER", RecordingOpener(failure))
+    monkeypatch.setattr(base, "_OPENER", RecordingOpener(failure))
     with pytest.raises(IntegrationError) as error:
         base.request(f"{SONAR}/api/x", label="SonarQube", headers={}, hints={403: " Hint."})
     assert error.value.status == 403
