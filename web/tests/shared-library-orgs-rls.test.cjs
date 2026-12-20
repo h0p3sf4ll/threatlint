@@ -2395,7 +2395,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
   });
 
   describe('Rule: a person is the GitHub account of their one GitHub identity', () => {
-    it("Scenario: Given a person's GitHub identity when the claims are read then the login is preferred_username lower-cased (else user_name), the name full_name (else name), fresh_at the last sign-in, no email is read, and user_metadata is never read", async t => {
+    it("Scenario: Given a person's GitHub identity when the claims are read then the login is preferred_username lower-cased (else user_name), the name full_name (else name), fresh_at the time GitHub last answered (the identity's updated_at, never its last_sign_in_at, which Auth leaves at the first sign-in), no email is read, and user_metadata is never read", async t => {
       const db = await project(t, []);
       const octo = { userId: OCTOCAT.userId };
       await db.query(
@@ -2437,7 +2437,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
             db,
             jwt,
             `SELECT c.github_id::text AS github_id, c.login, c.display_name,
-               c.fresh_at = i.last_sign_in_at AS fresh
+               c.fresh_at = i.updated_at AS fresh
              FROM threatlint_private.caller_github_claims() c
                CROSS JOIN auth.identities i WHERE i.user_id = $1`,
             [person.userId],

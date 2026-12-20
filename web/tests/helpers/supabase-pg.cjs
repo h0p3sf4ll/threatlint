@@ -411,13 +411,16 @@ const asPerson = (db, person, sql, params = []) => runAs(db, personRole(person),
 const asGateway = (db, sql, params = []) => runAs(db, GATEWAY_ROLE, sql, params);
 
 /**
- * An auth.identities row of user userId, as Supabase Auth writes one at a sign-in: provider,
- * provider_id, identity_data and last_sign_in_at (signedInAt, else the database's now()).
+ * An auth.identities row of user userId, as Supabase Auth writes one at a first sign-in: provider,
+ * provider_id, identity_data, and last_sign_in_at, created_at and updated_at all at signedInAt (else
+ * the database's now()).
  */
 async function addIdentity(db, userId, { provider, providerId, identityData, signedInAt = null }) {
   const { rows } = await db.query(
-    `INSERT INTO auth.identities (user_id, provider, provider_id, identity_data, last_sign_in_at)
-     VALUES ($1, $2, $3, $4, coalesce($5::timestamptz, now()))
+    `INSERT INTO auth.identities (user_id, provider, provider_id, identity_data, last_sign_in_at,
+       created_at, updated_at)
+     VALUES ($1, $2, $3, $4, coalesce($5::timestamptz, now()), coalesce($5::timestamptz, now()),
+       coalesce($5::timestamptz, now()))
      RETURNING id::text`,
     [userId, provider, String(providerId), JSON.stringify(identityData), signedInAt],
   );
@@ -442,7 +445,7 @@ function githubIdentityData({ githubId, login, name, email, emailVerified = true
 /**
  * A person who signed in with GitHub: an auth.users row (userId) and one github identity whose
  * provider_id is the account number (githubId), with identity_data { preferred_username, user_name,
- * full_name, email, email_verified } and last_sign_in_at (signedInAt, else now()). anonymous marks the
+ * full_name, email, email_verified }, signed in first at signedInAt (else now()). anonymous marks the
  * user as an anonymous sign-in; userMetadata is what the person could edit themselves.
  */
 async function addGithubPerson(
@@ -475,9 +478,12 @@ async function addGithubPerson(
 }
 
 /**
- * The person ({ userId }) signs in with GitHub again: last_sign_in_at moves to at (else now()) and
- * identity_data takes what GitHub answers now: login (preferred_username and user_name), name
- * (full_name), email and emailVerified, each only when given.
+ * The person ({ userId }) signs in with GitHub again, as Supabase Auth records it: identity_data takes
+ * what GitHub answers now (login as preferred_username and user_name, name as full_name, email and
+ * emailVerified, each only when given; the rest as GitHub answered before) and the identity's
+ * updated_at moves to at (else now()), in one statement. The identity's last_sign_in_at does not move:
+ * Auth writes back the value it loaded (internal/api/external.go, case AccountExists). The user's
+ * last_sign_in_at moves to at, as Auth sets it when it issues the session.
  */
 async function signInAgain(db, person, { login, name, email, emailVerified, at = null } = {}) {
   const changes = {};
@@ -487,8 +493,7 @@ async function signInAgain(db, person, { login, name, email, emailVerified, at =
   if (emailVerified !== undefined) changes.email_verified = emailVerified;
   await db.query(
     `UPDATE auth.identities
-     SET last_sign_in_at = coalesce($2::timestamptz, now()),
-         identity_data = identity_data || $3::jsonb, updated_at = now()
+     SET identity_data = identity_data || $3::jsonb, updated_at = coalesce($2::timestamptz, now())
      WHERE user_id = $1 AND provider = 'github'`,
     [person.userId, at, JSON.stringify(changes)],
   );

@@ -42,7 +42,7 @@ Every refusal is raised with a message of the form `'<code>: <text>'`. Clients b
 - **`caller_github_claims() returns table(github_id bigint, login text, display_name text, fresh_at timestamptz)`**, from the same row:
   - `login` = `lower(coalesce(identity_data->>'preferred_username', identity_data->>'user_name'))`;
   - `display_name` = `coalesce(identity_data->>'full_name', identity_data->>'name')`;
-  - `fresh_at` = `last_sign_in_at`.
+  - `fresh_at` = `updated_at`: Supabase Auth rewrites `identity_data` from GitHub at every GitHub sign-in in a statement that moves `updated_at`; the identity's `last_sign_in_at` keeps its first sign-in and is not read. A token refresh moves neither.
   It reads no email.
 - **Policy helpers** keep EXECUTE for `authenticated`, because Postgres checks EXECUTE for functions called inside policies:
   - `caller_github_id()` (the reports' select policy, §5);

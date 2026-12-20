@@ -976,8 +976,10 @@ as $$
 $$;
 
 -- What the caller's GitHub identity says, from the same row: the login (lower case), the name and
--- the time of the last real sign-in (fresh_at). It reads no email. No row when caller_github_id() is
--- null.
+-- the time GitHub last answered for it (fresh_at). Supabase Auth rewrites identity_data from GitHub at
+-- every sign-in with GitHub, in a statement that also moves updated_at, while the identity's
+-- last_sign_in_at keeps the time of its first sign-in, so fresh_at is updated_at. A token refresh
+-- moves neither. It reads no email. No row when caller_github_id() is null.
 create or replace function threatlint_private.caller_github_claims()
 returns table (github_id bigint, login text, display_name text, fresh_at timestamptz)
 language sql
@@ -988,7 +990,7 @@ as $$
   select threatlint_private.caller_github_id(),
     lower(coalesce(i.identity_data ->> 'preferred_username', i.identity_data ->> 'user_name')),
     coalesce(i.identity_data ->> 'full_name', i.identity_data ->> 'name'),
-    i.last_sign_in_at
+    i.updated_at
   from auth.identities i
   where threatlint_private.caller_github_id() is not null
     and i.user_id = auth.uid()
