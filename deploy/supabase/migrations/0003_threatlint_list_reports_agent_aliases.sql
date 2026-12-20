@@ -9,6 +9,18 @@
 -- filter on the agent lists those rows too. A Workbench from before this migration sends only
 -- agent and gets the answer it got before.
 
+-- Migration 0004 (organizations) replaces the library this function lists. Once it is applied, this
+-- one refuses to run: it would add back a report list over tables 0004 replaced.
+do $$
+begin
+  if to_regclass('threatlint_private.schema_version') is not null then
+    if exists (select 1 from threatlint_private.schema_version where version = '0004') then
+      raise exception 'Migration 0004 (organizations) is applied: this migration (0003) must not be applied again';
+    end if;
+  end if;
+end
+$$;
+
 -- The report list: p = {q, source, agent, agents, mine, limit, offset}, filtered and ordered as
 -- report-library-pg.cjs list() (newest first, then id). Answers {total, items: [row]}.
 create or replace function public.threatlint_list_reports(p jsonb default '{}'::jsonb)

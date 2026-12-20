@@ -22,6 +22,19 @@
 -- security definer RPC that checks its caller (auth.uid(), a member, the report's owner) itself.
 -- A refusal is raised as SQLSTATE P0001 with the message '<code>: <text>'; a caller who is not a
 -- member gets SQLSTATE 42501 'not_member: ...'.
+--
+-- Migration 0004 (organizations) replaces this library. Once it is applied, this one refuses to run:
+-- it would bring back its own tables and its storage policies, which Postgres would OR with 0004's.
+
+do $$
+begin
+  if to_regclass('threatlint_private.schema_version') is not null then
+    if exists (select 1 from threatlint_private.schema_version where version = '0004') then
+      raise exception 'Migration 0004 (organizations) is applied: this migration (0001) must not be applied again';
+    end if;
+  end if;
+end
+$$;
 
 -- ── Preconditions ────────────────────────────────────────────────────────────
 

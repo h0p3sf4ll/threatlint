@@ -72,7 +72,9 @@ Evidence: src/avit.py:1
 Proposed fix: fix it. Acceptance: tested.
 `;
 
-async function until(check, what, timeoutMs = 10_000) {
+// The deadline is generous: a passing wait returns as soon as its check holds, and the database server
+// may be busy with the other real-Postgres suites (node --test runs the files at the same time).
+async function until(check, what, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await check();
@@ -594,8 +596,14 @@ describe('Feature: what is never published, and what is refused', { skip: SKIP }
     const first = await saveReport(bob, 'Before removal');
     await published(bob, project, first);
     await project.removeMember(BOB.id);
-    // Until his Workbench asks again, the library simply shows him nothing.
-    assert.equal((await bob.api('/api/library/reports')).body.total, 0);
+    // Until his Workbench asks again, the library simply shows him nothing. Under load the pass that
+    // published the report may still be running its stale-file sweep, which asks first: then he
+    // already knows he is no longer a member, and the list is his own computer's (local mode).
+    const before = (await bob.api('/api/library/reports')).body;
+    if (before.total !== 0) {
+      assert.deepEqual(ids(before.reports), [first.id], 'answered from his own computer');
+      assert.equal(before.reports[0].owner, null, 'local mode, not the shared library');
+    }
 
     const second = await saveReport(bob, 'After removal');
     await bob.api('/api/shared-library/sync', {});

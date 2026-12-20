@@ -79,6 +79,16 @@
  * threatlint_supabase_<hex> is created for one scenario and dropped afterwards, and the cluster roles
  * anon, authenticated and service_role (NOLOGIN; service_role BYPASSRLS, as Supabase has it) are
  * created once when missing and left in place.
+ *
+ * Organizations (migration 0004, deploy/supabase/organizations-contract.md): supabaseDatabase(t,
+ * { migrations: ['0001', '0002', '0003', '0004'] }) applies the listed migrations in order and the
+ * last one again. Naming the migrations also stubs what 0004 relies on, as a project has it:
+ * auth.identities (one row per sign-in provider of a user), auth.users' last_sign_in_at and metadata
+ * columns, the supabase_realtime publication, and the cluster role threatlint_gateway (NOLOGIN,
+ * created once when missing). Without the option the database has DEFAULT_MIGRATIONS (0001 to 0003), each applied
+ * twice. The helpers below act as a person (asPerson: SET LOCAL ROLE authenticated with the claims
+ * PostgREST sets) or as the gateway (asGateway: SET LOCAL ROLE threatlint_gateway), record a GitHub
+ * sign-in (addGithubPerson, signInAgain) and upload through the storage policies (uploadAs).
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -111,12 +121,34 @@ const MIGRATIONS_DIRECTORY = path.join(
   'supabase',
   'migrations',
 );
-/** Every migration, in the order of its number, as the README applies them. */
-const MIGRATIONS = fs
-  .readdirSync(MIGRATIONS_DIRECTORY)
-  .filter(name => /^[0-9]{4}_[a-z0-9_]+\.sql$/.test(name))
-  .sort()
-  .map(name => fs.readFileSync(path.join(MIGRATIONS_DIRECTORY, name), 'utf8'));
+const migrationTexts = new Map();
+
+/**
+ * The SQL of migration <version> (such as '0004'): its <version>_*.sql file in migrations/, or in
+ * migrations/retired/ once it is retired. Read once.
+ */
+function migrationSql(version) {
+  if (migrationTexts.has(version)) return migrationTexts.get(version);
+  for (const folder of [MIGRATIONS_DIRECTORY, path.join(MIGRATIONS_DIRECTORY, 'retired')]) {
+    const name = (fs.existsSync(folder) ? fs.readdirSync(folder) : [])
+      .sort()
+      .find(file => file.startsWith(`${version}_`) && file.endsWith('.sql'));
+    if (name) {
+      const text = fs.readFileSync(path.join(folder, name), 'utf8');
+      migrationTexts.set(version, text);
+      return text;
+    }
+  }
+  throw new Error(`No migration ${version}_*.sql in ${MIGRATIONS_DIRECTORY} or its retired folder`);
+}
+
+/**
+ * The migrations a project has without organizations, in order: the shared library (0001), the web
+ * gateway's directory (0002) and the report list's agent aliases (0003). Organizations (0004) are
+ * applied only when a scenario names them.
+ */
+const DEFAULT_MIGRATIONS = Object.freeze(['0001', '0002', '0003']);
+const MIGRATIONS = DEFAULT_MIGRATIONS.map(migrationSql);
 const [MIGRATION] = MIGRATIONS;
 
 /** Supabase's API roles: cluster-wide, so created only when missing (a parallel run may race). */
@@ -192,14 +224,70 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authen
 `;
 
 /**
- * A new database with the Supabase stub and the migration applied twice; dropped after the scenario
- * (t.after). db.query runs as the connecting superuser; db.pool is for transactions of one's own.
+ * The cluster role migration 0004 relies on beyond ROLES, created only when missing: the web
+ * gateway's own role, which the migration also creates when missing.
  */
-async function supabaseDatabase(t) {
+const ORGANIZATION_ROLES = [
+  `DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'threatlint_gateway') THEN
+    CREATE ROLE threatlint_gateway NOLOGIN;
+  END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+END $$`,
+];
+
+/**
+ * What migration 0004 relies on beyond SUPABASE_STUB, as a project has it: auth.identities (one row
+ * per provider account of a user; GitHub's provider_id is the account number and identity_data what
+ * GitHub answered at the last sign-in), auth.users' last_sign_in_at and the metadata a user can edit,
+ * service_role's rights on the auth and storage schemas, and the (empty) supabase_realtime
+ * publication.
+ */
+const ORGANIZATIONS_STUB = `
+ALTER TABLE auth.users
+  ADD COLUMN last_sign_in_at timestamptz,
+  ADD COLUMN raw_app_meta_data jsonb,
+  ADD COLUMN raw_user_meta_data jsonb;
+CREATE TABLE auth.identities (
+  provider_id text NOT NULL,
+  user_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  identity_data jsonb NOT NULL,
+  provider text NOT NULL,
+  last_sign_in_at timestamptz,
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now(),
+  email text GENERATED ALWAYS AS (lower(identity_data ->> 'email')) STORED,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  CONSTRAINT identities_provider_id_provider_unique UNIQUE (provider, provider_id)
+);
+CREATE INDEX identities_user_id_idx ON auth.identities (user_id);
+
+GRANT USAGE ON SCHEMA auth, storage TO service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA auth TO service_role;
+GRANT ALL ON storage.objects, storage.buckets TO service_role;
+
+CREATE PUBLICATION supabase_realtime;
+`;
+
+/**
+ * A new database with the Supabase stub and the default migrations (0001 to 0003) applied twice;
+ * dropped after the scenario (t.after). db.query runs as the connecting superuser; db.pool is for
+ * transactions of one's own.
+ *
+ * options.migrations (such as ['0001', '0002', '0003', '0004']) applies those migrations in order
+ * and the last one again, over a stub that also has what 0004 relies on (ORGANIZATIONS_STUB); an
+ * empty list applies none. db.migrate(version) applies one migration again, and db.migrate() every
+ * default one.
+ */
+async function supabaseDatabase(t, options = {}) {
   const { Pool } = require('pg');
+  const organizations = options.migrations !== undefined;
+  const migrations = organizations ? [...options.migrations] : [...DEFAULT_MIGRATIONS];
   const name = `threatlint_supabase_${crypto.randomBytes(6).toString('hex')}`;
   const admin = new Pool({ connectionString: DATABASE_URL, max: 1 });
   await admin.query(ROLES);
+  if (organizations) for (const roles of ORGANIZATION_ROLES) await admin.query(roles);
   await admin.query(`CREATE DATABASE ${name} TEMPLATE template0 ENCODING 'UTF8'`);
   const url = new URL(DATABASE_URL);
   url.pathname = `/${name}`;
@@ -217,7 +305,9 @@ async function supabaseDatabase(t) {
     /** Run (in order) before the drop: what still uses the database, such as a Workbench, closes. */
     beforeDrop: [],
     query: (sql, params = []) => pool.query(sql, params),
-    migrate: async () => {
+    /** Applies migration <version> again, or with no version every default migration in order. */
+    migrate: async version => {
+      if (version !== undefined) return pool.query(migrationSql(version));
       for (const migration of MIGRATIONS) await pool.query(migration);
     },
     drop() {
@@ -237,9 +327,203 @@ async function supabaseDatabase(t) {
   };
   t.after(() => db.drop());
   await pool.query(SUPABASE_STUB);
-  await db.migrate();
-  await db.migrate();
+  if (organizations) {
+    await pool.query(ORGANIZATIONS_STUB);
+    for (const version of migrations) await db.migrate(version);
+    if (migrations.length) await db.migrate(migrations.at(-1));
+  } else {
+    await db.migrate();
+    await db.migrate();
+  }
   return db;
+}
+
+// ── Acting as a person or as the gateway (migration 0004) ────────────────────
+
+/**
+ * Who a signed-in person is to PostgREST: SET LOCAL ROLE authenticated with request.jwt.claims
+ * { sub, role: 'authenticated', is_anonymous }. claims replaces or adds claims (a JWT whose role is
+ * not authenticated, a missing sub).
+ */
+function personRole(person, { anonymous = false, claims = {} } = {}) {
+  return {
+    role: 'authenticated',
+    claims: { sub: person.userId, role: 'authenticated', is_anonymous: anonymous, ...claims },
+  };
+}
+
+/** The web gateway: SET LOCAL ROLE threatlint_gateway, with no JWT claims. */
+const GATEWAY_ROLE = Object.freeze({ role: 'threatlint_gateway', claims: null });
+/** A request without a token: PostgREST's anon role. */
+const ANON_ROLE = Object.freeze({ role: 'anon', claims: Object.freeze({ role: 'anon' }) });
+
+/**
+ * A transaction acting as who ({ role, claims }), as PostgREST runs a request: { client, pid,
+ * end(commit) }. The claims are set for the transaction only, so a pooled connection keeps none.
+ */
+async function transaction(db, who) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SET LOCAL ROLE ${who.role}`);
+    if (who.claims)
+      await client.query("SELECT set_config('request.jwt.claims', $1, true)", [
+        JSON.stringify(who.claims),
+      ]);
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    client.release();
+    throw error;
+  }
+  const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+  let ended = false;
+  return {
+    client,
+    pid,
+    async end(commit) {
+      if (ended) return;
+      ended = true;
+      try {
+        await client.query(commit ? 'COMMIT' : 'ROLLBACK');
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+/** One statement as who, in its own transaction: committed, or rolled back when it fails. */
+async function runAs(db, who, sql, params = []) {
+  const request = await transaction(db, who);
+  try {
+    const result = await request.client.query(sql, params);
+    await request.end(true);
+    return result;
+  } catch (error) {
+    await request.end(false).catch(() => {});
+    throw error;
+  }
+}
+
+/** One statement as the signed-in person ({ userId }). */
+const asPerson = (db, person, sql, params = []) => runAs(db, personRole(person), sql, params);
+/** One statement as the web gateway's role. */
+const asGateway = (db, sql, params = []) => runAs(db, GATEWAY_ROLE, sql, params);
+
+/**
+ * An auth.identities row of user userId, as Supabase Auth writes one at a sign-in: provider,
+ * provider_id, identity_data and last_sign_in_at (signedInAt, else the database's now()).
+ */
+async function addIdentity(db, userId, { provider, providerId, identityData, signedInAt = null }) {
+  const { rows } = await db.query(
+    `INSERT INTO auth.identities (user_id, provider, provider_id, identity_data, last_sign_in_at)
+     VALUES ($1, $2, $3, $4, coalesce($5::timestamptz, now()))
+     RETURNING id::text`,
+    [userId, provider, String(providerId), JSON.stringify(identityData), signedInAt],
+  );
+  return rows[0].id;
+}
+
+/** identity_data as Supabase's GitHub provider fills it from GitHub's answer. */
+function githubIdentityData({ githubId, login, name, email, emailVerified = true }) {
+  return {
+    iss: 'https://api.github.com',
+    sub: String(githubId),
+    provider_id: String(githubId),
+    preferred_username: login,
+    user_name: login,
+    full_name: name,
+    email,
+    email_verified: emailVerified,
+    phone_verified: false,
+  };
+}
+
+/**
+ * A person who signed in with GitHub: an auth.users row (userId) and one github identity whose
+ * provider_id is the account number (githubId), with identity_data { preferred_username, user_name,
+ * full_name, email, email_verified } and last_sign_in_at (signedInAt, else now()). anonymous marks the
+ * user as an anonymous sign-in; userMetadata is what the person could edit themselves.
+ */
+async function addGithubPerson(
+  db,
+  {
+    userId,
+    githubId,
+    login,
+    name = null,
+    email = null,
+    emailVerified = true,
+    signedInAt = null,
+    anonymous = false,
+    userMetadata = {},
+  },
+) {
+  await db.query(
+    `INSERT INTO auth.users (id, email, email_confirmed_at, is_anonymous, last_sign_in_at,
+       raw_app_meta_data, raw_user_meta_data)
+     VALUES ($1, $2, CASE WHEN $3 THEN now() END, $4, coalesce($5::timestamptz, now()),
+       '{"provider": "github", "providers": ["github"]}', $6)`,
+    [userId, email, emailVerified, anonymous, signedInAt, JSON.stringify(userMetadata)],
+  );
+  return addIdentity(db, userId, {
+    provider: 'github',
+    providerId: githubId,
+    identityData: githubIdentityData({ githubId, login, name, email, emailVerified }),
+    signedInAt,
+  });
+}
+
+/**
+ * The person ({ userId }) signs in with GitHub again: last_sign_in_at moves to at (else now()) and
+ * identity_data takes what GitHub answers now: login (preferred_username and user_name), name
+ * (full_name), email and emailVerified, each only when given.
+ */
+async function signInAgain(db, person, { login, name, email, emailVerified, at = null } = {}) {
+  const changes = {};
+  if (login !== undefined) Object.assign(changes, { preferred_username: login, user_name: login });
+  if (name !== undefined) changes.full_name = name;
+  if (email !== undefined) changes.email = email;
+  if (emailVerified !== undefined) changes.email_verified = emailVerified;
+  await db.query(
+    `UPDATE auth.identities
+     SET last_sign_in_at = coalesce($2::timestamptz, now()),
+         identity_data = identity_data || $3::jsonb, updated_at = now()
+     WHERE user_id = $1 AND provider = 'github'`,
+    [person.userId, at, JSON.stringify(changes)],
+  );
+  await db.query(
+    'UPDATE auth.users SET last_sign_in_at = coalesce($2::timestamptz, now()) WHERE id = $1',
+    [person.userId, at],
+  );
+}
+
+/**
+ * What the Storage API does for an upload by who: an insert into storage.objects through the
+ * policies, owner_id = the caller's sub, metadata { size, mimetype } and user_metadata ({} when the
+ * upload sends none, as Storage writes it). upsert replaces an existing object as x-upsert does.
+ */
+function uploadAs(
+  db,
+  who,
+  name,
+  { size = 90, mimetype = 'text/markdown', userMetadata = {}, upsert = false } = {},
+) {
+  return runAs(
+    db,
+    who,
+    `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata, user_metadata)
+     VALUES ($1, $2, $3, $4, $5)
+     ${upsert ? 'ON CONFLICT (bucket_id, name) DO UPDATE SET owner_id = excluded.owner_id, metadata = excluded.metadata, user_metadata = excluded.user_metadata, updated_at = now()' : ''}
+     RETURNING id`,
+    [
+      BUCKET,
+      name,
+      who.claims?.sub ?? null,
+      JSON.stringify({ size, mimetype }),
+      userMetadata === null ? null : JSON.stringify(userMetadata),
+    ],
+  );
 }
 
 // ── The project ──────────────────────────────────────────────────────────────
@@ -1143,12 +1427,27 @@ module.exports = {
   supabaseProject,
   loopbackUrl,
   postgrestStatus,
+  migrationSql,
+  personRole,
+  transaction,
+  runAs,
+  asPerson,
+  asGateway,
+  addIdentity,
+  githubIdentityData,
+  addGithubPerson,
+  signInAgain,
+  uploadAs,
   SKIP,
   DATABASE_URL,
   MIGRATION,
   MIGRATIONS,
   ROLES,
   SUPABASE_STUB,
+  ORGANIZATION_ROLES,
+  ORGANIZATIONS_STUB,
+  GATEWAY_ROLE,
+  ANON_ROLE,
   PROJECT_URL,
   PUBLISHABLE_KEY,
   SECRET_KEY,

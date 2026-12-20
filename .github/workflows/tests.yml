@@ -127,6 +127,7 @@ jobs:
           tests/library-database-integration.test.cjs
           tests/library-worker-gateway-e2e.test.cjs
           tests/shared-library-e2e.test.cjs
+          tests/shared-library-orgs-rls.test.cjs
           tests/shared-library-rls.test.cjs
           tests/web-entrypoints.test.cjs
 

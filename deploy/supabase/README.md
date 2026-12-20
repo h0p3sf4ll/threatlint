@@ -27,6 +27,8 @@ The first two create:
 | schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
 | bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
 
+A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004).
+
 ## 0. Before you start
 
 Use a project for this library only, or one whose other users you trust with the project's Auth settings: the settings below apply to the whole project. Dashboard labels change from time to time; the paths below are the current ones.
@@ -61,9 +63,9 @@ Apply `0001_threatlint_shared_library.sql`, then `0002_threatlint_gateway_direct
 
 The migration stops with a clear error if the project has no `auth` or `storage` schema, or if it runs as a role that cannot bypass row level security. Its helper functions read `storage.objects`, so they need `postgres`. The second migration stops if the first is missing, or if the project has no `service_role` role.
 
-You can apply each again at any time. The third only replaces its function, which keeps its grants.
+You can apply each again at any time, until migration 0004 is applied ([step 8](#8-organizations-migration-0004)): from then on the first and third refuse to run. The third only replaces its function, which keeps its grants.
 
-The repository's tests apply all three migrations, in order and twice, to a real PostgreSQL database with Supabase's API roles, `auth` and `storage` stubbed as a project has them ([web/tests/helpers/supabase-pg.cjs](../../web/tests/helpers/supabase-pg.cjs)), and check the row level security, the functions (the agent filter of the third included) and the Workbench against them. CI runs them on every pull request and on pushes to `main` and `feature/**` branches (the **PostgreSQL tests** job of [tests.yml](../../.github/workflows/tests.yml)). To run them yourself, set `THREATLINT_TEST_DATABASE_URL` to a superuser URL of a throwaway PostgreSQL on this machine (for example `postgres://postgres@127.0.0.1:5432/postgres`) and run `npm --prefix web test`; without it these tests are skipped.
+The repository's tests apply all three migrations, in order and twice, to a real PostgreSQL database with Supabase's API roles, `auth` and `storage` stubbed as a project has them ([web/tests/helpers/supabase-pg.cjs](../../web/tests/helpers/supabase-pg.cjs)), and check the row level security, the functions (the agent filter of the third included) and the Workbench against them. A separate suite ([web/tests/shared-library-orgs-rls.test.cjs](../../web/tests/shared-library-orgs-rls.test.cjs)) applies 0004 after them, twice, checks its organization rules and checks that the first and third then refuse. CI runs them on every pull request and on pushes to `main` and `feature/**` branches (the **PostgreSQL tests** job of [tests.yml](../../.github/workflows/tests.yml)). To run them yourself, set `THREATLINT_TEST_DATABASE_URL` to a superuser URL of a throwaway PostgreSQL on this machine (for example `postgres://postgres@127.0.0.1:5432/postgres`) and run `npm --prefix web test`; without it these tests are skipped.
 
 The first two can be applied again too: they create only what is missing, replace their functions, drop and recreate their policies and triggers, and apply their grants again. The first also makes the bucket private again with its limits, even if someone changed them in the Dashboard.
 
@@ -257,6 +259,147 @@ Then select it in **Authentication → Hooks → Before User Created** (Postgres
 
 - **Storage:** the bucket checks its own caps, separately from the quotas above: each member's folder holds fewer than 6,100 files and less than 2 GiB + 128 MiB, counting replaced and refused files until a member's Workbench cleans them up, an hour or more after their upload. These caps are approximate under concurrent uploads: uploads of one member that run at the same moment are checked together and can pass a cap by their number times 32 MiB, after which further uploads are refused. Uploads still in progress (resumable or S3 multipart uploads) are not counted at all. A file with custom metadata (Storage's `x-metadata`) is refused, because nothing would count it. If you do not use Storage's S3 protocol, turn it off in the project's Storage settings (S3 connection).
 
+## 8. Organizations (migration 0004)
+
+Migration 0004 changes the library from one list of members to organizations. A person is their GitHub account. Anyone who signs in with GitHub can create an organization. Its administrators add people by GitHub account or invite them by GitHub username, and each person gets a role: administrator, analyst or viewer. Invitations by email address are sent from a Threatlint web gateway, which keeps the addresses encrypted in the tables of migration 0002; when the invited person accepts and signs in with GitHub, the gateway adds their account. Each organization has its own library. The database contract is [organizations-contract.md](organizations-contract.md).
+
+Nothing in these tables is ever deleted. A membership, an invitation or a report ends with a status and a time and keeps its row, and a trigger refuses every `delete` and `truncate` on them, also yours in the SQL editor, even with `session_replication_role` set to `replica`. Once 0004 is applied, the introduction at the top of this page (how it works, and the table of what the migrations create), step 0's **Sign-ups** and **Providers** rows, steps 2, 3, 5 and 7 and the Troubleshooting table (but its rows that name migration 0004) describe the library it replaces, not the organizations. 0004 needs the GitHub provider instead, which is configured with the organizations release. Members sign in with GitHub only, not with an email code (see [Sign-in with GitHub only](#sign-in-with-github-only) below); administrators and analysts may delete any report of their organization, not only their own; deleting a Supabase user keeps their person, memberships and reports (only the links to the user are cleared: the person's Supabase user, and the uploader of each version they published, the one change the triggers let through on a version), the purge of deleted reports in step 7 is refused, and a deleted report keeps the texts, findings and file records of every version it had (see [Deleted reports](#deleted-reports) below).
+
+**Do not apply it yet to a project members use.** It replaces this library's members table, reports, findings and functions. A Threatlint release without organization support can then neither sign in to the library nor publish. Apply it only when a Threatlint release whose notes say the team library uses organizations is out for the desktop app and for any web gateway that uses this project. Sign-in with GitHub is set up as part of that release.
+
+### What happens to this library
+
+Nothing needs emptying. On its first run, the migration moves this library's three tables into the private schema as `threatlint_private.archive_0001_members`, `archive_0001_reports` and `archive_0001_findings`, unchanged, where no member, key or function reaches them. If you turned Realtime on for one of them (you added it to the `supabase_realtime` publication), it takes that table out of the publication first; a publication of every table, or of every table of schema `public`, is refused instead (see [Apply it](#apply-it)). Their files stay in the `threatlint-reports` bucket, where no policy reaches them either. Organizations start empty: nothing of this library is carried into them. Ask members to keep what they need; each Workbench keeps its own reports on its own computer.
+
+### Apply it
+
+Apply it after 0001, 0002 and 0003, as the project's `postgres` role, in one transaction. It does not need 0003: that one only replaces the report list of 0001, which 0004 replaces with its own (its agent filter lists reports published under an agent's retired id too).
+
+- **SQL editor:** paste the whole file and run it.
+- **Supabase MCP:** call `apply_migration` with the name `threatlint_organizations` and the file's content, from an interactive session (see step 1).
+- **psql:** `psql --single-transaction -v ON_ERROR_STOP=1 -f 0004_threatlint_organizations.sql`, connected as `postgres`.
+
+None of its tables may be in Realtime's `supabase_realtime` publication. Of the tables you turned Realtime on for one by one, this library's three need nothing: the first application takes them out (see [What happens to this library](#what-happens-to-this-library)). Any other table of these migrations in the publication, such as one of 0002's invitation tables or a table of 0004 added after it was applied, stops the migration at its closing check, changing nothing, with `Verification failed: <table> is in the supabase_realtime publication`: take that table out (`alter publication supabase_realtime drop table <table>`) and apply 0004 again. A publication `FOR ALL TABLES`, or `FOR TABLES IN SCHEMA public`, would publish every table of this library and of 0002, and no table can be taken out of it, so the migration refuses it before changing anything, with a message naming the publication and what to do: for a schema, `alter publication supabase_realtime drop tables in schema public` and then `alter publication supabase_realtime add table <table>` for each table you stream; for all tables, `drop publication supabase_realtime; create publication supabase_realtime;` and then the same `add table` for each. Apply 0004 again afterwards.
+
+It ends by checking its own grants, function settings, no-delete triggers and storage policies, and that none of its tables is in the `supabase_realtime` publication, and fails, changing nothing, if any of them is off. You can apply it again at any time, and 0002 too. Once it is applied, migrations 0001 and 0003 refuse to run. Check the result:
+
+```sql
+select version, applied_at from threatlint_private.schema_version;
+-- 0004 | <when you applied it>
+```
+
+### Sign-in with GitHub only
+
+A person is their GitHub account, and an account that can also sign in another way is refused (`not_signed_in`). Supabase links a GitHub sign-in to an existing user with the same verified email address, so a member of this library who signs in with GitHub keeps their email sign-in too. Remove the other sign-in methods of every user who has GitHub; the users and everything else stay:
+
+```sql
+delete from auth.identities i
+where i.provider <> 'github'
+  and exists (select 1 from auth.identities g where g.user_id = i.user_id and g.provider = 'github');
+```
+
+A GitHub name that holds an at sign (`@`, or its full-width or small form), such as an email address or a handle like `Jane (@jane.doe)`, is never stored: the member keeps the name stored before, if any, or is shown by their GitHub login.
+
+### Deleted reports
+
+A report deleted in Threatlint keeps its row, so a Workbench never publishes it again, and nothing of it is cleared: every version it had keeps its texts (title, label, source label, workspace, summary, quality notes, conversion note, upload record and local record), its findings and its file records, and the report keeps the time of its last publish. What a published version says never changes, so no publish rewrites an earlier version. No member reads a deleted report's texts: the library answers it only as a deleted id. Supabase's database backups also hold these texts for their retention period.
+
+To remove the texts of one deleted report, for example one published with a secret in it, find its organization's id and its id:
+
+```sql
+select r.org_id, r.id, v.title from public.threatlint_reports r
+  join public.threatlint_report_versions v
+    on v.org_id = r.org_id and v.report_id = r.id and v.version = r.version
+  join threatlint_private.organizations o on o.id = r.org_id
+where o.slug = 'acme' and r.deleted_at is not null;
+```
+
+Then run this in the SQL editor, with `<org_id>` and `<report id>` replaced, in one transaction. It turns the triggers that keep versions and findings unchanged off and on again, and changes the versions and findings of a deleted report only; every row stays:
+
+```sql
+begin;
+alter table public.threatlint_report_versions disable trigger threatlint_report_versions_append_only;
+alter table public.threatlint_findings disable trigger threatlint_findings_append_only;
+update public.threatlint_report_versions v
+set title = 'Deleted report', label = '', source_label = '', workspace = '', summary = '',
+  quality = '{}', conversion_note = '', upload = null, local = null
+where (v.org_id, v.report_id) in (
+  select r.org_id, r.id from public.threatlint_reports r
+  where r.org_id = '<org_id>' and r.id = '<report id>' and r.deleted_at is not null
+);
+update public.threatlint_findings f
+set title = '', body = '', evidence = '[]', rule = '', cwe = '', scanner = '', location = null,
+  fingerprint = '', disposition = ''
+where (f.org_id, f.report_id) in (
+  select r.org_id, r.id from public.threatlint_reports r
+  where r.org_id = '<org_id>' and r.id = '<report id>' and r.deleted_at is not null
+);
+alter table public.threatlint_findings enable always trigger threatlint_findings_append_only;
+alter table public.threatlint_report_versions enable always trigger threatlint_report_versions_append_only;
+commit;
+```
+
+Its files are under `<org_id>/<report id>/` in the `threatlint-reports` bucket: delete any left there in **Storage**.
+
+### Connect the web gateway
+
+The migration creates the Postgres role `threatlint_gateway` without a login. A web gateway connects as this role. It can call the gateway functions (`public.threatlint_gw_*`) and nothing else: no table, no file, and no bypass of row level security. The desktop app never uses it.
+
+1. Connect with psql as `postgres` and set the role's password:
+
+   ```text
+   \password threatlint_gateway
+   ```
+
+   psql asks for the password twice and sends only its hash. Use a long random value, such as the output of `openssl rand -base64 33`. Avoid `alter role … password '…'` in the SQL editor: the editor keeps the statement, password included, in its history.
+
+2. Allow it to log in:
+
+   ```sql
+   alter role threatlint_gateway login connection limit 20;
+   ```
+
+3. Give the gateway the **Session pooler** connection string from the project's **Connect** dialog, with the user `postgres.<project ref>` changed to `threatlint_gateway.<project ref>` and your password in place of `[YOUR-PASSWORD]`:
+
+   ```text
+   postgresql://threatlint_gateway.abcdefghijklmnopqrst:<password>@<pooler host>:5432/postgres
+   ```
+
+   This string is a secret. Keep it only in the gateway server's environment.
+
+To cut the gateway off, run `alter role threatlint_gateway nologin;`. New connections are refused at once; restart the gateway to end the ones already open. To rotate the password, set a new one (step 1), update the gateway, then restart it.
+
+### Limits and organizations
+
+The limits live in one row of `threatlint_private.settings`. The defaults: 200 reports and 500 MiB for each organization, 2,000 reports and 2 GiB for each person across all their organizations, 10 organizations per creator (3 a day), 500 members and 200 pending invitations per organization, 100 additions per organization an hour, 500 new organizations and 5,000 new people a day across the project, and 20 GiB of uploads a day. Change one with, for example:
+
+```sql
+update threatlint_private.settings set members_per_org = 1000;
+```
+
+To stop people creating organizations, set `organizations_enabled = false`. Existing organizations keep working.
+
+Give one organization its own quotas, or suspend it so that nobody can publish to it (members still read):
+
+```sql
+update threatlint_private.organizations
+set report_quota = 1000, byte_quota = 5368709120
+where slug = 'acme';
+
+update threatlint_private.organizations set suspended_at = now() where slug = 'acme';
+```
+
+Nothing published is deleted, so what every version keeps is bounded as well: a person may have ten times their report quota in reports, deleted ones included, `person_history_rows` findings and file records of every version (a million unless you change it), and texts of every version and of its findings up to ten times their byte quota; the texts of every version of an organization's reports and of their findings may take up to ten times its byte quota. One member's share of an organization's bound, the texts of every version of their reports there and of their findings, deleted ones included, is twice its byte quota, a fifth of the bound, so no one member (a hostile one, or one whose GitHub account was taken over) can fill it and stop the others publishing there. Every new version counts its texts, with findings or without, as they are stored: every text and jsonb column of the version and of its findings (the ids, title, label, source label, workspace, summary, conversion note, quality notes, upload and local records, and each finding's texts and evidence) at its stored size, compressed or not, which the database knows without reading the texts. The quotas above still measure a report's current version as the Workbench does. Publishing an earlier version again adds nothing. A publish past one of these bounds is refused (`ownerRows` or `scopeRows`); a report deleted or republished, or a member removed, frees none of it. Only you can free them: raise `person_report_quota`, `person_history_rows` or `person_byte_quota` in `threatlint_private.settings` for a person's bounds, or an organization's `byte_quota` (above), which raises each member's share too. Redacting deleted reports ([Deleted reports](#deleted-reports)) frees the bytes of their texts, not their rows.
+
+Uploads stop for organizations on the default quotas, or with either quota lowered, once the project has stored three quarters of the day's upload allowance, so the last quarter stays for organizations with a quota you raised above the default and neither lowered below it. This compares with the current defaults: if you lower a default below a quota you set to throttle an organization, lower that organization's quota too.
+
+Every change made through the desktop app or the web gateway (to organizations, members, invitations and reports) is recorded in `threatlint_private.events`; changes you make in the SQL editor (settings, quotas, suspensions, a redaction) are not:
+
+```sql
+select at, actor, org_id, kind, subject_github_id, role, reason
+from threatlint_private.events order by id desc limit 50;
+```
+
 ## Troubleshooting
 
 | A member sees | Cause and fix |
@@ -267,4 +410,10 @@ Then select it in **Authentication → Hooks → Before User Created** (Postgres
 | "Too many requests" | Supabase's Auth rate limits: wait, or raise the email limit with custom SMTP (step 0). |
 | "… you are not a member of this library yet" | The user exists but has no `threatlint_members` row: step 3, item 2. |
 | A report stays unpublished with a quota message | The member or library is at a quota (step 7): delete reports that are no longer needed. |
-| "… counting the … you deleted" | The member has 20,000 rows with their deleted reports: purge old deleted reports (step 7, Deleted reports). |
+| "… counting the … you deleted" | The member has 20,000 rows with their deleted reports: purge old deleted reports (step 7, Deleted reports). With migration 0004, deleted reports are never purged (the purge is refused) and the member may have ten times `person_report_quota` reports, deleted ones included: raise `person_report_quota` in `threatlint_private.settings` (step 8, [Limits and organizations](#limits-and-organizations)). |
+| "… findings and files of yours …" (migration 0004) | The member's findings and file records of every version, deleted reports included, reached `person_history_rows` (step 8, [Limits and organizations](#limits-and-organizations)): raise `person_history_rows` in `threatlint_private.settings`. Redacting deleted reports does not free it, as their rows stay. |
+| "… of your reports, deleted ones included … one person may keep" (migration 0004) | The texts of every version the member published, in every organization and deleted reports included, reached ten times `person_byte_quota` (step 8, [Limits and organizations](#limits-and-organizations)): raise `person_byte_quota` in `threatlint_private.settings`, or redact the member's deleted reports ([Deleted reports](#deleted-reports)). |
+| "… one member may keep there" (migration 0004) | The texts of every version the member published in that organization, deleted reports included, reached their share, twice its byte quota (step 8, [Limits and organizations](#limits-and-organizations)): raise the organization's `byte_quota`, which raises every member's share, or redact the member's deleted reports there ([Deleted reports](#deleted-reports)). |
+| "… of this organization's reports …" (migration 0004) | The texts of every version of the organization's reports, deleted ones included, reached ten times its byte quota (step 8, [Limits and organizations](#limits-and-organizations)): raise the organization's `byte_quota`, or redact deleted reports there ([Deleted reports](#deleted-reports)). |
+| "… you already keep … reports across your organizations", "… this organization already holds … reports", "… would take your reports past …" or "… would take this organization past …" (migration 0004) | A quota on the current versions of live reports (step 8, [Limits and organizations](#limits-and-organizations)): members delete reports they no longer need, or you raise `person_report_quota` or `person_byte_quota` in `threatlint_private.settings`, or the organization's `report_quota` or `byte_quota`. |
+| "Verification failed: … is in the supabase_realtime publication" (migration 0004) | A table of 0002 or 0004 is in Realtime's publication: take it out (`alter publication supabase_realtime drop table <table>`) and apply 0004 again (step 8, [Apply it](#apply-it)). |
