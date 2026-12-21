@@ -400,7 +400,7 @@ set search_path = pg_catalog, pg_temp
 as $$
   select nullif(btrim(left(btrim(regexp_replace(
     coalesce(p_value, ''),
-    '[[:cntrl:]\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁩﻿]',
+    '[[:cntrl:]\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]',
     '', 'g'
   )), p_max)), '')
 $$;
@@ -521,7 +521,7 @@ create table if not exists threatlint_private.organizations (
   name text not null constraint organizations_name_check check (
     char_length(name) between 1 and 80
     and name = btrim(name)
-    and name !~ '[[:cntrl:]\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁩﻿]'
+    and name !~ '[[:cntrl:]\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]'
   ),
   created_by bigint check (created_by > 0),
   -- The client's id of the create request: the same request answers the same organization.
@@ -549,7 +549,7 @@ create table if not exists threatlint_private.people (
     display_name is null or (
       char_length(display_name) between 1 and 255
       and display_name = btrim(display_name)
-      and display_name !~ '[[:cntrl:]\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁩﻿]'
+      and display_name !~ '[[:cntrl:]\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]'
       and strpos(normalize(display_name, nfkc), '@') = 0
     )
   ),
@@ -2051,7 +2051,7 @@ begin
     where o.created_by = p_actor and o.creation_request = p_request;
   if not found then
     if v_name is null or char_length(v_name) not between 1 and 80
-        or v_name ~ '[[:cntrl:]\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁩﻿]' then
+        or v_name ~ '[[:cntrl:]\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]' then
       perform threatlint_private.refuse(
         'invalid', 'an organization name is 1 to 80 characters on one line, without hidden characters'
       );

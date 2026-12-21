@@ -2193,7 +2193,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
         [fresh(), 'blank-name', '   '],
         [fresh(), 'long-name', 'x'.repeat(81)],
         [fresh(), 'control-name', 'North\u0007wind'],
-        [fresh(), 'bidi-name', '‮Northwind'],
+        [fresh(), 'bidi-name', '\u202eNorthwind'],
       ];
       for (const [id, slug, name] of cases)
         await assert.rejects(insert(id, slug, name), violates, JSON.stringify([id, slug, name]));
@@ -2815,9 +2815,9 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
         'Acme\u0007',
         'Ac\nme',
         'Acme\u007f',
-        'Acme‮evil',
-        '⁦Acme',
-        'Acme‏',
+        'Acme\u202eevil',
+        '\u2066Acme',
+        'Acme\u200f',
         null,
       ])
         await assert.rejects(create(name), INVALID, JSON.stringify(name));
