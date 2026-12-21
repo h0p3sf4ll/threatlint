@@ -133,9 +133,11 @@ function probe({ setup = '', timed, cleanup = '' }) {
       const files = Object.keys(require.cache).map(file => file.split(String.fromCharCode(92)).join('/'));
       const found = Object.fromEntries(Object.entries(heavy).map(([name, needle]) => [name, files.some(file => file.includes('/node_modules/' + needle))]));
       console.log(JSON.stringify({ ms, modules: files.length, heavy: found }));
+      // Only the clean-up is cut short: a slow machine must still get to print its measurement.
+      // A probe that hangs before then is stopped by isolatedNode's timeout.
+      setTimeout(() => process.exit(0), 5000).unref();
       try { ${cleanup} } catch {}
     })().then(() => process.exit(0), error => { console.error(error.message); process.exit(1); });
-    setTimeout(() => process.exit(0), 5000).unref();
   `;
 }
 
