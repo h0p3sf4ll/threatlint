@@ -411,6 +411,8 @@ describe('Feature: npm start exchanges one-time launch links for the secret', ()
   });
 
   it('Scenario: Given npm start with a secret and links issued, when a child process starts with the environment, then no launch value reaches it', async t => {
+    // The host may already have names like this (macOS runners do), so only new ones count.
+    const namesBefore = new Set(Object.keys(process.env));
     const { harness, tokens } = await npmStart(t);
     const link = tokens.link();
     const [, , token] = LINK.exec(link);
@@ -419,9 +421,9 @@ describe('Feature: npm start exchanges one-time launch links for the secret', ()
       assert.equal(value.includes(secret), false, name);
       assert.equal(value.includes(token), false, name);
     }
-    assert.equal(
-      Object.keys(process.env).some(name => /launch/i.test(name)),
-      false,
+    assert.deepEqual(
+      Object.keys(process.env).filter(name => !namesBefore.has(name) && /launch/i.test(name)),
+      [],
     );
     // Every tool the Workbench starts copies process.env (python-cli.cjs, report-writer.cjs, …).
     const child = spawnSync(
