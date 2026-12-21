@@ -2000,6 +2000,27 @@
     background: var(--surface2);
     border-color: var(--amber);
   }
+  /* npm start without its launch link (launch-secret.js): the message covers the whole page. */
+  .launch-required {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    background: var(--bg);
+  }
+  .launch-required p {
+    max-width: 560px;
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.6;
+  }
+  .launch-link-status {
+    max-width: 260px;
+    overflow-wrap: anywhere;
+  }
   @keyframes appear {
     from {
       opacity: 0.3;

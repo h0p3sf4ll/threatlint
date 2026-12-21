@@ -238,7 +238,7 @@ describe('Feature: whitespace at the edge of a static container never renders be
   it('Scenario: Given index.html and the scripts it loads when every container holding edge whitespace next to inline content that a script inserts into at that edge is listed then each is the recorded one, for the recorded reason', () => {
     const { lines, open } = inventory('index.html');
     assert.deepEqual(lines, [
-      'body (end <output>) <- sidekick.js append: removed at once; two-shell.js append: removed at once; finding-intelligence.js append: removed at once',
+      'body (end <output>) <- launch-secret.js append: inserts a div; sidekick.js append: removed at once; two-shell.js append: removed at once; finding-intelligence.js append: removed at once',
       'p#twoshell-model.small.subtle (end text "Checking your model settings…") <- two-shell.js append: emptied first',
       'form#fpreview-form.settings-card.fpreview-form (start <label>, inside <textarea>) <- unified-workflows.js escapes (Property): stored in panels, whose only use sets hidden',
       "form#scanimport-form.settings-card.scanimport-form (inside <input>) <- scan-import.js insertBefore: inserts batchControls()' fieldset before div.settings-actions",

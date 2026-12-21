@@ -7,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { _electron: electron } = require('playwright');
 const { SKILL_MAP } = require('../lib/agents.cjs');
+const { saveReportFromPage } = require('./helpers/desktop-report.cjs');
 
 // Electron needs a display. Linux CI and SSH sessions have none unless run under xvfb-run.
 const headlessLinux =
@@ -39,6 +40,17 @@ else
     if (!process.env.THREATLINT_DESKTOP_EXECUTABLE) args.unshift(path.resolve(__dirname, '..'));
     let application, reservedPort;
     const errors = [];
+    /** The downloads the main process has finished (see will-download below), once `count` have. */
+    async function finishedDownloads(count) {
+      for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+        const finished = await application.evaluate(() =>
+          globalThis.threatlintSmokeDownloads.filter(entry => entry.state !== null),
+        );
+        if (finished.length >= count) return finished;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error(`${count} downloads did not finish`);
+    }
     async function launchWorkbench() {
       application = await electron.launch({ executablePath, args, env });
       assert.equal(
@@ -102,6 +114,73 @@ else
         contextIsolation: true,
         nodeIntegration: false,
       });
+      // The per-launch secret (lib/launch-secret.cjs): the window was online above, so its fetches and
+      // the WebSocket carried the cookie. It is a session cookie that page scripts cannot read, and a
+      // request without it, from any other program on this computer, is refused.
+      const workbenchOrigin = new URL(page.url()).origin;
+      const launchCookies = await application.evaluate(
+        ({ session }, url) =>
+          session.defaultSession.cookies.get({ url, name: 'threatlint_launch' }),
+        workbenchOrigin,
+      );
+      assert.equal(launchCookies.length, 1, 'the window has one launch cookie');
+      assert.deepEqual(
+        {
+          httpOnly: launchCookies[0].httpOnly,
+          sameSite: launchCookies[0].sameSite,
+          session: launchCookies[0].session,
+        },
+        { httpOnly: true, sameSite: 'strict', session: true },
+      );
+      assert.equal(await page.evaluate(() => document.cookie.includes('threatlint_launch')), false);
+      const withoutSecret = await fetch(`${workbenchOrigin}/api/access`);
+      assert.equal(withoutSecret.status, 403);
+      assert.equal((await withoutSecret.json()).code, 'launch_secret_required');
+      // Downloads carry it too. A download link the page clicks sends the window's cookie; window.open
+      // of a report reaches setWindowOpenHandler, whose downloadURL (a download no page starts) sends
+      // the secret as a header. Each must save the report itself, not a refusal. The report is saved
+      // by the page (helpers/desktop-report.cjs, which the CI smoke
+      // desktop-launch-cookie-browser-smoke.cjs runs in Chromium): its POSTs carry the cookie as well.
+      const repository = path.join(userData, 'repository');
+      fs.mkdirSync(repository);
+      const markdown = '# Synthetic desktop download\n\nNo material findings in this fixture.\n';
+      const report = await saveReportFromPage(page, { repoPath: repository, markdown });
+      const downloads = path.join(userData, 'downloads');
+      fs.mkdirSync(downloads);
+      await application.evaluate(({ session }, folder) => {
+        const { join } = process.mainModule.require('node:path');
+        const saved = (globalThis.threatlintSmokeDownloads = []);
+        // A save path set here means no save dialog opens.
+        session.defaultSession.on('will-download', (_event, item) => {
+          const file = join(folder, `${saved.length + 1}.md`);
+          const entry = { url: item.getURL(), file, state: null };
+          saved.push(entry);
+          item.setSavePath(entry.file);
+          item.once('done', (_done, state) => {
+            entry.state = state;
+          });
+        });
+      }, downloads);
+      await page.evaluate(url => {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = '';
+        document.body.append(link);
+        link.click();
+        link.remove();
+      }, report.mdUrl);
+      await finishedDownloads(1);
+      await page.evaluate(url => window.open(url, '_blank'), report.mdUrl);
+      const finished = await finishedDownloads(2);
+      const reportUrl = `${workbenchOrigin}${report.mdUrl}`;
+      assert.deepEqual(
+        finished.map(entry => [entry.url, entry.state]),
+        [
+          [reportUrl, 'completed'],
+          [reportUrl, 'completed'],
+        ],
+      );
+      for (const entry of finished) assert.equal(fs.readFileSync(entry.file, 'utf8'), markdown);
       // The Anthropic and MCP SDKs load on first use, so a clean launch no longer proves they ship. Resolve them
       // from the app's own folder (app.asar when packaged) without loading them. The main module's filename is
       // the bare word "electron" in the main process, so the app path is the anchor.
@@ -161,7 +240,7 @@ else
       assert.equal(await page.locator('#api-key').inputValue(), '');
       assert.deepEqual(errors, []);
       console.log(
-        `PASS: Electron startup, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, and saved model preferences across application relaunch on a different port.`,
+        `PASS: Electron startup, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, the launch cookie and the refusal of requests without it, report downloads through a link and window.open, and saved model preferences across application relaunch on a different port.`,
       );
     } finally {
       if (application) await application.close();

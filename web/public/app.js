@@ -2220,11 +2220,14 @@
       updateRunControls();
       return;
     }
-    const socket = new WebSocket(
-      `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/${profile?.web ? `?profile=${encodeURIComponent(profile.user.id)}` : ''}`,
-    );
+    const address = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/${profile?.web ? `?profile=${encodeURIComponent(profile.user.id)}` : ''}`;
+    // Under `npm start` the upgrade carries the per-launch secret as launch= (launch-secret.js); a
+    // browser cannot give a WebSocket a header.
+    const socket = new WebSocket(window.ThreatlintLaunch?.withLaunch?.(address) ?? address);
     state.ws = socket;
+    let opened = false;
     socket.addEventListener('open', () => {
+      opened = true;
       state.connected = true;
       $('connection-status').textContent = 'Connected';
       $('connection-status').className = 'connection online';
@@ -2249,7 +2252,19 @@
       // Finding-triage review sets live on the Workbench and continue; reconnecting replays them.
       updateRunControls();
       if (profile?.web) profile.check().catch(() => {});
-      if (!state.intentionalClose) state.reconnectTimer = setTimeout(connectSocket, 3000);
+      if (state.intentionalClose) return;
+      const reconnect = () => {
+        if (!state.intentionalClose) state.reconnectTimer = setTimeout(connectSocket, 3000);
+      };
+      // A browser does not say why an upgrade failed. Under `npm start` one that never opened may be
+      // refused for an old launch secret (npm start was started again): ask once, and once the page
+      // says it needs its launch link, stop trying (launch-secret.js check).
+      const launch = window.ThreatlintLaunch;
+      if (opened || !launch?.check) reconnect();
+      else
+        void launch.check().then(reachable => {
+          if (reachable) reconnect();
+        });
     });
     socket.addEventListener('error', () => {
       $('connection-status').textContent = 'Reconnecting';

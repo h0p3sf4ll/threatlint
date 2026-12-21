@@ -78,6 +78,7 @@ const EXPORTS = {
     ['reviewSets', 'object'],
     ['generateReport', 'function'],
     ['createMcpServer', 'function'],
+    ['enableLaunchTokens', 'function'],
     ['createWorkbench', 'function'],
     ['buildUserMessage', 'function'],
     ['validateAttachment', 'function'],

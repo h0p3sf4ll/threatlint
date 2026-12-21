@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * HTTP plumbing shared by every route module: loopback guard, headers, error mapping, and the
- * first-use module loader (loadOnFirstUse).
+ * HTTP plumbing shared by every route module: loopback guard, the per-launch secret's refusal
+ * (the guard comes from launch-secret.cjs), headers, error mapping, and the first-use module loader
+ * (loadOnFirstUse).
  */
 
 const CSP =
@@ -10,8 +11,12 @@ const CSP =
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 let activeHandlers = 0;
 
-/** Same-origin loopback only: the runner is a single-user local service, not a web server. */
-function localRequest(req, server) {
+/**
+ * Same-origin loopback only: the runner is a single-user local service, not a web server. `launch`
+ * is the Workbench's launch guard (launch-secret.cjs), checked after these rules; `upgrade` says the
+ * request is a WebSocket upgrade, which always needs the secret when one is set.
+ */
+function localRequest(req, server, { launch, upgrade = false } = {}) {
   // A web worker additionally requires a per-launch gateway secret, including WebSocket upgrades.
   if (process.env.THREATLINT_PROFILE_WORKER === '1') {
     const token = process.env.THREATLINT_WORKER_TOKEN;
@@ -34,10 +39,16 @@ function localRequest(req, server) {
       return false;
     }
   }
+  if (launch && launch.decide(req, { upgrade }) === 'refuse') return false;
   return true;
 }
 
-function securityHeaders(server) {
+/**
+ * The loopback guard and the headers of every answer. With a launch guard, a request without the
+ * per-launch secret is answered 403 launch_secret_required (with these headers), so the page can say
+ * how to get the link.
+ */
+function securityHeaders(server, { launch } = {}) {
   return (req, res, next) => {
     if (!localRequest(req, server))
       return res.status(403).json({ error: 'Only same-origin loopback requests are accepted' });
@@ -45,8 +56,16 @@ function securityHeaders(server) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Content-Security-Policy', CSP);
-    // UI assets revalidate on every load so a rebuilt app never renders yesterday's scripts.
-    res.setHeader('Cache-Control', req.path.startsWith('/api/') ? 'no-store' : 'no-cache');
+    // UI assets revalidate on every load so a rebuilt app never renders yesterday's scripts. Express
+    // matches /API/ as /api/, so the choice ignores case too.
+    res.setHeader(
+      'Cache-Control',
+      req.path.toLowerCase().startsWith('/api/') ? 'no-store' : 'no-cache',
+    );
+    if (launch && launch.decide(req) === 'refuse') {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(403).json(launch.refusal);
+    }
     return next();
   };
 }

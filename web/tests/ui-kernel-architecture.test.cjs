@@ -31,11 +31,13 @@ const MARKUP = {
 
 const KERNEL = 'ui-kernel.js';
 /** Scripts that must never read the kernel: login.html loads them, and it has no kernel. */
-const NO_KERNEL = ['auth0-client.js', 'login.js', 'web-profile.js'];
+const NO_KERNEL = ['auth0-client.js', 'launch-secret.js', 'login.js', 'web-profile.js'];
 
 /** Identity scripts: they are the transport, or run before sign-in, so they call fetch itself. */
 const IDENTITY = {
   'auth0-client.js': 'the Auth0 sign-in helper, loaded by login.html before any profile exists',
+  'launch-secret.js':
+    'wraps the global fetch with the per-launch secret under npm start, before any profile exists',
   'login.js': 'the sign-in page, before any profile exists',
   'web-profile.js': 'defines ThreatlintProfile.fetch on top of the global fetch',
 };
@@ -655,6 +657,11 @@ const URL_SINKS = [
     'insights.js',
     "$('metrics-export').href = window.ThreatlintProfile?.url?.(url) || url",
     SERVER_PATH,
+  ],
+  [
+    'launch-secret.js',
+    "anchor.setAttribute('href', next)",
+    'the link the page already holds, with launch= added only to a same-origin /api/ or /internal/ path',
   ],
   [
     'login.js',

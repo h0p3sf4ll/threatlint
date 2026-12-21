@@ -60,7 +60,7 @@ pre-commit workflow. `threatlint ide instructions` prints the canonical instruct
 
 The [extension](../ide/vscode/README.md) scans file-backed documents on open/save by default.
 Hover for the secure alternative; the shield counts diagnostics, not verified vulnerabilities.
-**Threatlint: Open Workbench** opens the configured URL—it does not start the server.
+**Threatlint: Open Workbench** opens the configured URL—it does not start the server. For `npm start`, it opens a new one-time launch link from that Workbench instead (see the [extension settings](../ide/vscode/README.md#settings)).
 Without the extension, use the installed **Threatlint: guard current file** task.
 
 ### Claude Code

@@ -142,9 +142,9 @@
     "#custom-workflow-form submit": ["saveWorkflow"],
     "#custom-workflow-add-target click": ["<anonymous bd69398b>"],
     "document threatlint:context": ["<anonymous a0aa2d3a>"],
-    "socket open": ["<anonymous 44922268>"],
+    "socket open": ["<anonymous a5bac5d7>"],
     "socket message": ["<anonymous bdfd5031>"],
-    "socket close": ["<anonymous 6943ddfa>"],
+    "socket close": ["<anonymous 2ebcf384>"],
     "socket error": ["<anonymous ae2d0d2a>"]
   }
 }

@@ -162,10 +162,14 @@ function reviewSetActions(runs, names, { send, follow, about = () => ({}), legac
   };
 }
 
-function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns }) {
+/**
+ * `launch` is the Workbench's launch guard (launch-secret.cjs): with a secret set, every upgrade
+ * needs it, as the cookie (desktop) or the launch query parameter (`npm start`).
+ */
+function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, launch }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   server.on('upgrade', (req, socket, head) => {
-    if (!localRequest(req, server)) {
+    if (!localRequest(req, server, { launch, upgrade: true })) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;

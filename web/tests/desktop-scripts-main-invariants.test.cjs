@@ -35,7 +35,10 @@ function fakeWindow(state, options) {
     on: (name, handler) => {
       handlers[name] = handler;
     },
-    downloadURL: url => state.downloads.push(url),
+    downloadURL: (url, options) => {
+      state.downloads.push(url);
+      state.downloadOptions.push(options);
+    },
     send: channel => state.sent.push(channel),
   };
   const window = {
@@ -111,6 +114,7 @@ async function startMain(
     windows: [],
     loaded: [],
     downloads: [],
+    downloadOptions: [],
     external: [],
     sent: [],
     errors: [],
@@ -141,6 +145,8 @@ async function startMain(
     migrations: [],
     noticesShown: [],
     shownInFolder: [],
+    cookies: [],
+    fetches: [],
   };
   // A recording safeStorage: "encryption" reverses the text, so a round trip is checkable.
   const safeStorage = {
@@ -178,6 +184,12 @@ async function startMain(
       onBeforeRequest: handler => {
         state.events.push('beforeRequest');
         state.beforeRequest.push(handler);
+      },
+    },
+    cookies: {
+      set: async details => {
+        state.events.push('cookie:set');
+        state.cookies.push(details);
       },
     },
   };
@@ -281,6 +293,8 @@ async function startMain(
     '../lib/program-search.cjs': {},
     electron,
     'node:path': path,
+    // The real module: the launch secret must be random bytes, never a fixed value.
+    'node:crypto': require('node:crypto'),
     'node:fs/promises': {
       ...fs.promises,
       stat: file => {
@@ -399,6 +413,11 @@ async function startMain(
     __filename: path.join(DESKTOP, 'main.cjs'),
     queueMicrotask,
     Buffer,
+    // The main process's own requests to the Workbench (applySetupLink), recorded and answered ok.
+    fetch: async (url, init) => {
+      state.fetches.push({ url, init });
+      return { ok: true, json: async () => ({}) };
+    },
   };
   vm.runInNewContext(MAIN_SOURCE, context, { filename: path.join(DESKTOP, 'main.cjs') });
   state.requiredServerAtLoad = state.events.includes('require:server');
@@ -669,7 +688,9 @@ describe('Feature: desktop Workbench boot order', () => {
         integrations: { awsLogin: {}, sharedLibrary: { secretBox: {} } },
       };
       assert.equal(typeof state.workbenchOptions.integrations.awsLogin.openUrl, 'function');
-      assert.deepEqual(plain(state.workbenchOptions), expected);
+      const { launchSecret, ...rest } = state.workbenchOptions;
+      assert.match(launchSecret, /^[A-Za-z0-9_-]{43}$/);
+      assert.deepEqual(plain(rest), expected);
     },
   );
 
@@ -1547,4 +1568,109 @@ describe('Feature: desktop findings picker', () => {
     const accepted = await pick(t, limit);
     assert.equal(accepted.content.length, 5 * 1024 * 1024);
   });
+});
+
+describe("Feature: the desktop's per-launch secret", () => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const secretOf = state => state.workbenchOptions.launchSecret;
+
+  it(
+    'Scenario: Given a dev or packaged start when the window loads' +
+      ' then the Workbench was created with a new random secret, and the window presents it as an' +
+      ' httpOnly, sameSite strict session cookie set before the first load',
+    async t => {
+      const secrets = new Set();
+      for (const packaged of [false, true]) {
+        const { state } = await started(t, { packaged });
+        const secret = secretOf(state);
+        assert.match(secret, /^[A-Za-z0-9_-]{43}$/);
+        secrets.add(secret);
+        const at = name => state.events.indexOf(name);
+        const order = state.events.join(', ');
+        assert.ok(at('listen') < at('cookie:set'), order);
+        assert.ok(at('window') < at('cookie:set'), order);
+        assert.ok(at('cookie:set') < at('loadURL'), order);
+        assert.deepEqual(plain(state.cookies), [
+          {
+            url: ORIGIN,
+            path: '/',
+            name: 'threatlint_launch',
+            value: secret,
+            httpOnly: true,
+            sameSite: 'strict',
+          },
+        ]);
+        // A session cookie: with no expirationDate, Electron never writes it to <userData>/Cookies.
+        assert.equal(Object.hasOwn(state.cookies[0], 'expirationDate'), false);
+      }
+      assert.equal(secrets.size, 2, 'each start makes its own secret');
+    },
+  );
+
+  it(
+    'Scenario: Given a started desktop when its environment is read' +
+      ' then the launch secret is in no environment variable, so no tool the Workbench starts inherits it',
+    async t => {
+      const { state, fakeProcess } = await started(t, { packaged: true });
+      const secret = secretOf(state);
+      for (const env of [state.serverEnv, fakeProcess.env]) {
+        for (const [name, value] of Object.entries(env))
+          assert.equal(String(value).includes(secret), false, name);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given macOS activate when the window is reopened' +
+      ' then the same secret is set as the cookie again before the new window loads',
+    async t => {
+      const { state } = await started(t, { platform: 'darwin' });
+      state.windows[0].handlers.closed();
+      state.appHandlers.activate();
+      await settle();
+      assert.equal(state.cookies.length, 2);
+      assert.equal(state.cookies[1].value, secretOf(state));
+      assert.deepEqual(
+        state.events.filter(name => name === 'cookie:set' || name === 'loadURL'),
+        ['cookie:set', 'loadURL', 'cookie:set', 'loadURL'],
+      );
+    },
+  );
+
+  it(
+    'Scenario: Given window.open of a report download' +
+      ' then the main process downloads it with the X-Threatlint-Launch header, so it never depends on' +
+      ' the cookie reaching a download no page started',
+    async t => {
+      const { state } = await started(t);
+      state.windows[0].handlers.windowOpen({ url: `${ORIGIN}/api/report/abc/download` });
+      assert.deepEqual(state.downloads, [`${ORIGIN}/api/report/abc/download`]);
+      assert.deepEqual(plain(state.downloadOptions), [
+        { headers: { 'X-Threatlint-Launch': secretOf(state) } },
+      ]);
+    },
+  );
+
+  it(
+    'Scenario: Given a setup link the person confirms' +
+      ' then the main process posts it to the Workbench with the X-Threatlint-Launch header',
+    async t => {
+      const { state } = await started(t, { messageBoxChoice: 0 });
+      state.appHandlers['open-url'](
+        { preventDefault: () => {} },
+        'threatlint://setup?c=AAAAAAAAAAAAAAAA',
+      );
+      for (let i = 0; i < 5; i += 1) await settle();
+      assert.deepEqual(
+        state.messageBoxes.map(box => box.title),
+        ['Set up Threatlint'],
+      );
+      assert.equal(state.fetches.length, 1);
+      const [{ url, init }] = state.fetches;
+      assert.equal(url, `${ORIGIN}/api/aws/setup`);
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers['X-Threatlint-Launch'], secretOf(state));
+      assert.equal(init.headers['Content-Type'], 'application/json');
+    },
+  );
 });

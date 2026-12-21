@@ -77,6 +77,13 @@ const {
 } = require('./lib/routes/library.cjs');
 const { sharedLibraryConfig } = require('./lib/shared-library/config.cjs');
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
+const {
+  createLaunchGuard,
+  announceLaunchLinks,
+  stopOnSignals,
+  LAUNCH_TOKEN_HEADER,
+  TOKEN_USED,
+} = require('./lib/launch-secret.cjs');
 
 const BODY_LIMIT = '7mb';
 const DEFAULT_PORT = 3000;
@@ -98,6 +105,9 @@ function buildInfo() {
 
 /**
  * options: storageDir, sourceManagers, runtimeScanner (test seams),
+ * launchSecret (the desktop's per-launch secret, lib/launch-secret.cjs: every API request, every
+ * request that is not a GET or HEAD and every WebSocket upgrade must carry it; without one nothing
+ * changes until enableLaunchTokens(), which `npm start` calls),
  * claims and updateLane (test seams: the record claims and update lane every set and every manual write share),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
  * integrations ({ semgrepVersion, fetchImpl, readParameters, semgrepToken, threatlintCli, convertToPdf } for external I/O;
@@ -108,7 +118,13 @@ function createWorkbench(options = {}) {
   prepareProcess();
   const app = express();
   app.disable('x-powered-by');
+  // Before the first route: the router reads it once. Express otherwise answers /API/x as /api/x; the
+  // launch guard ignores case either way, and this turns a mixed-case API path into a 404 as well. A
+  // profile worker has no launch secret and keeps today's routing, so the web portal answers the
+  // mixed-case paths it answers now (ui-preferences.test.cjs sends PUT /API/UI-PREFERENCES/).
+  if (process.env.THREATLINT_PROFILE_WORKER !== '1') app.set('case sensitive routing', true);
   const server = http.createServer(app);
+  const launch = createLaunchGuard({ secret: options.launchSecret });
   const store = createStore(options.storageDir ?? defaultStorageDir());
   const reports = createReportWriter(store, { convertToPdf: options.integrations?.convertToPdf });
   const scm = options.sourceManagers || createSourceManagers();
@@ -271,7 +287,7 @@ function createWorkbench(options = {}) {
     };
   }
 
-  app.use(securityHeaders(server));
+  app.use(securityHeaders(server, { launch }));
   // Scan reports, design inputs and MCP support 25 MB uploads; other routes keep the 7 MB JSON limit.
   scanImportBodyParsers(app);
   designInputBodyParsers(app);
@@ -539,7 +555,28 @@ function createWorkbench(options = {}) {
     });
   });
 
-  app.use('/api', (_req, res) => res.status(404).json({ error: 'Unknown API route' }));
+  // `npm start` only: the page exchanges the one-time token of its launch link for the secret (the
+  // one request the launch guard lets through without it), and a tab that has the secret asks for a
+  // new launch link for another tab.
+  app.post('/api/launch', (req, res) => {
+    if (!launch.tokensEnabled) return res.status(404).json({ error: 'Unknown API route' });
+    const secret = launch.redeemToken(req.get(LAUNCH_TOKEN_HEADER));
+    if (!secret) return res.status(403).json(TOKEN_USED);
+    res.json({ secret });
+  });
+  app.post('/api/launch/link', (req, res) => {
+    if (!launch.tokensEnabled) return res.status(404).json({ error: 'Unknown API route' });
+    res.json({ link: launchLink() });
+  });
+
+  // Every other API path, in any case: routing is case-sensitive, so /API/x reaches no route above and
+  // must not fall through to the page shell either.
+  app.use((req, res, next) => {
+    const lower = req.path.toLowerCase();
+    if (lower === '/api' || lower.startsWith('/api/'))
+      return res.status(404).json({ error: 'Unknown API route' });
+    return next();
+  });
   // Express 5 (path-to-regexp 8): a wildcard must be named; the braces make it match "/" too.
   app.get('/{*spa}', (_req, res) =>
     res.sendFile(path.join(__dirname, 'public/index.html'), SEND_FILE),
@@ -558,14 +595,49 @@ function createWorkbench(options = {}) {
   server.once('listening', () => {
     void avitBatch.retryCleanup();
   });
-  const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns });
+  const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, launch });
   // Scan-import progress goes to every open Workbench connection; polling GET /api/scan-import/:id works too.
   const unsubscribe = scanImports.subscribe(event => {
     for (const socket of wss.clients)
       if (socket.readyState === 1) socket.send(JSON.stringify(event));
   });
 
+  /** A new one-time launch link to this listening Workbench (`npm start`). */
+  function launchLink() {
+    return `http://127.0.0.1:${server.address().port}/#launch=${launch.issueToken()}`;
+  }
+  let launchTokens = null;
+  /**
+   * `npm start`, before listen: every request then needs the per-launch secret (made here, in memory
+   * only) and the page gets it by exchanging a one-time launch link's token. After listen the secret
+   * is written to <store>/launch-secret (0600) for scripts, and the port to <store>/launch-port;
+   * close() removes both. Returns { link(),
+   * removeSecretFile() }: link() issues a new one-time launch link, and removeSecretFile() is for
+   * an exit that never reaches close().
+   */
+  function enableLaunchTokens() {
+    if (launchTokens) return launchTokens;
+    launch.enableTokens();
+    const writeSecretFile = () => {
+      try {
+        launch.writeSecretFile(store.directory, { port: server.address().port });
+      } catch {
+        console.error(
+          'Threatlint Workbench: the launch secret file could not be written, so scripts cannot reach this Workbench.',
+        );
+      }
+    };
+    if (server.listening) writeSecretFile();
+    else server.once('listening', writeSecretFile);
+    launchTokens = Object.freeze({
+      link: launchLink,
+      removeSecretFile: () => launch.removeSecretFile(store.directory),
+    });
+    return launchTokens;
+  }
+
   async function close() {
+    launchTokens?.removeSecretFile();
     awsLogin.close();
     codexLogin.close();
     pipeline.abortAll();
@@ -605,24 +677,37 @@ function createWorkbench(options = {}) {
     }),
     generateReport: reports.save,
     createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies),
+    enableLaunchTokens,
   };
 }
 
 const workbench = createWorkbench();
 if (require.main === module) {
   const port = Number(process.env.PORT || DEFAULT_PORT);
+  // Before listen, so no request is ever served without the per-launch secret.
+  const launchTokens = workbench.enableLaunchTokens();
+  // A crash or process.exit still removes <store>/launch-secret (close() does it otherwise).
+  process.once('exit', () => launchTokens.removeSecretFile());
+  let stopLinks = () => {};
   workbench.server.listen(port, '127.0.0.1', () => {
-    console.log(
-      `Threatlint Workbench: http://127.0.0.1:${workbench.server.address().port}\nReports and saved integrations remain local. Model keys are session-only.`,
-    );
+    // The one-time launch link: it works once, so a copy in scrollback or history is no use later.
+    stopLinks = announceLaunchLinks({ link: launchTokens.link });
+    console.log('Reports and saved integrations remain local. Model keys are session-only.');
     // The one sealing pass of a start (seal-at-start.cjs): secrets an older build saved in plaintext are
     // sealed, the CLI's own files by `threatlint setup --seal-secrets` in the background. The process that
     // starts the Workbench runs it after listen, never createWorkbench, so a Workbench a test builds starts
     // no CLI. Never fatal.
     void sealSecretsAtStart().cli;
   });
-  process.once('SIGINT', () => workbench.close().then(() => process.exit(0)));
-  process.once('SIGTERM', () => workbench.close().then(() => process.exit(0)));
+  // close() removes <store>/launch-secret first, synchronously, so the file goes even if the rest of
+  // the stop waits; a second signal of another kind joins the stop already under way.
+  let stopping = null;
+  const stop = () => {
+    stopLinks();
+    stopping ??= workbench.close().then(() => process.exit(0));
+    return stopping;
+  };
+  stopOnSignals(stop);
 }
 
 module.exports = {

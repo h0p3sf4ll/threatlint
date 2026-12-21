@@ -151,7 +151,8 @@ npm --prefix web ci
 npm --prefix web start
 ```
 
-Open `http://127.0.0.1:3000`. View the bundled sample report before configuring a
+Open the link `npm start` prints (it works once, within 10 minutes; press Enter there for a new one).
+View the bundled sample report before configuring a
 model, run **Test → Security scanner** without a model, or connect a provider and review a repository.
 Claude supports your Claude Code login, an Anthropic API key, or an Amazon Bedrock API key.
 Choose the method in Settings; see [credential setup](docs/setup.md#cloud-providers).

@@ -153,7 +153,7 @@ npm --prefix web ci
 npm --prefix web start
 ```
 
-Open <http://127.0.0.1:3000>. To launch the desktop interface from the same checkout instead:
+Open the link `npm start` prints (`Threatlint Workbench: http://127.0.0.1:3000/#launch=…`). Each link works once, within 10 minutes: press Enter in that terminal for a new one, or choose **Copy launch link** in an open Workbench tab to open another tab. Download links in a Workbench tab carry this launch's secret, so a copied download link works on this computer until `npm start` stops; share the downloaded file, not the link. Scripts read the launch secret instead; see [Export and API](dashboards.md#export-and-api). To launch the desktop interface from the same checkout instead:
 
 ```bash
 npm --prefix web run desktop

@@ -1,7 +1,8 @@
 'use strict';
 
 // The Teams bot and the VS Code extension run here with fake framework modules (botbuilder,
-// restify, the Anthropic SDK, vscode, child_process.execFile): no listener, CLI, model or network.
+// restify, the Anthropic SDK, vscode, child_process.execFile): no CLI, model or outside network. The
+// one listener is a test Workbench on 127.0.0.1 that the Workbench command asks for a launch link.
 
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
@@ -10,7 +11,9 @@ const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const http = require('node:http');
 const { describe, it } = require('node:test');
+const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
 const TEAMS_DIR = path.join(REPO, 'teams-app');
@@ -512,6 +515,18 @@ function fakeVscode(state) {
 
 function loadExtension(t, state) {
   const { vscode, fileUri } = fakeVscode(state);
+  // The Workbench command reads npm start's launch secret from $THREATLINT_STATE_DIR (else
+  // ~/.threatlint/workbench): a test never reads the developer's own, so the variable points at an
+  // empty folder, or at state.stateDir. A test Workbench harness already points it into its own
+  // temporary folder and restores it at teardown (state.stateDir: 'harness').
+  if (state.stateDir !== 'harness') {
+    const previous = process.env.THREATLINT_STATE_DIR;
+    process.env.THREATLINT_STATE_DIR = state.stateDir ?? temporary(t);
+    t.after(() => {
+      if (previous === undefined) delete process.env.THREATLINT_STATE_DIR;
+      else process.env.THREATLINT_STATE_DIR = previous;
+    });
+  }
   const originalLoad = Module._load;
   const originalExecFile = childProcess.execFile;
   childProcess.execFile = (file, args, options, callback) => {
@@ -798,6 +813,163 @@ describe('Feature: VS Code settings that choose binaries and URLs', () => {
       );
     });
   }
+});
+
+describe('Feature: the VS Code Workbench command opens npm start through a one-time launch link', () => {
+  // npm start answers only browser tabs opened from a launch link (web/lib/launch-secret.cjs). The
+  // command asks the Workbench for a new one with the secret npm start saved for the user's own
+  // programs, and opens it; anything else opens the configured URL as before.
+  const opened = state => state.log.filter(entry => entry[0] === 'open').map(entry => entry[1]);
+  const SECRET_FILE = 'launch-secret';
+  const PORT_FILE = 'launch-port';
+
+  /** npm start: a Workbench with one-time launch tokens, its secret and port where npm start keeps them. */
+  async function npmStart(t) {
+    const harness = await startWorkbench(t);
+    harness.workbench.enableLaunchTokens();
+    // npm start's data folder is $THREATLINT_STATE_DIR; the harness keeps its store apart from it.
+    const data = process.env.THREATLINT_STATE_DIR;
+    fs.mkdirSync(data, { recursive: true });
+    for (const name of [SECRET_FILE, PORT_FILE])
+      fs.copyFileSync(path.join(harness.storage, name), path.join(data, name));
+    return { harness, port: harness.workbench.server.address().port, data };
+  }
+  /** A saved secret (not a live one) and the port it names, as npm start leaves them. */
+  function savedLaunch(folder, port) {
+    fs.writeFileSync(path.join(folder, SECRET_FILE), 'A'.repeat(43));
+    fs.writeFileSync(path.join(folder, PORT_FILE), String(port));
+  }
+  /** A local listener that records what it is sent and answers `answer()` as JSON. */
+  async function listener(t, answer = () => ({})) {
+    const requests = [];
+    const server = http.createServer((req, res) => {
+      requests.push({ url: req.url, launch: req.headers['x-threatlint-launch'] ?? null });
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(answer()));
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    return { requests, port: server.address().port };
+  }
+  const exchange = (harness, token) =>
+    fetch(`${harness.base}/api/launch`, {
+      method: 'POST',
+      headers: { 'X-Threatlint-Launch-Token': token },
+    });
+
+  for (const host of ['127.0.0.1', 'localhost']) {
+    it(`Scenario: Given npm start and its saved launch secret, when Open Workbench opens http://${host}:<port>/, then it opens a new one-time launch link to that Workbench, which works once`, async t => {
+      const { harness, port, data } = await npmStart(t);
+      const state = extensionState({ stateDir: 'harness' });
+      state.settings.workbenchUrl = `http://${host}:${port}/`;
+      const { commands } = loadExtension(t, state);
+
+      await commands.get('threatlint.openWorkbench')();
+
+      const [link, ...rest] = opened(state);
+      assert.deepEqual(rest, []);
+      const token = new RegExp(`^http://127\\.0\\.0\\.1:${port}/#launch=([A-Za-z0-9_-]{43})$`).exec(
+        link,
+      )?.[1];
+      assert.ok(token, 'the command opens a launch link to this Workbench');
+      const first = await exchange(harness, token);
+      assert.equal(first.status, 200);
+      const secret = fs.readFileSync(path.join(data, SECRET_FILE), 'utf8');
+      assert.ok((await first.json()).secret === secret, 'the link leads to this launch');
+      assert.equal((await exchange(harness, token)).status, 403, 'it works once');
+    });
+  }
+
+  it("Scenario: Given npm start started again (the saved secret is not this launch's), when Open Workbench runs, then the configured URL opens as given", async t => {
+    const { port, data } = await npmStart(t);
+    fs.writeFileSync(path.join(data, SECRET_FILE), 'A'.repeat(43));
+    const state = extensionState({ stateDir: 'harness' });
+    state.settings.workbenchUrl = `http://127.0.0.1:${port}/`;
+    const { commands } = loadExtension(t, state);
+
+    await commands.get('threatlint.openWorkbench')();
+
+    assert.deepEqual(opened(state), [`http://127.0.0.1:${port}/`]);
+  });
+
+  it('Scenario: Given npm start on one port and threatlint.workbenchUrl naming another, where some other program listens, when Open Workbench runs, then that program is sent nothing and the URL opens as given', async t => {
+    // Another program, perhaps another OS user's, holds the configured port, so npm start took
+    // another; the secret goes only to the port npm start recorded.
+    await npmStart(t);
+    const other = await listener(t);
+    const configured = `http://127.0.0.1:${other.port}/`;
+    const state = extensionState({ stateDir: 'harness' });
+    state.settings.workbenchUrl = configured;
+    const { commands } = loadExtension(t, state);
+
+    await commands.get('threatlint.openWorkbench')();
+
+    assert.deepEqual(other.requests, []);
+    assert.deepEqual(opened(state), [configured]);
+  });
+
+  it("Scenario: Given a saved launch secret without a recorded port, or with one that is not the configured URL's, when Open Workbench runs, then nothing is asked and the URL opens as given", async t => {
+    const local = await listener(t);
+    const url = `http://127.0.0.1:${local.port}/`;
+    for (const port of [null, '', 'x', '0', `0${local.port}`, `${local.port}0`]) {
+      const saved = temporary(t);
+      fs.writeFileSync(path.join(saved, SECRET_FILE), 'A'.repeat(43));
+      if (port !== null) fs.writeFileSync(path.join(saved, PORT_FILE), port);
+      const state = extensionState({ stateDir: saved });
+      state.settings.workbenchUrl = url;
+      const { commands } = loadExtension(t, state);
+      await commands.get('threatlint.openWorkbench')();
+      assert.deepEqual(opened(state), [url], String(port));
+    }
+    assert.deepEqual(local.requests, []);
+  });
+
+  it('Scenario: Given no saved launch secret, or a hosted Workbench URL, when Open Workbench runs, then the URL opens as given and nothing is asked', async t => {
+    const local = await listener(t);
+    const saved = temporary(t);
+    savedLaunch(saved, local.port);
+    const url = `http://127.0.0.1:${local.port}/`;
+    for (const [stateDir, configured] of [
+      [undefined, url],
+      [saved, 'https://workbench.example.test/app'],
+      [saved, url.replace('http:', 'https:')],
+    ]) {
+      const state = extensionState({ stateDir });
+      state.settings.workbenchUrl = configured;
+      const { commands } = loadExtension(t, state);
+      await commands.get('threatlint.openWorkbench')();
+      assert.deepEqual(opened(state), [configured]);
+    }
+    assert.deepEqual(local.requests, []);
+  });
+
+  it('Scenario: Given a local listener that answers with a link anywhere but itself, when Open Workbench runs, then that link is never opened', async t => {
+    const token = 'B'.repeat(43);
+    let answer;
+    const local = await listener(t, () => ({ link: answer }));
+    const { port } = local;
+    const saved = temporary(t);
+    savedLaunch(saved, port);
+    for (const link of [
+      `https://evil.example.test/#launch=${token}`,
+      `http://127.0.0.1:${port + 1}/#launch=${token}`,
+      `http://127.0.0.1:${port}/#launch=${token}&next=x`,
+      `http://127.0.0.1:${port}/other#launch=${token}`,
+    ]) {
+      answer = link;
+      const state = extensionState({ stateDir: saved });
+      state.settings.workbenchUrl = `http://localhost:${port}/`;
+      const { commands } = loadExtension(t, state);
+      await commands.get('threatlint.openWorkbench')();
+      assert.deepEqual(opened(state), [`http://localhost:${port}/`], link);
+    }
+    // The recorded port matched, so each answer above was asked for, and none was opened.
+    assert.equal(local.requests.length, 4);
+    assert.deepEqual(
+      new Set(local.requests.map(request => request.url)),
+      new Set(['/api/launch/link']),
+    );
+  });
 });
 
 describe('Feature: VS Code never starts a program from the workspace folder', () => {

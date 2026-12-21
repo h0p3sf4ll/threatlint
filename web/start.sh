@@ -8,6 +8,6 @@ if [ ! -d node_modules ]; then
 fi
 echo ""
 echo "  Threatlint Web UI"
-echo "  http://localhost:${PORT:-3000}"
+echo "  Open the one-time launch link printed below (press Enter here for a new one)."
 echo ""
 exec node server.js

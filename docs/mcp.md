@@ -565,7 +565,11 @@ retrieved through paginated tools or report chunks instead.
 ## Streamable HTTP and lifecycle
 
 A running Workbench server exposes `POST /api/mcp` using stateless Streamable HTTP and JSON
-responses. Local servers retain loopback, host, and same-origin checks. Hosted servers retain
+responses. Local servers retain loopback, host, and same-origin checks, and answer only requests
+that carry this launch's secret: a local HTTP client sends the header `X-Threatlint-Launch` with
+the contents of `launch-secret` in the `npm start` data folder (`$THREATLINT_STATE_DIR`, or
+`~/.threatlint/workbench`), which changes at every start. The desktop app's Workbench answers
+only its own window, so point a local client at `npm start` or use stdio. Hosted servers retain
 Auth0 session and profile authorization. HTTP clients need an authorized existing session
 cookie; there is no separate MCP OAuth registration flow. Viewer accounts cannot invoke it.
 Use stdio when a client cannot supply existing session authentication. Workspace paths refer

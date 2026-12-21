@@ -52,14 +52,21 @@ See the [suppression policy](../../docs/ide.md#suppression-policy).
 | `threatlint.scanOnSave` / `scanOnOpen` | `true` | Automatic local checks |
 | `threatlint.minimumSeverity` | `low` | Hide lower-severity diagnostics |
 | `threatlint.claudeExecutable` | `claude` | Claude CLI path |
-| `threatlint.workbenchUrl` | `http://127.0.0.1:3000` | Already-running Workbench |
+| `threatlint.workbenchUrl` | `http://127.0.0.1:3000` | Already-running Workbench (see below) |
 
 `threatlint.executable`, `threatlint.claudeExecutable` and `threatlint.workbenchUrl` are
 machine settings: set them in your user settings, because a workspace's
 `.vscode/settings.json` cannot change them. The Workbench command opens only `http://` or
-`https://` URLs. In Restricted Mode (an untrusted workspace) the extension runs no programs:
-scans, model selection, explanations and instruction installs wait until you trust the
-workspace, and visible files are scanned when you do.
+`https://` URLs. A Workbench started with `npm --prefix web start` opens only from a one-time
+launch link: for a local `http://` URL the command reads the launch secret `npm start` saved
+(`launch-secret` in `$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`) and the port it saved
+beside it (`launch-port`). When the URL names that port, the command asks that Workbench on
+`127.0.0.1` for a new link and opens it; it never sends the secret to another port. If the command
+cannot get a link (for example, `npm start` uses another data folder or another port), it opens the
+URL as given and the page says how to get a link.
+In Restricted Mode (an untrusted workspace) the extension runs no programs: scans, model
+selection, explanations and instruction installs wait until you trust the workspace, and
+visible files are scanned when you do.
 
 ## Troubleshooting
 

@@ -3,6 +3,8 @@
 // Dependency-free: only the VS Code API and Node built-ins.
 const vscode = require('vscode');
 const { execFile } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { discoverClaudeModels, askClaude } = require('./models.js');
 const { childOptions, resolveProgram } = require('./program.js');
@@ -40,6 +42,64 @@ function trusted(warn) {
   if (warn) vscode.window.showWarningMessage(RESTRICTED);
   else statusItem.tooltip = RESTRICTED;
   return false;
+}
+
+// `npm start` (web/server.js) answers only browser tabs opened from a one-time launch link, and saves
+// this launch's secret for the user's own programs in <data folder>/launch-secret (readable only by
+// them), with the port it listens on in <data folder>/launch-port. With them the Workbench command
+// asks a local Workbench for a new link. It sends the secret only to 127.0.0.1 on that recorded port,
+// and only when the configured URL names the same port: a port npm start does not hold may belong to
+// any program, another user's included. It opens only a link back to that same Workbench.
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const LAUNCH_VALUE = /^[A-Za-z0-9_-]{43}$/;
+const LAUNCH_PORT = /^[1-9][0-9]{0,4}$/;
+const LAUNCH_LINK_TIMEOUT_MS = 5000;
+
+function launchDataFolder() {
+  return process.env.THREATLINT_STATE_DIR || path.join(os.homedir(), '.threatlint', 'workbench');
+}
+
+/**
+ * A new one-time launch link to the local Workbench at `url`, or null: a hosted URL, no saved
+ * secret (the Workbench is not running, or it is an older one), a URL whose port is not the one
+ * npm start recorded, or no usable answer. Then the URL opens as given, and a local Workbench page
+ * says how to get a link.
+ */
+async function launchLink(url) {
+  let target;
+  try {
+    target = new URL(url);
+  } catch {
+    return null;
+  }
+  if (target.protocol !== 'http:' || !LOOPBACK_HOSTS.has(target.hostname)) return null;
+  // The secret first, then the port: npm start writes the port first, so the port read here is the
+  // one that secret's Workbench recorded, or a later start's.
+  let secret, port;
+  try {
+    secret = (await fs.readFile(path.join(launchDataFolder(), 'launch-secret'), 'utf8')).trim();
+    port = (await fs.readFile(path.join(launchDataFolder(), 'launch-port'), 'utf8')).trim();
+  } catch {
+    return null;
+  }
+  if (!LAUNCH_VALUE.test(secret) || !LAUNCH_PORT.test(port)) return null;
+  if (port !== (target.port || '80')) return null;
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const response = await fetch(`${base}/api/launch/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Threatlint-Launch': secret },
+      body: '{}',
+      redirect: 'error',
+      signal: AbortSignal.timeout(LAUNCH_LINK_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const { link } = await response.json();
+    const own = typeof link === 'string' && link.startsWith(`${base}/#launch=`);
+    return own && LAUNCH_VALUE.test(link.slice(`${base}/#launch=`.length)) ? link : null;
+  } catch {
+    return null;
+  }
 }
 
 const CLI_MISSING =
@@ -414,13 +474,13 @@ function activate(context) {
         trusted(true) &&
         scanDocument(vscode.window.activeTextEditor.document),
     ),
-    vscode.commands.registerCommand('threatlint.openWorkbench', () => {
+    vscode.commands.registerCommand('threatlint.openWorkbench', async () => {
       const url = String(config().get('workbenchUrl') ?? '');
       if (!/^https?:\/\//i.test(url))
         return vscode.window.showErrorMessage(
           'Threatlint: threatlint.workbenchUrl must be an http:// or https:// URL.',
         );
-      return vscode.env.openExternal(vscode.Uri.parse(url));
+      return vscode.env.openExternal(vscode.Uri.parse((await launchLink(url)) ?? url));
     }),
     vscode.commands.registerCommand('threatlint.installInstructions', () => {
       if (!trusted(true)) return;

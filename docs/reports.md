@@ -88,7 +88,7 @@ The **Report library** lists every saved report from every workspace, newest fir
 
 In the web app, the library is shared by the members of a company: each member can read and download every member's reports. Each card shows the owner and marks your own **Yours**; **Only mine** narrows the list. The files are the shared library's copies, so a colleague's report downloads even while their Workbench is stopped. A one pager is made in the owner's Workbench, so another member's card does not offer one. See [Shared findings and reports](web-app.md#shared-findings-and-reports).
 
-The Markdown, PDF, and Word downloads are also available from the library API at `/api/library/reports/<id>/md`, `/pdf`, and `/docx`; `/api/library/reports` and `/api/library/findings` list reports and findings with the page's filters.
+The Markdown, PDF, and Word downloads are also available from the library API at `/api/library/reports/<id>/md`, `/pdf`, and `/docx`; `/api/library/reports` and `/api/library/findings` list reports and findings with the page's filters. A script that calls a local Workbench sends its launch secret with each request; see [Export and API](dashboards.md#export-and-api).
 
 The report API also exposes its structured JSON view. Markdown, the PDF report, and the one-page PDF summary are the report reader's download formats (older reports may offer Word instead of PDF).
 

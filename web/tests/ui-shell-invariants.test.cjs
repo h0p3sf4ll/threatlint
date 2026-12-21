@@ -1404,6 +1404,49 @@ describe('Feature: the runner socket protocol around page exit and reconnects', 
       assert.equal(contexts.at(-1).connected, true);
     },
   );
+
+  it(
+    'Scenario: Given npm start (launch-secret.js), when a socket closes without ever opening, ' +
+      'then the shell asks the launch check once and reconnects only while the tab can reach ' +
+      'the Workbench; a socket that had opened reconnects without asking',
+    async () => {
+      const answers = [];
+      let reachable = true;
+      const f = await bootShell({
+        ...options,
+        beforeShell: window => {
+          window.ThreatlintLaunch = {
+            withLaunch: url => url,
+            check: async () => {
+              answers.push(reachable);
+              return reachable;
+            },
+          };
+        },
+      });
+      // npm start stopped: the open socket closes, and the shell tries again without asking.
+      f.sockets[0].open();
+      f.sockets[0].close();
+      await f.flush();
+      assert.deepEqual(answers, []);
+      assert.equal(f.reconnects().length, 1);
+      // Not answering yet: the upgrade never opens, the check says keep trying.
+      f.reconnects()[0].callback();
+      f.sockets[1].close();
+      await f.flush();
+      assert.deepEqual(answers, [true]);
+      assert.equal(f.reconnects().length, 2);
+      // Started again with a new secret: the upgrade is refused and the check says the tab needs
+      // its launch link, so nothing reconnects.
+      reachable = false;
+      f.reconnects()[1].callback();
+      f.sockets[2].close();
+      await f.flush();
+      assert.deepEqual(answers, [true, false]);
+      assert.equal(f.reconnects().length, 2);
+      assert.equal(f.sockets.length, 3);
+    },
+  );
 });
 
 describe('Feature: streamed agent output is text-only, bounded and written synchronously', () => {

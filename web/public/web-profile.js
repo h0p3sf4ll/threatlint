@@ -1,6 +1,7 @@
 'use strict';
 
 // Resolve identity before the workbench reads browser preferences. Desktop keeps its existing storage keys.
+// In local mode under `npm start`, url and fetch add the per-launch secret (launch-secret.js).
 (() => {
   const profile = {
     web: false,
@@ -33,8 +34,13 @@
   });
   profile.storage = scoped('localStorage');
   profile.sessionStorage = scoped('sessionStorage');
+  // The per-launch secret's helpers (launch-secret.js), read at each call; absent in tests and pages
+  // that do not load it.
+  const launch = () => window.ThreatlintLaunch;
   profile.url = url => {
-    if (!profile.web || !identityResolved) return url;
+    // Local mode: a navigation or download of an /api/ path carries the per-launch secret as launch=.
+    if (!profile.web) return launch()?.withLaunch?.(url) ?? url;
+    if (!identityResolved) return url;
     let target;
     try {
       target = new URL(String(url), location.href);
@@ -46,7 +52,9 @@
     return `${target.pathname}${target.search}${target.hash}`;
   };
   profile.fetch = async (url, options = {}) => {
-    if (!profile.web || !identityResolved) return fetch(url, options);
+    // Local mode: a same-origin request carries the per-launch secret as X-Threatlint-Launch.
+    if (!profile.web) return fetch(url, launch()?.withHeader?.(url, options) ?? options);
+    if (!identityResolved) return fetch(url, options);
     let target;
     try {
       target = new URL(typeof url === 'string' ? url : url?.url || String(url), location.href);
@@ -223,7 +231,7 @@
     profile.shared = false;
     let status;
     try {
-      const response = await fetch('/api/shared-library', {
+      const response = await profile.fetch('/api/shared-library', {
         cache: 'no-store',
         credentials: 'same-origin',
       });
@@ -252,7 +260,14 @@
   }
   profile.sharedLibrary = null;
   profile.shared = false;
+  /** `npm start` without the per-launch secret: nothing here can work, so the boot stops. */
+  function launchBlocked() {
+    const blocked = launch()?.blocked;
+    if (blocked) throw new Error(blocked.message);
+  }
   profile.ready = (async () => {
+    // A launch link's one-time token is exchanged for the secret before any other request.
+    await launch()?.ready;
     // Native desktop is an individual local application, even when no network is available.
     if (window.threatlintDesktop) {
       identityResolved = true;
@@ -274,6 +289,7 @@
     ) {
       identityResolved = true;
       await readSharedLibrary();
+      launchBlocked();
       return;
     }
     if (!response.ok) throw new Error('Your profile could not be loaded. Reload to try again.');
@@ -281,6 +297,8 @@
     if (!data.web || !data.user?.id)
       throw new Error('Your profile could not be loaded. Reload to try again.');
     profile.web = true;
+    // The web portal signs in its own way: the per-launch secret never applies here.
+    launch()?.disable?.();
     profile.user = data.user;
     profile.role = data.role || 'viewer';
     profile.permissions = data.permissions || {

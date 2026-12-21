@@ -14,6 +14,7 @@ const {
   safeStorage,
 } = require('electron');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const { watch, readFileSync, appendFileSync } = require('node:fs');
 const { createSplash, updateOnLaunch } = require('./updater.cjs');
@@ -36,6 +37,9 @@ const {
 let mainWindow;
 let workbench;
 let origin;
+// This launch's secret (lib/launch-secret.cjs): the window presents it as a session cookie and the
+// main process as a header. It lives only in this process's memory, never in process.env.
+let launchSecret;
 let quitting = false;
 let splash;
 // A threatlint://setup link that arrived before the window existed.
@@ -119,7 +123,10 @@ async function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Only downloads from our own server or an explicit HTTPS link can leave the renderer, and never
     // a sign-in link (security-policy.cjs isSignInUrl).
-    if (url.startsWith(`${origin}/api/report/`)) mainWindow.webContents.downloadURL(url);
+    // The main process starts this download, with no page as its initiator, so it carries the launch
+    // secret as the header itself rather than rely on the window's cookie being sent with it.
+    if (url.startsWith(`${origin}/api/report/`))
+      mainWindow.webContents.downloadURL(url, { headers: { 'X-Threatlint-Launch': launchSecret } });
     else if (url.startsWith('https://') && !isSignInUrl(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -134,6 +141,18 @@ async function createWindow() {
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+  // Every request of the window (fetches, downloads and the WebSocket) carries the launch secret as
+  // this cookie. A session cookie (no expirationDate), so it is never written to disk; httpOnly, so
+  // page scripts and report content cannot read it; and lockDownDefaultSession cancels every request
+  // to another origin, so it never reaches another port on 127.0.0.1.
+  await session.defaultSession.cookies.set({
+    url: origin,
+    path: '/',
+    name: 'threatlint_launch',
+    value: launchSecret,
+    httpOnly: true,
+    sameSite: 'strict',
   });
   await mainWindow.loadURL(origin);
 }
@@ -275,11 +294,15 @@ async function startWorkbench(secretBox, storeDir) {
       loginShell: false,
     });
   const { createWorkbench } = require('../server.js');
+  launchSecret = crypto.randomBytes(32).toString('base64url');
   // A company installer can carry its own sign-in settings (resources/org.json, no secrets).
   const bundledOrg = path.join(process.resourcesPath || '', 'org.json');
   if (app.isPackaged && require('node:fs').existsSync(bundledOrg))
     process.env.THREATLINT_BUNDLED_ORG = bundledOrg;
   workbench = createWorkbench({
+    // Every API request, every request that is not a GET or HEAD, and every WebSocket upgrade must
+    // carry it, so another program or page on this computer cannot use the Workbench's port.
+    launchSecret,
     storageDir: process.env.THREATLINT_STATE_DIR,
     // The company sign-in page opens in a private window of the default browser; never a normal one.
     integrations: {
@@ -331,7 +354,8 @@ async function applySetupLink(link) {
   try {
     const result = await fetch(`${origin}/api/aws/setup`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // The main process's fetch has no window cookie, so it sends the launch secret as the header.
+      headers: { 'Content-Type': 'application/json', 'X-Threatlint-Launch': launchSecret },
       body: JSON.stringify({ code: link }),
     });
     if (!result.ok)

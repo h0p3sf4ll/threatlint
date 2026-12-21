@@ -149,16 +149,35 @@ Heatmaps always show **finding counts**. Severity colors are fixed; other entity
 workspace, agent/category, ID, title, severity, confidence, disposition, and evidence flag.
 Formula-like prefixes are escaped. Treat exports as sensitive.
 
-For a local Workbench running on its default port:
+For a local Workbench started with `npm start` on its default port, send this launch's secret
+in the `X-Threatlint-Launch` header. `npm start` writes it to `launch-secret` in its data folder
+(`$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`), readable only by you, with the port it
+listens on in `launch-port` beside it, and removes both when it stops; each start makes a new
+secret, so read the file again after a restart. Send the secret only to that port:
 
 ```bash
-curl -s http://127.0.0.1:3000/api/metrics/overview
-curl -s http://127.0.0.1:3000/api/metrics/schema
-curl -s http://127.0.0.1:3000/api/metrics/sources
-curl -s http://127.0.0.1:3000/api/trackers
-curl -s http://127.0.0.1:3000/api/metrics/query -H 'Content-Type: application/json' \
+LAUNCH="X-Threatlint-Launch: $(cat ~/.threatlint/workbench/launch-secret)"
+curl -s http://127.0.0.1:3000/api/metrics/overview -H "$LAUNCH"
+curl -s http://127.0.0.1:3000/api/metrics/schema -H "$LAUNCH"
+curl -s http://127.0.0.1:3000/api/metrics/sources -H "$LAUNCH"
+curl -s http://127.0.0.1:3000/api/trackers -H "$LAUNCH"
+curl -s http://127.0.0.1:3000/api/metrics/query -H "$LAUNCH" -H 'Content-Type: application/json' \
   -d '{"metric":"riskScore","groupBy":"workspace","filters":{"severity":"HIGH","source":"report"}}'
 ```
+
+In PowerShell:
+
+```powershell
+$launch = @{ 'X-Threatlint-Launch' = Get-Content -Raw "$HOME\.threatlint\workbench\launch-secret" }
+Invoke-RestMethod http://127.0.0.1:3000/api/metrics/overview -Headers $launch
+Invoke-RestMethod http://127.0.0.1:3000/api/metrics/query -Method Post -Headers $launch `
+  -ContentType 'application/json' `
+  -Body '{"metric":"riskScore","groupBy":"workspace","filters":{"severity":"HIGH","source":"report"}}'
+```
+
+Without the secret the Workbench answers `403` with `launch_secret_required`. The desktop app
+keeps its secret in memory and gives it only to its own window, so scripts cannot call the
+desktop's Workbench; use `npm start` for them.
 
 Use **Refresh all AVITs** in Metrics, or `POST /api/trackers/servicenow-avit/aggregate`
 with filter fields, to refresh the full-population summary. `GET` on the same path returns
@@ -167,7 +186,8 @@ the last summary. Use `POST /api/trackers/servicenow-avit/sync` with an explicit
 source, finding count, and sync time. `GET /api/metrics/export?source=servicenow-avit`
 downloads only the scoped AVIT detail snapshot, not the full-population summary. All endpoints
 use the current Workbench profile. Hosted requests require the existing authenticated session,
-active profile, and role permissions; these unauthenticated loopback examples are for local use.
+active profile, and role permissions; these loopback examples, with the launch secret, are for
+local use.
 
 Filters: `severity`, `agent` (ID), `category`, `workspace`, `source` (`report`, `runtime`,
 `servicenow-avit`, `defectdojo`, `github`, `jira`, or `azure-devops`),

@@ -295,7 +295,8 @@ Workbench's shared review slots. For JSON API requests, supply:
 ```
 
 The `execution` field works on `run_scanner_batch` and `POST /api/scan-import`; multipart
-imports may encode it as a JSON string. `mode: "sequential"` forces one active reviewer.
+imports may encode it as a JSON string. A script that calls a local Workbench's API sends its
+launch secret with each request ([Export and API](dashboards.md#export-and-api)). `mode: "sequential"` forces one active reviewer.
 Concurrency defaults to `THREATLINT_BATCH_CONCURRENCY` (3) and accepts 1–8; the model-run
 budget defaults to 64 and accepts 1–64. A scanner reference costs one planned model run;
 an imported group of up to 20 findings costs one. Imports without a configured model
@@ -331,8 +332,8 @@ value a worker would refuse. A card waiting for a slot or for the update
 lane says so. Model calls inside a slot still pass `THREATLINT_MODEL_CONCURRENCY`, so with
 more slots than model runs, fetches and checkouts continue while reviews wait for the model.
 Report sets keep the scan-import admission: `THREATLINT_BATCH_CONCURRENCY` imports at once
-and up to 32 waiting. **Stop** on an import, or `POST /api/scan-import/:id/cancel`, aborts
-it or removes it from the queue; it ends as `cancelled` and posts nothing. A stop that arrives
+and up to 32 waiting. **Stop** on an import, or `POST /api/scan-import/:id/cancel` (from a
+script, with the launch secret), aborts it or removes it from the queue; it ends as `cancelled` and posts nothing. A stop that arrives
 while the finished report is being saved lets that save complete, and the import ends `done`.
 
 A ServiceNow set claims an AVIT, SCTASK, or ISST before working on it, keyed by instance

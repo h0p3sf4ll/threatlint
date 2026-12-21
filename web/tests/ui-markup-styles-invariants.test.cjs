@@ -144,12 +144,14 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
   });
 
   it('Scenario: Given index.html when its head is read then the scripts keep their order', () => {
-    // Deferred scripts run in document order. The Operations scripts (operations-shared.js to
-    // operations.js) follow the kernel, poller-pager.js and app.js, and precede review-source.js
-    // and two-shell.js, which read window.ThreatlintSources.
+    // Deferred scripts run in document order. launch-secret.js runs first, so a launch link's
+    // one-time token leaves the address bar before any other script reads it. The Operations
+    // scripts (operations-shared.js to operations.js) follow the kernel, poller-pager.js and
+    // app.js, and precede review-source.js and two-shell.js, which read window.ThreatlintSources.
     assert.deepEqual(
       headOrder(INDEX.elements).filter(url => url.endsWith('.js')),
       [
+        '/launch-secret.js',
         '/auth0-client.js',
         '/web-profile.js',
         '/vendor/marked.js',
