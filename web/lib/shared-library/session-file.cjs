@@ -1,0 +1,64 @@
+'use strict';
+
+/**
+ * The team library's sign-in file, <storageDir>/shared-library.json, as far as the desktop needs it
+ * before the Workbench starts. session.cjs owns the file and re-exports this; it is a module of its
+ * own because session.cjs loads the Workbench's agents (through library-model.cjs), which read
+ * THREATLINT_DATA_DIR once, and desktop/main.cjs sets that only when it starts the Workbench.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { writeFileAtomic } = require('../atomic-file.cjs');
+
+const FILE = 'shared-library.json';
+
+/**
+ * The file's content when it is a regular file that holds a saved sign-in, else null. A missing or
+ * malformed file, or one that is not a regular file (a link), holds none: the Workbench starts
+ * signed out from such a file anyway. Throws when the file cannot be looked at or read, so a caller
+ * that tries again (Windows can refuse a file for a moment) never takes a refusal for no sign-in.
+ */
+function storedSignIn(file) {
+  let stats;
+  try {
+    stats = fs.lstatSync(file);
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
+    throw error;
+  }
+  if (!stats.isFile()) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.session == null)
+    return null;
+  return value;
+}
+
+/** Whether storageDir holds a saved sign-in that forgetStoredSession would clear. Reads only. */
+function hasStoredSession(storageDir) {
+  return storedSignIn(path.join(storageDir, FILE)) !== null;
+}
+
+/**
+ * Clears the saved sign-in in storageDir and keeps everything else the file holds: the origin,
+ * consent, the dismissed banner and any field a newer build added. Synchronous and atomic (mode
+ * 0600), with no network call. The desktop calls it when the refresh token saved here may already
+ * have been used through a copy of this folder (desktop/store-migration.cjs): a refresh token works
+ * once, and using it again ends the session everywhere. Answers whether a sign-in was cleared; a file
+ * that holds none (storedSignIn) is left as it is.
+ */
+function forgetStoredSession(storageDir) {
+  const file = path.join(storageDir, FILE);
+  const value = storedSignIn(file);
+  if (!value) return false;
+  // session.cjs writes the file in this form.
+  writeFileAtomic(file, `${JSON.stringify({ ...value, session: null }, null, 2)}\n`);
+  return true;
+}
+
+module.exports = { FILE, forgetStoredSession, hasStoredSession };

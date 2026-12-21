@@ -478,7 +478,7 @@ test('missing routing hint can be recovered from SDK appState while a conflictin
 
 test('native desktop never initializes Auth0 or fetches configuration', async () => {
   const { auth, calls } = setup({ desktop: true });
-  await assert.rejects(auth.initialize(), /not through web sign-in/);
+  await assert.rejects(auth.initialize(), /does not require web sign-in/);
   assert.deepEqual(calls, []);
 });
 

@@ -44,7 +44,7 @@ function start(
       sessionStorage: session,
       addEventListener: () => {},
       ThreatlintAuth: { logout: authLogout },
-      // true is the desktop bridge with no signed-in account; an object is the bridge itself.
+      // true is a plain desktop bridge (a version only); an object is the bridge itself.
       ...(desktop ? { threatlintDesktop: desktop === true ? { version: '1.0' } : desktop } : {}),
     },
     document: {
@@ -265,15 +265,12 @@ test('native desktop preserves the OS-user profile and works without any authent
   assert.deepEqual(client.navigations, []);
 });
 
-test('native desktop shows its signed-in account and signs out through the desktop app, never the web', async () => {
+test('native desktop never asks the desktop app for an account: the header shows none and nothing signs out', async () => {
   const node = () => {
     const listeners = {};
     return {
       hidden: true,
-      attributes: {},
-      setAttribute(name, value) {
-        this.attributes[name] = value;
-      },
+      textContent: '',
       addEventListener: (type, listener) => {
         listeners[type] = listener;
       },
@@ -281,17 +278,8 @@ test('native desktop shows its signed-in account and signs out through the deskt
     };
   };
   const nodes = Object.fromEntries(
-    [
-      'web-profile',
-      'web-profile-name',
-      'web-signout',
-      'web-workspaces',
-      'profile-avatar',
-      'web-profile-error',
-    ].map(id => [id, node()]),
+    ['web-profile', 'web-profile-name', 'web-signout', 'profile-avatar'].map(id => [id, node()]),
   );
-  nodes['web-workspaces'].hidden = false;
-  let signedOut = 0;
   const requests = [];
   const client = start(
     async url => {
@@ -300,31 +288,23 @@ test('native desktop shows its signed-in account and signs out through the deskt
     },
     {
       nodes,
+      // A bridge from the build that signed in before the Workbench: its calls must never be used.
       desktop: {
         version: '1.0',
-        account: async () => ({ email: 'dev@example.test', displayName: 'Dev Person' }),
-        signOut: async () => {
-          signedOut += 1;
-        },
+        account: async () => assert.fail('the desktop app has no account to show'),
+        signOut: async () => assert.fail('the desktop app has no account to sign out'),
       },
       authLogout: async () => assert.fail('the desktop never ends a web session'),
     },
   );
   await client.profile.ready;
-  client.events['document:DOMContentLoaded']();
   assert.equal(client.profile.web, false);
-  assert.deepEqual(
-    { ...client.profile.account },
-    { email: 'dev@example.test', displayName: 'Dev Person' },
-  );
-  assert.equal(nodes['web-profile'].hidden, false);
-  assert.equal(nodes['web-workspaces'].hidden, true);
-  assert.equal(nodes['web-profile-name'].textContent, 'Dev Person');
-  assert.equal(nodes['profile-avatar'].textContent, 'DE');
-  assert.equal(nodes['profile-avatar'].attributes['aria-label'], 'dev@example.test');
-  await nodes['web-signout'].listeners.click();
-  assert.equal(signedOut, 1);
-  // No sign-in or sign-out request goes to a server: the desktop app owns the account.
+  assert.equal(Object.hasOwn(client.profile, 'account'), false);
+  // No header identity is shown and no listener waits for the page to show one.
+  assert.equal(client.events['document:DOMContentLoaded'], undefined);
+  assert.equal(nodes['web-profile'].hidden, true);
+  assert.equal(nodes['web-profile-name'].textContent, '');
+  assert.deepEqual(nodes['web-signout'].listeners, {});
   assert.deepEqual(requests, ['/api/shared-library']);
 });
 

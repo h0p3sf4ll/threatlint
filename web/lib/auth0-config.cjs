@@ -89,7 +89,7 @@ function recordedSubject(subject) {
  * Whether SDK-verified access-token claims are an interactive federated sign-in to this tenant and
  * client: the exact issuer, the client as azp or client_id (never two different ones), a permitted
  * federated subject, no client-credentials grant or delegated actor, and an integer expiry. Pure: the
- * gateway's POST /auth/session and the desktop sign-in (desktop/account.cjs) both apply it.
+ * gateway's POST /auth/session applies it.
  */
 function signInClaimsAccepted(claims, { issuer, clientId }) {
   const authorizedClient = claims.azp ?? claims.client_id;

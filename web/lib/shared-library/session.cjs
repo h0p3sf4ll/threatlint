@@ -37,6 +37,10 @@
  *   refresh in flight; after close() a late write never creates the storage folder again.
  *
  * Failures the sign-in routes answer are HttpErrors with a code and the texts in TEXTS.
+ *
+ * forgetStoredSession(storageDir) (session-file.cjs, re-exported here) clears the saved sign-in in
+ * the file without a session object: the desktop's store fold-back uses it before the Workbench
+ * starts.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -46,8 +50,8 @@ const { HttpError } = require('../http.cjs');
 const { line } = require('../data/library-model.cjs');
 const { SupabaseError } = require('./client.cjs');
 const secrets = require('../secret-box.cjs');
+const { FILE, forgetStoredSession } = require('./session-file.cjs');
 
-const FILE = 'shared-library.json';
 /** The other file in the storage folder that may hold values sealed under its secrets.key. */
 const REGISTRY_FILE = 'integration-management.json';
 const STORE = 'shared-library';
@@ -734,4 +738,11 @@ function createSharedSession({
   };
 }
 
-module.exports = { createSharedSession, TEXTS, NOTICES, FILE, REFRESH_MARGIN_MS };
+module.exports = {
+  createSharedSession,
+  forgetStoredSession,
+  TEXTS,
+  NOTICES,
+  FILE,
+  REFRESH_MARGIN_MS,
+};

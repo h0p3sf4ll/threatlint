@@ -22,7 +22,7 @@ Use the interface that fits your work. You can inspect a sample report or run th
 | CLI from source | Git and Python 3.12 or later |
 | Workbench from source | Node.js 22.12 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
 
-The desktop app asks for the same Threatlint sign-in as the web app. The local Workbench from source (`npm start`) does not. Model-provider and integration credentials are needed only for the services you choose.
+Desktop and the local Workbench do not require a Threatlint sign-in. Model-provider and integration credentials are needed only for the services you choose.
 
 ## Open the web app
 
@@ -100,6 +100,8 @@ Threatlint checks the [latest desktop release](https://github.com/h0p3sf4ll/thre
 - **Offline, or behind a proxy that blocks GitHub:** the installed version starts and the check runs again next time. To use an internal mirror of the release files, set `THREATLINT_UPDATE_URL` to its `https://` address.
 - **Installed where your account cannot write** (for example Program Files for all users, or Applications without administrator rights): the update cannot be installed and the current version keeps running. Reinstall from the download link.
 - **Turn updates off** with `THREATLINT_SKIP_UPDATE=1`. Developers who want the newest source instead of the published release can set `THREATLINT_UPDATE_FROM_SOURCE=1` (needs Git and Node.js).
+
+If you installed the `.deb`, or a company-built copy, on or after 18 December, install the latest download again: those copies do not update themselves.
 
 ### 3. Sign in with your company
 

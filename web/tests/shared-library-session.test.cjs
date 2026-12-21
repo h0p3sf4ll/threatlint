@@ -13,7 +13,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const { createSupabaseClient } = require('../lib/shared-library/client.cjs');
-const { createSharedSession, TEXTS, NOTICES } = require('../lib/shared-library/session.cjs');
+const {
+  createSharedSession,
+  forgetStoredSession,
+  TEXTS,
+  NOTICES,
+} = require('../lib/shared-library/session.cjs');
+const { hasStoredSession } = require('../lib/shared-library/session-file.cjs');
 const { sealedSessionTokens } = require('./helpers/supabase-fake.cjs');
 
 const HOST = 'abcdefghijklmnopqrst.supabase.co';
@@ -763,4 +769,86 @@ describe('Feature: origin, consent and the banner', () => {
     assert.deepEqual(heard, [true]);
     assert.equal(make().status().bannerDismissed, true);
   });
+});
+
+describe('Feature: the desktop clears a saved sign-in before the Workbench starts', () => {
+  it('Scenario: Given a signed-in member with consent and a dismissed banner when forgetStoredSession runs then only the sign-in is cleared, the file stays 0600, and a restart is signed out', async t => {
+    const { session, file, storageDir, make } = await signedIn(t);
+    session.consent(true);
+    session.dismissBanner();
+    session.close();
+    // A field a newer build added is kept too.
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({ ...saved(file), future: { kept: true } }, null, 2)}\n`,
+    );
+    const before = saved(file);
+    assert.notEqual(before.session, null);
+    // The read-only check the desktop makes first says the same, and changes nothing.
+    assert.equal(hasStoredSession(storageDir), true);
+    assert.deepEqual(saved(file), before);
+    assert.equal(forgetStoredSession(storageDir), true);
+    assert.deepEqual(saved(file), { ...before, session: null });
+    assert.equal(fs.readFileSync(file, 'utf8').endsWith('}\n'), true);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const restarted = make();
+    assert.equal(restarted.status().state, 'signed_out');
+    assert.equal(restarted.status().bannerDismissed, true);
+    assert.equal(forgetStoredSession(storageDir), false, 'nothing is left to clear');
+    assert.equal(hasStoredSession(storageDir), false);
+  });
+
+  it('Scenario: Given no file, a malformed file, a file without a session, a folder or a link in its place when hasStoredSession or forgetStoredSession runs then it answers false and changes nothing', t => {
+    const cases = {
+      'no file': null,
+      malformed: '{"session":',
+      'no session': JSON.stringify({ version: 1, origin: null, session: null }),
+      'not an object': JSON.stringify(['session']),
+      folder: 'folder',
+      ...(process.platform === 'win32' ? {} : { link: 'link' }),
+    };
+    for (const [name, content] of Object.entries(cases)) {
+      const storageDir = temporary(t);
+      const file = path.join(storageDir, 'shared-library.json');
+      const target = path.join(temporary(t), 'elsewhere.json');
+      fs.writeFileSync(target, JSON.stringify({ session: { refreshToken: 'fixture' } }));
+      if (content === 'folder') fs.mkdirSync(file);
+      else if (content === 'link') fs.symlinkSync(target, file);
+      else if (content !== null) fs.writeFileSync(file, content);
+      const before = content && content !== 'folder' ? fs.readFileSync(file, 'utf8') : null;
+      assert.equal(hasStoredSession(storageDir), false, name);
+      assert.equal(forgetStoredSession(storageDir), false, name);
+      if (before !== null) assert.equal(fs.readFileSync(file, 'utf8'), before, name);
+      assert.deepEqual(
+        JSON.parse(fs.readFileSync(target, 'utf8')),
+        { session: { refreshToken: 'fixture' } },
+        name,
+      );
+    }
+    assert.equal(forgetStoredSession(path.join(temporary(t), 'missing')), false);
+  });
+
+  it(
+    'Scenario: Given a sign-in file that cannot be read when hasStoredSession or forgetStoredSession runs then it throws, so the desktop tries again instead of taking it for no sign-in',
+    {
+      skip:
+        process.platform === 'win32' || process.getuid?.() === 0
+          ? 'needs POSIX permissions that apply to this user'
+          : false,
+    },
+    t => {
+      const storageDir = temporary(t);
+      const file = path.join(storageDir, 'shared-library.json');
+      const content = `${JSON.stringify({ version: 1, session: { refreshToken: 'fixture' } })}\n`;
+      fs.writeFileSync(file, content, { mode: 0o600 });
+      fs.chmodSync(file, 0o000);
+      try {
+        assert.throws(() => hasStoredSession(storageDir), { code: 'EACCES' });
+        assert.throws(() => forgetStoredSession(storageDir), { code: 'EACCES' });
+      } finally {
+        fs.chmodSync(file, 0o600);
+      }
+      assert.equal(fs.readFileSync(file, 'utf8'), content);
+    },
+  );
 });

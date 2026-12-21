@@ -100,7 +100,9 @@
   }
   async function initialize() {
     if (window.threatlintDesktop)
-      throw new Error('The desktop app signs in from its own window, not through web sign-in.');
+      throw new Error(
+        'The desktop workbench uses your local profile and does not require web sign-in.',
+      );
     if (!initialization)
       initialization = (async () => {
         const config = await configuration(bootstrapCompany());

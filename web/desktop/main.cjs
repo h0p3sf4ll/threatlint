@@ -20,15 +20,14 @@ const { createSplash, updateOnLaunch } = require('./updater.cjs');
 const { adoptUserPath } = require('./user-path.cjs');
 const { findSetupLink } = require('./setup-link.cjs');
 const {
-  accountStore,
-  adoptLocalData,
-  createDesktopAccount,
-  desktopConfiguration,
-  findAuthCallback,
-} = require('./account.cjs');
+  migrateDesktopStores,
+  markNoticeShown,
+  olderStoresPresent,
+} = require('./store-migration.cjs');
 const { clearAssetCaches } = require('./update-source.cjs');
 const {
   withinOrigin,
+  isSignInUrl,
   FINDINGS_EXTENSIONS,
   FINDINGS_MAX_BYTES,
   FINDINGS_NAME,
@@ -36,8 +35,6 @@ const {
 
 let mainWindow;
 let workbench;
-// The signed-in Threatlint account (account.cjs); the Workbench starts only once it is verified.
-let account;
 let origin;
 let quitting = false;
 let splash;
@@ -120,9 +117,10 @@ async function createWindow() {
     },
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    // Only downloads from our own server or an explicit HTTPS link can leave the renderer.
+    // Only downloads from our own server or an explicit HTTPS link can leave the renderer, and never
+    // a sign-in link (security-policy.cjs isSignInUrl).
     if (url.startsWith(`${origin}/api/report/`)) mainWindow.webContents.downloadURL(url);
-    else if (url.startsWith('https://')) shell.openExternal(url);
+    else if (url.startsWith('https://') && !isSignInUrl(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -173,85 +171,102 @@ async function sharedLibrarySecretBox() {
 // The boot stages below run once, in this order, from the whenReady handler.
 
 /**
- * Signs in before the Workbench starts, as the web app does: the account kept from the last launch,
- * or a provider chosen here and finished in the system browser. Null when the person quits instead.
+ * threatlint:// links carry setup links only (setup-link.cjs). A packaged build registers as their
+ * handler. A dev run registers nothing, and removes the registration a dev run of the 18 December
+ * build made for this checkout, so links reach the installed app again. Electron can remove one on
+ * macOS and Windows only; docs/profiles.md says how to reset it on Linux.
  */
-async function signIn(secretBox) {
-  account = createDesktopAccount({
-    configuration: desktopConfiguration(process.env),
-    userData: app.getPath('userData'),
-    secretBox,
-    openExternal: url => shell.openExternal(url),
-    log,
-  });
-  splash.status('Signing in…', '');
-  const kept = await account.resume();
-  if (kept) return kept;
-  const showBox = options =>
-    splash?.window ? dialog.showMessageBox(splash.window, options) : dialog.showMessageBox(options);
-  const choices = account.providers;
-  for (;;) {
-    const { response } = await showBox({
-      type: 'none',
-      title: 'Sign in to Threatlint',
-      message: 'Sign in to Threatlint',
-      detail:
-        'Use the same account as the Threatlint web app. Your browser opens to finish signing in.',
-      buttons: [...choices.map(choice => choice.label), 'Quit'],
-      defaultId: 0,
-      cancelId: choices.length,
-      noLink: true,
-    });
-    if (response === choices.length || !choices[response]) return null;
-    splash.status('Finish signing in in your browser…', 'Threatlint continues when you return.');
-    // Closed by its signal once the browser answers; its Cancel gives up the wait.
-    const waiting = new AbortController();
-    void showBox({
-      type: 'info',
-      title: 'Sign in to Threatlint',
-      message: 'Finish signing in in your browser',
-      detail: 'Threatlint continues when you return.',
-      buttons: ['Cancel'],
-      signal: waiting.signal,
-    }).then(() => {
-      if (!waiting.signal.aborted) account.cancel();
-    });
-    try {
-      return await account.signIn(choices[response].provider);
-    } catch (error) {
-      if (!error.signIn) throw error;
-      if (!error.cancelled)
-        await showBox({ type: 'warning', title: 'Sign in to Threatlint', message: error.message });
-    } finally {
-      waiting.abort();
-      splash.status('Signing in…', '');
-    }
+function registerLinkHandler() {
+  if (app.isPackaged) {
+    app.setAsDefaultProtocolClient('threatlint');
+    return;
+  }
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return;
+  const devRun = [process.execPath, [path.resolve(process.argv[1] || '.')]];
+  try {
+    if (app.isDefaultProtocolClient('threatlint', ...devRun))
+      app.removeAsDefaultProtocolClient('threatlint', ...devRun);
+  } catch (error) {
+    log(`The dev run's threatlint:// registration could not be removed: ${error.message}`);
   }
 }
 
-/** Forgets this computer's sign-in, ends the Auth0 session, and starts again at the sign-in. */
-async function signOut() {
-  await account.signOut();
-  app.relaunch();
-  quitting = true;
-  await workbench.close().finally(() => app.exit(0));
+/**
+ * The one local store, <userData>/workbench. A packaged build first folds back the per-account
+ * stores of the 18 December build (store-migration.cjs). A dev run uses the same userData folder
+ * (both are named after package.json), so it folds back too whenever that build left something
+ * there; otherwise only with THREATLINT_MIGRATE_STORES=1. A dev run that skipped it could open the
+ * old workbench and use its copied team library sign-in, and the installed app would then park the
+ * account store it could have adopted.
+ */
+async function prepareStore() {
+  const userData = app.getPath('userData');
+  const fallback = { store: path.join(userData, 'workbench'), notice: null };
+  if (
+    !app.isPackaged &&
+    process.env.THREATLINT_MIGRATE_STORES !== '1' &&
+    !olderStoresPresent(userData)
+  )
+    return fallback;
+  // The migration never rejects; if it ever did, the app must still start, on the one store.
+  const migration = await migrateDesktopStores(userData, { log }).catch(error => {
+    log(`Store migration failed (${error?.code || 'error'}).`);
+    return fallback;
+  });
+  return typeof migration?.store === 'string' && migration.store ? migration : fallback;
 }
 
-async function startWorkbench(user, secretBox) {
+/** The one folder, or the deepest folder that holds them all (accounts, for several stores). */
+function enclosingFolder(folders) {
+  return folders.reduce((enclosing, folder) => {
+    while (folder !== enclosing && !folder.startsWith(enclosing + path.sep)) {
+      const parent = path.dirname(enclosing);
+      if (parent === enclosing) break;
+      enclosing = parent;
+    }
+    return enclosing;
+  });
+}
+
+/**
+ * Says, once, where the 18 December build's account stores were left (store-migration.cjs), and
+ * again when an older build has used one since. A fold-back that could not finish this time says so
+ * at each such launch, and is not recorded as shown: the next launch tries again, may still bring the
+ * reports back, and then says what it decided. Never rejects.
+ */
+async function noticeParkedStores(notice) {
+  if (!notice?.folders?.length) return;
+  const options = {
+    type: 'info',
+    title: 'Reports from the previous sign-in',
+    message: notice.unfinished
+      ? 'Threatlint no longer asks for a sign-in at start. It could not finish checking the reports you saved while signed in since 18 December, so it does not open them this time. They are kept on this computer, where shown below, and Threatlint tries again the next time it starts.'
+      : `Threatlint no longer asks for a sign-in at start. Reports you saved while signed in since 18 December are kept on this computer, in a folder Threatlint does not open.${notice.signedOut ? ' Sign in to the team library again in Settings.' : ''}`,
+    detail: notice.folders.join('\n'),
+    buttons: ['Show folder', 'OK'],
+    defaultId: 1,
+    cancelId: 1,
+  };
+  try {
+    const { response } = mainWindow
+      ? await dialog.showMessageBox(mainWindow, options)
+      : await dialog.showMessageBox(options);
+    if (!notice.unfinished) await markNoticeShown(app.getPath('userData'), notice.folders, { log });
+    if (response === 0) shell.showItemInFolder(enclosingFolder(notice.folders));
+  } catch (error) {
+    log(`The notice about the previous sign-in's reports could not be shown: ${error.message}`);
+  }
+}
+
+async function startWorkbench(secretBox, storeDir) {
   if (app.isPackaged) {
     process.env.THREATLINT_DATA_DIR = path.join(process.resourcesPath, 'data');
     // Python runs from the bundle. Keep generated bytecode out of signed resources.
     process.env.PYTHONDONTWRITEBYTECODE = '1';
   }
-  // The factory below owns the desktop store; the default exported server stays unbound. Each
-  // signed-in account has its own store, as each web identity has its own profile. The first account
-  // on this computer starts with a copy of the store from before sign-in (adoptLocalData).
-  const userData = app.getPath('userData');
-  await adoptLocalData(userData, user.id).then(
-    copied => copied && log('Copied the local Workbench data to the first signed-in account.'),
-    error => log(`The local Workbench data could not be copied: ${error.message}`),
-  );
-  process.env.THREATLINT_STATE_DIR = accountStore(userData, user.id);
+  // The factory below owns the desktop store; the default exported server stays unbound. The store
+  // is <userData>/workbench, or the folder the store migration says holds the data (prepareStore).
+  process.env.THREATLINT_STATE_DIR = storeDir;
   process.env.THREATLINT_BUILD_INFO = JSON.stringify(buildInfo());
   // The login shell's PATH is already adopted, so createWorkbench must not start the shell a second
   // time; when the desktop's probe failed or timed out, the Workbench still tries its own.
@@ -342,15 +357,6 @@ function lockDownDefaultSession() {
 }
 
 function registerIpc() {
-  ipcMain.handle('threatlint:account', event => {
-    trustedFrame(event);
-    const user = account?.user;
-    return user ? { email: user.email, displayName: user.displayName } : null;
-  });
-  ipcMain.handle('threatlint:sign-out', async event => {
-    trustedFrame(event);
-    await signOut();
-  });
   ipcMain.handle('threatlint:select-repository', async event => {
     trustedFrame(event);
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -389,11 +395,6 @@ function installMenu() {
             accelerator: 'CmdOrCtrl+O',
             click: () => mainWindow?.webContents.send('threatlint:choose-repository'),
           },
-          {
-            label: 'Sign Out',
-            click: () =>
-              signOut().catch(error => dialog.showErrorBox('Threatlint sign out', error.message)),
-          },
           { role: 'close' },
         ],
       },
@@ -407,17 +408,13 @@ function installMenu() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   // Windows and Linux hand a clicked link to a second copy; macOS raises open-url (before ready).
+  // Only setup links are read (setup-link.cjs); any other threatlint:// link is ignored.
   app.on('open-url', (event, url) => {
     event.preventDefault();
-    if (findAuthCallback([url])) account?.receiveCallback(url);
-    else void applySetupLink(findSetupLink([url]));
+    void applySetupLink(findSetupLink([url]));
   });
   app.on('second-instance', (_event, argv) => {
-    const callback = findAuthCallback(argv);
-    if (callback) {
-      account?.receiveCallback(callback);
-      splash?.window?.focus();
-    } else void applySetupLink(findSetupLink(argv));
+    void applySetupLink(findSetupLink(argv));
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
@@ -449,29 +446,20 @@ else {
       // A fresh build must never render assets the previous build left in the HTTP cache.
       await clearAssetCaches(session.defaultSession);
       log('Cleared HTTP, JavaScript, service worker, CacheStorage, and shader caches.');
-      // The sign-in answer comes back as a threatlint:// link; a dev run registers the Electron binary
-      // with this app's folder, so the link reaches this copy.
-      if (app.isPackaged) app.setAsDefaultProtocolClient('threatlint');
-      else
-        app.setAsDefaultProtocolClient('threatlint', process.execPath, [
-          path.resolve(process.argv[1] || '.'),
-        ]);
+      registerLinkHandler();
+      const migration = await prepareStore();
       const secretBox = await sharedLibrarySecretBox();
-      const user = await signIn(secretBox);
-      if (!user) {
-        splash?.close();
-        app.quit();
-        return;
-      }
-      await startWorkbench(user, secretBox);
+      await startWorkbench(secretBox, migration.store);
       lockDownDefaultSession();
       registerIpc();
       installMenu();
       await createWindow();
+      const noticed = noticeParkedStores(migration.notice);
       if (pendingSetupLink) {
         const link = pendingSetupLink;
         pendingSetupLink = null;
-        void applySetupLink(link);
+        // After the notice, so the two questions never open over each other.
+        void noticed.then(() => applySetupLink(link));
       }
       if (!app.isPackaged && process.env.THREATLINT_DESKTOP_WATCH === '1') watchSources();
       app.on('activate', () => {

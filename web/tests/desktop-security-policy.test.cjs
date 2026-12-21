@@ -32,6 +32,7 @@ describe('Feature: desktop security policy module', () => {
         'FINDINGS_EXTENSIONS',
         'FINDINGS_MAX_BYTES',
         'FINDINGS_NAME',
+        'isSignInUrl',
         'withinOrigin',
       ]);
       assert.deepEqual(Object.keys(policy()).sort(), Object.keys(module.exports).sort());
@@ -83,6 +84,93 @@ describe('Feature: desktop origin rule', () => {
       }
     },
   );
+});
+
+describe('Feature: desktop sign-in link rule', () => {
+  const PROJECT = 'https://abcdefghijklmnopqrst.supabase.co';
+
+  it(
+    'Scenario: Given a sign-in authorization URL in any spelling' +
+      ' then it is a sign-in URL, so the desktop never opens it from the page',
+    () => {
+      const { isSignInUrl } = policy();
+      for (const url of [
+        `${PROJECT}/auth/v1/authorize?provider=github&redirect_to=http://127.0.0.1:9/x`,
+        `${PROJECT}/auth/v1/authorize`,
+        `${PROJECT}/auth/v1/authorize/`,
+        `${PROJECT}/AUTH/V1/Authorize?provider=github`,
+        `${PROJECT}//auth//v1//authorize`,
+        `${PROJECT}/auth/v1/%61uthorize?provider=github`,
+        'https://other.example.test/auth/v1/authorize?provider=github',
+        'https://github.com/login/oauth/authorize?client_id=Iv1.example',
+        'https://GitHub.com/login/oauth/authorize/?client_id=Iv1.example',
+        'https://www.github.com/login/oauth/authorize?client_id=Iv1.example',
+        'https://github.com./login/oauth/authorize',
+        'https://github.com/login/oauth/%61uthorize',
+        // Userinfo, an explicit or another port, and backslashes do not change the route.
+        'https://user:pw@github.com/login/oauth/authorize',
+        'https://github.com:443/login/oauth/authorize',
+        `${PROJECT}:8443/auth/v1/authorize`,
+        'https://github.com\\login\\oauth\\authorize',
+        // GitHub's sign-in pages continue to return_to once signed in, relative or absolute,
+        // and through one another.
+        'https://github.com/login?return_to=%2Flogin%2Foauth%2Fauthorize%3Fclient_id%3DIv1.example%26state%3Ds1',
+        'https://github.com/session?return_to=/login/oauth/authorize?client_id=Iv1.example',
+        'https://github.com/sessions/two-factor?return_to=%2Flogin%2Foauth%2Fauthorize',
+        `https://github.com/login?return_to=${encodeURIComponent(`${PROJECT}/auth/v1/authorize`)}`,
+        'https://github.com/login?return_to=%2Flogin%3Freturn_to%3D%252Flogin%252Foauth%252Fauthorize',
+        'https://github.com/login?return_to=%2Fdocs&return_to=%2Flogin%2Foauth%2Fauthorize',
+        // The sign-up pages continue to return_to too, and a path parameter does not hide a page.
+        'https://github.com/join?return_to=%2Flogin%2Foauth%2Fauthorize%3Fclient_id%3DIv1.example',
+        'https://github.com/signup?return_to=%2Flogin%2Foauth%2Fauthorize',
+        'https://github.com/login;x?return_to=%2Flogin%2Foauth%2Fauthorize',
+        'https://github.com/login/oauth/authorize;x?client_id=Iv1.example',
+        `${PROJECT}/auth/v1/authorize;x?provider=github`,
+        // A return_to that a browser reads as another host may still be a path to GitHub.
+        'https://github.com/login?return_to=%2F%2Flogin%2Foauth%2Fauthorize',
+        'https://github.com/login?return_to=%5C%5Clogin%2Foauth%2Fauthorize',
+        'https://github.com/login?return_to=%2F%5Clogin%2Foauth%2Fauthorize',
+        // Unparseable, or a path that cannot be decoded: refused rather than guessed at.
+        'https://',
+        `${PROJECT}/auth/v1/%E0%A4%A`,
+      ]) {
+        assert.equal(isSignInUrl(url), true, url);
+      }
+    },
+  );
+
+  it('Scenario: Given GitHub sign-in pages that lead to one another more than three times then the link is refused rather than followed further', () => {
+    const { isSignInUrl } = policy();
+    const chain = pages =>
+      `https://github.com${Array(pages)
+        .fill('/login')
+        .reduce((target, page) => `${page}?return_to=${encodeURIComponent(target)}`, '/docs')}`;
+    assert.equal(isSignInUrl(chain(3)), false);
+    assert.equal(isSignInUrl(chain(4)), true);
+  });
+
+  it('Scenario: Given an ordinary https link then it is not a sign-in URL', () => {
+    const { isSignInUrl } = policy();
+    for (const url of [
+      'https://example.test/advisory',
+      'https://github.com/octocat/hello-world/issues/1',
+      'https://github.com/login',
+      'https://github.com/login?return_to=%2Foctocat%2Fhello-world',
+      'https://github.com/join?return_to=%2Foctocat%2Fhello-world',
+      'https://github.com/signup',
+      'https://github.com/login;x',
+      'https://github.com/login?return_to=%2F%2Fexample.test%2Fdocs',
+      'https://example.test/login?return_to=%2Flogin%2Foauth%2Fauthorize',
+      'https://github.com/octocat?return_to=%2Flogin%2Foauth%2Fauthorize',
+      'https://example.test/docs/login/oauth/authorize',
+      `${PROJECT}/auth/v1/user`,
+      `${PROJECT}/auth/v1/authorized`,
+      `${PROJECT}/rest/v1/threatlint_members`,
+      'https://example.test/?next=/auth/v1/authorize',
+    ]) {
+      assert.equal(isSignInUrl(url), false, url);
+    }
+  });
 });
 
 describe('Feature: desktop findings file rule', () => {

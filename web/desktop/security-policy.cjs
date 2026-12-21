@@ -16,6 +16,60 @@ function withinOrigin(url, origin) {
   return url.startsWith(`${origin}/`);
 }
 
+/** How many GitHub sign-in pages may lead to one another (return_to) before the link is refused. */
+const SIGN_IN_HOPS = 3;
+
+/** GitHub's sign-in and sign-up pages, which continue to their return_to once the person is in. */
+const GITHUB_RETURNING = /^\/(?:login|session|join|signup)$|^\/sessions\//;
+
+/**
+ * True when url would start a sign-in: any host's /auth/v1/authorize (a Supabase project's sign-in)
+ * or GitHub's OAuth authorize page, also when it is reached through GitHub's own sign-in or sign-up
+ * pages (/login, /session, /sessions/…, /join or /signup), which continue to their return_to once the
+ * person is signed in. Report content can link anywhere, and a crafted sign-in link can hand the
+ * session it creates to another program listening on this computer, so the desktop does not open one
+ * from the page. The path is compared decoded, in lower case, without path parameters (;…) and with
+ * repeated and trailing slashes removed, so an encoded or padded spelling of the same route is refused
+ * too. A return_to is read both as a browser would and as a path on github.com, so //login/… (another
+ * host to a browser) is refused as well. A URL that cannot be parsed or decoded counts as a sign-in
+ * URL.
+ *
+ * This narrows the risk and cannot remove it: only the URL the page asks for is seen, never where
+ * it leads, so a link that redirects to a sign-in (a link shortener, any open redirect) still opens.
+ */
+function isSignInUrl(url, hops = 0) {
+  let parsed;
+  let pathname;
+  try {
+    parsed = new URL(url);
+    pathname = decodeURIComponent(parsed.pathname);
+  } catch {
+    return true;
+  }
+  pathname = pathname
+    .toLowerCase()
+    .replace(/;[^/]*/g, '')
+    .replace(/\/{2,}/g, '/')
+    .replace(/\/+$/, '');
+  const host = parsed.hostname.replace(/\.$/, '').replace(/^www\./, '');
+  if (pathname === '/auth/v1/authorize') return true;
+  if (host !== 'github.com') return false;
+  if (pathname.startsWith('/login/oauth/authorize')) return true;
+  if (!GITHUB_RETURNING.test(pathname)) return false;
+  const next = parsed.searchParams.getAll('return_to');
+  if (next.length && hops >= SIGN_IN_HOPS) return true;
+  return next.some(target => {
+    try {
+      return (
+        isSignInUrl(new URL(target, 'https://github.com').href, hops + 1) ||
+        isSignInUrl(`https://github.com/${target.replace(/^[\\/]+/, '')}`, hops + 1)
+      );
+    } catch {
+      return true;
+    }
+  });
+}
+
 /** Extensions the findings picker offers and accepts. */
 const FINDINGS_EXTENSIONS = Object.freeze(['sarif', 'json', 'md', 'txt']);
 
@@ -29,4 +83,10 @@ const FINDINGS_MAX_BYTES = 5 * 1024 * 1024;
  */
 const FINDINGS_NAME = Object.freeze(new RegExp(`\\.(${FINDINGS_EXTENSIONS.join('|')})$`, 'i'));
 
-module.exports = { withinOrigin, FINDINGS_EXTENSIONS, FINDINGS_MAX_BYTES, FINDINGS_NAME };
+module.exports = {
+  withinOrigin,
+  isSignInUrl,
+  FINDINGS_EXTENSIONS,
+  FINDINGS_MAX_BYTES,
+  FINDINGS_NAME,
+};

@@ -8,10 +8,10 @@ description: Sign in to a personal or company workspace and understand where Thr
 :::info At a glance
 - **What it's for:** How sign-in works and which settings are saved where: personal, company and desktop profiles.
 - **Who it's for:** Web app users, and administrators who manage company members.
-- **Before you start:** A sign-in for the web app. The desktop app uses the same sign-in.
+- **Before you start:** A sign-in for the web app. The desktop app needs no account.
 :::
 
-The web app saves your work to a signed-in profile. The desktop app asks for the same Threatlint sign-in and keeps each signed-in account's work in its own folder on your computer.
+The web app saves your work to a signed-in profile. The desktop app needs no Threatlint sign-in: it keeps one set of settings and reports for each operating-system user on your computer.
 
 ## Sign in to the web app
 
@@ -24,16 +24,31 @@ Threatlint does not offer local username-and-password accounts. Your identity pr
 
 To end your Threatlint session, choose **Sign out** in the top bar. Logging out does not delete saved settings or reports. Your identity provider may keep its own session, so signing in again can reuse that provider account.
 
-## Sign in to the desktop app
+## Use the desktop app without a sign-in
 
-1. Open Threatlint Desktop.
-2. Choose a sign-in option: the same ones the web app offers. Anonymous workspaces are a web-only option.
-3. Your browser opens. Complete sign-in there, then return to Threatlint.
-4. Check your name in the top bar before opening a repository or changing settings.
+Threatlint Desktop opens straight to the Workbench. Select a local repository: you can run local source scans without a Threatlint account or model provider. Connecting a private repository, using a model service, or updating a remote tracker may require credentials for that service. See [Install Threatlint](setup.md) and [Scan source code](security-scanner.md) for desktop setup.
 
-When your computer's keychain is available, Threatlint keeps the sign-in sealed there, so the next launch opens without asking. Without a keychain, every launch asks you to sign in. To switch accounts, choose **Sign out** in the top bar or **File → Sign Out**: Threatlint forgets the kept sign-in, ends the session in your browser and starts again at the sign-in. Each account's settings and reports stay in that account's own folder; signing out does not delete them.
+Everyone who uses the same operating-system account on a computer shares its settings, reports and saved connections, so give each person their own operating-system account if their work must stay apart. Signing in to a [team library](shared-library.md) is separate and optional.
 
-If you used the desktop app before it asked for a sign-in, the first account to sign in on that computer starts with a copy of those settings and reports. The original folder is left as it was, and later accounts start empty.
+### Reports from the previous sign-in
+
+From 18 December until this release, the desktop app asked for a Threatlint sign-in and kept each signed-in account's reports in a folder of its own. The first time the new release starts, it moves them back:
+
+- If one account signed in on the computer and nothing was saved outside it since, that account's folder becomes the desktop app's folder again. The folder from before the sign-in is kept beside it as `workbench-before-sign-in-<date>`.
+- Otherwise every account's folder stays where it is, under `accounts/<id>/workbench`, and Threatlint says so once, with **Show folder** to open it. Your team library sign-in is cleared when it may have been used from one of those folders: sign in again in **Settings → General → Team library**.
+
+If another program holds one of the files at that start, so the folders cannot be moved yet, Threatlint says where the reports are and tries again the next time it starts.
+
+Nothing is deleted. The folders are in the desktop app's data folder: `~/Library/Application Support/threatlint-web` on macOS, `%APPDATA%\threatlint-web` on Windows and `~/.config/threatlint-web` on Linux. To use a kept folder instead:
+
+1. Quit Threatlint.
+2. Rename `workbench` in that folder to another name, so you keep it.
+3. Rename the folder you want (for example `accounts/<id>/workbench`) to `workbench`, and move it next to the other one if it is in `accounts`.
+4. Open Threatlint. Its reports open from their new place.
+
+A run from a source checkout (`npm run desktop`) uses the same data folder as the installed app, so it moves the folders back in the same way the first time it finds them.
+
+If you ran the desktop app from a source checkout between 18 December and this release, `threatlint://` setup links may still open that checkout. On macOS and Windows, the next run from the checkout lets go of them. Then open the installed app once, and it takes them back. On Linux, open the installed app once, or run `xdg-mime default <the installed app's .desktop file> x-scheme-handler/threatlint`.
 
 ## Choose an organization
 
@@ -83,7 +98,7 @@ Role changes apply to subsequent requests. Removal, or a change to Viewer, also 
 | Personal web profile | Your saved preferences, model settings, checkouts, and reports |
 | Company web profile | Your own preferences, model settings, checkouts, and reports within that company |
 | Company integrations | Connections and tracked ticket records can be shared within the company, subject to your role |
-| Desktop | Settings and reports in the signed-in account's own folder on this computer |
+| Desktop | Settings and reports in the current operating-system user's local profile |
 
 Personal and company profiles remain separate even when you use the same sign-in identity. Different provider identities can also be separate accounts. Settings do not automatically copy between profiles, providers, or the desktop app.
 
@@ -96,9 +111,3 @@ Personal and company profiles remain separate even when you use the same sign-in
 If a preference appears to be missing, check the profile before changing it again. For model credentials and provider-specific behavior, see [Model providers](model-providers.md).
 
 Nonsecret model preferences persist. Model API keys entered for a review stay in browser-session memory; they are not saved as ordinary preferences. Integration credentials persist only when explicitly saved through their settings forms.
-
-## Work on the desktop without login
-
-Open the installed desktop app and select a local repository. You can run local source scans without a Threatlint account or model provider. Connecting a private repository, using a model service, or updating a remote tracker may require credentials for that service.
-
-See [Install Threatlint](setup.md) and [Scan source code](security-scanner.md) for desktop setup.

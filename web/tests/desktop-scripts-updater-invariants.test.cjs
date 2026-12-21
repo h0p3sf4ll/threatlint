@@ -325,7 +325,7 @@ describe('Feature: desktop splash window isolation', () => {
 describe('Feature: desktop preload bridge', () => {
   it(
     'Scenario: Given the preload when it runs' +
-      ' then it exposes only the frozen bridge: two pickers, the account and sign-out',
+      ' then it exposes only the frozen bridge: two pickers and the File menu callback, no account',
     () => {
       const exposed = {};
       const invoked = [];
@@ -357,23 +357,14 @@ describe('Feature: desktop preload bridge', () => {
         'version',
         'selectRepository',
         'selectFindings',
-        'account',
-        'signOut',
         'onChooseRepository',
       ];
       assert.deepEqual(Object.keys(api), keys);
       assert.equal(api.isDesktop, true);
       api.selectRepository('ignored');
       api.selectFindings('ignored');
-      api.account('ignored');
-      api.signOut('ignored');
       // No call passes a renderer argument on to the main process.
-      const channels = [
-        ['threatlint:select-repository'],
-        ['threatlint:select-findings'],
-        ['threatlint:account'],
-        ['threatlint:sign-out'],
-      ];
+      const channels = [['threatlint:select-repository'], ['threatlint:select-findings']];
       assert.deepEqual(invoked.map(plain), channels);
       const received = [];
       const unsubscribe = api.onChooseRepository((...args) => received.push(args.length));
