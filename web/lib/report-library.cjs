@@ -366,14 +366,19 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
      * gateway can publish (title, at most 120 characters, names a report the gateway cannot publish
      * to its owner). A report whose Markdown is gone is left out: it cannot be published.
      * since (epoch ms, for the team's shared library: lib/shared-library/publisher.cjs) keeps only
-     * reports created at or after it; without it every report is listed.
+     * reports created at or after it; without it every report is listed. also (a Set of ids) keeps
+     * those reports too, whenever they were created: the ones created earlier that the team library
+     * already holds for the member, so that their later versions are published as well.
      */
-    manifest({ since = null } = {}) {
+    manifest({ since = null, also = null } = {}) {
       const from = Number.isFinite(since) ? since : null;
       return {
         reports: entries()
           .filter(({ report }) => typeof report.mdPath === 'string' && fs.existsSync(report.mdPath))
-          .filter(({ record }) => from === null || record.createdAt >= from)
+          .filter(
+            ({ record }) =>
+              from === null || record.createdAt >= from || Boolean(also?.has(record.id)),
+          )
           .map(({ record }) => ({
             id: record.id,
             version: versionOf(record),
@@ -385,12 +390,14 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     /**
      * How many reports manifest() lists that were created before until (epoch ms), counted without
      * their versions: the reports a team library member saved before choosing to share only new ones.
+     * except (a Set of ids) leaves out the reports the team library already holds for the member.
      */
-    countBefore(until) {
+    countBefore(until, { except = null } = {}) {
       if (!Number.isFinite(until)) return 0;
       return entries().filter(
         ({ report, record }) =>
           record.createdAt < until &&
+          !except?.has(record.id) &&
           typeof report.mdPath === 'string' &&
           fs.existsSync(report.mdPath),
       ).length;

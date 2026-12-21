@@ -70,6 +70,23 @@ function isSignInUrl(url, hops = 0) {
   });
 }
 
+/** A GitHub sign-in's start id: 16 random bytes, base64url (lib/shared-library/github-sign-in.cjs NONCE). */
+const START_ID = /^[A-Za-z0-9_-]{22}$/;
+
+/**
+ * True when url is exactly this Workbench's one-time GitHub sign-in start link,
+ * `${origin}/auth/github/start/<start id>`, with nothing before or after it: no userinfo, no other
+ * host or port, no query and no fragment. It is the only link the desktop opens in the browser for a
+ * sign-in. The start link answers 302 to the project's authorize URL once, so the browser's launch
+ * (whose arguments other users can read on Linux) never carries that URL, which holds the PKCE
+ * challenge and the nonce. A plain prefix check, as withinOrigin explains.
+ */
+function isStartLink(url, origin) {
+  if (typeof url !== 'string' || typeof origin !== 'string' || !origin) return false;
+  const prefix = `${origin}/auth/github/start/`;
+  return url.startsWith(prefix) && START_ID.test(url.slice(prefix.length));
+}
+
 /** Extensions the findings picker offers and accepts. */
 const FINDINGS_EXTENSIONS = Object.freeze(['sarif', 'json', 'md', 'txt']);
 
@@ -86,6 +103,7 @@ const FINDINGS_NAME = Object.freeze(new RegExp(`\\.(${FINDINGS_EXTENSIONS.join('
 module.exports = {
   withinOrigin,
   isSignInUrl,
+  isStartLink,
   FINDINGS_EXTENSIONS,
   FINDINGS_MAX_BYTES,
   FINDINGS_NAME,

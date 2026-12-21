@@ -220,6 +220,7 @@
             aria-keyshortcuts="?"
           >
             ? Help</button
+          ><button class="web-signout" id="web-signin" type="button" hidden>Sign in</button
           ><span class="web-profile" id="web-profile" hidden
             ><span class="web-profile-name" id="web-profile-name"></span
             ><a class="web-signout" href="/login?choose=1" id="web-workspaces">Workspaces</a
@@ -4145,6 +4146,13 @@
                     </button>
                   </div>
                 </div>
+                <div id="shared-library-github" hidden>
+                  <div class="settings-actions">
+                    <button class="button primary" id="shared-library-github-start" type="button">
+                      Sign in with GitHub
+                    </button>
+                  </div>
+                </div>
                 <fieldset id="shared-library-consent" class="shared-library-consent" hidden>
                   <legend id="shared-library-consent-question">
                     Also share your existing reports with the team?
@@ -4159,7 +4167,7 @@
                         checked
                       /><span>Share only new reports</span></label
                     >
-                    <label class="checkbox-label"
+                    <label class="checkbox-label" id="shared-library-share-existing-choice"
                       ><input
                         id="shared-library-share-existing"
                         name="shared-library-share"
@@ -5275,6 +5283,133 @@
           </div>
         </div>
       </form>
+    </dialog>
+    <dialog
+      id="welcome-dialog"
+      class="dialog welcome-dialog"
+      aria-labelledby="welcome-title"
+      aria-describedby="welcome-footnote"
+    >
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow">TEAM LIBRARY</span>
+          <h2 id="welcome-title">Welcome to Threatlint</h2>
+        </div>
+      </div>
+      <div class="welcome-choices">
+        <div class="welcome-choice">
+          <button
+            class="button primary"
+            id="welcome-sign-in"
+            type="button"
+            aria-describedby="welcome-sign-in-note"
+          >
+            Sign in with GitHub
+          </button>
+          <p class="field-note small subtle" id="welcome-sign-in-note">
+            Use your organization’s shared reports.
+          </p>
+        </div>
+        <div class="welcome-choice">
+          <button
+            class="button secondary"
+            id="welcome-continue"
+            type="button"
+            aria-describedby="welcome-continue-note"
+          >
+            Continue without signing in
+          </button>
+          <p class="field-note small subtle" id="welcome-continue-note">
+            Your reports stay on this computer.
+          </p>
+        </div>
+      </div>
+      <p class="field-note small subtle" id="welcome-footnote">
+        Signing in opens GitHub in your browser.
+      </p>
+    </dialog>
+    <dialog
+      id="github-sign-in-dialog"
+      class="dialog github-sign-in-dialog"
+      aria-labelledby="github-sign-in-title"
+    >
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow">TEAM LIBRARY</span>
+          <h2 id="github-sign-in-title">Sign in with GitHub</h2>
+        </div>
+      </div>
+      <div id="github-sign-in-waiting">
+        <p id="github-sign-in-lead" role="status" aria-live="polite">
+          Finish signing in with GitHub in your browser…
+        </p>
+        <p class="field-note small subtle" id="github-sign-in-note">
+          Threatlint continues when you return. This sign-in expires in 5 minutes.
+        </p>
+        <div id="github-sign-in-unopened" hidden>
+          <label for="github-sign-in-link"
+            >Threatlint could not open your browser. Copy this link and open it in your
+            browser:</label
+          ><input
+            id="github-sign-in-link"
+            type="text"
+            readonly
+            spellcheck="false"
+            autocomplete="off"
+            aria-describedby="github-sign-in-link-note"
+          />
+          <p class="field-note small subtle" id="github-sign-in-link-note">
+            Press ⌘C (Mac) or Ctrl+C to copy it.
+          </p>
+        </div>
+        <div class="settings-actions" id="github-sign-in-local" hidden>
+          <a
+            class="button primary"
+            id="github-sign-in-open"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Open GitHub sign-in</a
+          ><button class="button secondary" id="github-sign-in-copy" type="button">
+            Copy sign-in link</button
+          ><span
+            class="micro subtle github-sign-in-copied"
+            id="github-sign-in-copied"
+            role="status"
+            aria-live="polite"
+          ></span>
+        </div>
+        <div class="dialog-footer">
+          <span></span
+          ><button class="button secondary" id="github-sign-in-cancel" type="button">Cancel</button>
+        </div>
+      </div>
+      <div id="github-sign-in-failed" hidden>
+        <p class="form-error" id="github-sign-in-error" role="alert"></p>
+        <div class="dialog-footer">
+          <button class="button secondary" id="github-sign-in-continue" type="button">
+            Continue without signing in</button
+          ><button class="button primary" id="github-sign-in-retry" type="button">Try again</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog
+      id="github-confirm-dialog"
+      class="dialog github-confirm-dialog"
+      aria-labelledby="github-confirm-title"
+      aria-describedby="github-confirm-body"
+    >
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow">TEAM LIBRARY</span>
+          <h2 id="github-confirm-title">Continue as this GitHub account?</h2>
+        </div>
+      </div>
+      <p class="github-confirm-body" id="github-confirm-body"></p>
+      <p class="form-error" id="github-confirm-error" role="alert"></p>
+      <div class="dialog-footer">
+        <button class="button primary" id="github-confirm-continue" type="button">Continue</button
+        ><button class="button secondary" id="github-confirm-not-me" type="button">Not me</button>
+      </div>
     </dialog>
     <dialog id="video-dialog" class="dialog video-dialog">
       <div class="dialog-heading">

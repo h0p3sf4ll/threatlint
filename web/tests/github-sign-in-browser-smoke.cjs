@@ -1,0 +1,293 @@
+'use strict';
+/**
+ * The GitHub sign-in to the team library in a real Chromium, on the real page, against the local
+ * Supabase stub (helpers/supabase-auth-stub.cjs). The stub plays the person's browser at GitHub:
+ * stub.browse() takes the one-time start link the page offers, signs in at the stub's /authorize as
+ * octocat and arrives at the Workbench's callback, as a browser would. Nothing leaves 127.0.0.1:
+ * the page's every other request is aborted, and the Workbench reaches the project only through the
+ * stub's fetch.
+ *
+ *   1. npm start (a browser tab): the welcome dialog; Sign in with GitHub; the waiting dialog with
+ *      Open GitHub sign-in; "Continue as @octocat?"; Not me; Continue without signing in, after
+ *      which the welcome does not come back.
+ *   2. The desktop window (the preload's bridge, and no opener here, so the page shows the start
+ *      link to copy): the header's Sign in; Continue; the header names @octocat; Sign out.
+ *   3. The desktop window where the browser opened: "Continue as @octocat?" replaces the waiting
+ *      dialog when the page next reads the status. A click aimed at Cancel just as that happens
+ *      lands on Not me, and Continue takes no click in its first second, so neither stores the
+ *      sign-in. The page's clock is Playwright's here, so that second is held still while it clicks.
+ *   4. An email-code project: no welcome dialog and no header Sign in, as before GitHub sign-in.
+ */
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { browserLaunchOptions } = require('./helpers/browser.cjs');
+const { startWorkbench } = require('./helpers/workbench.cjs');
+const { startSupabaseAuthStub, OCTOCAT, HOST } = require('./helpers/supabase-auth-stub.cjs');
+
+const ORGANIZATIONS_LATER =
+  'Signed in as @octocat (GitHub account 583231). Shared organization libraries arrive in a later update. Your reports stay on this computer.';
+
+/** A browser context whose requests reach only this Workbench (anything else is aborted). */
+async function localContext(browser, origin, { desktop = false } = {}) {
+  const context = await browser.newContext();
+  const outside = [];
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    outside.push(url.origin);
+    return route.abort();
+  });
+  if (desktop)
+    // The desktop preload's bridge (desktop/preload.cjs), so the page runs as in the window.
+    await context.addInitScript(() => {
+      window.threatlintDesktop = Object.freeze({
+        isDesktop: true,
+        version: '1.0.0',
+        selectRepository: async () => null,
+        selectFindings: async () => null,
+        onChooseRepository: () => () => {},
+      });
+    });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  return { context, page, errors, outside };
+}
+
+/** The visible text of a selector, spaces collapsed. */
+const textOf = async (page, selector) =>
+  (await page.locator(selector).textContent()).replace(/\s+/g, ' ').trim();
+
+/** Waits until the dialog with this id is open (or closed). */
+const dialog = (page, id, open = true) =>
+  page.waitForFunction(([name, want]) => document.getElementById(name)?.open === want, [id, open], {
+    timeout: 15_000,
+  });
+
+(async () => {
+  const stub = await startSupabaseAuthStub(null, { syncMe: '0004' });
+  // Whether the desktop's opener opened the browser: not in steps 1 and 2, as when it could not.
+  let opens = false;
+  const harness = await startWorkbench(null, {
+    env: { ...stub.env, THREATLINT_PROFILE_WORKER: undefined },
+    integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl, openExternal: async () => opens } },
+  });
+  const origin = harness.base;
+  // Started once the GitHub one is closed: each Workbench sets its own environment while it runs.
+  let email = null;
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    // 1. npm start: welcome, the waiting dialog's link, the confirmation, Not me.
+    {
+      const { context, page, errors, outside } = await localContext(browser, origin);
+      await page.goto(origin);
+      await dialog(page, 'welcome-dialog');
+      assert.equal(
+        await textOf(page, '#welcome-footnote'),
+        `Signing in opens GitHub in your browser. Shared reports are stored in the Supabase project ${HOST}.`,
+      );
+      assert.equal(await page.locator('#shared-library-banner').isVisible(), false);
+      await page.locator('#welcome-sign-in').click();
+      await dialog(page, 'github-sign-in-dialog');
+      await page.locator('#github-sign-in-open').waitFor({ state: 'visible' });
+      assert.equal(
+        await textOf(page, '#github-sign-in-lead'),
+        'Finish signing in with GitHub in your browser…',
+      );
+      const link = await page.locator('#github-sign-in-open').getAttribute('href');
+      assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/auth\/github\/start\/[A-Za-z0-9_-]{22}$/);
+      assert.equal(await page.locator('#github-sign-in-open').getAttribute('target'), '_blank');
+      const browsed = await stub.browse(link, { user: OCTOCAT });
+      assert.equal(browsed.callback?.status, 200, 'the callback page answered');
+
+      await dialog(page, 'github-confirm-dialog');
+      assert.equal(await textOf(page, '#github-confirm-title'), 'Continue as @octocat?');
+      assert.equal(
+        await textOf(page, '#github-confirm-body'),
+        'GitHub signed you in as The Octocat (@octocat, GitHub account 583231). Continue only if this is your GitHub account.',
+      );
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.id),
+        'github-confirm-not-me',
+        'Not me has the focus',
+      );
+      await page.locator('#github-confirm-not-me').click();
+      await page.locator('#github-sign-in-failed').waitFor({ state: 'visible' });
+      assert.equal(
+        await textOf(page, '#github-sign-in-error'),
+        'Sign-in cancelled. Nothing was saved.',
+      );
+      await page.locator('#github-sign-in-continue').click();
+      await dialog(page, 'github-sign-in-dialog', false);
+      const answered = await harness.api('/api/shared-library');
+      assert.equal(answered.body.welcome, false, 'Continue without signing in was saved');
+      assert.equal(answered.body.person, null, 'nothing was stored');
+      await page.reload();
+      await page.locator('#web-signin').waitFor({ state: 'visible' });
+      assert.equal(
+        await page.evaluate(() => document.getElementById('welcome-dialog').open),
+        false,
+      );
+      assert.deepEqual(errors, []);
+      assert.deepEqual(outside, []);
+      await context.close();
+    }
+
+    // 2. The desktop window: the start link to copy, Continue, the header, Sign out.
+    {
+      const { context, page, errors, outside } = await localContext(browser, origin, {
+        desktop: true,
+      });
+      await page.goto(origin);
+      await page.locator('#web-signin').waitFor({ state: 'visible' });
+      await page.locator('#web-signin').click();
+      await dialog(page, 'github-sign-in-dialog');
+      // No opener in this Workbench, as when Electron could not open the browser.
+      const field = page.locator('#github-sign-in-link');
+      await field.waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#github-sign-in-open').isVisible(), false);
+      assert.equal(await field.getAttribute('readonly'), '');
+      const link = await field.inputValue();
+      const selected = await page.evaluate(() => {
+        const input = document.getElementById('github-sign-in-link');
+        return document.activeElement === input && input.selectionEnd - input.selectionStart;
+      });
+      assert.equal(selected, link.length, 'the link is focused and selected');
+      await stub.browse(link, { user: OCTOCAT });
+      await dialog(page, 'github-confirm-dialog');
+      await Promise.all([
+        page.waitForEvent('load'),
+        page.locator('#github-confirm-continue').click(),
+      ]);
+      await page.locator('#web-profile').waitFor({ state: 'visible' });
+      assert.equal(await textOf(page, '#web-profile-name'), '@octocat');
+      assert.equal(
+        await page.locator('#web-profile-name').getAttribute('title'),
+        `The Octocat · GitHub account 583231 · Supabase project ${HOST}`,
+      );
+      assert.equal(await page.locator('#web-signin').isVisible(), false);
+      assert.equal(
+        await page.locator('#shared-library-identity').textContent(),
+        ORGANIZATIONS_LATER,
+      );
+      await Promise.all([page.waitForEvent('load'), page.locator('#web-signout').click()]);
+      await page.locator('#web-signin').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#web-profile').isVisible(), false);
+      assert.equal((await harness.api('/api/shared-library')).body.person, null);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(outside, []);
+      await context.close();
+    }
+
+    // 3. The desktop window where the browser opened: the confirmation as it replaces the waiting
+    //    dialog.
+    opens = true;
+    {
+      const { context, page, errors, outside } = await localContext(browser, origin, {
+        desktop: true,
+      });
+      await context.clock.install();
+      const startLink = async () => (await harness.api('/api/shared-library')).body.signIn.link;
+      /** The page's clock stops; time moves on only by ms at a time, as the step says. */
+      const holdStill = async () =>
+        page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+      /** The page's next read of the status (every 1.5 s), with its clock still stopped. */
+      const nextRead = () => page.clock.runFor(1500);
+      const centre = async selector => {
+        const box = await page.locator(selector).boundingBox();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      };
+      const hit = point => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, point);
+      await page.goto(origin);
+      await page.locator('#web-signin').waitFor({ state: 'visible' });
+      await page.locator('#web-signin').click();
+      await dialog(page, 'github-sign-in-dialog');
+      await page.locator('#github-sign-in-cancel').waitFor({ state: 'visible' });
+      assert.equal(
+        await page.locator('#github-sign-in-link').isVisible(),
+        false,
+        'nothing to copy',
+      );
+      const cancel = await centre('#github-sign-in-cancel');
+      await holdStill();
+      await stub.browse(await startLink(), { user: OCTOCAT });
+      await nextRead();
+      await dialog(page, 'github-confirm-dialog');
+      // The click the person aimed at Cancel lands on Not me.
+      assert.equal(await hit(cancel), 'github-confirm-not-me');
+      await page.mouse.click(cancel.x, cancel.y);
+      await page.locator('#github-sign-in-failed').waitFor({ state: 'visible' });
+      assert.equal(
+        await textOf(page, '#github-sign-in-error'),
+        'Sign-in cancelled. Nothing was saved.',
+      );
+      let now = (await harness.api('/api/shared-library')).body;
+      assert.equal(now.person, null, 'nothing was stored');
+      assert.notEqual(now.state, 'signed_in');
+
+      // Try again: within the confirmation's first second, Continue takes no click.
+      await page.locator('#github-sign-in-retry').click();
+      await page.locator('#github-sign-in-cancel').waitFor({ state: 'visible' });
+      await stub.browse(await startLink(), { user: OCTOCAT });
+      await nextRead();
+      await dialog(page, 'github-confirm-dialog');
+      const go = await centre('#github-confirm-continue');
+      assert.equal(await hit(go), 'github-confirm-continue');
+      assert.equal(await page.locator('#github-confirm-continue').isDisabled(), true);
+      await page.mouse.click(go.x, go.y);
+      now = (await harness.api('/api/shared-library')).body;
+      assert.equal(now.state, 'confirming', 'still waiting for an answer');
+      assert.equal(now.person, null, 'nothing was stored');
+      assert.equal(
+        await page.evaluate(() => document.getElementById('github-confirm-dialog').open),
+        true,
+      );
+      await page.clock.runFor(1000);
+      assert.equal(await page.locator('#github-confirm-continue').isEnabled(), true);
+      await page.locator('#github-confirm-not-me').click();
+      await page.locator('#github-sign-in-failed').waitFor({ state: 'visible' });
+      await page.locator('#github-sign-in-continue').click();
+      await dialog(page, 'github-sign-in-dialog', false);
+      now = (await harness.api('/api/shared-library')).body;
+      assert.equal(now.person, null);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(outside, []);
+      await context.close();
+    }
+
+    // 4. An email-code project: today's page.
+    await harness.close();
+    email = await startWorkbench(null, {
+      env: {
+        ...stub.env,
+        THREATLINT_SUPABASE_SIGN_IN: undefined,
+        THREATLINT_PROFILE_WORKER: undefined,
+      },
+      integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl } },
+    });
+    {
+      const { context, page, errors } = await localContext(browser, email.base, { desktop: true });
+      await page.goto(email.base);
+      await page.locator('#connection-status.online').waitFor();
+      assert.equal(
+        await page.evaluate(() => document.getElementById('welcome-dialog').open),
+        false,
+      );
+      assert.equal(await page.locator('#web-signin').isVisible(), false);
+      assert.equal(await page.locator('#shared-library-banner').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    console.log(
+      'PASS: GitHub sign-in in a real browser: the welcome, the waiting dialog and its start link, "Continue as @octocat?" with Not me and Continue, a click aimed at Cancel landing on Not me, Continue held in its first second, the header and Sign out; an email-code project shows none of it.',
+    );
+  } finally {
+    await browser.close();
+    await harness.close();
+    await email?.close();
+    await stub.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

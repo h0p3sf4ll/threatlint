@@ -123,6 +123,8 @@ def test_region_uses_app_environment_then_saved_then_legacy_default(monkeypatch)
         {"supabasePublishableKey": f"{_jwt({'role': 'service_role'})}.synthetic-secret"},
         {"supabasePublishableKey": f"{_jwt({'role': 'authenticated'})}.synthetic-secret"},
         {"supabasePublishableKey": "synthetic-secret"},
+        {"supabaseSignIn": "synthetic-secret"},
+        {"supabaseSignIn": True},
         "malformed-synthetic-secret",
     ],
 )
@@ -209,3 +211,21 @@ def test_shared_library_project_and_publishable_key_are_distributed(monkeypatch,
     assert saved["supabasePublishableKey"] == key
     assert org_config.ENV["supabaseUrl"] == "THREATLINT_SUPABASE_URL"
     assert org_config.ENV["supabasePublishableKey"] == "THREATLINT_SUPABASE_PUBLISHABLE_KEY"
+
+
+@pytest.mark.parametrize(
+    ("given", "stored"),
+    [("github", "github"), (" GitHub ", "github"), ("email", "email"), ("", "")],
+)
+def test_shared_library_sign_in_method_is_distributed_with_the_project(monkeypatch, given, stored):
+    payload = {
+        "supabaseUrl": "https://abcdefghijklmnopqrst.supabase.co",
+        "supabasePublishableKey": "sb_publishable_example",
+        "supabaseSignIn": given,
+    }
+    _parameter(monkeypatch, payload)
+    saved = json.loads(org_config.bootstrap("/example/org").read_text())
+    assert saved["supabaseSignIn"] == stored
+    assert saved["supabaseUrl"] == payload["supabaseUrl"]
+    # The same name the Workbench reads (web/lib/org-config.cjs ENV).
+    assert org_config.ENV["supabaseSignIn"] == "THREATLINT_SUPABASE_SIGN_IN"

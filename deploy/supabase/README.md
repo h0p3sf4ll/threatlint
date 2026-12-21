@@ -4,7 +4,7 @@ Signed in, Threatlint Desktop (and the Workbench run with `npm start`) publishes
 
 How it works:
 
-- Members sign in with an email one-time code (Supabase Auth). Only the Workbench's local server talks to Supabase. The page never sees a token.
+- Members sign in with an email one-time code (Supabase Auth), or with GitHub once you turn that on for the desktop releases ([step 9](#9-github-sign-in-in-the-desktop-releases)). Only the Workbench's local server talks to Supabase. The page never sees a token.
 - Members read through row level security. Every write goes through a `security definer` function (an RPC), which checks the caller itself: a member, and the owner of the report. Members cannot add members, rename themselves, or write any table directly.
 - Report files live in a private Storage bucket, `threatlint-reports`. Members read another member's files only for the current version of a live report.
 - Threatlint hosts no server. There is no Threatlint backend between the Workbench and your project.
@@ -158,6 +158,8 @@ Distribute the values by any of these (the environment variables take precedence
 - `~/.threatlint/org.json`: `{"supabaseUrl": "https://abcdefghijklmnopqrst.supabase.co", "supabasePublishableKey": "sb_publishable_example"}`;
 - the `org.json` bundled with a company installer;
 - the organization parameter in AWS Parameter Store that setup imports with `--org-parameter` (the keys `supabaseUrl` and `supabasePublishableKey`).
+
+An optional third value, `supabaseSignIn`, says how members sign in: `email` (the default, the email code of this library) or `github`. It is set the same ways: `THREATLINT_SUPABASE_SIGN_IN`, `"supabaseSignIn"` in `org.json`, or the organization parameter's `supabaseSignIn` key. Leave it out until GitHub sign-in is turned on ([section 9](#9-github-sign-in-in-the-desktop-releases)); members who run `npm start` then set it to `github` themselves ([Email code or GitHub](../../docs/shared-library.md#email-code-or-github)).
 
 A threatlint:// setup link cannot set or change these values. A project URL on a custom domain must be listed in `THREATLINT_SUPABASE_ALLOWED_HOSTS` (comma separated). Then members sign in from **Settings → General → Team library** ([docs/shared-library.md](../../docs/shared-library.md)).
 
@@ -399,6 +401,64 @@ Every change made through the desktop app or the web gateway (to organizations, 
 select at, actor, org_id, kind, subject_github_id, role, reason
 from threatlint_private.events order by id desc limit 50;
 ```
+
+## 9. GitHub sign-in in the desktop releases
+
+Threatlint Desktop can carry this project, so members need no `org.json` of their own and sign in with GitHub. Each push to `main` publishes a desktop build that every self-updating install takes at its next launch, so this is switched on in the repository's Actions settings, and reaches installs with the next commit under `web/` ([Turn it on](#turn-it-on)). Until you switch it on, the released app carries no project and members who set the project up themselves keep the email code. The member guide is [docs/shared-library.md](../../docs/shared-library.md).
+
+How the release does it: the step **Team library project (org.json)** of `desktop-release.yml` (and of `desktop-build.yml`, which never runs it for a pull request) runs `web/scripts/write-bundled-org.cjs`. Only while the repository variable `THREATLINT_SUPABASE_SIGN_IN` is `github` does it write `build-assets/org.json`, with `supabaseUrl`, `supabasePublishableKey` and `"supabaseSignIn": "github"`. It refuses a URL that is not a `https://<project>.supabase.co` origin and a key that is not a publishable key (`sb_publishable_…`), and fails the build rather than ship either. Releases publish only from `main` of this repository.
+
+### Phase 0 results
+
+Before the switch, the checks of the GitHub sign-in run against a throwaway project, never this one, with fresh local folders and a local build (no release is dispatched for them, and no `THREATLINT_SUPABASE_*` repository variable or secret is set). Record each result in the last column; where the expected result says "Record", write down what happened.
+
+| # | Check | Expected result | Result |
+|---|---|---|---|
+| 1 | `GET /auth/v1/health` | `version` is v2.171.0 or later (the loopback redirect rule) | Not run yet |
+| 2 | Open `/authorize?provider=github&redirect_to=http://127.0.0.1:<port>/auth/github/callback/<22 characters>&code_challenge=<43 characters>&code_challenge_method=s256` with Redirect URLs empty, without `apikey` | 302 to `github.com/login/oauth/authorize`; after consent, 302 to exactly `http://127.0.0.1:<port>/auth/github/callback/<nonce>?code=<uuid>` | Not run yet |
+| 3 | The same with `http://localhost:<port>/…` | Lands on the Site URL (Supabase's silent fallback), not on `localhost` | Not run yet |
+| 4 | `POST /auth/v1/token?grant_type=pkce` without, then with, `apikey` | Without: 401 from the gateway. With: 200 with `access_token`, `refresh_token`, `expires_at`, `user.identities[0].provider` = `github`, `user.identities[0].id` = the numeric GitHub account number, and `provider_token` present | Not run yet |
+| 5 | The exchange again with the same code; then with a wrong verifier; then with a code older than 5 minutes | 404 `flow_state_not_found`; 400 `bad_code_verifier`; 422 `flow_state_expired` | Not run yet |
+| 6 | Cancel on GitHub's consent page | `?error=access_denied&error_description=…` with no `error_code` | Not run yet |
+| 7 | A GitHub account whose primary email is unverified | `?error=access_denied&error_code=provider_email_needs_verification` (or `server_error` or `over_email_send_rate_limit`). Record whether `auth.users` and `auth.identities` rows remain | Not run yet |
+| 8 | Sign-ups off, a new GitHub user | `?error=access_denied&error_code=signup_disabled` | Not run yet |
+| 9 | Wait more than 5 minutes at GitHub, then approve | The browser lands on the Site URL with `error_code=bad_oauth_state`; Threatlint is not reached | Not run yet |
+| 10 | `threatlint_sync_me` for a GitHub-only user; for a user with email and GitHub; on a project without 0004 | `{person:{githubId,…},organizations,canCreate,lastOrgId,retrySoon}`; 403 `{code:'42501', message:'not_signed_in: …'}`; 404 `PGRST202` | Not run yet |
+| 11 | `GET /auth/v1/settings` with `apikey` | `external.github` is true when GitHub is on, and false otherwise | Not run yet |
+| 12 | Sign in twice a few minutes apart, then refresh. Record `identities.last_sign_in_at`, `identities.updated_at`, `users.last_sign_in_at` and the JWT's `amr` | `last_sign_in_at` unchanged after the second sign-in; `updated_at` moves at the second sign-in and not at the refresh | Not run yet |
+| 13 | `prompt=select_account` on `/authorize` | GitHub shows its account picker | Not run yet |
+| 14 | Reuse the previous refresh token more than 10 seconds after a rotation | 400 `refresh_token_already_used`, and the session ends | Not run yet |
+| 15 | Chrome, Edge, Firefox and Safari follow the local start link's 302 to https, and the redirect from https back to `http://127.0.0.1` | The callback page loads with no block or prompt (Chrome's Local Network Access is not yet known to allow it for a top-level navigation) | Not run yet |
+| 16 | Threatlint Desktop: quit after a launch | `<userData>/Cookies` holds no `threatlint_launch` row | Not run yet |
+| 17 | A fresh install, and an install updated from an 18 December build, both taking a local build pointed at the throwaway: run `web/scripts/write-bundled-org.cjs` with `SIGN_IN=github` and the throwaway's URL and key, then `electron-builder`; put the archive and a hand-made `desktop-latest.json` on a private https mirror; point each test install at it with `THREATLINT_UPDATE_URL`, on a test machine or operating-system account | Both installs show the welcome dialog once, and the 18 December install's account folder is moved back or kept, as [Profiles and saved settings](../../docs/profiles.md) describes | Not run yet |
+| 18 | `npm start` on the same computer as the desktop app | Both sign in independently; neither uses the other's sign-in file | Not run yet |
+| 19 | `/authorize` with no challenge and `redirect_to=threatlint://127.0.0.1/x` | Record whether Supabase redirects there with `#access_token=…` (the loopback residual) | Not run yet |
+| 20 | `/authorize` with no challenge and `redirect_to=http://127.0.0.2:<port>/`, and again with `http://[::1]:<port>/` | Record whether both are accepted (the loopback residual) | Not run yet |
+| 21 | Start `/authorize` in browser 1 with challenge X and a listener's `redirect_to`; open the resulting GitHub authorize URL in browser 2, where the app is already authorized | Record whether it completes without a prompt, the code reaches the listener, and X's verifier redeems it (the loopback residual) | Not run yet |
+| 22 | Sign-ups off, Email on: an existing email user signs in with a GitHub account whose verified primary email matches | Record whether the GitHub account is linked to the same user, with no `signup_disabled` | Not run yet |
+| 23 | Through the local stub, then the throwaway: another GitHub account mints a code with a member's challenge and delivers it to that member's callback | Threatlint shows "Continue as @<other>?", and nothing is stored until Continue | Not run yet |
+
+### Turn it on
+
+Only after the release with GitHub sign-in is out and every Phase 0 check passed:
+
+1. Create a GitHub OAuth App for this project: Authorization callback URL `https://<project>.supabase.co/auth/v1/callback`, Device Flow off. Keep its client secret in your team's password manager.
+2. **Authentication → Sign In / Providers:** GitHub on, with that app's client ID and secret; **Confirm email** on; anonymous sign-ins and manual linking off. For this library of members (0001), keep **Allow new users to sign up** off, so only existing members can sign in (Supabase links a GitHub account to the user whose email is its verified primary email), and keep Email on for members who keep the email code. With migration 0004, sign-ups on and Email off, and run the clean-up of [Sign-in with GitHub only](#sign-in-with-github-only) before you apply 0004.
+3. **Authentication → URL Configuration:** the Site URL your web app uses, and no Redirect URLs (Threatlint's loopback address needs none; remove any `localhost` or `**`).
+   **Authentication → Sessions**, where your Supabase plan offers it: time-box user sessions and set an inactivity timeout. A sign-in that another program on a member's computer catches through the loopback address ([Limits](../../docs/shared-library.md#limits)) otherwise lasts until it is signed out or the member is removed.
+4. In the repository, **Settings → Secrets and variables → Actions:** the variable `THREATLINT_SUPABASE_URL` (the project URL) and the secret `THREATLINT_SUPABASE_PUBLISHABLE_KEY` (the publishable key: a secret only so it is masked in the public build logs). Then, last, the variable `THREATLINT_SUPABASE_SIGN_IN` set to `github`. Setting it is the switch.
+5. Merge a commit that changes something under `web/`. An installed app updates only to a build of a different commit, so running the workflow again on the same commit reaches nobody. With migration 0004, make it the commit that changes the default sign-in method (`DEFAULT_SIGN_IN` in `web/lib/shared-library/config.cjs`) from `email` to `github`: `npm start` and other runs from a source checkout never read the release's `org.json`, and the email code cannot work once Email is off.
+6. Check that the `desktop-latest` release has new assets, and that an installed app shows the welcome dialog at its next launch.
+
+`.deb` installs and company builds that do not update themselves keep their build until they are reinstalled.
+
+### Turn it off
+
+Delete the variable `THREATLINT_SUPABASE_SIGN_IN` and merge a commit that changes something under `web/`. The next release carries no project, and members go back to running without a library unless they set one up themselves. Their GitHub sign-ins stay on their computers, unused, until the project is configured again. Never revert the GitHub sign-in change itself to turn it off: a build from before it does not know a stored GitHub sign-in, and when a later build takes it up again, it can share reports saved meanwhile.
+
+### Keys in repository settings
+
+Only the publishable key belongs in the repository, and only as the Actions secret above. A secret key (`sb_secret_…`) or service-role key that was ever placed in a repository variable must be rotated: create a new one in **Project Settings → API Keys**, revoke the old one, and delete the variable. The release step refuses both, but a variable is not masked: its value is printed in the log of every workflow run that passes it to a step.
 
 ## Troubleshooting
 

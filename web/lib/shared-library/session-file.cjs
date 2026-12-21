@@ -2,9 +2,10 @@
 
 /**
  * The team library's sign-in file, <storageDir>/shared-library.json, as far as the desktop needs it
- * before the Workbench starts. session.cjs owns the file and re-exports this; it is a module of its
- * own because session.cjs loads the Workbench's agents (through library-model.cjs), which read
- * THREATLINT_DATA_DIR once, and desktop/main.cjs sets that only when it starts the Workbench.
+ * before the Workbench starts, and a Workbench with no team library needs it at all. session.cjs owns
+ * the file and re-exports this; it is a module of its own because session.cjs loads the Workbench's
+ * agents (through library-model.cjs), which read THREATLINT_DATA_DIR once, and desktop/main.cjs sets
+ * that only when it starts the Workbench.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,6 +20,15 @@ const FILE = 'shared-library.json';
  * that tries again (Windows can refuse a file for a moment) never takes a refusal for no sign-in.
  */
 function storedSignIn(file) {
+  const value = storedFile(file);
+  return value && value.session != null ? value : null;
+}
+
+/**
+ * The file's content when it is a regular file holding a JSON object, else null (missing, malformed,
+ * or not a regular file: a link). Throws when the file cannot be looked at or read.
+ */
+function storedFile(file) {
   let stats;
   try {
     stats = fs.lstatSync(file);
@@ -34,9 +44,7 @@ function storedSignIn(file) {
   } catch {
     return null;
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value) || value.session == null)
-    return null;
-  return value;
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 }
 
 /** Whether storageDir holds a saved sign-in that forgetStoredSession would clear. Reads only. */
@@ -61,4 +69,23 @@ function forgetStoredSession(storageDir) {
   return true;
 }
 
-module.exports = { FILE, forgetStoredSession, hasStoredSession };
+/**
+ * Marks a saved GitHub sign-in in storageDir paused (githubSessionPaused, the mark email mode also
+ * writes) and keeps everything else the file holds. A Workbench with no team library this launch (no
+ * project, or settings that are not valid: a rollback release, say) calls it once it listens. Nobody
+ * shows as signed in then, so the reports saved meanwhile are not that person's to share on an
+ * earlier answer: when GitHub mode takes the sign-in up again, it moves that person's consent up to
+ * that moment, as at a new sign-in (session.cjs). Without the mark it would take the sign-in up as if
+ * the person had been signed in all along. Synchronous and atomic (mode 0600), with no network call.
+ * Answers whether it marked one; a file with no GitHub sign-in, or one already marked, is left as it
+ * is. Throws when the file cannot be looked at or read.
+ */
+function pauseStoredGitHubSession(storageDir) {
+  const file = path.join(storageDir, FILE);
+  const value = storedFile(file);
+  if (!value || value.githubSession == null || value.githubSessionPaused === true) return false;
+  writeFileAtomic(file, `${JSON.stringify({ ...value, githubSessionPaused: true }, null, 2)}\n`);
+  return true;
+}
+
+module.exports = { FILE, forgetStoredSession, hasStoredSession, pauseStoredGitHubSession };

@@ -58,10 +58,13 @@ function fakeWindow(state, options) {
       state.events.push('loadURL');
       state.loaded.push(url);
     },
-    show: () => state.events.push('show'),
-    isMinimized: () => false,
-    restore: () => {},
-    focus: () => {},
+    show: () => {
+      state.events.push('show');
+      state.windowCalls.push('show');
+    },
+    isMinimized: () => state.minimized === true,
+    restore: () => state.windowCalls.push('restore'),
+    focus: () => state.windowCalls.push('focus'),
   };
   state.windows.push(window);
   state.events.push('window');
@@ -99,6 +102,9 @@ async function startMain(
     defaultProtocolClient = false,
     // Folders the 18 December build left in userData before this start (accounts, workbench.adopting).
     userDataFolders = [],
+    // Whether the bundle carries resources/org.json (the release's team library project, or a
+    // company installer's settings).
+    bundledOrg = false,
   } = {},
 ) {
   const root = temporary(t);
@@ -109,6 +115,15 @@ async function startMain(
   fs.mkdirSync(resources);
   const stamp = { fingerprint: 'f1f1f1f1f1f1f1f1', commit: 'abc1234', version: '9.9.9' };
   fs.writeFileSync(path.join(resources, 'build-info.json'), JSON.stringify(stamp));
+  if (bundledOrg)
+    fs.writeFileSync(
+      path.join(resources, 'org.json'),
+      JSON.stringify({
+        supabaseUrl: 'https://abcdefghijklmnopqrst.supabase.co',
+        supabasePublishableKey: 'sb_publishable_example',
+        supabaseSignIn: 'github',
+      }),
+    );
   const state = {
     events: [],
     windows: [],
@@ -147,6 +162,10 @@ async function startMain(
     shownInFolder: [],
     cookies: [],
     fetches: [],
+    // The window's restore, show and focus calls, app.focus's options, and whether it is minimized.
+    windowCalls: [],
+    appFocus: [],
+    minimized: false,
   };
   // A recording safeStorage: "encryption" reverses the text, so a round trip is checkable.
   const safeStorage = {
@@ -215,6 +234,7 @@ async function startMain(
       },
       quit: () => state.events.push('quit'),
       exit: () => state.events.push('exit'),
+      focus: options => state.appFocus.push(options),
       relaunch: () => state.events.push('relaunch'),
       on: (name, handler) => {
         state.appHandlers[name] = handler;
@@ -265,7 +285,17 @@ async function startMain(
   };
   const fakeProcess = {
     platform,
-    env: { PATH: ['bin-a', 'bin-b'].join(path.delimiter), ...env },
+    // Records when main.cjs points the Workbench at the bundled org.json, among the other events.
+    env: new Proxy(
+      { PATH: ['bin-a', 'bin-b'].join(path.delimiter), ...env },
+      {
+        set(target, name, value) {
+          if (name === 'THREATLINT_BUNDLED_ORG') state.events.push('env:THREATLINT_BUNDLED_ORG');
+          target[name] = value;
+          return true;
+        },
+      },
+    ),
     resourcesPath: resources,
     execPath: '/opt/threatlint-dev/electron',
     argv: ['threatlint'],
@@ -683,11 +713,15 @@ describe('Feature: desktop Workbench boot order', () => {
       assert.equal(state.serverEnv.THREATLINT_DATA_DIR, path.join(resources, 'data'));
       assert.equal(state.serverEnv.PYTHONDONTWRITEBYTECODE, '1');
       assert.deepEqual(JSON.parse(state.serverEnv.THREATLINT_BUILD_INFO), stamp);
+      // plain() drops the functions: the secret box's, the opener and the focus hook.
       const expected = {
         storageDir: localStore(userData),
-        integrations: { awsLogin: {}, sharedLibrary: { secretBox: {} } },
+        integrations: { awsLogin: {}, sharedLibrary: { secretBox: {}, adoptedFrom: null } },
       };
       assert.equal(typeof state.workbenchOptions.integrations.awsLogin.openUrl, 'function');
+      const { sharedLibrary } = state.workbenchOptions.integrations;
+      assert.equal(typeof sharedLibrary.openExternal, 'function');
+      assert.equal(typeof sharedLibrary.focus, 'function');
       const { launchSecret, ...rest } = state.workbenchOptions;
       assert.match(launchSecret, /^[A-Za-z0-9_-]{43}$/);
       assert.deepEqual(plain(rest), expected);
@@ -735,7 +769,8 @@ describe('Feature: desktop Workbench boot order', () => {
 
   it(
     'Scenario: Given async encryption is unavailable, or Linux has only basic_text or an unknown backend,' +
-      ' when the Workbench is created then no secret box is passed and the file stays plain at 0600',
+      ' when the Workbench is created then no secret box is passed (the Workbench seals the tokens' +
+      ' under its own key), while the opener, the focus hook and adoptedFrom still are',
     async t => {
       for (const options of [
         { platform: 'darwin', encryption: { available: false } },
@@ -744,11 +779,15 @@ describe('Feature: desktop Workbench boot order', () => {
         { platform: 'linux', encryption: { available: true, backend: 'unknown' } },
       ]) {
         const { state } = await started(t, options);
-        assert.equal(
-          Object.hasOwn(state.workbenchOptions.integrations, 'sharedLibrary'),
-          false,
-          JSON.stringify(options),
-        );
+        const { sharedLibrary } = state.workbenchOptions.integrations;
+        const label = JSON.stringify(options);
+        assert.equal(Object.hasOwn(sharedLibrary, 'secretBox'), false, label);
+        assert.deepEqual(Object.keys(sharedLibrary).sort(), [
+          'adoptedFrom',
+          'focus',
+          'openExternal',
+        ]);
+        assert.equal(sharedLibrary.adoptedFrom, null, label);
         assert.equal(state.safeStorage.includes('encryptStringAsync'), false);
         assert.equal(typeof state.workbenchOptions.integrations.awsLogin.openUrl, 'function');
       }
@@ -1045,6 +1084,26 @@ describe('Feature: one local store and no sign-in gate', () => {
   );
 
   it(
+    'Scenario: Given a packaged start whose bundle carries org.json when it boots' +
+      ' then it names that file to the Workbench before it requires server.js; a dev run never does',
+    async t => {
+      const { state, resources } = await started(t, { packaged: true, bundledOrg: true });
+      const order = ['migrate-stores', 'env:THREATLINT_BUNDLED_ORG', 'require:server', 'listen'];
+      assert.deepEqual(
+        state.events.filter(event => order.includes(event)),
+        order,
+      );
+      // What server.js could read at load already names the release's team library project.
+      assert.equal(state.serverEnv.THREATLINT_BUNDLED_ORG, path.join(resources, 'org.json'));
+      for (const options of [{ packaged: true }, { bundledOrg: true }]) {
+        const other = await started(t, options);
+        assert.equal(other.state.events.includes('env:THREATLINT_BUNDLED_ORG'), false);
+        assert.equal(Object.hasOwn(other.state.serverEnv, 'THREATLINT_BUNDLED_ORG'), false);
+      }
+    },
+  );
+
+  it(
     'Scenario: Given a dev run when it boots' +
       ' then the stores are folded back when the 18 December build left folders in its userData' +
       " (the installed app's), or when THREATLINT_MIGRATE_STORES is exactly 1",
@@ -1306,6 +1365,180 @@ describe('Feature: one local store and no sign-in gate', () => {
         state.messageBoxes.map(box => box.title),
         ['Reports from the previous sign-in', 'Set up Threatlint'],
       );
+    },
+  );
+});
+
+describe('Feature: a GitHub sign-in from the desktop opens only the Workbench’s own start link', () => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const PROJECT = 'https://abcdefghijklmnopqrst.supabase.co';
+  const START_ID = 'AbCdEfGhIjKlMnOpQrStUv';
+  const startLink = `${ORIGIN}/auth/github/start/${START_ID}`;
+  const sharedLibraryOf = state => state.workbenchOptions.integrations.sharedLibrary;
+  const logOf = userData => {
+    const file = path.join(userData, 'updater.log');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+
+  it(
+    'Scenario: Given the Workbench’s own one-time start link, when the team library opens it,' +
+      ' then the system browser opens exactly that link and the opener says it did',
+    async t => {
+      const { state } = await started(t);
+      assert.equal(await sharedLibraryOf(state).openExternal(startLink), true);
+      assert.deepEqual(state.external, [startLink]);
+    },
+  );
+
+  it(
+    'Scenario: Given any other link, the project’s own authorize URL among them, when the team' +
+      ' library asks to open it, then nothing is opened, the opener says so, and the log never holds' +
+      ' the link',
+    async t => {
+      const { state, userData } = await started(t);
+      const refused = [
+        `https://evil.example/auth/github/start/${START_ID}`,
+        `${PROJECT}/auth/v1/authorize?provider=github&code_challenge=c&code_challenge_method=s256`,
+        'https://github.com/login/oauth/authorize?client_id=Iv1.example&state=s1',
+        `http://127.0.0.1:${PORT + 1}/auth/github/start/${START_ID}`,
+        `http://127.0.0.1:${PORT}0/auth/github/start/${START_ID}`,
+        `http://localhost:${PORT}/auth/github/start/${START_ID}`,
+        `http://[::1]:${PORT}/auth/github/start/${START_ID}`,
+        `https://127.0.0.1:${PORT}/auth/github/start/${START_ID}`,
+        `http://user@127.0.0.1:${PORT}/auth/github/start/${START_ID}`,
+        `${ORIGIN}/api/x`,
+        `${ORIGIN}/auth/github/callback/${START_ID}`,
+        `${ORIGIN}/auth/github/start/${START_ID.slice(1)}`,
+        `${ORIGIN}/auth/github/start/${START_ID}x`,
+        `${ORIGIN}/auth/github/start/${START_ID}/`,
+        `${ORIGIN}/auth/github/start/${START_ID}?next=https://evil.example/`,
+        `${ORIGIN}/auth/github/start/${START_ID}#x`,
+        `${ORIGIN}/auth/github/start/${START_ID.slice(2)}%2F`,
+        `${ORIGIN}/AUTH/GITHUB/START/${START_ID}`,
+        `${ORIGIN}//auth/github/start/${START_ID}`,
+        '',
+        undefined,
+        null,
+        { href: startLink },
+      ];
+      for (const url of refused)
+        assert.equal(await sharedLibraryOf(state).openExternal(url), false, String(url));
+      assert.deepEqual(state.external, []);
+      assert.equal(logOf(userData).includes(START_ID), false);
+      assert.equal(logOf(userData).includes(PROJECT), false);
+    },
+  );
+
+  it(
+    'Scenario: Given the system browser cannot be opened, when the start link is opened, then the' +
+      ' opener rejects, so the team library offers the link to copy instead',
+    async t => {
+      const { state } = await started(t);
+      // shell.openExternal fails when no browser is registered for http links; the fake shell
+      // records each link with state.external.push, so failing that fails the open.
+      const failure = Object.assign(new Error('no application'), { code: 'ENOENT' });
+      state.external.push = () => {
+        throw failure;
+      };
+      await assert.rejects(sharedLibraryOf(state).openExternal(startLink), failure);
+    },
+  );
+
+  it(
+    'Scenario: Given a minimized window, when a sign-in returns from the browser and the team library' +
+      ' asks for focus, then the window is restored, shown and focused, and on macOS the app takes the' +
+      ' focus from the browser',
+    async t => {
+      for (const [platform, minimized, calls, appFocus] of [
+        ['linux', true, ['restore', 'show', 'focus'], []],
+        ['win32', false, ['show', 'focus'], []],
+        ['darwin', true, ['restore', 'show', 'focus'], [{ steal: true }]],
+      ]) {
+        const { state } = await started(t, { platform });
+        state.minimized = minimized;
+        state.windowCalls.length = 0;
+        sharedLibraryOf(state).focus();
+        assert.deepEqual(state.windowCalls, calls, platform);
+        assert.deepEqual(plain(state.appFocus), appFocus, platform);
+        assert.equal(state.windows.length, 1, platform);
+      }
+    },
+  );
+
+  it(
+    'Scenario: Given macOS with its window closed, when a sign-in asks for focus, then a window opens' +
+      ' with the launch cookie set before it loads, as clicking the Dock icon does',
+    async t => {
+      const { state } = await started(t, { platform: 'darwin' });
+      state.windows[0].handlers.closed();
+      sharedLibraryOf(state).focus();
+      await settle();
+      assert.equal(state.windows.length, 2);
+      assert.deepEqual(
+        state.events.filter(name => name === 'cookie:set' || name === 'loadURL'),
+        ['cookie:set', 'loadURL', 'cookie:set', 'loadURL'],
+      );
+      assert.deepEqual(plain(state.appFocus), [{ steal: true }]);
+    },
+  );
+
+  it(
+    'Scenario: Given what the store migration says about the store, when the Workbench is created,' +
+      ' then the team library is told the folder it was adopted from, also when that is not known,' +
+      ' and nothing when the migration was skipped, failed or named no store',
+    async t => {
+      const adopted = 'a'.repeat(32);
+      for (const [label, options, expected] of [
+        [
+          'adopted',
+          {
+            packaged: true,
+            migration: userData => ({
+              result: 'adopted',
+              store: localStore(userData),
+              adoptedFrom: adopted,
+              notice: null,
+            }),
+          },
+          adopted,
+        ],
+        [
+          'an unfinished fold-back of an unknown folder',
+          {
+            packaged: true,
+            migration: userData => ({
+              result: 'error',
+              store: path.join(userData, 'workbench.adopting'),
+              adoptedFrom: 'unknown',
+              notice: null,
+            }),
+          },
+          'unknown',
+        ],
+        ['nothing adopted', { packaged: true }, null],
+        ['a dev run that skips the migration', {}, null],
+        [
+          'a migration that rejects',
+          { packaged: true, migrationError: Object.assign(new Error('disk'), { code: 'EIO' }) },
+          null,
+        ],
+        [
+          'a migration that names no store',
+          { packaged: true, migration: () => ({ result: 'adopted', adoptedFrom: adopted }) },
+          null,
+        ],
+        [
+          'an answer without adoptedFrom',
+          {
+            packaged: true,
+            migration: userData => ({ result: 'error', store: localStore(userData) }),
+          },
+          null,
+        ],
+      ]) {
+        const { state } = await started(t, options);
+        assert.equal(sharedLibraryOf(state).adoptedFrom, expected, label);
+      }
     },
   );
 });

@@ -28,7 +28,9 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'h0p3sf4ll/threatlint'
+    # Only main of this repository publishes: every self-updating install takes desktop-latest at its
+    # next launch, and workflow_dispatch can be run from any branch.
+    if: github.repository == 'h0p3sf4ll/threatlint' && github.ref == 'refs/heads/main'
     strategy:
       # Report every platform's result; publish still needs all of them to succeed.
       fail-fast: false
@@ -63,6 +65,16 @@ jobs:
         run: |
           node desktop/build-icon.cjs
           node scripts/desktop-sync.cjs stamp
+      # Bundles the team library's project only while the variable THREATLINT_SUPABASE_SIGN_IN is
+      # github; unset, the installers carry none, as before. The key is a secret, so it is masked in
+      # this public log, and the values reach the script through env: only.
+      - name: Team library project (org.json)
+        working-directory: web
+        env:
+          SIGN_IN: ${{ vars.THREATLINT_SUPABASE_SIGN_IN }}
+          SUPABASE_URL: ${{ vars.THREATLINT_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.THREATLINT_SUPABASE_PUBLISHABLE_KEY }}
+        run: node scripts/write-bundled-org.cjs
       - name: Build installers (unsigned) for x64 and arm64
         working-directory: web
         shell: bash
@@ -101,6 +113,8 @@ jobs:
 
   publish:
     needs: build
+    # The same check as build's, so publishing never depends on build being skipped.
+    if: github.repository == 'h0p3sf4ll/threatlint' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write

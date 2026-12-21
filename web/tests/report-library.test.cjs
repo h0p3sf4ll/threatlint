@@ -734,6 +734,28 @@ describe('Feature: the worker manifest versions each publishable report', () => 
       false,
     );
   });
+
+  it('Scenario: Given reports saved at different times, when the manifest is read from a moment on, then it lists the reports created since, plus the earlier ones it is also asked for (the team library holds them), and never an AVIT review or an unknown id', async t => {
+    const { library, ids, saved } = await fixture(t);
+    const listed = options =>
+      library
+        .manifest(options)
+        .reports.map(entry => entry.id)
+        .sort();
+    const since = BASE + 2000;
+    assert.deepEqual(listed({ since }), [ids.review, ids.scan, ids.mcp].sort());
+    const also = new Set([ids.legacy, ids.avit, 'not-saved-here']);
+    assert.deepEqual(listed({ since, also }), [ids.legacy, ids.review, ids.scan, ids.mcp].sort());
+    assert.deepEqual(listed({ since: null, also }), listed());
+    // An earlier report listed this way carries its current version, as any other entry.
+    saved.legacy.title = 'Renamed since it was shared';
+    const entry = library.manifest({ since, also }).reports.find(item => item.id === ids.legacy);
+    assert.equal(
+      entry.version,
+      library.manifest().reports.find(item => item.id === ids.legacy).version,
+    );
+    assert.equal(entry.title, 'Renamed since it was shared');
+  });
 });
 
 describe('Feature: the worker publishes one report with its artifact hashes', () => {

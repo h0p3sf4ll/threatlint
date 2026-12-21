@@ -76,7 +76,9 @@ const {
   registerInternalLibraryRoutes,
 } = require('./lib/routes/library.cjs');
 const { sharedLibraryConfig } = require('./lib/shared-library/config.cjs');
+const { pauseStoredGitHubSession } = require('./lib/shared-library/session-file.cjs');
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
+const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
 const {
   createLaunchGuard,
   announceLaunchLinks,
@@ -210,6 +212,20 @@ function createWorkbench(options = {}) {
     server.once('listening', () => {
       void shared.start().catch(() => {});
     });
+  } else if (store.directory && process.env.THREATLINT_PROFILE_WORKER !== '1') {
+    // No team library this launch (no project, or settings that are not valid: a rollback release
+    // carries none). Nobody shows as signed in, so a GitHub sign-in saved here is marked paused once
+    // the server listens: when GitHub mode takes it up again, what was saved meanwhile is shared only
+    // by that person's new answer, not their earlier one (lib/shared-library/session-file.cjs).
+    server.once('listening', () => {
+      try {
+        pauseStoredGitHubSession(store.directory);
+      } catch (error) {
+        console.error(
+          `Shared library: the saved GitHub sign-in could not be marked paused (${error?.code || 'error'}).`,
+        );
+      }
+    });
   }
   const issueTrackers = require('./lib/ticket-ingestion.cjs');
   // The Integrations registry (routes/management.cjs), registered below; read only when a request runs.
@@ -287,6 +303,15 @@ function createWorkbench(options = {}) {
     };
   }
 
+  // A GitHub sign-in's start link and callback, which the system browser opens: it arrives from
+  // GitHub and Supabase (a cross-site navigation) without the launch secret, so these two come before
+  // the loopback guard and check their own Host and method (lib/routes/github-sign-in.cjs). They
+  // answer only a GitHub sign-in that is waiting for them.
+  registerGitHubSignInRoutes(app, {
+    server,
+    shared,
+    timers: options.integrations?.sharedLibrary?.timers,
+  });
   app.use(securityHeaders(server, { launch }));
   // Scan reports, design inputs and MCP support 25 MB uploads; other routes keep the 7 MB JSON limit.
   scanImportBodyParsers(app);

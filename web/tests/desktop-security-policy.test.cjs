@@ -33,6 +33,7 @@ describe('Feature: desktop security policy module', () => {
         'FINDINGS_MAX_BYTES',
         'FINDINGS_NAME',
         'isSignInUrl',
+        'isStartLink',
         'withinOrigin',
       ]);
       assert.deepEqual(Object.keys(policy()).sort(), Object.keys(module.exports).sort());
@@ -171,6 +172,46 @@ describe('Feature: desktop sign-in link rule', () => {
       assert.equal(isSignInUrl(url), false, url);
     }
   });
+});
+
+describe('Feature: desktop sign-in start link rule', () => {
+  const ID = 'AbCdEfGhIjKlMnOp_-0123';
+
+  it('Scenario: Given the Workbench’s own one-time start link then it is the start link', () => {
+    const { isStartLink } = policy();
+    assert.equal(isStartLink(`${ORIGIN}/auth/github/start/${ID}`, ORIGIN), true);
+  });
+
+  it(
+    'Scenario: Given anything else, a look-alike, another host or port, extra text or no origin' +
+      ' then it is not the start link',
+    () => {
+      const { isStartLink } = policy();
+      for (const [url, origin] of [
+        [`http://127.0.0.1:${PORT + 1}/auth/github/start/${ID}`, ORIGIN],
+        [`http://127.0.0.1:${PORT}0/auth/github/start/${ID}`, ORIGIN],
+        [`http://127.0.0.1:${PORT}@evil.test/auth/github/start/${ID}`, ORIGIN],
+        [`http://user@127.0.0.1:${PORT}/auth/github/start/${ID}`, ORIGIN],
+        [`http://localhost:${PORT}/auth/github/start/${ID}`, ORIGIN],
+        [`https://127.0.0.1:${PORT}/auth/github/start/${ID}`, ORIGIN],
+        [`${ORIGIN}/auth/github/callback/${ID}`, ORIGIN],
+        [`${ORIGIN}/auth/github/start/${ID.slice(1)}`, ORIGIN],
+        [`${ORIGIN}/auth/github/start/${ID}A`, ORIGIN],
+        [`${ORIGIN}/auth/github/start/${ID}/`, ORIGIN],
+        [`${ORIGIN}/auth/github/start/${ID}?x=1`, ORIGIN],
+        [`${ORIGIN}/auth/github/start/${ID}#x`, ORIGIN],
+        [`${ORIGIN}/auth/github/start/${ID.slice(3)}%2F`, ORIGIN],
+        [`${ORIGIN}/Auth/GitHub/Start/${ID}`, ORIGIN],
+        [`${ORIGIN}/auth/github/start/${ID}`, ''],
+        [`${ORIGIN}/auth/github/start/${ID}`, undefined],
+        [`/auth/github/start/${ID}`, ''],
+        [undefined, ORIGIN],
+        [{ toString: () => `${ORIGIN}/auth/github/start/${ID}` }, ORIGIN],
+      ]) {
+        assert.equal(isStartLink(url, origin), false, `${String(url)} ${String(origin)}`);
+      }
+    },
+  );
 });
 
 describe('Feature: desktop findings file rule', () => {

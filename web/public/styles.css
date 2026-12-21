@@ -7742,6 +7742,22 @@
   margin: 12px 0 4px;
   overflow-wrap: anywhere;
 }
+/* The GitHub sign-in's welcome, waiting and confirmation dialogs (shared-library.js). */
+.welcome-choices {
+  display: grid;
+  gap: 14px;
+  margin: 4px 0 18px;
+}
+.welcome-choice .button {
+  width: 100%;
+}
+.welcome-choice .field-note {
+  margin: 6px 0 0;
+}
+.github-sign-in-copied,
+.github-confirm-body {
+  overflow-wrap: anywhere;
+}
 
 /* ── Scan import upload status ── */
 .scanimport-upload {

@@ -15,10 +15,13 @@ const {
   createDocument,
   idsFromIndexHtml,
   loadPublicScript,
+  plain,
   publicSource,
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { TEXTS: GITHUB_TEXTS } = require('../lib/shared-library/github-sign-in.cjs');
+const { NOTICES: SESSION_NOTICES } = require('../lib/shared-library/session.cjs');
 
 const IDS = idsFromIndexHtml();
 const PROJECT = 'abcdefghijklmnopqrst.supabase.co';
@@ -61,10 +64,23 @@ const MEMBER = status({
 /**
  * The page with shared-library.js loaded. `first` is what ThreatlintProfile.sharedLibrary holds
  * (web-profile.js read it at start); `table` answers requests by "METHOD url" (a reply, or a
- * function of the request); `web` makes the profile the web portal's.
+ * function of the request); `web` makes the profile the web portal's; `desktop` puts the preload's
+ * window.threatlintDesktop there (Electron, not npm start); `clipboard` is navigator.clipboard;
+ * `now`, when given, is the page's clock (Date.now).
  */
-async function page({ first = status(), table = {}, web = false, ready = Promise.resolve() } = {}) {
+async function page({
+  first = status(),
+  table = {},
+  web = false,
+  ready = Promise.resolve(),
+  desktop = false,
+  clipboard,
+  hidden = [],
+  now = null,
+} = {}) {
   const document = createDocument({ ids: IDS, focusRules: true });
+  // The stand-ins do not read the markup's hidden attribute: these start hidden as the markup has them.
+  for (const id of hidden) document.getElementById(id).hidden = true;
   const requests = [];
   const timers = [];
   let reloads = 0;
@@ -84,8 +100,21 @@ async function page({ first = status(), table = {}, web = false, ready = Promise
   const profile = { web, shared: first?.active === true, sharedLibrary: first, ready, fetch };
   loadPublicScript('shared-library.js', {
     document,
-    window: { ThreatlintProfile: profile },
+    window: {
+      ThreatlintProfile: profile,
+      ...(desktop ? { threatlintDesktop: {} } : {}),
+      navigator: clipboard ? { clipboard } : {},
+    },
     fetch: () => assert.fail('the unbound global fetch was used'),
+    ...(now
+      ? {
+          Date: class extends Date {
+            static now() {
+              return now();
+            }
+          },
+        }
+      : {}),
     CustomEvent: DetailEvent,
     location: {
       reload: () => {
@@ -1238,5 +1267,1184 @@ describe('Feature: the header names a signed-in member', () => {
       table: { 'GET /api/library/reports?mine=1&limit=1': response({ unpublished: [] }) },
     });
     assert.equal(p.document.body.classList.contains('web-workbench'), false);
+  });
+});
+
+// ── GitHub sign-in (status method 'github'; lib/shared-library/session.cjs githubStatus) ───────────
+
+const OCTOCAT = { githubId: '583231', login: 'octocat', name: 'The Octocat' };
+// The one-time local start link (lib/shared-library/github-sign-in.cjs startLink).
+const LINK = 'http://127.0.0.1:4173/auth/github/start/AbCdEfGhIjKlMnOpQrStUv';
+const OCTOCAT_MEMBER = {
+  id: '6f1c2d3e-0000-4000-8000-000000000002',
+  name: 'The Octocat',
+  email: 'alice@example.com',
+};
+const WAITING = 'Finish signing in with GitHub in your browser…';
+const RESTRICTED =
+  'Reports already on this computer were saved before you signed in here and stay on this computer.';
+const ORGANIZATIONS_LATER = (who = '@octocat') =>
+  `Signed in as ${who}. Shared organization libraries arrive in a later update; your reports stay on this computer.`;
+
+/** A GitHub-mode status: signed out, welcomed, nobody stored, by default. */
+function github(overrides = {}) {
+  return status({
+    method: 'github',
+    schema: null,
+    person: null,
+    welcome: false,
+    restricted: false,
+    ...overrides,
+  });
+}
+const signingIn = (signIn = {}, overrides = {}) =>
+  github({
+    state: 'signing_in',
+    signIn: { expiresAt: Date.now() + 5 * 60 * 1000, opened: true, link: LINK, ...signIn },
+    ...overrides,
+  });
+const confirming = (person = OCTOCAT, overrides = {}) =>
+  github({
+    state: 'confirming',
+    confirm: { ...person, expiresAt: Date.now() + 2 * 60 * 1000 },
+    ...overrides,
+  });
+const GITHUB_MEMBER = github({
+  state: 'signed_in',
+  schema: '0001',
+  person: OCTOCAT,
+  user: OCTOCAT_MEMBER,
+  active: true,
+  lastSync: { at: LAST_SYNC, published: 1, unchanged: 0, refused: 0, failed: 0 },
+});
+const UNPUBLISHED = { 'GET /api/library/reports?mine=1&limit=1': response({ unpublished: [] }) };
+
+const open = (p, id) => p.node(id).open === true;
+// What index.html hides until a script shows it (checked against the markup below).
+const HIDDEN_IN_MARKUP = ['web-signin', 'web-profile', 'shared-library-github'];
+/** The person closes a dialog (Escape, or a click outside it): the browser closes it, then says so. */
+async function closeByPerson(p, id) {
+  p.node(id).close();
+  p.node(id).dispatchEvent(new Event('close'));
+  await settle(5);
+}
+/** The page's next read of the status while it follows a sign-in (every 1.5 s). */
+async function follow(p) {
+  const tick = p.timers.filter(timer => timer.ms === 1500).at(-1);
+  assert.ok(tick, 'the page follows the sign-in');
+  await tick.callback();
+  await settle(5);
+}
+// How long Continue takes no click or key after the confirmation opens (shared-library.js).
+const CONTINUE_HOLD_MS = 1000;
+/** The confirmation's first second passes: the page frees Continue. */
+async function afterHold(p) {
+  const hold = p.timers.filter(timer => timer.ms === CONTINUE_HOLD_MS).at(-1);
+  assert.ok(hold, 'Continue is held when the confirmation opens');
+  hold.callback();
+  await settle(5);
+}
+/** The answers of a page whose GitHub sign-in starts with `started` and then reads `then`. */
+function signInTable(started, then = [], extra = {}) {
+  const reads = [...then];
+  return {
+    'POST /api/shared-library/sign-in': response(started),
+    'GET /api/shared-library': () => response(reads.length > 1 ? reads.shift() : reads[0]),
+    ...extra,
+  };
+}
+
+describe('Feature: GitHub sign-in on the page, only when the project signs in with GitHub', () => {
+  describe('Rule: an email-code project and a build without a project see no change', () => {
+    for (const [what, first] of [
+      ['an email-code project, signed out', status()],
+      ['an email-code project with a person in its status', status({ person: OCTOCAT })],
+      ['no project', { configured: false, state: 'off' }],
+    ])
+      it(`Scenario: Given ${what}, when the page loads, then there is no welcome dialog, no header Sign in and no GitHub button`, async () => {
+        const p = await page({ first, hidden: HIDDEN_IN_MARKUP });
+        for (const id of ['welcome-dialog', 'github-sign-in-dialog', 'github-confirm-dialog'])
+          assert.equal(p.node(id).open, undefined, `${id} is never touched`);
+        assert.equal(p.shown('web-signin'), false);
+        assert.equal(p.shown('shared-library-github'), false);
+        assert.equal(p.shown('web-profile'), false);
+        assert.deepEqual(p.asked(), []);
+      });
+
+    it('Scenario: Given index.html, when it is read, then the header Sign in, the profile and the GitHub button start hidden', () => {
+      const markup = publicSource('index.html');
+      for (const id of HIDDEN_IN_MARKUP)
+        assert.match(markup, new RegExp(`id="${id}"[^>]*\\shidden\\b`), id);
+    });
+
+    it('Scenario: Given an email-code project, when the page loads, then the Team library lead still asks for the work email', async () => {
+      const p = await page();
+      assert.equal(p.shown('shared-library-sign-in'), true);
+      assert.doesNotMatch(p.node('shared-library-lead').textContent, /GitHub/);
+    });
+  });
+
+  describe('Rule: the welcome dialog shows once per project until it is answered', () => {
+    it('Scenario: Given GitHub mode never welcomed, when the page loads, then the welcome dialog shows with Sign in with GitHub focused and names the project; the header offers Sign in and Settings the GitHub button', async () => {
+      const p = await page({ first: github({ welcome: true }) });
+      assert.equal(open(p, 'welcome-dialog'), true);
+      assert.equal(p.document.activeElement, p.node('welcome-sign-in'));
+      assert.equal(
+        p.node('welcome-footnote').textContent,
+        `Signing in opens GitHub in your browser. Shared reports are stored in the Supabase project ${PROJECT}.`,
+      );
+      assert.equal(p.shown('web-signin'), true);
+      assert.equal(p.shown('web-profile'), false);
+      assert.equal(p.shown('shared-library-github'), true);
+      assert.equal(p.shown('shared-library-sign-in'), false, 'no email form');
+      assert.equal(
+        p.node('shared-library-lead').textContent,
+        'Sign in with GitHub to share your findings and reports with every member of your team’s library, and to see theirs. Without signing in, everything stays on this computer.',
+      );
+      assert.equal(p.shown('shared-library-banner'), false, 'the welcome replaces the banner');
+      const markup = publicSource('index.html');
+      for (const words of [
+        'Welcome to Threatlint',
+        'Use your organization’s shared reports.',
+        'Continue without signing in',
+        'Your reports stay on this computer.',
+      ])
+        assert.ok(markup.includes(words), words);
+    });
+
+    it('Scenario: Given GitHub mode already welcomed, when the page loads, then no welcome dialog shows and the header offers Sign in', async () => {
+      const p = await page({ first: github() });
+      assert.equal(p.node('welcome-dialog').open, undefined);
+      assert.equal(p.shown('web-signin'), true);
+    });
+
+    it('Scenario: Given the welcome dialog, when Continue without signing in is chosen, then the answer is saved, the dialog closes and does not come back on this page', async () => {
+      const p = await page({
+        first: github({ welcome: true }),
+        table: {
+          'POST /api/shared-library/welcome': response(github()),
+          // A later read that still says welcome (another tab): this page asked already.
+          'GET /api/shared-library': response(github({ welcome: true })),
+        },
+      });
+      await p.click('welcome-continue');
+      assert.deepEqual(p.asked(), ['POST /api/shared-library/welcome']);
+      assert.equal(open(p, 'welcome-dialog'), false);
+      p.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'settings' } }),
+      );
+      await settle(5);
+      assert.equal(open(p, 'welcome-dialog'), false);
+      assert.equal(p.reloads, 0);
+    });
+
+    it('Scenario: Given the welcome dialog, when the person presses Escape, then it closes for this page only and nothing is saved', async () => {
+      const p = await page({
+        first: github({ welcome: true }),
+        table: { 'GET /api/shared-library': response(github({ welcome: true })) },
+      });
+      await closeByPerson(p, 'welcome-dialog');
+      p.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'settings' } }),
+      );
+      await settle(5);
+      assert.equal(open(p, 'welcome-dialog'), false);
+      assert.deepEqual(p.asked(), ['GET /api/shared-library']);
+    });
+  });
+
+  describe('Rule: while the person signs in in their browser, the page waits and offers the link where it must', () => {
+    it('Scenario: Given the desktop opened the browser, when Sign in with GitHub is chosen in the welcome dialog, then it closes and the waiting dialog shows with Cancel focused, following the sign-in every 1.5 s', async () => {
+      const p = await page({
+        first: github({ welcome: true }),
+        desktop: true,
+        table: signInTable(signingIn()),
+      });
+      await p.click('welcome-sign-in');
+      assert.deepEqual(p.asked(), ['POST /api/shared-library/sign-in']);
+      assert.equal(open(p, 'welcome-dialog'), false);
+      assert.equal(open(p, 'github-sign-in-dialog'), true);
+      assert.equal(p.node('github-sign-in-lead').textContent, WAITING);
+      assert.equal(p.shown('github-sign-in-note'), true);
+      assert.ok(
+        publicSource('index.html')
+          .replace(/\s+/g, ' ')
+          .includes('Threatlint continues when you return. This sign-in expires in 5 minutes.'),
+      );
+      assert.equal(p.shown('github-sign-in-unopened'), false);
+      assert.equal(p.shown('github-sign-in-local'), false, 'Electron opens the browser itself');
+      assert.equal(p.document.activeElement, p.node('github-sign-in-cancel'));
+      assert.ok(p.timers.some(timer => timer.ms === 1500));
+    });
+
+    it('Scenario: Given the desktop could not open the browser, when the sign-in starts, then the start link shows in a read-only field, focused and selected, with how to copy it', async () => {
+      const p = await page({
+        first: github(),
+        desktop: true,
+        table: signInTable(signingIn({ opened: false })),
+      });
+      let selected = 0;
+      p.node('github-sign-in-link').select = () => {
+        selected += 1;
+      };
+      await p.click('web-signin');
+      assert.equal(p.shown('github-sign-in-unopened'), true);
+      assert.equal(p.node('github-sign-in-link').value, LINK);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-link'));
+      assert.equal(selected, 1);
+      const markup = publicSource('index.html');
+      assert.match(markup, /<input\s+id="github-sign-in-link"\s+type="text"\s+readonly/);
+      assert.ok(markup.includes('Press ⌘C (Mac) or Ctrl+C to copy it.'));
+      assert.match(
+        markup.replace(/\s+/g, ' '),
+        /Threatlint could not open your browser\. Copy this link and open it in your browser:/,
+      );
+      // A later read (the same attempt) leaves the person's selection alone.
+      await follow(p);
+      assert.equal(selected, 1);
+    });
+
+    it('Scenario: Given npm start in a browser tab, when the sign-in starts, then Open GitHub sign-in opens the start link in a new tab, and Copy sign-in link copies it', async () => {
+      const copied = [];
+      const p = await page({
+        first: github(),
+        clipboard: { writeText: async value => copied.push(value) },
+        table: signInTable(signingIn({ opened: false })),
+      });
+      await p.click('shared-library-github-start');
+      assert.equal(p.shown('github-sign-in-local'), true);
+      assert.equal(p.shown('github-sign-in-unopened'), false);
+      assert.equal(p.node('github-sign-in-open').getAttribute('href'), LINK);
+      assert.match(
+        publicSource('index.html'),
+        /id="github-sign-in-open"\s+target="_blank"\s+rel="noopener noreferrer"/,
+      );
+      assert.equal(p.document.activeElement, p.node('github-sign-in-open'));
+      await p.click('github-sign-in-copy');
+      assert.deepEqual(copied, [LINK]);
+      assert.equal(p.node('github-sign-in-copied').textContent, 'Sign-in link copied.');
+    });
+
+    it('Scenario: Given npm start and no clipboard, when Copy sign-in link is chosen, then the link itself shows to copy by hand', async () => {
+      const p = await page({
+        first: github(),
+        clipboard: {
+          writeText: async () => {
+            throw new Error('denied');
+          },
+        },
+        table: signInTable(signingIn({ opened: false })),
+      });
+      await p.click('shared-library-github-start');
+      await p.click('github-sign-in-copy');
+      assert.equal(p.node('github-sign-in-copied').textContent, LINK);
+    });
+
+    it('Scenario: Given npm start, when the start link was used in the browser, then the link and its buttons go and Cancel takes the focus', async () => {
+      const p = await page({
+        first: github(),
+        table: signInTable(signingIn({ opened: false }), [signingIn({ link: null })]),
+      });
+      await p.click('shared-library-github-start');
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-local'), false);
+      assert.equal(p.node('github-sign-in-open').getAttribute('href'), null);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-cancel'));
+    });
+
+    it('Scenario: Given a start link of another shape, when the sign-in starts, then it is never offered', async () => {
+      const p = await page({
+        first: github(),
+        table: signInTable(signingIn({ link: 'https://github.com/login/oauth/authorize?x=1' })),
+      });
+      await p.click('shared-library-github-start');
+      assert.equal(p.shown('github-sign-in-local'), false);
+      assert.equal(p.node('github-sign-in-open').getAttribute('href'), null);
+    });
+
+    it('Scenario: Given the sign-in is being finished, when the dialog shows, then it says so and cannot be cancelled', async () => {
+      const p = await page({
+        first: signingIn({ link: null, finishing: true }),
+        desktop: true,
+      });
+      assert.equal(open(p, 'github-sign-in-dialog'), true);
+      assert.equal(p.node('github-sign-in-lead').textContent, 'Finishing your sign-in…');
+      assert.equal(p.shown('github-sign-in-cancel'), false);
+      const escape = new Event('cancel', { cancelable: true });
+      p.node('github-sign-in-dialog').dispatchEvent(escape);
+      assert.equal(escape.defaultPrevented, true);
+    });
+
+    for (const [how, act] of [
+      ['Cancel is chosen', p => p.click('github-sign-in-cancel')],
+      ['the person presses Escape', p => closeByPerson(p, 'github-sign-in-dialog')],
+    ])
+      it(`Scenario: Given the waiting dialog, when ${how}, then the sign-in is cancelled, the dialog closes and the page stops following it`, async () => {
+        const p = await page({
+          first: github(),
+          desktop: true,
+          table: {
+            ...signInTable(signingIn(), [signingIn()]),
+            'POST /api/shared-library/sign-in/cancel': response(github()),
+          },
+        });
+        await p.click('web-signin');
+        const tick = p.timers.filter(timer => timer.ms === 1500).at(-1);
+        await act(p);
+        assert.equal(open(p, 'github-sign-in-dialog'), false);
+        assert.ok(p.asked().includes('POST /api/shared-library/sign-in/cancel'));
+        const before = p.asked().length;
+        await tick.callback();
+        await settle(5);
+        assert.equal(p.asked().length, before, 'no read after Cancel');
+        assert.equal(open(p, 'github-sign-in-dialog'), false);
+      });
+  });
+
+  describe('Rule: "Continue as @login?" decides, with Not me focused', () => {
+    it('Scenario: Given the browser sign-in exchanged, when the page reads the status, then the confirmation names the account, with Not me focused', async () => {
+      const p = await page({
+        first: github(),
+        desktop: true,
+        table: signInTable(signingIn(), [confirming()]),
+      });
+      await p.click('web-signin');
+      await follow(p);
+      assert.equal(open(p, 'github-sign-in-dialog'), false);
+      assert.equal(open(p, 'github-confirm-dialog'), true);
+      assert.equal(p.node('github-confirm-title').textContent, 'Continue as @octocat?');
+      assert.equal(
+        p.node('github-confirm-body').textContent,
+        'GitHub signed you in as The Octocat (@octocat, GitHub account 583231). Continue only if this is your GitHub account.',
+      );
+      assert.equal(p.document.activeElement, p.node('github-confirm-not-me'));
+    });
+
+    it('Scenario: Given the confirmation has just replaced the waiting dialog, when Continue is clicked or pressed within its first second, then nothing is sent; after that second it confirms', async () => {
+      const p = await page({
+        first: github(),
+        desktop: true,
+        table: {
+          ...signInTable(signingIn(), [confirming()]),
+          'POST /api/shared-library/sign-in/confirm': response(GITHUB_MEMBER),
+          ...UNPUBLISHED,
+        },
+      });
+      await p.click('web-signin');
+      await follow(p);
+      assert.equal(open(p, 'github-confirm-dialog'), true);
+      assert.equal(p.node('github-confirm-continue').disabled, true);
+      // A click aimed at Cancel, or at the page, as the dialogs swap; then Tab and Enter onto it.
+      await p.click('github-confirm-continue');
+      await p.press('github-confirm-continue');
+      assert.equal(p.asked().includes('POST /api/shared-library/sign-in/confirm'), false);
+      assert.equal(p.document.activeElement, p.node('github-confirm-not-me'));
+      assert.equal(p.reloads, 0);
+      await follow(p);
+      assert.equal(p.node('github-confirm-continue').disabled, true, 'a later read keeps it held');
+      await afterHold(p);
+      assert.equal(p.node('github-confirm-continue').disabled, false);
+      await p.click('github-confirm-continue');
+      const request = p.requests.find(r => r.url === '/api/shared-library/sign-in/confirm');
+      assert.deepEqual(request.body, { accept: true });
+      assert.equal(p.reloads, 1);
+    });
+
+    it('Scenario: Given a sign-in whose first answer is already the confirmation, when the step that started it ends within the first second, then Continue stays held', async () => {
+      const p = await page({
+        first: github(),
+        desktop: true,
+        table: signInTable(confirming(), [confirming()]),
+      });
+      await p.click('web-signin');
+      assert.equal(open(p, 'github-confirm-dialog'), true);
+      assert.equal(p.node('github-confirm-not-me').disabled, false, 'the step has ended');
+      assert.equal(p.node('github-confirm-continue').disabled, true);
+      await afterHold(p);
+      assert.equal(p.node('github-confirm-continue').disabled, false);
+    });
+
+    it('Scenario: Given a confirmation answered Not me, when a new one opens, then its Continue is held again, and the first hold ending does not free it', async () => {
+      const p = await page({
+        first: confirming(),
+        table: {
+          'POST /api/shared-library/sign-in/confirm': response(
+            github({ error: { code: 'not_me', message: 'Sign-in cancelled. Nothing was saved.' } }),
+          ),
+          ...signInTable(signingIn(), [confirming()]),
+        },
+        desktop: true,
+      });
+      const first = p.timers.filter(timer => timer.ms === CONTINUE_HOLD_MS).at(-1);
+      await p.click('github-confirm-not-me');
+      await p.click('github-sign-in-retry');
+      await follow(p);
+      assert.equal(open(p, 'github-confirm-dialog'), true);
+      assert.equal(p.node('github-confirm-continue').disabled, true);
+      first.callback();
+      await settle(5);
+      assert.equal(p.node('github-confirm-continue').disabled, true, 'only its own hold frees it');
+      await afterHold(p);
+      assert.equal(p.node('github-confirm-continue').disabled, false);
+    });
+
+    it('Scenario: Given index.html, when the footers are read, then Not me takes the place of Cancel on the right, and Continue is on the left', () => {
+      const markup = publicSource('index.html');
+      const footerOf = dialog => {
+        const at = markup.indexOf(`id="${dialog}"`);
+        const footer = markup.indexOf('class="dialog-footer"', at);
+        return markup.slice(footer, markup.indexOf('</div>', footer));
+      };
+      const buttons = html => [...html.matchAll(/<button\b[^>]*\bid="([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(buttons(footerOf('github-sign-in-waiting')), ['github-sign-in-cancel']);
+      assert.deepEqual(buttons(footerOf('github-confirm-dialog')), [
+        'github-confirm-continue',
+        'github-confirm-not-me',
+      ]);
+    });
+
+    for (const [what, person, title, body] of [
+      [
+        'no login',
+        { githubId: '583231', login: null, name: 'The Octocat' },
+        'Continue as GitHub account 583231?',
+        'GitHub signed you in as The Octocat (GitHub account 583231).',
+      ],
+      [
+        'no name',
+        { githubId: '583231', login: 'octocat', name: null },
+        'Continue as @octocat?',
+        'GitHub signed you in as @octocat (GitHub account 583231).',
+      ],
+      [
+        'neither',
+        { githubId: '583231', login: null, name: null },
+        'Continue as GitHub account 583231?',
+        'GitHub signed you in as GitHub account 583231.',
+      ],
+    ])
+      it(`Scenario: Given a GitHub account with ${what}, when the confirmation shows, then it names the account by what it has`, async () => {
+        const p = await page({ first: confirming(person) });
+        assert.equal(p.node('github-confirm-title').textContent, title);
+        assert.equal(
+          p.node('github-confirm-body').textContent,
+          `${body} Continue only if this is your GitHub account.`,
+        );
+      });
+
+    it('Scenario: Given the confirmation, when Continue is chosen and the member has answered before, then the sign-in is kept and the page reloads', async () => {
+      const p = await page({
+        first: confirming(),
+        table: {
+          ...UNPUBLISHED,
+          'POST /api/shared-library/sign-in/confirm': response(GITHUB_MEMBER),
+        },
+      });
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      const request = p.requests.find(r => r.url === '/api/shared-library/sign-in/confirm');
+      assert.deepEqual(request.body, { accept: true });
+      assert.equal(p.reloads, 1);
+    });
+
+    it('Scenario: Given the confirmation, when Continue is chosen on a 0001 library, then Settings asks the consent question as @octocat, with the first choice focused', async () => {
+      const opened = [];
+      const answered = github({
+        state: 'signed_in',
+        schema: '0001',
+        person: OCTOCAT,
+        user: OCTOCAT_MEMBER,
+        consent: { needed: true, existing: 2 },
+      });
+      const p = await page({
+        first: confirming(),
+        table: { 'POST /api/shared-library/sign-in/confirm': response(answered) },
+      });
+      p.document.addEventListener('threatlint:settings-open', event => opened.push(event.detail));
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      assert.equal(open(p, 'github-confirm-dialog'), false);
+      assert.deepEqual(plain(opened), [{ section: 'shared-library' }]);
+      assert.equal(p.shown('shared-library-consent'), true);
+      assert.equal(
+        p.node('shared-library-consent-question').textContent,
+        'Signed in as @octocat. Also share your 2 existing reports with the team?',
+      );
+      assert.equal(p.document.activeElement, p.node('shared-library-share-new'));
+      assert.equal(p.reloads, 0);
+      assert.equal(p.node('web-profile-name').textContent, '@octocat');
+    });
+
+    it('Scenario: Given the confirmation, when Continue is chosen and the account is not a member of the 0001 library, then Settings says so with the remedy focused', async () => {
+      const answered = github({
+        state: 'not_member',
+        schema: '0001',
+        person: OCTOCAT,
+        user: null,
+      });
+      const p = await page({
+        first: confirming(),
+        table: { 'POST /api/shared-library/sign-in/confirm': response(answered) },
+      });
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      assert.equal(
+        p.node('shared-library-remedy').textContent,
+        'Signed in as @octocat, but you are not a member of this team library yet. Ask the library owner to add you.',
+      );
+      assert.equal(p.document.activeElement, p.node('shared-library-remedy'));
+      assert.equal(p.shown('shared-library-account'), true, 'Sign out');
+      assert.equal(p.reloads, 0);
+    });
+
+    it('Scenario: Given the confirmation, when Continue is chosen on a 0004 project, then the page reloads with no membership checks', async () => {
+      const answered = github({
+        state: 'signed_in',
+        schema: '0004',
+        membership: 'none',
+        person: OCTOCAT,
+        user: null,
+        notice: ORGANIZATIONS_LATER(),
+      });
+      const p = await page({
+        first: confirming(),
+        table: { 'POST /api/shared-library/sign-in/confirm': response(answered) },
+      });
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      assert.equal(p.reloads, 1);
+      assert.equal(p.timers.filter(timer => timer.ms === 5000).length, 0);
+    });
+
+    it('Scenario: Given the confirmation, when Continue is chosen and the 0001 membership could not be read yet, then the page checks it again', async () => {
+      const answered = github({
+        state: 'signed_in',
+        schema: '0001',
+        person: OCTOCAT,
+        user: null,
+        notice: CHECKING,
+      });
+      const p = await page({
+        first: confirming(),
+        table: { 'POST /api/shared-library/sign-in/confirm': response(answered) },
+      });
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      assert.equal(p.reloads, 0);
+      assert.equal(p.timers.filter(timer => timer.ms === 5000).length, 1);
+      assert.equal(
+        p.node('shared-library-status').textContent,
+        `Signed in as @octocat. ${CHECKING}`,
+      );
+    });
+
+    for (const [how, act] of [
+      ['Not me is chosen', p => p.click('github-confirm-not-me')],
+      ['the person presses Escape', p => closeByPerson(p, 'github-confirm-dialog')],
+    ])
+      it(`Scenario: Given the confirmation, when ${how}, then nothing is saved, and the dialog says so with Try again focused`, async () => {
+        const p = await page({
+          first: confirming(),
+          table: {
+            'POST /api/shared-library/sign-in/confirm': response(
+              github({
+                error: { code: 'not_me', message: 'Sign-in cancelled. Nothing was saved.' },
+              }),
+            ),
+          },
+        });
+        await act(p);
+        const request = p.requests.find(r => r.url === '/api/shared-library/sign-in/confirm');
+        assert.deepEqual(request.body, { accept: false });
+        assert.equal(open(p, 'github-confirm-dialog'), false);
+        assert.equal(open(p, 'github-sign-in-dialog'), true);
+        assert.equal(
+          p.node('github-sign-in-error').textContent,
+          'Sign-in cancelled. Nothing was saved.',
+        );
+        assert.equal(p.shown('github-sign-in-failed'), true);
+        assert.equal(p.shown('github-sign-in-waiting'), false);
+        assert.equal(p.document.activeElement, p.node('github-sign-in-retry'));
+        assert.equal(p.node('welcome-dialog').open, undefined, 'no welcome over it');
+      });
+
+    it('Scenario: Given the confirmation not answered within 2 minutes, when the page reads the status, then it says the sign-in was not confirmed in time', async () => {
+      const expired = github({
+        welcome: true,
+        error: {
+          code: 'not_confirmed',
+          message: 'The sign-in was not confirmed in time. Try again.',
+        },
+      });
+      const p = await page({
+        first: confirming(),
+        table: { 'GET /api/shared-library': response(expired) },
+      });
+      await follow(p);
+      assert.equal(open(p, 'github-confirm-dialog'), false);
+      assert.equal(
+        p.node('github-sign-in-error').textContent,
+        'The sign-in was not confirmed in time. Try again.',
+      );
+      assert.equal(p.node('welcome-dialog').open, undefined);
+    });
+
+    it('Scenario: Given a sign-in whose time ran out without an answer from the local server, when the page would read again, then it stops and says the sign-in expired', async () => {
+      const p = await page({
+        first: signingIn({ expiresAt: Date.now() - 10_000 }),
+        desktop: true,
+      });
+      await follow(p);
+      assert.deepEqual(p.asked(), [], 'nothing more is read');
+      assert.equal(p.node('github-sign-in-error').textContent, 'The sign-in expired. Try again.');
+    });
+
+    it('Scenario: Given Continue after the confirmation expired, when the server answers nothing_to_confirm, then the dialog says why from the status', async () => {
+      const p = await page({
+        first: confirming(),
+        table: {
+          'POST /api/shared-library/sign-in/confirm': response(
+            {
+              error:
+                'There is no GitHub sign-in waiting to be confirmed. Start again in Threatlint.',
+              code: 'nothing_to_confirm',
+            },
+            { status: 409 },
+          ),
+          'GET /api/shared-library': response(
+            github({
+              error: {
+                code: 'not_confirmed',
+                message: 'The sign-in was not confirmed in time. Try again.',
+              },
+            }),
+          ),
+        },
+      });
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      assert.equal(
+        p.node('github-sign-in-error').textContent,
+        'The sign-in was not confirmed in time. Try again.',
+      );
+      assert.equal(p.document.activeElement, p.node('github-sign-in-retry'));
+    });
+
+    it('Scenario: Given the confirmation in two tabs, when Not me is chosen here after the other tab chose Continue, then this tab follows that sign-in as it finishes and never says nothing was saved', async () => {
+      const p = await page({
+        first: confirming(),
+        table: {
+          // The first answer decides: Not me after Continue is answered with the sign-in finishing.
+          'POST /api/shared-library/sign-in/confirm': response(
+            signingIn({ link: null, finishing: true }),
+          ),
+          'GET /api/shared-library': response(GITHUB_MEMBER),
+          ...UNPUBLISHED,
+        },
+      });
+      await p.click('github-confirm-not-me');
+      assert.deepEqual(p.requests.at(0).body, { accept: false });
+      assert.equal(open(p, 'github-confirm-dialog'), false);
+      assert.equal(open(p, 'github-sign-in-dialog'), true);
+      assert.equal(p.shown('github-sign-in-failed'), false);
+      assert.equal(p.node('github-sign-in-error').textContent, '');
+      assert.equal(p.node('github-sign-in-lead').textContent, 'Finishing your sign-in…');
+      await follow(p);
+      assert.equal(p.reloads, 1, 'the stored sign-in goes on as a Continue here would');
+    });
+
+    for (const [what, answer] of [
+      ['Not me', p => p.click('github-confirm-not-me')],
+      [
+        'Continue',
+        async p => {
+          await afterHold(p);
+          await p.click('github-confirm-continue');
+        },
+      ],
+    ])
+      it(`Scenario: Given the other tab’s Continue already stored the sign-in, when ${what} is chosen here and nothing waits any more, then this tab follows the stored sign-in instead of an error`, async () => {
+        const p = await page({
+          first: confirming(),
+          table: {
+            'POST /api/shared-library/sign-in/confirm': response(
+              {
+                error:
+                  'There is no GitHub sign-in waiting to be confirmed. Start again in Threatlint.',
+                code: 'nothing_to_confirm',
+              },
+              { status: 409 },
+            ),
+            'GET /api/shared-library': response(GITHUB_MEMBER),
+            ...UNPUBLISHED,
+          },
+        });
+        await answer(p);
+        assert.equal(open(p, 'github-confirm-dialog'), false);
+        assert.equal(open(p, 'github-sign-in-dialog'), false, 'no dialog says it failed');
+        assert.equal(p.node('github-sign-in-error').textContent, '');
+        assert.equal(p.reloads, 1);
+      });
+
+    it('Scenario: Given someone else is signed in and nothing waits any more, when Not me is chosen, then the dialog says nothing was waiting: that sign-in is not the one asked about', async () => {
+      const ALICE_GITHUB = { githubId: '1000001', login: 'alice-acme', name: 'Alice' };
+      const p = await page({
+        first: confirming(ALICE_GITHUB),
+        table: {
+          'POST /api/shared-library/sign-in/confirm': response(
+            {
+              error:
+                'There is no GitHub sign-in waiting to be confirmed. Start again in Threatlint.',
+              code: 'nothing_to_confirm',
+            },
+            { status: 409 },
+          ),
+          'GET /api/shared-library': response(GITHUB_MEMBER),
+          ...UNPUBLISHED,
+        },
+      });
+      await p.click('github-confirm-not-me');
+      assert.equal(
+        p.node('github-sign-in-error').textContent,
+        'There is no GitHub sign-in waiting to be confirmed. Start again in Threatlint.',
+      );
+      assert.equal(p.document.activeElement, p.node('github-sign-in-retry'));
+      assert.equal(p.reloads, 0);
+    });
+
+    it('Scenario: Given a Continue chosen late, when the local server is still finishing it after its deadline, then the page keeps following it and finishes the sign-in, never saying it expired', async () => {
+      const p = await page({
+        first: signingIn({ link: null, finishing: true, expiresAt: Date.now() - 10_000 }),
+        desktop: true,
+        table: { 'GET /api/shared-library': response(GITHUB_MEMBER), ...UNPUBLISHED },
+      });
+      await follow(p);
+      assert.ok(p.asked().includes('GET /api/shared-library'), 'it read the status again');
+      assert.equal(p.node('github-sign-in-error').textContent, '');
+      assert.equal(p.reloads, 1);
+    });
+
+    it('Scenario: Given a sign-in being finished, when the local server stops answering, then the page stops 30 seconds after the last read that said it was finishing, and says it expired', async () => {
+      let clock = Date.now();
+      let reads = 0;
+      const p = await page({
+        first: signingIn({ link: null, finishing: true, expiresAt: clock - 10_000 }),
+        desktop: true,
+        now: () => clock,
+        table: {
+          'GET /api/shared-library': () => {
+            reads += 1;
+            return unreachable();
+          },
+        },
+      });
+      await follow(p);
+      clock += 30_000;
+      await follow(p);
+      assert.equal(reads, 2, 'still following within the 30 seconds and their grace');
+      assert.equal(p.node('github-sign-in-error').textContent, '');
+      clock += 6_000;
+      await follow(p);
+      assert.equal(reads, 2, 'nothing more is read');
+      assert.equal(p.node('github-sign-in-error').textContent, 'The sign-in expired. Try again.');
+    });
+
+    for (const [code, message] of [
+      [
+        'not_signed_in',
+        'Your account can also sign in another way, so the library refuses it. Ask the library owner to remove the other sign-in method.',
+      ],
+      ['limit', 'The library is not accepting new people today. Try again tomorrow.'],
+    ])
+      it(`Scenario: Given the confirmation, when Continue is chosen and the project refuses the account (${code}), then the dialog says why, with Try again focused and Continue without signing in offered, and the page does not reload`, async () => {
+        const p = await page({
+          first: confirming(),
+          table: {
+            'POST /api/shared-library/sign-in/confirm': response(
+              github({ state: 'signed_out', error: { code, message } }),
+            ),
+          },
+        });
+        await afterHold(p);
+        await p.click('github-confirm-continue');
+        assert.equal(open(p, 'github-confirm-dialog'), false);
+        assert.equal(open(p, 'github-sign-in-dialog'), true);
+        assert.equal(p.shown('github-sign-in-failed'), true);
+        assert.equal(p.node('github-sign-in-error').textContent, message);
+        assert.equal(p.document.activeElement, p.node('github-sign-in-retry'));
+        assert.equal(p.shown('github-sign-in-continue'), true);
+        assert.equal(p.reloads, 0);
+      });
+
+    it('Scenario: Given the confirmation, when Continue is chosen and the project could not say yet which library it runs, then the page checks the account again; once it finds a 0001 library, Settings asks the consent question', async () => {
+      const unknown = github({
+        state: 'signed_in',
+        schema: null,
+        person: OCTOCAT,
+        user: null,
+        notice: 'Checking your account…',
+      });
+      const asking = github({
+        state: 'signed_in',
+        schema: '0001',
+        person: OCTOCAT,
+        user: OCTOCAT_MEMBER,
+        consent: { needed: true, existing: 1 },
+      });
+      const p = await page({
+        first: confirming(),
+        table: {
+          'POST /api/shared-library/sign-in/confirm': response(unknown),
+          'GET /api/shared-library': response(asking),
+        },
+      });
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      assert.equal(p.reloads, 0);
+      assert.equal(
+        p.node('shared-library-status').textContent,
+        'Signed in as @octocat. Checking your account…',
+      );
+      const check = p.timers.filter(timer => timer.ms === 5000);
+      assert.equal(check.length, 1, 'the account is checked again');
+      await check[0].callback();
+      await settle(5);
+      assert.equal(p.shown('shared-library-consent'), true);
+      assert.equal(
+        p.node('shared-library-consent-question').textContent,
+        'Signed in as @octocat. Also share your 1 existing report with the team?',
+      );
+      assert.equal(p.document.activeElement, p.node('shared-library-share-new'));
+    });
+
+    it('Scenario: Given the account is being checked after Continue, when the check finds a 0004 project, then the page reloads as after a 0004 Continue', async () => {
+      const p = await page({
+        first: confirming(),
+        table: {
+          'POST /api/shared-library/sign-in/confirm': response(
+            github({ state: 'signed_in', schema: null, person: OCTOCAT, user: null }),
+          ),
+          'GET /api/shared-library': response(
+            github({
+              state: 'signed_in',
+              schema: '0004',
+              membership: 'none',
+              person: OCTOCAT,
+              user: null,
+              notice: ORGANIZATIONS_LATER(),
+            }),
+          ),
+        },
+      });
+      await afterHold(p);
+      await p.click('github-confirm-continue');
+      assert.equal(p.reloads, 0);
+      await p.timers.filter(timer => timer.ms === 5000)[0].callback();
+      await settle(5);
+      assert.equal(p.reloads, 1);
+    });
+
+    it('Scenario: Given the texts the page says itself when the local server says nothing, when they are compared with the server’s, then each is the same text', () => {
+      const source = publicSource('shared-library.js');
+      const said = name => source.match(new RegExp(`const ${name} = '([^']*)';`))?.[1];
+      assert.equal(said('EXPIRED'), GITHUB_TEXTS.expired);
+      assert.equal(said('NOT_CONFIRMED_IN_TIME'), GITHUB_TEXTS.not_confirmed);
+      assert.equal(said('NOT_ME'), GITHUB_TEXTS.not_me);
+      assert.equal(said('CHECKING'), SESSION_NOTICES.checking);
+      assert.equal(said('CHECKING_ACCOUNT'), SESSION_NOTICES.checkingAccount);
+    });
+  });
+
+  describe('Rule: every error offers Try again and Continue without signing in', () => {
+    const OFF = 'This team library does not offer GitHub sign-in yet. Ask the library owner.';
+
+    it('Scenario: Given a project without GitHub sign-in, when Sign in with GitHub is chosen, then the dialog says so; Try again starts again', async () => {
+      let starts = 0;
+      const p = await page({
+        first: github({ welcome: true }),
+        desktop: true,
+        table: {
+          'POST /api/shared-library/sign-in': () =>
+            ++starts === 1
+              ? response({ error: OFF, code: 'github_off' }, { status: 409 })
+              : response(signingIn()),
+        },
+      });
+      await p.click('welcome-sign-in');
+      assert.equal(p.node('github-sign-in-error').textContent, OFF);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-retry'));
+      assert.equal(p.node('github-sign-in-retry').disabled, false);
+      await p.click('github-sign-in-retry');
+      assert.equal(starts, 2);
+      assert.equal(p.shown('github-sign-in-waiting'), true);
+      assert.equal(p.shown('github-sign-in-failed'), false);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-cancel'));
+    });
+
+    it('Scenario: Given an error in a project never welcomed, when Continue without signing in is chosen, then the welcome is answered and the dialog closes', async () => {
+      const p = await page({
+        first: github({ welcome: true }),
+        table: {
+          'POST /api/shared-library/sign-in': response(
+            { error: OFF, code: 'github_off' },
+            { status: 409 },
+          ),
+          'POST /api/shared-library/welcome': response(github()),
+        },
+      });
+      await p.click('welcome-sign-in');
+      await p.click('github-sign-in-continue');
+      assert.deepEqual(p.asked(), [
+        'POST /api/shared-library/sign-in',
+        'POST /api/shared-library/welcome',
+      ]);
+      assert.equal(open(p, 'github-sign-in-dialog'), false);
+      assert.equal(open(p, 'welcome-dialog'), false);
+    });
+
+    it('Scenario: Given an error in a project already welcomed, when Continue without signing in is chosen, then the dialog only closes', async () => {
+      const p = await page({
+        first: github(),
+        table: {
+          'POST /api/shared-library/sign-in': unreachable(),
+        },
+      });
+      await p.click('web-signin');
+      assert.equal(p.node('github-sign-in-error').textContent, UNREACHABLE);
+      await p.click('github-sign-in-continue');
+      assert.deepEqual(p.asked(), ['POST /api/shared-library/sign-in']);
+      assert.equal(open(p, 'github-sign-in-dialog'), false);
+    });
+
+    it('Scenario: Given the browser sign-in failed, when the page reads the status, then the dialog shows the reason', async () => {
+      const cancelled = github({
+        error: { code: 'cancelled', message: 'Sign-in was cancelled at GitHub.' },
+      });
+      const p = await page({
+        first: github(),
+        desktop: true,
+        table: signInTable(signingIn(), [cancelled]),
+      });
+      await p.click('web-signin');
+      await follow(p);
+      assert.equal(p.node('github-sign-in-error').textContent, 'Sign-in was cancelled at GitHub.');
+    });
+  });
+
+  describe('Rule: the header shows Sign in, or the GitHub account with Sign out', () => {
+    it('Scenario: Given an active 0001 member, when the page loads, then the header names @octocat with the account and project as its tooltip, and Sign out has exactly one listener', async () => {
+      const p = await page({
+        first: GITHUB_MEMBER,
+        table: {
+          ...UNPUBLISHED,
+          'GET /api/shared-library': response(GITHUB_MEMBER),
+          'POST /api/shared-library/sign-out': response(github()),
+        },
+      });
+      assert.equal(p.shown('web-profile'), true);
+      assert.equal(p.shown('web-signin'), false);
+      assert.equal(p.node('web-profile-name').textContent, '@octocat');
+      assert.equal(
+        p.node('web-profile-name').title,
+        `The Octocat · GitHub account 583231 · Supabase project ${PROJECT}`,
+      );
+      assert.equal(p.node('web-workspaces').hidden, true);
+      assert.equal(p.node('profile-avatar').textContent, 'OC');
+      assert.equal(p.node('profile-avatar').getAttribute('aria-label'), '@octocat');
+      // The header is shown again at every read of the status; Sign out still signs out once.
+      for (let read = 0; read < 3; read++) {
+        p.document.dispatchEvent(
+          new DetailEvent('threatlint:view', { detail: { view: 'settings' } }),
+        );
+        await settle(5);
+      }
+      await p.click('web-signout');
+      assert.equal(
+        p.asked().filter(asked => asked === 'POST /api/shared-library/sign-out').length,
+        1,
+      );
+      assert.equal(p.reloads, 1);
+    });
+
+    it('Scenario: Given an email-code member, when the page loads, then Sign out still has exactly one listener', async () => {
+      const p = await page({
+        first: MEMBER,
+        table: {
+          ...UNPUBLISHED,
+          'GET /api/shared-library': response(MEMBER),
+          'POST /api/shared-library/sign-out': response(status()),
+        },
+      });
+      p.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'settings' } }),
+      );
+      await settle(5);
+      await p.click('web-signout');
+      assert.equal(
+        p.asked().filter(asked => asked === 'POST /api/shared-library/sign-out').length,
+        1,
+      );
+    });
+
+    it('Scenario: Given GitHub mode signed out, when Sign in is chosen in the header, then the sign-in starts', async () => {
+      const p = await page({ first: github(), desktop: true, table: signInTable(signingIn()) });
+      assert.equal(p.shown('web-signin'), true);
+      assert.equal(p.shown('web-profile'), false);
+      await p.click('web-signin');
+      assert.deepEqual(p.asked(), ['POST /api/shared-library/sign-in']);
+      assert.equal(open(p, 'github-sign-in-dialog'), true);
+    });
+
+    it('Scenario: Given the web portal in GitHub mode, when the page loads, then nothing of the team library shows', async () => {
+      const p = await page({
+        first: github({ welcome: true }),
+        web: true,
+        hidden: HIDDEN_IN_MARKUP,
+      });
+      assert.equal(p.node('welcome-dialog').open, undefined);
+      assert.equal(p.shown('web-signin'), false);
+    });
+  });
+
+  describe('Rule: Settings › Team library says what the library makes of the GitHub account', () => {
+    it('Scenario: Given a GitHub sign-in on a 0004 project, when the page loads, then it says organization libraries come later, once, with no sync and no membership checks', async () => {
+      const p = await page({
+        first: github({
+          state: 'signed_in',
+          schema: '0004',
+          membership: 'none',
+          person: OCTOCAT,
+          user: null,
+          notice: ORGANIZATIONS_LATER(),
+        }),
+      });
+      assert.equal(
+        p.node('shared-library-identity').textContent,
+        'Signed in as @octocat (GitHub account 583231). Shared organization libraries arrive in a later update. Your reports stay on this computer.',
+      );
+      assert.equal(p.node('shared-library-status').textContent, '', 'not said twice');
+      assert.equal(p.node('shared-library-last-sync').textContent, '');
+      assert.equal(p.shown('shared-library-sync'), false);
+      assert.equal(p.shown('shared-library-account'), true);
+      assert.equal(p.timers.length, 0, 'no membership checks');
+      assert.equal(p.node('web-profile-name').textContent, '@octocat');
+    });
+
+    it('Scenario: Given a GitHub sign-in whose project is not known yet, when the page loads, then it says the account is being checked', async () => {
+      const p = await page({
+        first: github({
+          state: 'signed_in',
+          schema: null,
+          person: OCTOCAT,
+          user: null,
+          notice: 'Checking your account…',
+        }),
+      });
+      assert.equal(
+        p.node('shared-library-identity').textContent,
+        'Signed in as @octocat (GitHub account 583231). Checking your account…',
+      );
+      assert.equal(p.node('shared-library-status').textContent, '');
+    });
+
+    it('Scenario: Given an active 0001 member, when the page loads, then Settings names the account and the last sync', async () => {
+      const p = await page({ first: GITHUB_MEMBER, table: UNPUBLISHED });
+      assert.equal(
+        p.node('shared-library-identity').textContent,
+        'Signed in as @octocat (GitHub account 583231)',
+      );
+      assert.match(p.node('shared-library-last-sync').textContent, /^Last synced /);
+      assert.equal(p.shown('shared-library-sync'), true);
+      assert.equal(p.shown('shared-library-github'), false);
+    });
+
+    it('Scenario: Given a GitHub account that is not a member of the 0001 library, when the page loads, then the remedy names it', async () => {
+      const p = await page({
+        first: github({ state: 'not_member', schema: '0001', person: OCTOCAT, user: null }),
+      });
+      assert.equal(
+        p.node('shared-library-remedy').textContent,
+        'Signed in as @octocat, but you are not a member of this team library yet. Ask the library owner to add you.',
+      );
+      assert.equal(p.shown('shared-library-account'), true);
+    });
+  });
+});
+
+describe('Feature: on a store someone else has used, only new reports can be shared', () => {
+  const restricted = (overrides = {}) =>
+    status({
+      state: 'signed_in',
+      email: ALICE.email,
+      user: ALICE,
+      active: false,
+      restricted: true,
+      // The local server counts no earlier report as the person's on a restricted store.
+      consent: { needed: true, existing: 0 },
+      ...overrides,
+    });
+
+  it('Scenario: Given an email-code member on a restricted store, when the consent question shows, then it offers only Share only new reports and says why', async () => {
+    const p = await page({
+      first: restricted(),
+      table: { 'POST /api/shared-library/consent': response(MEMBER) },
+    });
+    assert.equal(p.shown('shared-library-consent'), true);
+    assert.equal(p.shown('shared-library-consent-choices'), true);
+    assert.equal(p.shown('shared-library-share-existing-choice'), false);
+    assert.equal(p.node('shared-library-share-new').checked, true);
+    assert.equal(p.node('shared-library-consent-question').textContent, RESTRICTED);
+    p.node('shared-library-share-existing').checked = true;
+    await p.click('shared-library-consent-save');
+    const request = p.requests.find(r => r.url === '/api/shared-library/consent');
+    assert.deepEqual(request.body, { shareExisting: false });
+  });
+
+  it('Scenario: Given a GitHub member on a restricted store, when the consent question shows, then it names the account first', async () => {
+    const p = await page({
+      first: github({
+        state: 'signed_in',
+        schema: '0001',
+        person: OCTOCAT,
+        user: OCTOCAT_MEMBER,
+        restricted: true,
+        consent: { needed: true, existing: 0 },
+      }),
+    });
+    assert.equal(
+      p.node('shared-library-consent-question').textContent,
+      `Signed in as @octocat. ${RESTRICTED}`,
+    );
+    assert.equal(p.shown('shared-library-share-existing-choice'), false);
+  });
+
+  it('Scenario: Given an active member on a restricted store, when the page loads, then Share them too is never offered', async () => {
+    const p = await page({
+      first: { ...MEMBER, restricted: true, unshared: 0 },
+      table: UNPUBLISHED,
+    });
+    assert.equal(p.shown('shared-library-unshared'), false);
+  });
+
+  it('Scenario: Given Share them too, when the store became restricted meanwhile, then the refusal shows and the status is read again', async () => {
+    const REFUSED =
+      'Reports saved on this computer before you signed in stay on this computer, because someone else has used Threatlint here.';
+    const p = await page({
+      first: { ...MEMBER, unshared: 2 },
+      table: {
+        ...UNPUBLISHED,
+        'POST /api/shared-library/consent': response(
+          { error: REFUSED, code: 'earlier_reports_not_yours' },
+          { status: 409 },
+        ),
+        'GET /api/shared-library': response({ ...MEMBER, restricted: true, unshared: 0 }),
+      },
+    });
+    assert.equal(p.shown('shared-library-unshared'), true);
+    await p.click('shared-library-share-unshared');
+    assert.equal(p.node('shared-library-error').textContent, REFUSED);
+    assert.ok(p.asked().includes('GET /api/shared-library'));
+    assert.equal(p.shown('shared-library-unshared'), false);
+    assert.equal(p.reloads, 0);
   });
 });

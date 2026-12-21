@@ -704,6 +704,60 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
     assert.match(error.detail, /\[REDACTED\]/);
   });
 
+  it('Scenario: Given a PKCE exchange the project refuses with an answer that echoes the code, the verifier and GitHub’s tokens when the error is read then none of them is in its message or detail', async () => {
+    const code = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const verifier = 'vErIfIeR0123456789abcdefghijklmnopqrstuvwxyz';
+    // The request's own values echoed in the text, and GitHub's tokens as fields of the answer.
+    const echoed = {
+      code: 'bad_code_verifier',
+      message: `code ${code} does not match verifier ${verifier}`,
+      auth_code: code,
+      code_verifier: verifier,
+      provider_token: 'gh0-provider',
+      provider_refresh_token: 'gh0-refresh',
+    };
+    const { supabase } = client(() =>
+      json(400, echoed, { 'x-sb-error-code': 'bad_code_verifier' }),
+    );
+    const error = await failure(
+      supabase.auth('/token', {
+        query: { grant_type: 'pkce' },
+        json: { auth_code: code, code_verifier: verifier },
+      }),
+    );
+    assert.equal(error.code, 'bad_code_verifier');
+    for (const text of [error.message, error.detail, JSON.stringify(error)])
+      for (const secret of [code, verifier, 'gh0-provider', 'gh0-refresh'])
+        assert.equal(text.includes(secret), false, `${secret} leaked: ${text}`);
+    assert.match(error.detail, /\[REDACTED\]/);
+  });
+
+  it('Scenario: Given a sign-in call with its own timeout that never answers when the timeout passes then it is unavailable (timeout) long before the default', async () => {
+    const { supabase } = client(
+      (_url, init) =>
+        new Promise((_resolve, reject) =>
+          init.signal.addEventListener('abort', () => reject(new Error('aborted'))),
+        ),
+      { timeoutMs: 60_000 },
+    );
+    const started = Date.now();
+    const error = await failure(supabase.auth('/settings', { method: 'GET', timeout: 20 }));
+    assert.equal(error.kind, 'unavailable');
+    assert.equal(error.code, 'timeout');
+    assert.ok(Date.now() - started < 5_000);
+  });
+
+  it('Scenario: Given the settings read when sent then it is a GET with the apikey and no body or token', async () => {
+    const { calls, supabase } = client(() => json(200, { external: { github: true } }));
+    const answer = await supabase.auth('/settings', { method: 'GET', timeout: 10_000 });
+    assert.deepEqual(answer.json, { external: { github: true } });
+    assert.equal(calls[0].url, `${URL_VALUE}/auth/v1/settings`);
+    assert.equal(calls[0].init.method, 'GET');
+    assert.equal(calls[0].init.body, undefined);
+    assert.equal(calls[0].headers.apikey, KEY);
+    assert.equal(Object.hasOwn(calls[0].headers, 'Authorization'), false);
+  });
+
   it('Scenario: Given a raised refusal whose text echoes a token when read then the message is redacted too', async () => {
     const { supabase } = client(() =>
       json(400, { code: 'P0001', message: `library_invalid_report: bad ${TOKEN}` }),

@@ -257,6 +257,7 @@ def test_given_the_pr_chat_when_it_checks_out_code_then_it_never_takes_the_pull_
 
 
 RELEASE = "desktop-release.yml"
+RELEASE_FROM_MAIN = "github.repository == 'h0p3sf4ll/threatlint' && github.ref == 'refs/heads/main'"
 REQUIRED_INSTALLERS = [
     "Threatlint-mac-arm64.dmg",
     "Threatlint-mac-x64.dmg",
@@ -285,8 +286,58 @@ def test_given_the_desktop_release_when_read_then_publish_waits_for_every_platfo
         "windows-latest",
     ]
     assert value(publish, "needs", 4) == "build"
-    assert value(publish, "if", 4) is None
+    # The main-branch check only: no always(), failure() or cancelled() runs it after a failed build.
+    assert value(publish, "if", 4) == RELEASE_FROM_MAIN
     assert mapping(value(text, "concurrency", 0))["cancel-in-progress"] == "false"
+
+
+def test_given_the_desktop_release_when_read_then_only_main_of_this_repository_publishes():
+    text = read(RELEASE)
+
+    # workflow_dispatch runs from any branch; every self-updating install takes what is published.
+    assert {"push", "workflow_dispatch"} <= set(triggers(text))
+    assert re.search(r"(?m)^    branches: \[main\]$", text)
+    for name in ("build", "publish"):
+        assert value(jobs(text)[name], "if", 4) == RELEASE_FROM_MAIN, name
+
+
+ORG_JSON_STEP = "Team library project (org.json)"
+ORG_JSON_ENV = {
+    "SIGN_IN": "${{ vars.THREATLINT_SUPABASE_SIGN_IN }}",
+    "SUPABASE_URL": "${{ vars.THREATLINT_SUPABASE_URL }}",
+    "SUPABASE_KEY": "${{ secrets.THREATLINT_SUPABASE_PUBLISHABLE_KEY }}",
+}
+
+
+@pytest.mark.parametrize(
+    "name,before,after,condition",
+    [
+        (RELEASE, "Icons and build stamp", "Build installers", None),
+        (
+            "desktop-build.yml",
+            "Unit tests",
+            "Package (unsigned)",
+            "github.event_name != 'pull_request'",
+        ),
+    ],
+)
+def test_given_a_desktop_build_when_read_then_the_team_library_project_comes_only_from_the_script(
+    name, before, after, condition
+):
+    # Every install takes desktop-latest: web/scripts/write-bundled-org.cjs writes org.json only
+    # while THREATLINT_SUPABASE_SIGN_IN is github, the key is a secret (masked, and never given to
+    # a fork), the values reach the script through env: only, and a pull request bundles nothing.
+    named = [value(step, "name", 8) for step in steps(jobs(read(name))["build"])]
+    position = named.index(ORG_JSON_STEP)
+    assert named.count(ORG_JSON_STEP) == 1
+    assert named[position - 1] == before
+    assert named[position + 1].startswith(after)
+    step = step_named(read(name), "build", ORG_JSON_STEP)
+    assert value(step, "run", 8) == "node scripts/write-bundled-org.cjs"
+    assert value(step, "working-directory", 8) == "web"
+    assert mapping(value(step, "env", 8)) == ORG_JSON_ENV
+    assert value(step, "if", 8) == condition
+    assert read(name).count("THREATLINT_SUPABASE_PUBLISHABLE_KEY") == 1
 
 
 def _release_check(tmp_path, present, empty=()):

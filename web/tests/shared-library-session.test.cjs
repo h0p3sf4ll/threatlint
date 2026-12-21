@@ -19,7 +19,10 @@ const {
   TEXTS,
   NOTICES,
 } = require('../lib/shared-library/session.cjs');
-const { hasStoredSession } = require('../lib/shared-library/session-file.cjs');
+const {
+  hasStoredSession,
+  pauseStoredGitHubSession,
+} = require('../lib/shared-library/session-file.cjs');
 const { sealedSessionTokens } = require('./helpers/supabase-fake.cjs');
 
 const HOST = 'abcdefghijklmnopqrst.supabase.co';
@@ -277,8 +280,10 @@ describe('Feature: signing in with the code', () => {
     assert.equal(JSON.stringify(status).includes('refresh-1'), false);
     assert.deepEqual(fake.calls[1].body, { type: 'email', email: EMAIL, token: CODE });
     const stored = saved(file);
-    assert.equal(stored.version, 1);
+    assert.equal(stored.version, 2);
     assert.equal(stored.project, HOST);
+    assert.equal(stored.githubSession, null, 'an email sign-in is never a GitHub one');
+    assert.equal(stored.welcomedProject, null);
     assert.equal(stored.session.protection, 'sealed');
     for (const token of ['access-1', 'refresh-1'])
       assert.equal(fs.readFileSync(file, 'utf8').includes(token), false);
@@ -440,6 +445,8 @@ describe('Feature: access tokens stay fresh through one refresh at a time', () =
       'session_expired',
       'user_banned',
       'user_not_found',
+      // GoTrue's answer for a refresh token another project issued.
+      'validation_failed',
     ]) {
       const { fake, session, advance } = await signedIn(t);
       fake.failures.token = () => reply(400, { code });
@@ -532,6 +539,25 @@ describe('Feature: a sign-out is never undone by work still in flight', () => {
     assert.equal(saved(file).session, null);
     assert.equal(session.member(), null);
     await rejection(session.accessToken());
+  });
+
+  it('Scenario: Given the project is slow to end a sign-out, when the member signs in again with a code meanwhile (another tab), then once the project answers, the new sign-in stays signed in and stored', async t => {
+    const { fake, session, file } = await signedIn(t);
+    const logout = deferred();
+    fake.delays.logout = logout.promise;
+    const signingOut = session.signOut();
+    await until(() => fake.calls.some(call => call.name === 'logout'));
+    delete fake.delays.logout;
+    await session.requestCode(EMAIL);
+    assert.equal((await session.verifyCode(EMAIL, CODE)).state, 'signed_in');
+    logout.resolve();
+    const out = await signingOut;
+    assert.equal(out.state, 'signed_in', 'the sign-out answers what is stored now');
+    assert.equal(session.status().state, 'signed_in');
+    assert.equal(sealedTokens(file).refreshToken, 'refresh-2');
+    assert.equal(await session.accessToken(), 'access-2');
+    const ended = fake.calls.filter(call => call.name === 'logout').map(call => call.token);
+    assert.deepEqual(ended, ['access-1'], 'only the old sign-in was ended');
   });
 
   it('Scenario: Given a refresh in flight when settle() is awaited then it resolves only once the rotated pair is saved', async t => {
@@ -708,6 +734,127 @@ describe('Feature: the saved file across restarts, projects and protection', () 
   });
 });
 
+describe('Feature: the version 2 file keeps what the GitHub sign-in wrote', () => {
+  /** A GitHub sign-in as a build in GitHub mode writes it (sealed tokens are opaque here). */
+  const GITHUB_SESSION = Object.freeze({
+    protection: 'sealed',
+    userId: '33333333-3333-4333-8333-333333333333',
+    githubId: '583231',
+    login: 'octocat',
+    name: 'The Octocat',
+    schema: '0004',
+    encryptedRefreshToken: 'opaque-sealed-refresh',
+    encryptedAccessToken: 'opaque-sealed-access',
+    expiresAt: 1_765_703_600_000,
+    member: null,
+  });
+
+  it('Scenario: Given a version 1 file with a sign-in and consent when an upgraded build reads it then it is still signed in with its consent, and the next write is version 2 with no GitHub sign-in', async t => {
+    const { file, session, make } = await signedIn(t);
+    session.consent(false);
+    session.close();
+    const { githubSession, welcomedProject, ...v1 } = saved(file);
+    assert.equal(githubSession, null);
+    assert.equal(welcomedProject, null);
+    fs.writeFileSync(file, `${JSON.stringify({ ...v1, version: 1 }, null, 2)}\n`);
+    const upgraded = make();
+    const status = upgraded.status();
+    assert.equal(status.state, 'signed_in');
+    assert.equal(status.active, true, 'the consent is kept');
+    assert.deepEqual(upgraded.member(), { id: ALICE, name: 'Alice', email: EMAIL });
+    assert.equal(await upgraded.accessToken(), 'access-1');
+    upgraded.dismissBanner();
+    const stored = saved(file);
+    assert.equal(stored.version, 2);
+    assert.equal(stored.githubSession, null);
+    assert.equal(stored.welcomedProject, null);
+    assert.deepEqual(stored.session, v1.session);
+    assert.deepEqual(stored.consent, v1.consent);
+  });
+
+  /** A version 2 file holding githubSession and an answered welcome, as GitHub mode leaves it. */
+  const withGitHubSession = (file, githubSession) =>
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({
+        version: 2,
+        origin: null,
+        project: HOST,
+        bannerDismissed: false,
+        consent: {},
+        welcomedProject: HOST,
+        session: null,
+        githubSession,
+      })}\n`,
+    );
+
+  it('Scenario: Given a linked member’s GitHub sign-in and an answered welcome in the file when the email mode signs in, writes and signs out then both are kept byte for byte, never used, and the file says email mode holds a GitHub sign-in it does not use', async t => {
+    const context = setup(t);
+    const linked = { ...GITHUB_SESSION, userId: ALICE, githubId: '1000001', login: 'alice-acme' };
+    withGitHubSession(context.file, linked);
+    const session = context.make();
+    assert.equal(session.status().state, 'signed_out', 'the email mode never uses it');
+    assert.equal(saved(context.file).githubSessionPaused, true, 'said at once');
+    await session.requestCode(EMAIL);
+    await session.verifyCode(EMAIL, CODE);
+    assert.equal(session.status().restricted, false, 'her GitHub account is hers');
+    session.consent(true);
+    session.dismissBanner();
+    assert.deepEqual(saved(context.file).githubSession, linked);
+    assert.equal(saved(context.file).welcomedProject, HOST);
+    await session.signOut();
+    await session.settle();
+    const stored = saved(context.file);
+    assert.equal(stored.session, null);
+    assert.deepEqual(stored.githubSession, linked);
+    assert.equal(stored.githubSessionPaused, true);
+    assert.equal(stored.welcomedProject, HOST);
+    assert.equal(stored.version, 2);
+    assert.equal(
+      context.fake.calls.filter(call => call.name === 'logout').length,
+      1,
+      'only her email sign-in was ended',
+    );
+  });
+
+  it('Scenario: Given another user’s GitHub sign-in in the file when a member signs in with a code then it is replaced as any sign-in is: cleared in the same write, both people listed, the store restricted, and the welcome kept', async t => {
+    const context = setup(t);
+    withGitHubSession(context.file, GITHUB_SESSION);
+    const session = context.make();
+    await session.requestCode(EMAIL);
+    const status = await session.verifyCode(EMAIL, CODE);
+    assert.equal(status.restricted, true);
+    await session.settle();
+    const stored = saved(context.file);
+    assert.equal(stored.githubSession, null);
+    assert.equal(stored.githubSessionPaused, undefined);
+    assert.equal(stored.welcomedProject, HOST);
+    assert.equal(stored.session.userId, ALICE);
+    assert.deepEqual(saved(path.join(context.storageDir, 'shared-library-people.json')), {
+      version: 1,
+      people: ['github:583231', `user:${GITHUB_SESSION.userId}`, `user:${ALICE}`],
+      restricted: true,
+    });
+    // Its tokens cannot be opened here (opaque): nothing was sent to end it.
+    assert.deepEqual(
+      context.fake.calls.map(call => call.name),
+      ['otp', 'verify', 'members'],
+    );
+  });
+
+  it('Scenario: Given a GitHub sign-in in the file when forgetStoredSession clears the email sign-in then every other field is kept', async t => {
+    const { file, storageDir, session } = await signedIn(t);
+    session.close();
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({ ...saved(file), welcomedProject: HOST, githubSession: GITHUB_SESSION }, null, 2)}\n`,
+    );
+    const before = saved(file);
+    assert.equal(forgetStoredSession(storageDir), true);
+    assert.deepEqual(saved(file), { ...before, session: null });
+  });
+});
+
 describe('Feature: origin, consent and the banner', () => {
   it('Scenario: Given a new installation when its origin is asked twice and after a restart then it is one random UUID', async t => {
     const { session, make, file } = setup(t);
@@ -771,6 +918,94 @@ describe('Feature: origin, consent and the banner', () => {
   });
 });
 
+describe('Feature: each new sign-in narrows the member’s consent and is recorded for the sharing rule', () => {
+  const peopleOf = storageDir => path.join(storageDir, 'shared-library-people.json');
+
+  it('Scenario: Given a member who shared everything, when they sign in again with a code, then their consent moves up to that sign-in, the people file lists them once at mode 0600, and the store is not restricted', async t => {
+    const { session, clock, advance, storageDir } = await signedIn(t);
+    session.consent(true);
+    assert.equal(session.shareFrom(), 0);
+    advance(60_000);
+    await session.requestCode(EMAIL);
+    const status = await session.verifyCode(EMAIL, CODE);
+    assert.equal(session.shareFrom(), clock(), 'reports saved while signed out wait for an answer');
+    assert.equal(status.active, true, 'the question is not asked again');
+    assert.equal(status.restricted, false);
+    assert.deepEqual(saved(peopleOf(storageDir)), {
+      version: 1,
+      people: [`user:${ALICE}`],
+      restricted: false,
+    });
+    if (process.platform !== 'win32')
+      assert.equal(fs.statSync(peopleOf(storageDir)).mode & 0o777, 0o600);
+    // The narrowed consent was saved with the new sign-in, in the same write.
+    assert.equal(
+      saved(path.join(storageDir, 'shared-library.json')).consent[`${HOST}|${ALICE}`],
+      clock(),
+    );
+  });
+
+  it('Scenario: Given a member who shared only new reports, when they sign in again later, then shareFrom moves up to the sign-in and never back, and widening is still their choice', async t => {
+    const { session, clock, advance, make } = await signedIn(t);
+    session.consent(false);
+    const answered = clock();
+    advance(60_000);
+    await session.requestCode(EMAIL);
+    await session.verifyCode(EMAIL, CODE);
+    const signedInAt = clock();
+    assert.ok(signedInAt > answered);
+    assert.equal(session.shareFrom(), signedInAt);
+    advance(60_000);
+    session.consent(false);
+    assert.equal(session.shareFrom(), signedInAt, '"only new" keeps the sign-in time');
+    session.consent(true);
+    assert.equal(session.shareFrom(), 0);
+    assert.equal(make().shareFrom(), 0);
+  });
+
+  it('Scenario: Given a member signed in with an answer, when the Workbench restarts and the token is refreshed, then the consent is not narrowed and the people file is not written', async t => {
+    const { session, advance, make, fake, storageDir } = await signedIn(t);
+    session.consent(true);
+    const people = fs.readFileSync(peopleOf(storageDir), 'utf8');
+    // An atomic write would replace the file: a new inode.
+    const before = fs.statSync(peopleOf(storageDir)).ino;
+    advance(HOUR * 1000);
+    const again = make();
+    assert.equal(await again.accessToken(), 'access-2');
+    assert.equal(fake.calls.filter(call => call.name === 'token').length, 1, 'it was refreshed');
+    assert.equal(again.shareFrom(), 0);
+    assert.equal(again.status().active, true);
+    assert.equal(fs.readFileSync(peopleOf(storageDir), 'utf8'), people);
+    assert.equal(fs.statSync(peopleOf(storageDir)).ino, before);
+  });
+
+  it('Scenario: Given today’s member and their version 1 file with no people file, when an upgraded build reads it, refreshes and is answered "only new" again, then their sign-in and consent are unchanged and no people file is made', async t => {
+    const { session, file, make, advance, storageDir } = await signedIn(t);
+    session.consent(true);
+    session.close();
+    const { githubSession: _github, welcomedProject: _welcomed, ...v1 } = saved(file);
+    fs.writeFileSync(file, `${JSON.stringify({ ...v1, version: 1 }, null, 2)}\n`);
+    fs.rmSync(peopleOf(storageDir));
+    advance(HOUR * 1000);
+    const upgraded = make();
+    const status = upgraded.status();
+    assert.equal(status.state, 'signed_in');
+    assert.equal(status.active, true);
+    assert.equal(status.restricted, false);
+    assert.equal(await upgraded.accessToken(), 'access-2');
+    upgraded.consent(false);
+    assert.equal(upgraded.shareFrom(), 0, 'an earlier "share everything" still stands');
+    assert.equal(fs.existsSync(peopleOf(storageDir)), false);
+  });
+
+  it('Scenario: Given a signed-in user who is not a member, when they sign in with a code, then they are recorded all the same', async t => {
+    const { session, storageDir } = setup(t, { members: {} });
+    await session.requestCode(EMAIL);
+    await rejection(session.verifyCode(EMAIL, CODE));
+    assert.deepEqual(saved(peopleOf(storageDir)).people, [`user:${ALICE}`]);
+  });
+});
+
 describe('Feature: the desktop clears a saved sign-in before the Workbench starts', () => {
   it('Scenario: Given a signed-in member with consent and a dismissed banner when forgetStoredSession runs then only the sign-in is cleared, the file stays 0600, and a restart is signed out', async t => {
     const { session, file, storageDir, make } = await signedIn(t);
@@ -826,6 +1061,59 @@ describe('Feature: the desktop clears a saved sign-in before the Workbench start
       );
     }
     assert.equal(forgetStoredSession(path.join(temporary(t), 'missing')), false);
+  });
+
+  it('Scenario: Given a GitHub sign-in in the file when pauseStoredGitHubSession runs then it is marked paused once, every other field is kept byte for byte, and the file stays 0600; given no GitHub sign-in, a folder or a link, it answers false and changes nothing', t => {
+    const storageDir = temporary(t);
+    const file = path.join(storageDir, 'shared-library.json');
+    const content = {
+      version: 2,
+      origin: '6f1c2d3e-4b5a-4c6d-8e7f-8091a2b3c4d5',
+      project: HOST,
+      bannerDismissed: true,
+      consent: { [`${HOST}|${ALICE}`]: 0 },
+      welcomedProject: HOST,
+      session: null,
+      githubSession: { protection: 'sealed', userId: ALICE, githubId: '583231' },
+      laterField: { kept: true },
+    };
+    fs.writeFileSync(file, JSON.stringify(content));
+    assert.equal(pauseStoredGitHubSession(storageDir), true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
+      ...content,
+      githubSessionPaused: true,
+    });
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const marked = fs.readFileSync(file, 'utf8');
+    assert.equal(pauseStoredGitHubSession(storageDir), false, 'marked already');
+    assert.equal(fs.readFileSync(file, 'utf8'), marked);
+
+    const cases = {
+      'no file': null,
+      malformed: '{"githubSession":',
+      'no GitHub sign-in': JSON.stringify({ version: 2, session: null, githubSession: null }),
+      'not an object': JSON.stringify(['githubSession']),
+      folder: 'folder',
+      ...(process.platform === 'win32' ? {} : { link: 'link' }),
+    };
+    for (const [name, value] of Object.entries(cases)) {
+      const other = temporary(t);
+      const where = path.join(other, 'shared-library.json');
+      const target = path.join(temporary(t), 'elsewhere.json');
+      fs.writeFileSync(target, JSON.stringify({ githubSession: { userId: ALICE } }));
+      if (value === 'folder') fs.mkdirSync(where);
+      else if (value === 'link') fs.symlinkSync(target, where);
+      else if (value !== null) fs.writeFileSync(where, value);
+      const before = value && value !== 'folder' ? fs.readFileSync(where, 'utf8') : null;
+      assert.equal(pauseStoredGitHubSession(other), false, name);
+      if (before !== null) assert.equal(fs.readFileSync(where, 'utf8'), before, name);
+      assert.deepEqual(
+        JSON.parse(fs.readFileSync(target, 'utf8')),
+        { githubSession: { userId: ALICE } },
+        name,
+      );
+    }
+    assert.equal(pauseStoredGitHubSession(path.join(temporary(t), 'missing')), false);
   });
 
   it(

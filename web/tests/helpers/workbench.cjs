@@ -41,6 +41,7 @@ const SHARED_LIBRARY_OFF = Object.freeze({
   THREATLINT_SUPABASE_URL: undefined,
   THREATLINT_SUPABASE_PUBLISHABLE_KEY: undefined,
   THREATLINT_SUPABASE_ALLOWED_HOSTS: undefined,
+  THREATLINT_SUPABASE_SIGN_IN: undefined,
 });
 /** The GitHub App's settings (lib/github-app.cjs ENV and its key), which override the private home's file. */
 const GITHUB_APP_OFF = Object.freeze({

@@ -696,6 +696,11 @@ const URL_SINKS = [
     'window.location.href = window.ThreatlintProfile?.url?.(url) || url',
     SERVER_PATH,
   ],
+  [
+    'shared-library.js',
+    "$('github-sign-in-open').setAttribute('href', link)",
+    "the GitHub sign-in's one-time local start link, only when it matches START_LINK: http://127.0.0.1:<port>/auth/github/start/<22 characters>",
+  ],
   ['sources-page.js', 'link.href = href', "repository links: the kernel's checkedPlainHttpsUrl"],
   ['two-shell.js', 'link.href = url', BLOB],
   ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],

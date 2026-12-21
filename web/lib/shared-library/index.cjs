@@ -2,35 +2,52 @@
 
 /**
  * The team's shared report library on the desktop Workbench: a member signs in to a Supabase project
- * with an email code (session.cjs), their reports are published to it (publisher.cjs, driving the
- * gateway's library-sync.cjs over repository.cjs), and /api/library/* answers from it while they are
- * signed in (switch.cjs). Not signed in, everything stays local, as before.
+ * (session.cjs) with an email code or with GitHub, as the project's sign-in method says
+ * (config.signIn), their reports are published to it (publisher.cjs, driving the gateway's
+ * library-sync.cjs over repository.cjs), and /api/library/* answers from it while they are signed in
+ * (switch.cjs). Not signed in, everything stays local, as before.
  *
  *   createSharedLibrary({ storageDir, localLibrary, scanImports, integrations, log }) -> null | {
+ *     method,     'email' or 'github': the project's sign-in method
  *     active(),   signed in as a member, consent answered
  *     library,    the switch, for registerLibraryRoutes
  *     changed(),  a report changed: a debounced publish pass
  *     start(), close(),  close() also waits (bounded) for the session's refresh in flight
  *     status(), requestCode(email), verifyCode(email, code), consent(shareExisting), signOut(),
- *     sync(), dismiss(): what the /api/shared-library routes (lib/routes/shared-library.cjs, which
- *                 server.js registers: a domain module never requires a route module) answer, each
- *                 the status JSON
+ *     sync(), dismiss(), startGitHubSignIn(port), cancelGitHubSignIn(),
+ *     confirmGitHubSignIn(accept), markWelcomed(): what the /api/shared-library routes
+ *                 (lib/routes/shared-library.cjs, which server.js registers: a domain module never
+ *                 requires a route module) answer, each the status JSON. The email steps answer 409
+ *                 wrong_method in GitHub mode, and the GitHub steps in email mode;
+ *     takeStart(startId), takeAttempt(nonce), completeGitHubSignIn(attempt, outcome): the steps of
+ *                 the browser's start link and callback (lib/routes/github-sign-in.cjs), as the
+ *                 session answers them; takeStart answers only the project's own authorize URL;
+ *     syncMe():   threatlint_sync_me() for the stored GitHub sign-in (session.cjs)
  *   }
  *
  * It is null (the Workbench stays local and GET /api/shared-library says off) without a storage
  * folder, in a web profile worker (the gateway has its own library) and without a valid project
- * (config.cjs). server.js requires this module only when a project is configured.
+ * (config.cjs). server.js requires this module only when a project is configured; without one, it
+ * marks a GitHub sign-in saved in the store paused once it listens (session-file.cjs
+ * pauseStoredGitHubSession), so that sign-in is not taken up later on its person's earlier answer.
  *
  * The session, repository and publisher are made (and their modules required) only by start(), which
  * server.js calls once its server is listening: the default Workbench that requiring server.js
  * builds (the desktop app builds its own) never listens, so it never reads the sign-in file, holds a
  * timer or calls the project. The one injection point is integrations.sharedLibrary = { fetchImpl, now,
- * secretBox } (desktop/main.cjs passes the secretBox; tests pass a fake project's fetchImpl), plus
- * timings for tests ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }, and requestMs: the
- * client's base timeout of one request).
+ * secretBox, adoptedFrom, openExternal, focus, timers } (desktop/main.cjs passes the secretBox when
+ * the keychain offers one; adoptedFrom, the id of the 18 December per-account folder its store
+ * migration adopted as this store, for the sharing rule; openExternal, which opens only this
+ * Workbench's own one-time sign-in start link in the system browser; and focus, which brings the
+ * window forward when a GitHub sign-in waits for the person's Continue. Tests pass a fake project's
+ * fetchImpl, a clock and timers: { setTimeout, clearTimeout } for the sign-in's attempt and
+ * confirmation, which server.js also gives the callback route), plus timings for tests
+ * ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }, and requestMs: the client's base
+ * timeout of one request).
  */
 const { sharedLibraryConfig } = require('./config.cjs');
 const { createLibrarySwitch } = require('./switch.cjs');
+const { isAuthorizeUrl } = require('./github-sign-in.cjs');
 
 const NOT_STARTED = 'The shared library is starting; try again in a moment.';
 /** How long close() waits for the session's work in flight (a token refresh being saved). */
@@ -51,6 +68,10 @@ async function atMost(work, ms) {
     clearTimeout(timer);
   }
 }
+
+/** Whether timers is a test's { setTimeout, clearTimeout }. */
+const timersOf = timers =>
+  typeof timers?.setTimeout === 'function' && typeof timers.clearTimeout === 'function';
 
 function createSharedLibrary({
   storageDir,
@@ -89,6 +110,10 @@ function createSharedLibrary({
       storageDir,
       client,
       secretBox: options.secretBox ?? null,
+      adoptedFrom: options.adoptedFrom ?? null,
+      openExternal: typeof options.openExternal === 'function' ? options.openExternal : null,
+      focus: typeof options.focus === 'function' ? options.focus : null,
+      ...(timersOf(options.timers) ? { timers: options.timers } : {}),
       now,
       log,
     });
@@ -145,12 +170,15 @@ function createSharedLibrary({
   /**
    * GET /api/shared-library: the session's status plus consent.existing, lastSync and, while active,
    * unshared (reports saved here before "share only new reports", which are never published). From
-   * memory and this computer's library; never waits on the project.
+   * memory and this computer's library; never waits on the project. On a restricted store
+   * consent.existing is 0: none of those reports can be shared from it, so the consent question
+   * offers no "share them all".
    */
   function status() {
     const { session, publisher } = build();
     const answer = { ...session.status() };
-    if (answer.consent?.needed) answer.consent = { needed: true, existing: existing() };
+    if (answer.consent?.needed)
+      answer.consent = { needed: true, existing: answer.restricted === true ? 0 : existing() };
     const lastSync = publisher.lastSync();
     if (lastSync && answer.state === 'signed_in') answer.lastSync = lastSync;
     if (answer.active) answer.unshared = publisher.unshared();
@@ -191,7 +219,14 @@ function createSharedLibrary({
     parts.session.close();
   }
 
+  /**
+   * The browser's start link (takeStart) and callback (takeAttempt) are answered synchronously by a
+   * session that exists: one only a start made. Without one, or once closed, there is no attempt.
+   */
+  const live = () => (parts && !closed ? parts.session : null);
+
   const api = {
+    method: config.signIn === 'github' ? 'github' : 'email',
     active: () => shared.active(),
     library,
     changed: () => parts?.publisher.changed(),
@@ -207,6 +242,19 @@ function createSharedLibrary({
       void publisher.syncNow();
     }),
     dismiss: step(({ session }) => session.dismissBanner()),
+    startGitHubSignIn: step(({ session }, port) => session.startGitHubSignIn({ port })),
+    cancelGitHubSignIn: step(({ session }) => session.cancelGitHubSignIn()),
+    confirmGitHubSignIn: step(({ session }, accept) => session.confirmGitHubSignIn(accept)),
+    markWelcomed: step(({ session }) => session.markWelcomed()),
+    /** The authorize URL of the attempt with this start id, once; only ever the project's own. */
+    takeStart: startId => {
+      const url = live()?.takeStart(startId) ?? null;
+      return typeof url === 'string' && isAuthorizeUrl(config, url) ? url : null;
+    },
+    takeAttempt: nonce => live()?.takeAttempt(nonce) ?? null,
+    completeGitHubSignIn: (attempt, outcome) =>
+      build().session.completeGitHubSignIn(attempt, outcome),
+    syncMe: async () => build().session.syncMe(),
   };
   return api;
 }

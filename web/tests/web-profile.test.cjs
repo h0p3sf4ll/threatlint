@@ -570,6 +570,52 @@ describe('Feature: a local Workbench learns at start whether it is signed in to 
     });
   }
 
+  describe('Rule: with a GitHub sign-in the person is kept for the header, and only a 0001 member who answered is shared', () => {
+    const OCTOCAT = { githubId: '583231', login: 'octocat', name: 'The Octocat' };
+    const github = overrides =>
+      status({ method: 'github', schema: '0001', person: OCTOCAT, ...overrides });
+
+    it('Scenario: Given an active 0001 member signed in with GitHub, when the profile is ready, then it is shared as the member, and the person and the whole status are kept', async () => {
+      const answer = github({ welcome: false, restricted: true });
+      const { client } = local(response(200, answer), { desktop: true });
+      await client.profile.ready;
+      assert.equal(client.profile.shared, true);
+      assert.deepEqual({ ...client.profile.user }, ALICE);
+      assert.deepEqual({ ...client.profile.person }, OCTOCAT);
+      assert.deepEqual(client.profile.sharedLibrary, answer);
+    });
+
+    it('Scenario: Given a GitHub sign-in on a 0004 project, when the profile is ready, then it is not shared, and the person is kept for the header', async () => {
+      const answer = github({ schema: '0004', membership: 'none', user: null, active: false });
+      const { client } = local(response(200, answer), { desktop: true });
+      await client.profile.ready;
+      assert.equal(client.profile.shared, false);
+      assert.equal(client.profile.user, null);
+      assert.deepEqual({ ...client.profile.person }, OCTOCAT);
+      assert.equal(client.profile.sharedLibrary.schema, '0004');
+    });
+
+    it('Scenario: Given GitHub mode signed out, a sign-in in progress, or an email status that carries a person, when the profile is ready, then there is no person', async () => {
+      for (const answer of [
+        github({ state: 'signed_out', person: null, user: null, active: false, welcome: true }),
+        github({
+          state: 'signing_in',
+          person: null,
+          user: null,
+          active: false,
+          signIn: { expiresAt: 1, opened: true, link: null },
+        }),
+        status({ person: OCTOCAT }),
+        github({ person: { githubId: '0123', login: 'octocat' } }),
+        github({ person: 'octocat' }),
+      ]) {
+        const { client } = local(response(200, answer), { desktop: true });
+        await client.profile.ready;
+        assert.equal(client.profile.person, null, JSON.stringify(answer.person));
+      }
+    });
+  });
+
   it('Scenario: Given the web portal, when the profile is ready, then the team library is never asked about', async () => {
     const calls = [];
     const client = start(async url => {

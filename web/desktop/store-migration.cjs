@@ -50,7 +50,11 @@
  *   migrateDesktopStores(userData, { log, now, fs, wait, platform })
  *     -> Promise<{ result, store, adoptedFrom, notice }>, never rejected
  *     result: 'none' | 'adopted' | 'parked' | 'error'; store: the folder to start the Workbench on;
- *     adoptedFrom: the adopted account's id (32 hex) or null; notice: null or { folders, signedOut },
+ *     adoptedFrom: the id (32 hex) of the account whose store it is, 'unknown' (UNKNOWN_PROFILE of
+ *     lib/shared-library/legacy-profile.cjs) when it is certainly an account store whose id cannot
+ *     be told, else null. The team library's sharing rule lets only that account share the reports
+ *     saved there before it signs in, so an error answer names it too whenever it can (see
+ *     adoptedOf). notice: null or { folders, signedOut },
  *     the account stores (absolute paths) not shown to the person yet, or used again since. An
  *     'error' answer's notice may instead be { folders, signedOut: false, unfinished: true }: the
  *     first launch has not decided yet (or its record cannot be read), and the next one tries again.
@@ -68,6 +72,7 @@ const path = require('node:path');
 // The sign-in file alone: session.cjs would load the Workbench's agents before main.cjs sets
 // THREATLINT_DATA_DIR for them.
 const { forgetStoredSession, hasStoredSession } = require('../lib/shared-library/session-file.cjs');
+const { UNKNOWN_PROFILE } = require('../lib/shared-library/legacy-profile.cjs');
 
 const STORE = 'workbench';
 const ADOPTING = 'workbench.adopting';
@@ -584,7 +589,8 @@ async function migrate(userData, { log, now, fs, wait, platform }) {
   return {
     result: record.result,
     store: local,
-    adoptedFrom: record.result === 'adopted' ? record.from : null,
+    // An adoption that resumed without its intent and could not tell the account still adopted one.
+    adoptedFrom: record.result === 'adopted' ? record.from || UNKNOWN_PROFILE : null,
     notice: seen.notice,
   };
 }
@@ -868,9 +874,32 @@ async function errorAnswer(userData, { log, fs, wait, platform }) {
     if (record && !PENDING.has(record.result)) notice = rescan(record, stores, userData).notice;
     else if (stores.length)
       notice = { folders: stores.map(found => found.folder), signedOut: false, unfinished: true };
-    return { result: 'error', store, adoptedFrom: null, notice };
+    const adoptedFrom = await adoptedOf(ops, { store, adopting, record });
+    return { result: 'error', store, adoptedFrom, notice };
   } catch {
     return { result: 'error', store: local, adoptedFrom: null, notice: null };
+  }
+}
+
+/**
+ * Whose account store an error answer's store is, as far as this launch can tell: the team
+ * library's sharing rule must hold on the launch that runs on it too. workbench.adopting is always
+ * an account store: the one the intent names, or one whose id is not known (UNKNOWN_PROFILE, which
+ * only restricts). workbench is one when the record says it was adopted, or when an intent's renames
+ * all happened and only its outcome could not be written (workbench.adopting is gone and the account
+ * folder holds no store); when that cannot be looked at, it counts as that account's, which also
+ * only restricts. Otherwise null: without a readable record this launch cannot tell, and the
+ * session's people file keeps what an earlier launch said. Never rejects.
+ */
+async function adoptedOf(ops, { store, adopting, record }) {
+  if (store === adopting) return record?.result === 'adopting' ? record.from : UNKNOWN_PROFILE;
+  if (record?.result === 'adopted') return record.from || UNKNOWN_PROFILE;
+  if (record?.result !== 'adopting') return null;
+  try {
+    const renamed = !(await ops.entry(adopting)) && !(await ops.accountHome(record.from)).there;
+    return renamed ? record.from : null;
+  } catch {
+    return record.from;
   }
 }
 

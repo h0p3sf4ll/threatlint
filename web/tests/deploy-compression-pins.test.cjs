@@ -205,6 +205,15 @@ const RESPONSE_CALLS = {
   'lib/routes/sources.cjs': {
     'res.status(disconnect(req.params.id) ? 204 : 404).end(),': 'empty body: 204 or 404',
   },
+  'lib/routes/github-sign-in.cjs': {
+    "'Content-Type': 'text/html; charset=utf-8',":
+      'the GitHub sign-in start and callback pages, for the end below; never behind nginx (both ' +
+      'routes answer 404 in a profile worker, the only server.js the gateway reaches)',
+    'res.end(page(paragraphs));':
+      'fixed page: the plan’s fixed texts and, after an exchange, the GitHub login or account ' +
+      'number, escaped; no token, code, verifier, nonce or start id is ever on a page',
+    'res.end();': 'empty body: the start link’s 302 to the project’s authorize URL',
+  },
   'lib/routes/runtime.cjs': {
     "res.setHeader('Content-Type', contentType);":
       "the export's own type from runtime.exportScan, for the send below",

@@ -2,17 +2,23 @@
 
 /**
  * The team's shared report library: which Supabase project the Workbench signs in to and publishes
- * to. Both values come from org-config.cjs (THREATLINT_SUPABASE_URL and
- * THREATLINT_SUPABASE_PUBLISHABLE_KEY, then ~/.threatlint/org.json supabaseUrl and
- * supabasePublishableKey, then the installer's bundled org.json). Neither is a setup-link setting,
- * so a link from a web page can never point the Workbench at another project.
+ * to, and how members sign in. Each value comes from org-config.cjs, key by key: its environment
+ * variable (THREATLINT_SUPABASE_URL, THREATLINT_SUPABASE_PUBLISHABLE_KEY, THREATLINT_SUPABASE_SIGN_IN),
+ * then ~/.threatlint/org.json (supabaseUrl, supabasePublishableKey, supabaseSignIn), then the
+ * installer's bundled org.json. None is a setup-link setting, so a link from a web page can never
+ * point the Workbench at another project or change how it signs in.
+ *
+ * The sign-in method is email (an emailed one-time code, the 0001 library's sign-in) unless it says
+ * github. Email is the default because the live library signs in with email codes: a build that
+ * changed the default would sign its members out of a library that cannot take GitHub yet.
  *
  * sharedLibraryConfig() answers:
- * - null when neither value is set: the shared library is off and the Workbench stays local;
- * - { url, key, host } when both are set and valid: url is the project's https origin, host its
- *   host name (what the person is told their reports go to);
- * - { error } when either is set but the pair is not valid. The text names the setting and the
- *   problem, never the key itself.
+ * - null when neither the URL nor the key is set: the shared library is off and the Workbench
+ *   stays local (whatever the sign-in method says);
+ * - { url, key, host, signIn } when both are set and valid: url is the project's https origin, host
+ *   its host name (what the person is told their reports go to), signIn 'email' or 'github';
+ * - { error } when either is set but the pair is not valid, or the sign-in method is neither. The
+ *   text names the setting and the problem, never the key itself.
  *
  * The project must be https and an origin only (no path, query, fragment or credentials), on
  * <20-character project ref>.supabase.co or a host listed in THREATLINT_SUPABASE_ALLOWED_HOSTS
@@ -25,11 +31,15 @@ const { orgValue } = require('../org-config.cjs');
 const URL_ENV = 'THREATLINT_SUPABASE_URL';
 const KEY_ENV = 'THREATLINT_SUPABASE_PUBLISHABLE_KEY';
 const ALLOWED_HOSTS_ENV = 'THREATLINT_SUPABASE_ALLOWED_HOSTS';
+const SIGN_IN_ENV = 'THREATLINT_SUPABASE_SIGN_IN';
+const SIGN_IN_METHODS = new Set(['email', 'github']);
+const DEFAULT_SIGN_IN = 'email';
 const PROJECT_HOST = /^[a-z0-9]{20}\.supabase\.co$/;
 const PUBLISHABLE_KEY = /^sb_publishable_[A-Za-z0-9_-]{1,200}$/;
 const JWT_PART = /^[A-Za-z0-9_-]+$/;
 const URL_NAME = `the shared library URL (${URL_ENV} or supabaseUrl in org.json)`;
 const KEY_NAME = `the shared library key (${KEY_ENV} or supabasePublishableKey in org.json)`;
+const SIGN_IN_ERROR = `Check the sign-in method (${SIGN_IN_ENV} or supabaseSignIn in org.json): use github or email.`;
 
 /** One setting: its environment variable, else org.json (orgValue reads the process environment first). */
 function setting(env, key, name) {
@@ -96,8 +106,8 @@ function keyProblem(value) {
 }
 
 /**
- * The shared library's project: null when it is not configured, { url, key, host } when it is, and
- * { error } when a value is set but the pair is not usable.
+ * The shared library's project: null when it is not configured, { url, key, host, signIn } when it
+ * is, and { error } when a value is set but the pair or the sign-in method is not usable.
  */
 function sharedLibraryConfig(env = process.env) {
   const url = setting(env, 'supabaseUrl', URL_ENV);
@@ -109,7 +119,9 @@ function sharedLibraryConfig(env = process.env) {
   if (project.error) return { error: project.error };
   const problem = keyProblem(key);
   if (problem) return { error: `Check ${KEY_NAME}: ${problem}.` };
-  return { url: project.url, key, host: project.host };
+  const signIn = (setting(env, 'supabaseSignIn', SIGN_IN_ENV) || DEFAULT_SIGN_IN).toLowerCase();
+  if (!SIGN_IN_METHODS.has(signIn)) return { error: SIGN_IN_ERROR };
+  return { url: project.url, key, host: project.host, signIn };
 }
 
 module.exports = {
@@ -119,4 +131,7 @@ module.exports = {
   URL_ENV,
   KEY_ENV,
   ALLOWED_HOSTS_ENV,
+  SIGN_IN_ENV,
+  PROJECT_HOST,
+  PUBLISHABLE_KEY,
 };

@@ -48,6 +48,16 @@ jobs:
       - name: Unit tests
         working-directory: web
         run: npm test
+      # Pull request builds carry no team library project; others only while the variable
+      # THREATLINT_SUPABASE_SIGN_IN is github (scripts/write-bundled-org.cjs).
+      - name: Team library project (org.json)
+        if: github.event_name != 'pull_request'
+        working-directory: web
+        env:
+          SIGN_IN: ${{ vars.THREATLINT_SUPABASE_SIGN_IN }}
+          SUPABASE_URL: ${{ vars.THREATLINT_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.THREATLINT_SUPABASE_PUBLISHABLE_KEY }}
+        run: node scripts/write-bundled-org.cjs
       - name: Package (unsigned)
         working-directory: web
         env:

@@ -12,7 +12,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { describe, it, beforeEach, after } = require('node:test');
-const { sharedLibraryConfig } = require('../lib/shared-library/config.cjs');
+const {
+  sharedLibraryConfig,
+  SIGN_IN_ENV,
+  PROJECT_HOST,
+  PUBLISHABLE_KEY,
+} = require('../lib/shared-library/config.cjs');
 const { ENV } = require('../lib/org-config.cjs');
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-shared-config-'));
@@ -22,6 +27,7 @@ const OWN_KEYS = [
   'THREATLINT_SUPABASE_URL',
   'THREATLINT_SUPABASE_PUBLISHABLE_KEY',
   'THREATLINT_SUPABASE_ALLOWED_HOSTS',
+  'THREATLINT_SUPABASE_SIGN_IN',
 ];
 const original = Object.fromEntries(OWN_KEYS.map(key => [key, process.env[key]]));
 const URL_VALUE = 'https://abcdefghijklmnopqrst.supabase.co';
@@ -67,6 +73,59 @@ describe('Feature: the shared library project is configured, off, or refused wit
     assert.equal(Object.hasOwn(parsed, 'supabasePublishableKey'), false);
   });
 
+  it('Scenario: Given org-config when the sign-in method is named then it has its own variable and a setup link cannot set it', () => {
+    assert.equal(ENV.supabaseSignIn, 'THREATLINT_SUPABASE_SIGN_IN');
+    assert.equal(SIGN_IN_ENV, ENV.supabaseSignIn);
+    const { parseSetupCode } = require('../lib/org-config.cjs');
+    const code = Buffer.from(
+      JSON.stringify({
+        awsStartUrl: 'https://example.awsapps.com/start',
+        awsSsoRegion: 'us-east-1',
+        supabaseSignIn: 'github',
+      }),
+    ).toString('base64url');
+    assert.equal(Object.hasOwn(parseSetupCode(code), 'supabaseSignIn'), false);
+  });
+
+  it('Scenario: Given the sign-in method in the environment, the home org.json or the bundled org.json when read then the environment wins, then the home file, then the bundled one, and email is the default', () => {
+    const bundledFile = path.join(home, 'bundled-org.json');
+    try {
+      assert.equal(sharedLibraryConfig(pair(URL_VALUE, KEY_VALUE)).signIn, 'email');
+      fs.writeFileSync(bundledFile, JSON.stringify({ supabaseSignIn: 'github' }));
+      process.env.THREATLINT_BUNDLED_ORG = bundledFile;
+      assert.equal(sharedLibraryConfig(pair(URL_VALUE, KEY_VALUE)).signIn, 'github');
+      fs.writeFileSync(path.join(home, 'org.json'), JSON.stringify({ supabaseSignIn: 'email' }));
+      assert.equal(sharedLibraryConfig(pair(URL_VALUE, KEY_VALUE)).signIn, 'email');
+      const env = pair(URL_VALUE, KEY_VALUE, { THREATLINT_SUPABASE_SIGN_IN: 'GitHub ' });
+      assert.equal(sharedLibraryConfig(env).signIn, 'github', 'case and spaces do not matter');
+    } finally {
+      fs.rmSync(bundledFile, { force: true });
+    }
+  });
+
+  it('Scenario: Given a sign-in method that is neither github nor email when read then the library is refused with the reason, and the value is not echoed', () => {
+    for (const value of ['auth0', 'magic-link', 'githubSECRET']) {
+      const answer = sharedLibraryConfig(
+        pair(URL_VALUE, KEY_VALUE, { THREATLINT_SUPABASE_SIGN_IN: value }),
+      );
+      assert.deepEqual(answer, {
+        error:
+          'Check the sign-in method (THREATLINT_SUPABASE_SIGN_IN or supabaseSignIn in org.json): use github or email.',
+      });
+    }
+    // Without a project the method alone turns nothing on.
+    assert.equal(sharedLibraryConfig({ THREATLINT_SUPABASE_SIGN_IN: 'github' }), null);
+  });
+
+  it('Scenario: Given the release check when it validates a project then the same host and key rules are exported', () => {
+    assert.equal(PROJECT_HOST.test('abcdefghijklmnopqrst.supabase.co'), true);
+    assert.equal(PROJECT_HOST.test('abcdefghijklmnopqrst.supabase.co.example.com'), false);
+    assert.equal(PROJECT_HOST.test('ABCDEFGHIJKLMNOPQRST.supabase.co'), false);
+    assert.equal(PUBLISHABLE_KEY.test(KEY_VALUE), true);
+    assert.equal(PUBLISHABLE_KEY.test('sb_secret_0123456789abcdef'), false);
+    assert.equal(PUBLISHABLE_KEY.test('sb_publishable_has spaces'), false);
+  });
+
   it('Scenario: Given neither value when the configuration is read then the shared library is off (null)', () => {
     assert.equal(sharedLibraryConfig({}), null);
     assert.equal(sharedLibraryConfig(pair('  ', '')), null);
@@ -77,6 +136,7 @@ describe('Feature: the shared library project is configured, off, or refused wit
       url: URL_VALUE,
       key: KEY_VALUE,
       host: 'abcdefghijklmnopqrst.supabase.co',
+      signIn: 'email',
     });
     // A trailing slash is the same origin.
     assert.equal(sharedLibraryConfig(pair(`${URL_VALUE}/`, KEY_VALUE)).url, URL_VALUE);
@@ -134,6 +194,7 @@ describe('Feature: the shared library project is configured, off, or refused wit
       url: 'https://supabase.example.com:8443',
       key: KEY_VALUE,
       host: 'supabase.example.com:8443',
+      signIn: 'email',
     });
   });
 

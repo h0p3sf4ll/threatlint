@@ -5,7 +5,7 @@
  * token or the key. It speaks to one project (config.cjs) through fetch, and to nothing else:
  *
  * - auth(path)     /auth/v1<path> (GoTrue), with X-Supabase-Api-Version 2024-01-01 so errors carry a
- *                  string code (else the x-sb-error-code header);
+ *                  string code (else the x-sb-error-code header); a call may shorten its timeout;
  * - rpc(name)      POST /rest/v1/rpc/<name> (PostgREST);
  * - rest(path)     /rest/v1<path> (PostgREST);
  * - upload, download, removeObjects   objects of the threatlint-reports bucket (Storage).
@@ -63,7 +63,7 @@ const POSTGRES_RETRYABLE = new Set(['57014', '55P03']);
 const SECRET_SHAPES = [
   /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g,
   /sb_(?:secret|publishable)_[A-Za-z0-9_-]+/g,
-  /("(?:access_token|refresh_token|provider_token|provider_refresh_token|token|token_hash)"\s*:\s*")[^"]*"/g,
+  /("(?:access_token|refresh_token|provider_token|provider_refresh_token|token|token_hash|auth_code|code_verifier)"\s*:\s*")[^"]*"/g,
 ];
 
 class SupabaseError extends Error {
@@ -362,17 +362,28 @@ function createSupabaseClient({
       : { body: JSON.stringify(json), headers: { 'Content-Type': 'application/json' } };
   }
 
-  /** A GoTrue call: /auth/v1<path>. Secrets in json (refresh_token, token) are kept out of errors. */
-  async function auth(path, { method = 'POST', json, token, query } = {}) {
+  /**
+   * A GoTrue call: /auth/v1<path>. Secrets in json (refresh_token, token, and a PKCE exchange's
+   * auth_code and code_verifier) are kept out of errors. timeout replaces the client's default for
+   * this call (a check the person waits on before their browser opens).
+   */
+  async function auth(path, { method = 'POST', json, token, query, timeout } = {}) {
     const target = `/auth/v1${checkPath(path)}${queryString(query)}`;
     const { body, headers } = jsonRequest(json);
-    const secrets = [json?.refresh_token, json?.token, json?.email];
+    const secrets = [
+      json?.refresh_token,
+      json?.token,
+      json?.email,
+      json?.auth_code,
+      json?.code_verifier,
+    ];
     const answer = await request('auth', target, {
       method,
       body,
       headers: { Accept: 'application/json', ...headers },
       token,
       secrets,
+      ...(Number.isFinite(timeout) && timeout > 0 ? { timeout } : {}),
     });
     return { status: answer.status, json: jsonOf('auth', answer) };
   }

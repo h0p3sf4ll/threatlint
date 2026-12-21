@@ -622,10 +622,11 @@ describe('Feature: the fold-back survives a crash and runs once', () => {
       fail: (name, from) => (name === 'rename' && from === S(userData) ? 'EBUSY' : null),
     });
     const first = await migrate(userData, { fs: busy.fs });
+    // The Workbench runs on the account's store: the team library's sharing rule must know whose.
     assert.deepEqual(first.answer, {
       result: 'error',
       store: S(userData),
-      adoptedFrom: null,
+      adoptedFrom: A_ID,
       notice: null,
     });
     assert.equal(fs.existsSync(L(userData)), false, 'no empty workbench is made');
@@ -665,7 +666,7 @@ describe('Feature: the fold-back survives a crash and runs once', () => {
       const first = await migrate(userData, { fs: busy.fs });
       assert.deepEqual(
         first.answer,
-        { result: 'error', store: S(userData), adoptedFrom: null, notice: null },
+        { result: 'error', store: S(userData), adoptedFrom: A_ID, notice: null },
         label,
       );
       assert.equal(fs.existsSync(L(userData)), false, `${label}: the empty workbench stays aside`);
@@ -1115,6 +1116,94 @@ describe('Feature: a launch that fails says only what is true and new', () => {
   });
 });
 
+describe('Feature: a launch that fails still says whose account store it runs on', () => {
+  /** One account store and an empty workbench: adopted. */
+  function oneAccountStore(t) {
+    const userData = userDataFolder(t);
+    writeStore(A(userData), 'signed in', { at: NOW - HOUR });
+    fs.mkdirSync(L(userData));
+    return userData;
+  }
+
+  it('Scenario: Given workbench.adopting with no record to name its account, when its last rename is refused, then the answer runs on it as an account store whose id is not known', async t => {
+    const userData = oneAccountStore(t);
+    fs.renameSync(A(userData), S(userData));
+    fs.rmdirSync(L(userData));
+    const busy = recordingFs({
+      fail: (name, from, to) =>
+        name === 'rename' && from === S(userData) && to === L(userData) ? 'EPERM' : null,
+    });
+    const { answer } = await migrate(userData, { fs: busy.fs });
+    assert.equal(answer.result, 'error');
+    assert.equal(answer.store, S(userData));
+    assert.equal(answer.adoptedFrom, 'unknown');
+  });
+
+  it('Scenario: Given an adoption whose renames all happened but whose outcome could not be written, then the error answer names the account, and the next launch records it', async t => {
+    const userData = oneAccountStore(t);
+    const busy = recordingFs({
+      fail: (name, file, text) =>
+        name === 'writeFile' && String(file).startsWith(R(userData)) && /"adopted"/.test(text)
+          ? 'EIO'
+          : null,
+    });
+    const { answer } = await migrate(userData, { fs: busy.fs });
+    assert.deepEqual(answer, {
+      result: 'error',
+      store: L(userData),
+      adoptedFrom: A_ID,
+      notice: null,
+    });
+    assert.equal(fs.existsSync(A(userData)), false, 'the account store is workbench now');
+    const next = await migrate(userData);
+    assert.deepEqual(next.answer, {
+      result: 'adopted',
+      store: L(userData),
+      adoptedFrom: A_ID,
+      notice: null,
+    });
+  });
+
+  it('Scenario: Given a finished adoption, when a later launch fails after reading the record, then it names the account; when the record itself cannot be read, it cannot tell (the team library kept it at an earlier launch)', async t => {
+    const userData = oneAccountStore(t);
+    assert.equal((await migrate(userData)).answer.adoptedFrom, A_ID);
+    const accounts = path.join(userData, 'accounts');
+    const listing = recordingFs({
+      fail: (name, file) => (name === 'readdir' && file === accounts ? 'EIO' : null),
+    });
+    const later = await migrate(userData, { fs: listing.fs });
+    assert.deepEqual(later.answer, {
+      result: 'error',
+      store: L(userData),
+      adoptedFrom: A_ID,
+      notice: null,
+    });
+    const unreadable = recordingFs({
+      fail: (name, file) => (name === 'readFile' && file === R(userData) ? 'EBUSY' : null),
+    });
+    const blind = await migrate(userData, { fs: unreadable.fs });
+    assert.equal(blind.answer.result, 'error');
+    assert.equal(blind.answer.store, L(userData));
+    assert.equal(blind.answer.adoptedFrom, null);
+  });
+
+  it('Scenario: Given workbench.adopting with no record and no one account it could have come from, when it is adopted, then the answer says it came from an account whose id is not known, at every launch', async t => {
+    const userData = userDataFolder(t);
+    writeStore(S(userData), 'signed in', { at: NOW - HOUR });
+    for (const id of [A_ID, B_ID])
+      fs.mkdirSync(path.join(userData, 'accounts', id), { recursive: true });
+    const { answer } = await migrate(userData);
+    assert.deepEqual(answer, {
+      result: 'adopted',
+      store: L(userData),
+      adoptedFrom: 'unknown',
+      notice: null,
+    });
+    assert.equal(record(userData).from, null);
+    assert.equal((await migrate(userData)).answer.adoptedFrom, 'unknown');
+  });
+});
+
 describe('Feature: the Auth0 sign-in file is removed unread', () => {
   it('Scenario: Given account.json, on the first launch or a later one, then it is removed and never opened', async t => {
     for (const later of [false, true]) {
@@ -1445,5 +1534,24 @@ describe('Feature: an adopted store opens in the Workbench with everything in it
       connections.map(({ name, provider, hasToken }) => ({ name, provider, hasToken })),
       [{ name: 'Acme issues', provider: 'github-issues', hasToken: true }],
     );
+  });
+});
+
+describe('Feature: the sharing rule knows whose folder an adopted store was', () => {
+  /** profileId exactly as the 18 December build (85be01ff, desktop/account.cjs) computed it. */
+  function profileId(issuer, subject) {
+    return crypto.createHash('sha256').update(`${issuer}\n${subject}`).digest('hex').slice(0, 32);
+  }
+
+  it('Scenario: Given a GitHub account number, when its legacy folder id is made, then it is the id that build gave that account at the default tenant', () => {
+    const { legacyProfileId } = require('../lib/shared-library/legacy-profile.cjs');
+    const { DEFAULTS } = require('../lib/auth0-config.cjs');
+    // That build's issuer: `${tenant}/` with tenant `https://${domain}`; its subject github|<id>.
+    const issuer = `https://${DEFAULTS.domain}/`;
+    for (const githubId of ['583231', '1', '1000001', '9'.repeat(19)])
+      assert.equal(legacyProfileId(githubId), profileId(issuer, `github|${githubId}`), githubId);
+    assert.match(legacyProfileId('583231'), /^[0-9a-f]{32}$/);
+    for (const other of [583231, '', '0583231', 'octocat', '1'.repeat(20), null, undefined])
+      assert.equal(legacyProfileId(other), null, String(other));
   });
 });

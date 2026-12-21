@@ -43,9 +43,11 @@ const BOB = Object.freeze({
   email: 'bob@example.com',
 });
 const PROJECT_URL = 'https://abcdefghijklmnopqrst.supabase.co';
+// The email-code sign-in, named so that no developer's org.json (supabaseSignIn) changes the tests.
 const PROJECT_ENV = Object.freeze({
   THREATLINT_SUPABASE_URL: PROJECT_URL,
   THREATLINT_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_example',
+  THREATLINT_SUPABASE_SIGN_IN: 'email',
 });
 
 const reply = (status, body, headers = {}) =>

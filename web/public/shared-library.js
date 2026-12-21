@@ -1,14 +1,23 @@
 'use strict';
 
 // The desktop's team library (Settings › Team library, the first-run banner and the header
-// identity of a member). Signed in with a one-time code from email, this Workbench shares its
-// findings and reports with every member of a team's library in Supabase; not signed in, it stays
-// the local Workbench it always was. The local server holds the sign-in and talks to the library
-// (/api/shared-library, answered from memory): the page sends only the email and the code and
-// never sees a token. Signing in, signing out and answering the consent question reload the page,
-// so every view starts again in the new mode, with no live mode switch. A sign-in the library has
-// not confirmed the membership of yet is checked again for a minute before it goes on. Enter in the
-// email field sends a code until one is typed, and Enter on a consent choice saves it.
+// identity of a member). Signed in, this Workbench shares its findings and reports with every
+// member of a team's library in Supabase; not signed in, it stays the local Workbench it always
+// was. The local server holds the sign-in and talks to the library (/api/shared-library, answered
+// from memory): the page never sees a token. Signing in, signing out and answering the consent
+// question reload the page, so every view starts again in the new mode, with no live mode switch. A
+// sign-in the library has not confirmed the membership of yet is checked again for a minute before
+// it goes on. Enter in the email field sends a code until one is typed, and Enter on a consent
+// choice saves it.
+//
+// The project's sign-in method decides the rest. With an email code (the default, and every status
+// without a method) the page is the same as before GitHub sign-in existed. With GitHub (status
+// method 'github'): a welcome dialog once per project, Sign in in the header, a dialog that waits
+// while the person signs in in their browser (with the one-time start link to open or copy where
+// no browser was opened), and "Continue as @login?", which the person answers before anything is
+// stored; its Continue takes no click or key for the first second. The page follows a sign-in in
+// progress by reading the status every 1.5 seconds until it moves on or expires. On a store someone else has used (status.restricted) the consent question
+// offers only new reports, in both methods.
 (async () => {
   const $ = id => document.getElementById(id);
   const form = $('shared-library-form');
@@ -25,7 +34,15 @@
     form.hidden = true;
     return;
   }
-  const STATES = new Set(['off', 'signed_out', 'code_sent', 'signed_in', 'not_member']);
+  const STATES = new Set([
+    'off',
+    'signed_out',
+    'code_sent',
+    'signing_in',
+    'confirming',
+    'signed_in',
+    'not_member',
+  ]);
   const CODE = /^\d{6,10}$/;
   const EMAIL = /^[^\s@]+@[^\s@]+$/;
   // The unpublished notice of GET /api/library/reports lists at most this many reports.
@@ -40,6 +57,39 @@
     'The library has not confirmed your membership yet. Threatlint keeps checking; open Settings again in a few minutes to finish signing in.';
   const FINISH = 'Finish signing in to the team library: choose which reports to share.';
   const SIGNED_OUT = 'Signed out of the team library: sign in again.';
+  // GitHub mode (lib/shared-library/session.cjs and github-sign-in.cjs say the rest).
+  const GITHUB_LEAD =
+    'Sign in with GitHub to share your findings and reports with every member of your team’s library, and to see theirs. Without signing in, everything stays on this computer.';
+  const RESTRICTED =
+    'Reports already on this computer were saved before you signed in here and stay on this computer.';
+  const CHECKING_ACCOUNT = 'Checking your account…';
+  const ORGANIZATIONS_LATER =
+    'Shared organization libraries arrive in a later update. Your reports stay on this computer.';
+  const WAITING = 'Finish signing in with GitHub in your browser…';
+  const FINISHING = 'Finishing your sign-in…';
+  const COPIED = 'Sign-in link copied.';
+  // Said when the page stops following a sign-in the local server has not ended (it says its own).
+  const EXPIRED = 'The sign-in expired. Try again.';
+  const NOT_CONFIRMED_IN_TIME = 'The sign-in was not confirmed in time. Try again.';
+  const NOT_ME = 'Sign-in cancelled. Nothing was saved.';
+  // While a GitHub sign-in is in progress the status is read this often, until it moves on or
+  // expires (its expiresAt, plus a little for the local server's own timer to end it first).
+  const FOLLOW_MS = 1500;
+  const FOLLOW_GRACE_MS = 5000;
+  const ATTEMPT_MS = 5 * 60 * 1000;
+  // A sign-in the local server says it is finishing keeps no deadline here: each read that says so
+  // lets the page follow it this much longer, so only reads that keep failing (the local server
+  // gone) end it, never a project that is slow to answer.
+  const FINISHING_MS = 30 * 1000;
+  // "Continue as @login?" replaces the waiting dialog on a read of the status, at a moment the
+  // person does not choose, and the desktop brings the window forward when the browser part ends.
+  // For this long after it opens, Continue takes no click and no key, so a click or a key meant for
+  // something else (Cancel, the page, the browser) never stores a sign-in the person did not check.
+  const CONTINUE_HOLD_MS = 1000;
+  // The one-time start link the local server hands out (lib/shared-library/github-sign-in.cjs).
+  const START_LINK = /^http:\/\/127\.0\.0\.1:\d{1,5}\/auth\/github\/start\/[A-Za-z0-9_-]{22}$/;
+  const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
+  const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
   const text = value => (typeof value === 'string' ? value.trim() : '');
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;
@@ -48,6 +98,19 @@
   let bannerClosed = false;
   let recheck;
   let membershipCheck;
+  // GitHub mode: the welcome dialog was answered or closed on this page; the page follows a
+  // sign-in in progress (its dialogs show); a dialog step is being sent; the sign-in dialog's panel.
+  let welcomeClosed = false;
+  let following = false;
+  let followTurn = 0;
+  let followUntil = 0;
+  let answering = false;
+  let panel = '';
+  let focusAfter = null;
+  let signoutBound = false;
+  // Continue is held for CONTINUE_HOLD_MS after the confirmation opens; holdTurn ends an older hold.
+  let continueHeld = false;
+  let holdTurn = 0;
 
   /**
    * A GET, or a POST of `body`, to the local server. Rejects with the server's error text, carrying
@@ -101,8 +164,35 @@
     const name = text(user.name) || email;
     return name ? { name, email } : null;
   };
-  /** Signed in, but the library could not confirm the membership yet (its read failed). */
-  const unconfirmed = value => stateOf(value) === 'signed_in' && !member(value);
+  /** A GitHub-mode status (a status without a method is the email code's). */
+  const viaGitHub = value => value?.configured === true && value?.method === 'github';
+  /** The GitHub person of a status (its stored sign-in), or of its confirmation: or null. */
+  function personOf(value) {
+    if (!value || typeof value !== 'object') return null;
+    const githubId =
+      typeof value.githubId === 'number' ? String(value.githubId) : text(value.githubId);
+    if (!GITHUB_ID.test(githubId)) return null;
+    const login = LOGIN.test(text(value.login)) ? text(value.login) : '';
+    return { githubId, login, name: text(value.name) };
+  }
+  /** "@octocat", else "GitHub account 583231". */
+  const handleOf = person =>
+    person.login ? `@${person.login}` : `GitHub account ${person.githubId}`;
+  /** "@octocat (GitHub account 583231)", else "GitHub account 583231". */
+  const handleWithId = person =>
+    person.login ? `@${person.login} (GitHub account ${person.githubId})` : handleOf(person);
+  /**
+   * Signed in, but the library could not confirm the membership yet (its read failed), or, for a
+   * GitHub sign-in, which library the project runs is not known yet. A GitHub sign-in on a 0004
+   * project has no library membership to confirm in this version, so it is never checked again here.
+   */
+  const unconfirmed = value =>
+    stateOf(value) === 'signed_in' &&
+    !member(value) &&
+    !(viaGitHub(value) && value.schema === '0004');
+  /** The line said while a sign-in is checked again: the account, or the membership. */
+  const checkingLine = value =>
+    viaGitHub(value) && value.schema !== '0001' ? CHECKING_ACCOUNT : CHECKING;
   /** The consent control to focus: a choice, or Continue when there is nothing to choose. */
   const consentField = (value = status) =>
     whole(value?.consent?.existing) ? 'shared-library-share-new' : 'shared-library-consent-save';
@@ -140,34 +230,53 @@
     const consent = consentNeeded(status);
     const user = member(status);
     const checking = unconfirmed(status);
-    const signIn = state === 'signed_out' || state === 'code_sent';
+    const github = viaGitHub(status);
+    const person = github ? personOf(status.person) : null;
+    const signIn = !github && (state === 'signed_out' || state === 'code_sent');
     const signedIn = state === 'signed_in' && !consent;
     // Signing in is not possible here until a project is configured: only the setup help shows.
     $('shared-library-lead').hidden = state === 'off';
+    if (github) $('shared-library-lead').textContent = GITHUB_LEAD;
     $('shared-library-setup').hidden = state !== 'off';
     $('shared-library-config-error').textContent = text(status?.configError);
     $('shared-library-sign-in').hidden = !signIn;
+    // GitHub: Sign in with GitHub while nobody is signed in here (it also starts again an attempt).
+    $('shared-library-github').hidden = !(github && !person);
     if (signIn && !$('shared-library-email').value && text(status.email))
       $('shared-library-email').value = text(status.email);
     $('shared-library-consent').hidden = !consent;
     if (consent) {
-      // With no report on this computer there is nothing to choose: Continue starts sharing.
-      const existing = whole(status.consent.existing);
-      $('shared-library-consent-choices').hidden = !existing;
-      $('shared-library-consent-question').textContent = existing
-        ? `Also share your ${count(existing, 'existing report')} with the team?`
-        : 'Every report you save from now on is shared with the team.';
+      // With no report on this computer there is nothing to choose: Continue starts sharing. On a
+      // store someone else has used, the reports already here are never offered (the server
+      // refuses them too): only new reports can be shared.
+      const restricted = status.restricted === true;
+      const existing = restricted ? 0 : whole(status.consent.existing);
+      $('shared-library-consent-choices').hidden = !existing && !restricted;
+      $('shared-library-share-existing-choice').hidden = restricted;
+      if (restricted) $('shared-library-share-new').checked = true;
+      const question = restricted
+        ? RESTRICTED
+        : existing
+          ? `Also share your ${count(existing, 'existing report')} with the team?`
+          : 'Every report you save from now on is shared with the team.';
+      // GitHub: the account the reports will be shared as, said before anything is shared.
+      $('shared-library-consent-question').textContent = person
+        ? `Signed in as ${handleOf(person)}. ${question}`
+        : question;
       if (existing)
         $('shared-library-share-existing-label').textContent =
           existing === 1 ? 'Also share the existing report' : `Also share all ${existing}`;
     }
     $('shared-library-member').hidden = !signedIn;
     if (signedIn) {
-      $('shared-library-identity').textContent = user
-        ? `Signed in as ${user.name}${user.email && user.email !== user.name ? ` (${user.email})` : ''}`
-        : `Signed in. ${CHECKING}`;
-      // Nothing syncs before the membership is confirmed, so no sync line yet.
-      $('shared-library-last-sync').textContent = checking ? '' : lastSyncLine(status);
+      if (github) $('shared-library-identity').textContent = githubIdentity(person, user);
+      else
+        $('shared-library-identity').textContent = user
+          ? `Signed in as ${user.name}${user.email && user.email !== user.name ? ` (${user.email})` : ''}`
+          : `Signed in. ${CHECKING}`;
+      // Nothing syncs before the membership is confirmed (nor at all on a 0004 project yet).
+      $('shared-library-last-sync').textContent =
+        checking || (github && !user) ? '' : lastSyncLine(status);
     }
     // Reports saved before signing in with "Share only new reports": not shared, so not listed.
     const unshared = status?.active === true ? whole(status.unshared) : 0;
@@ -180,20 +289,50 @@
     const remedy = state === 'not_member';
     $('shared-library-remedy').hidden = !remedy;
     if (remedy)
-      $('shared-library-remedy').textContent =
-        `Signed in as ${text(status.email) || user?.email || 'this account'}, but you are not a member of this library yet. Ask the library owner to add you, then sign out and sign in again.`;
+      $('shared-library-remedy').textContent = github
+        ? `Signed in as ${person ? handleOf(person) : 'this GitHub account'}, but you are not a member of this team library yet. Ask the library owner to add you.`
+        : `Signed in as ${text(status.email) || user?.email || 'this account'}, but you are not a member of this library yet. Ask the library owner to add you, then sign out and sign in again.`;
     $('shared-library-privacy').hidden = state === 'off' || !project;
     if (project)
       $('shared-library-privacy').textContent =
         `Shared reports are stored in the Supabase project ${project}. Deleting one removes it from the library for every member, but copies may remain in that project’s backups.`;
-    $('shared-library-account').hidden = !(state === 'signed_in' || remedy);
+    // A GitHub sign-in stored here can be ended even while another one is in progress.
+    $('shared-library-account').hidden = !(state === 'signed_in' || remedy || person);
     $('shared-library-sync').hidden = status?.active !== true;
     const notice = text(status?.notice);
-    // The identity line already says the membership is being checked.
-    if (notice && !(checking && notice === CHECKING)) say(notice);
+    // The identity line already says the membership (or the GitHub account) is being checked.
+    if (notice && !(checking && notice === CHECKING) && !(signedIn && saidAbove(notice, person)))
+      say(notice);
     renderBanner();
     setBusy(busy);
+    if (github) {
+      // A sign-in in progress is followed wherever it started: this page, or before a reload.
+      if (state === 'signing_in' || state === 'confirming') {
+        following = true;
+        // The welcome never shows over a sign-in, nor again on this page once one has started.
+        welcomeClosed = true;
+      }
+      renderFlow();
+      renderWelcome();
+      showPerson();
+    }
   }
+
+  /** The identity line of a GitHub sign-in: the account, and what the library makes of it. */
+  function githubIdentity(person, user) {
+    const line = person ? `Signed in as ${handleWithId(person)}` : 'Signed in';
+    if (status.schema === '0004') return `${line}. ${ORGANIZATIONS_LATER}`;
+    if (status.schema !== '0001') return `${line}. ${CHECKING_ACCOUNT}`;
+    return user ? line : `${line}. ${CHECKING}`;
+  }
+
+  /** Whether a GitHub status notice only repeats what the identity line says. */
+  const saidAbove = (notice, person) =>
+    Boolean(person) &&
+    (notice === CHECKING ||
+      notice === CHECKING_ACCOUNT ||
+      notice ===
+        `Signed in as ${handleOf(person)}. Shared organization libraries arrive in a later update; your reports stay on this computer.`);
 
   /**
    * The banner: the sign-in offer to a configured, signed-out desktop that has not dismissed it
@@ -204,7 +343,7 @@
     const project = text(status?.project);
     const state = stateOf(status);
     const finish = consentNeeded(status);
-    const offer = state === 'signed_out' && status.bannerDismissed !== true;
+    const offer = !viaGitHub(status) && state === 'signed_out' && status.bannerDismissed !== true;
     $('shared-library-banner').hidden = bannerClosed || !(finish || offer);
     const lead = finish
       ? FINISH
@@ -369,7 +508,7 @@
    * that is not a member, a minute of membership checks when the library could not confirm it yet,
    * or a reload into the new mode. Answers the id of the control to focus, if any.
    */
-  function afterSignIn(next, email) {
+  function afterSignIn(next, who) {
     if (consentNeeded(next)) {
       // The question is right here: the banner's way to it is not needed on this page.
       bannerClosed = true;
@@ -387,8 +526,8 @@
       return 'shared-library-remedy';
     }
     if (unconfirmed(next)) {
-      say(`Signed in as ${email}. ${CHECKING}`);
-      checkMembership(email, MEMBERSHIP_RECHECKS);
+      say(`Signed in as ${who}. ${checkingLine(next)}`);
+      checkMembership(who, MEMBERSHIP_RECHECKS);
       return null;
     }
     say('Signed in. Reloading…');
@@ -401,7 +540,7 @@
    * not confirmed the membership; then goes on as the sign-in would have. A status that moved on
    * otherwise (signed out elsewhere) is shown as it is.
    */
-  function checkMembership(email, left) {
+  function checkMembership(who, left) {
     clearTimeout(membershipCheck);
     membershipCheck = setTimeout(async () => {
       let next = null;
@@ -412,12 +551,18 @@
       }
       if (next) render(next);
       if (!next || unconfirmed(next)) {
-        if (left > 1) checkMembership(email, left - 1);
+        if (left > 1) checkMembership(who, left - 1);
         else say(NOT_CONFIRMED);
         return;
       }
-      if (consentNeeded(next) || stateOf(next) === 'not_member' || next.active === true) {
-        const target = afterSignIn(next, email);
+      // A GitHub sign-in whose project turned out to run 0004 goes on as its Continue would have.
+      if (
+        consentNeeded(next) ||
+        stateOf(next) === 'not_member' ||
+        next.active === true ||
+        (viaGitHub(next) && stateOf(next) === 'signed_in')
+      ) {
+        const target = afterSignIn(next, who);
         if (target) $(target).focus();
         return;
       }
@@ -429,19 +574,34 @@
   async function saveConsent() {
     // With no report on this computer there is nothing earlier to share.
     const shareExisting =
-      whole(status?.consent?.existing) > 0 && $('shared-library-share-existing').checked === true;
+      status?.restricted !== true &&
+      whole(status?.consent?.existing) > 0 &&
+      $('shared-library-share-existing').checked === true;
     await act(async () => {
-      await api('/api/shared-library/consent', { shareExisting });
+      await consentTo(shareExisting);
       say('Saved. Reloading…');
       location.reload();
     }, consentField());
+  }
+
+  /**
+   * POST consent. The server refuses to widen it on a store someone else has used (409
+   * earlier_reports_not_yours): the status is read again, so the question shows what is left.
+   */
+  async function consentTo(shareExisting) {
+    try {
+      await api('/api/shared-library/consent', { shareExisting });
+    } catch (error) {
+      if (error.code === 'earlier_reports_not_yours') await apply(null).catch(() => null);
+      throw error;
+    }
   }
 
   /** Shares the reports saved before signing in too (the consent widens), then reloads. */
   async function shareUnshared() {
     await act(
       async () => {
-        await api('/api/shared-library/consent', { shareExisting: true });
+        await consentTo(true);
         say('Saved. Your earlier reports are shared at the next sync. Reloading…');
         location.reload();
       },
@@ -487,18 +647,25 @@
     }
   }
 
-  /** Opens Settings at the team library, with the field to fill next focused. */
-  function openSection() {
+  /** Opens Settings at the team library. */
+  function openSettings() {
     document.dispatchEvent(
       new CustomEvent('threatlint:settings-open', { detail: { section: 'shared-library' } }),
     );
     $('settings-shared-library').scrollIntoView?.({ block: 'start' });
+  }
+
+  /** Opens Settings at the team library, with the field to fill next focused. */
+  function openSection() {
+    openSettings();
     $(
       consentNeeded(status)
         ? consentField()
-        : stateOf(status) === 'code_sent' && $('shared-library-email').value
-          ? 'shared-library-code'
-          : 'shared-library-email',
+        : viaGitHub(status)
+          ? 'shared-library-github-start'
+          : stateOf(status) === 'code_sent' && $('shared-library-email').value
+            ? 'shared-library-code'
+            : 'shared-library-email',
     ).focus();
   }
 
@@ -527,6 +694,16 @@
       avatar.textContent = user.name.slice(0, 2).toUpperCase();
       avatar.setAttribute('aria-label', user.email || user.name);
     }
+    bindSignOut(signout);
+  }
+
+  /**
+   * The header's Sign out signs out of the team library. The only listener on #web-signout, added
+   * once however often the header is shown (a second one would sign out twice).
+   */
+  function bindSignOut(signout) {
+    if (signoutBound) return;
+    signoutBound = true;
     signout.addEventListener('click', async () => {
       signout.disabled = true;
       try {
@@ -541,6 +718,449 @@
       }
     });
   }
+
+  /**
+   * The header in GitHub mode: Sign in while nobody is signed in here, else the person (@login,
+   * with their name, GitHub account number and the project as its tooltip) and Sign out. A stored
+   * sign-in shows whatever the library makes of it (a member, 0004, not a member).
+   */
+  function showPerson() {
+    const person = personOf(status?.person);
+    const account = $('web-profile');
+    const name = $('web-profile-name');
+    const signout = $('web-signout');
+    const signin = $('web-signin');
+    if (!account || !name || !signout) return;
+    if (signin) signin.hidden = Boolean(person);
+    account.hidden = !person;
+    if (!person) return;
+    name.textContent = handleOf(person);
+    name.title = [
+      person.name,
+      `GitHub account ${person.githubId}`,
+      text(status.project) && `Supabase project ${text(status.project)}`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const workspaces = $('web-workspaces');
+    if (workspaces) workspaces.hidden = true;
+    const avatar = $('profile-avatar');
+    if (avatar) {
+      avatar.textContent = (person.login || person.name || 'GH').slice(0, 2).toUpperCase();
+      avatar.setAttribute('aria-label', handleOf(person));
+    }
+    bindSignOut(signout);
+  }
+
+  // ── GitHub sign-in dialogs ─────────────────────────────────────────────────────────────────────
+
+  /** Opens a dialog the page shows; a later close event of it is then the person's own. */
+  function openDialog(dialog) {
+    dialog.closedByPage = false;
+    if (!dialog.open) dialog.showModal();
+  }
+  /** Closes a dialog for the page, so its close event is not taken for the person's Escape. */
+  function closeDialog(dialog) {
+    if (!dialog.open) return;
+    dialog.closedByPage = true;
+    dialog.close();
+  }
+  /**
+   * Focuses id (and selects its text, for the link field) now, or once the dialog step being sent
+   * is done: a disabled button takes no focus.
+   */
+  function focusSoon(id, select = false) {
+    if (answering) focusAfter = { id, select };
+    else focusNow({ id, select });
+  }
+  function focusNow({ id, select }) {
+    const target = $(id);
+    if (!target || target.hidden) return;
+    target.focus();
+    if (select) target.select?.();
+  }
+
+  /** The welcome dialog, once per project: shown until it is answered or closed on this page. */
+  function renderWelcome() {
+    const dialog = $('welcome-dialog');
+    const show =
+      viaGitHub(status) &&
+      status.welcome === true &&
+      stateOf(status) === 'signed_out' &&
+      !welcomeClosed &&
+      !following;
+    if (!show) {
+      closeDialog(dialog);
+      return;
+    }
+    const project = text(status.project);
+    $('welcome-footnote').textContent = project
+      ? `Signing in opens GitHub in your browser. Shared reports are stored in the Supabase project ${project}.`
+      : 'Signing in opens GitHub in your browser.';
+    if (dialog.open) return;
+    openDialog(dialog);
+    $('welcome-sign-in').focus();
+  }
+
+  /**
+   * The dialogs of the sign-in the page follows, from the status: waiting while it is in progress,
+   * "Continue as @login?" while it waits for the person, and once it is over, why it did not
+   * finish, or where the sign-in goes next.
+   */
+  function renderFlow() {
+    if (!following) return;
+    const state = stateOf(status);
+    if (state === 'signing_in') {
+      closeDialog($('github-confirm-dialog'));
+      renderWaiting();
+      // A sign-in being finished (a code exchanged, or a Continue carried out) can run past the
+      // deadline it began under: it is followed while the local server says it is still finishing.
+      const signIn = status.signIn || {};
+      const deadline = Number.isFinite(signIn.expiresAt) ? signIn.expiresAt : 0;
+      followOn(
+        signIn.finishing === true
+          ? Math.max(deadline, Date.now() + FINISHING_MS)
+          : signIn.expiresAt,
+      );
+      return;
+    }
+    if (state === 'confirming') {
+      closeDialog($('github-sign-in-dialog'));
+      panel = '';
+      renderConfirm();
+      followOn(status.confirm?.expiresAt);
+      return;
+    }
+    following = false;
+    followTurn++;
+    const error = text(status.error?.message);
+    if (error) renderFailed(error);
+    else if (state === 'signed_in' || state === 'not_member') finishSignIn(status);
+    else {
+      // Cancelled elsewhere (another tab, or a sign-out): nothing more to show.
+      closeDialog($('github-sign-in-dialog'));
+      closeDialog($('github-confirm-dialog'));
+    }
+  }
+
+  /** The waiting panel: the browser has the sign-in; Cancel ends it. */
+  function renderWaiting() {
+    const signIn = status.signIn && typeof status.signIn === 'object' ? status.signIn : {};
+    const finishing = signIn.finishing === true;
+    const link = typeof signIn.link === 'string' && START_LINK.test(signIn.link) ? signIn.link : '';
+    // Electron opens the browser itself; where it could not, the link is there to copy by hand
+    // (its clipboard API is off). In a browser tab (npm start) the link is the way to sign in.
+    const desktop = Boolean(window.threatlintDesktop);
+    const unopened = !finishing && desktop && signIn.opened !== true && Boolean(link);
+    const local = !finishing && !desktop && Boolean(link);
+    const next = finishing ? 'finishing' : unopened ? 'unopened' : local ? 'local' : 'waiting';
+    $('github-sign-in-failed').hidden = true;
+    $('github-sign-in-waiting').hidden = false;
+    $('github-sign-in-lead').textContent = finishing ? FINISHING : WAITING;
+    $('github-sign-in-note').hidden = finishing;
+    // A code being exchanged, or a confirmed sign-in being stored, cannot be cancelled.
+    $('github-sign-in-cancel').hidden = finishing;
+    $('github-sign-in-unopened').hidden = !unopened;
+    $('github-sign-in-local').hidden = !local;
+    $('github-sign-in-link').value = unopened ? link : '';
+    if (local) $('github-sign-in-open').setAttribute('href', link);
+    else $('github-sign-in-open').removeAttribute('href');
+    if (!local) $('github-sign-in-copied').textContent = '';
+    openDialog($('github-sign-in-dialog'));
+    if (next === panel) return;
+    panel = next;
+    if (next === 'unopened') focusSoon('github-sign-in-link', true);
+    else if (next === 'local') focusSoon('github-sign-in-open');
+    else if (next === 'waiting') focusSoon('github-sign-in-cancel');
+  }
+
+  /** Why the sign-in did not finish, with Try again and Continue without signing in. */
+  function renderFailed(message) {
+    following = false;
+    followTurn++;
+    closeDialog($('github-confirm-dialog'));
+    $('github-sign-in-waiting').hidden = true;
+    $('github-sign-in-failed').hidden = false;
+    $('github-sign-in-error').textContent = message;
+    openDialog($('github-sign-in-dialog'));
+    panel = 'failed';
+    focusSoon('github-sign-in-retry');
+  }
+
+  /**
+   * "Continue as @octocat?", naming the account GitHub signed in as. Not me has the focus, and it
+   * sits on the right of the footer (index.html), where the waiting dialog's Cancel was: a click
+   * aimed at Cancel as this dialog replaces that one ends the sign-in, never stores it.
+   */
+  function renderConfirm() {
+    const person = personOf(status.confirm);
+    const dialog = $('github-confirm-dialog');
+    if (!person) return;
+    const named = person.login
+      ? `${person.name ? `${person.name} (@${person.login}, ` : `@${person.login} (`}GitHub account ${person.githubId})`
+      : person.name
+        ? `${person.name} (GitHub account ${person.githubId})`
+        : `GitHub account ${person.githubId}`;
+    $('github-confirm-title').textContent = `Continue as ${handleOf(person)}?`;
+    $('github-confirm-body').textContent =
+      `GitHub signed you in as ${named}. Continue only if this is your GitHub account.`;
+    if (dialog.open) return;
+    $('github-confirm-error').textContent = '';
+    holdContinue();
+    openDialog(dialog);
+    // Continue stores the sign-in: it is a choice the person makes, never the key they press first.
+    focusSoon('github-confirm-not-me');
+  }
+
+  /**
+   * Disables Continue for CONTINUE_HOLD_MS from now. The confirmation can appear under a pointer
+   * already on its way to Cancel, or to the page, and a disabled button takes neither a click nor
+   * the focus, so nothing but a deliberate choice afterwards stores the sign-in.
+   */
+  function holdContinue() {
+    const turn = ++holdTurn;
+    continueHeld = true;
+    $('github-confirm-continue').disabled = true;
+    setTimeout(() => {
+      if (turn !== holdTurn) return;
+      continueHeld = false;
+      if (!answering) $('github-confirm-continue').disabled = false;
+    }, CONTINUE_HOLD_MS);
+  }
+
+  /** Reads the status again after FOLLOW_MS, until the sign-in moves on or expiresAt passes. */
+  function followOn(expiresAt) {
+    followUntil = Number.isFinite(expiresAt)
+      ? expiresAt + FOLLOW_GRACE_MS
+      : followUntil || Date.now() + ATTEMPT_MS + FOLLOW_GRACE_MS;
+    const turn = ++followTurn;
+    setTimeout(async () => {
+      if (turn !== followTurn || !following) return;
+      if (Date.now() > followUntil) {
+        renderFailed(stateOf(status) === 'confirming' ? NOT_CONFIRMED_IN_TIME : EXPIRED);
+        return;
+      }
+      let next = null;
+      try {
+        next = statusOf(await api('/api/shared-library'));
+      } catch {
+        next = null;
+      }
+      if (turn !== followTurn || !following) return;
+      if (next) render(next);
+      else followOn(followUntil - FOLLOW_GRACE_MS);
+    }, FOLLOW_MS);
+  }
+
+  /** Runs one dialog step, with the dialog buttons disabled meanwhile; then the focus it chose. */
+  async function dialogStep(work) {
+    if (answering) return;
+    answering = true;
+    focusAfter = null;
+    setDialogsBusy(true);
+    try {
+      await work();
+    } finally {
+      answering = false;
+      setDialogsBusy(false);
+      const target = focusAfter;
+      focusAfter = null;
+      if (target) focusNow(target);
+    }
+  }
+  function setDialogsBusy(value) {
+    for (const id of [
+      'shared-library-github-start',
+      'web-signin',
+      'welcome-sign-in',
+      'welcome-continue',
+      'github-sign-in-cancel',
+      'github-sign-in-retry',
+      'github-sign-in-continue',
+      'github-confirm-continue',
+      'github-confirm-not-me',
+    ])
+      // A dialog step that ends within the hold leaves Continue held (holdContinue frees it).
+      if ($(id)) $(id).disabled = value || (id === 'github-confirm-continue' && continueHeld);
+  }
+
+  /** Sign in with GitHub (welcome, header, Settings, Try again): starts a new sign-in. */
+  function startSignIn() {
+    welcomeClosed = true;
+    closeDialog($('welcome-dialog'));
+    return dialogStep(async () => {
+      fail('');
+      panel = '';
+      followUntil = 0;
+      let next;
+      try {
+        next = statusOf(await api('/api/shared-library/sign-in', {}));
+      } catch (error) {
+        // github_off, the library unreachable, …: said in the dialog, with Try again.
+        renderFailed(error.message);
+        return;
+      }
+      following = true;
+      if (next) render(next);
+      else renderFailed(EXPIRED);
+    });
+  }
+
+  /** Cancel while waiting: the sign-in ends here, and the page stays as it was. */
+  function cancelSignIn() {
+    following = false;
+    followTurn++;
+    closeDialog($('github-sign-in-dialog'));
+    return dialogStep(async () => {
+      try {
+        await apply(await api('/api/shared-library/sign-in/cancel', {}));
+      } catch (error) {
+        fail(error.message);
+      }
+    });
+  }
+
+  /** Continue without signing in, after a sign-in that did not finish (and for the welcome). */
+  function continueWithout() {
+    following = false;
+    followTurn++;
+    welcomeClosed = true;
+    closeDialog($('github-sign-in-dialog'));
+    closeDialog($('github-confirm-dialog'));
+    if (status?.welcome !== true) return Promise.resolve();
+    return dialogStep(async () => {
+      try {
+        await apply(await api('/api/shared-library/welcome', {}));
+      } catch {
+        // Closed for this page; the welcome comes back at the next launch.
+      }
+    });
+  }
+
+  /**
+   * Continue (accept) or Not me: the answer to "Continue as @login?". The first answer decides,
+   * whichever tab gives it: the page follows what the local server says happened (Not me says
+   * nothing was saved; a Continue, here or in another tab, finishes the sign-in), never what this
+   * button meant.
+   */
+  function answerConfirm(accept) {
+    following = false;
+    followTurn++;
+    const asked = personOf(status?.confirm);
+    return dialogStep(async () => {
+      let next;
+      try {
+        next = statusOf(await api('/api/shared-library/sign-in/confirm', { accept }));
+      } catch (error) {
+        // Nothing waits any more (it expired, or another tab answered): the status says which.
+        const fresh = await api('/api/shared-library').then(statusOf, () => null);
+        if (fresh && !text(fresh.error?.message) && carriedOn(fresh, asked)) {
+          following = true;
+          render(fresh);
+          return;
+        }
+        if (fresh) render(fresh);
+        renderFailed(text(fresh?.error?.message) || error.message);
+        return;
+      }
+      if (!next) {
+        renderFailed(accept ? EXPIRED : NOT_ME);
+        return;
+      }
+      // Not me answers with its error; an answer given after another tab's Continue answers that
+      // sign-in finishing, which is followed like this page's own.
+      following = true;
+      render(next);
+    });
+  }
+
+  /**
+   * Whether a status shows the sign-in the person was asked about carried on after all: being
+   * finished, or stored as that account (another tab chose Continue first).
+   */
+  function carriedOn(value, asked) {
+    const state = stateOf(value);
+    if (state === 'signing_in') return value.signIn?.finishing === true;
+    if (state !== 'signed_in' && state !== 'not_member') return false;
+    const person = personOf(value.person);
+    return Boolean(asked && person && person.githubId === asked.githubId);
+  }
+
+  /**
+   * A confirmed sign-in, stored: the consent question or the remedy in Settings, a minute of
+   * membership checks, or a reload into the new mode.
+   */
+  function finishSignIn(next) {
+    closeDialog($('github-sign-in-dialog'));
+    closeDialog($('github-confirm-dialog'));
+    const person = personOf(next.person);
+    const checking = unconfirmed(next);
+    const target = afterSignIn(next, person ? handleOf(person) : 'GitHub');
+    // The question, the remedy, or the membership check's progress line: all in Settings.
+    if (target || checking) openSettings();
+    if (target) focusSoon(target);
+  }
+
+  /** Copy sign-in link (npm start): to the clipboard, else shown to copy by hand. */
+  async function copySignInLink() {
+    const link = $('github-sign-in-open').getAttribute('href') || '';
+    const note = $('github-sign-in-copied');
+    note.textContent = '';
+    if (!START_LINK.test(link)) return;
+    try {
+      await window.navigator.clipboard.writeText(link);
+      note.textContent = COPIED;
+    } catch {
+      note.textContent = link;
+    }
+  }
+
+  /**
+   * A dialog the person closed (Escape, or a click outside it): the welcome stays closed for this
+   * page; waiting, it is Cancel; a sign-in that did not finish, Continue without signing in; the
+   * confirmation, Not me.
+   */
+  function closedByPerson(dialog, act) {
+    dialog.addEventListener('close', () => {
+      if (dialog.open || dialog.closedByPage) return;
+      void act();
+    });
+  }
+  closedByPerson($('welcome-dialog'), () => {
+    welcomeClosed = true;
+  });
+  closedByPerson($('github-sign-in-dialog'), () => {
+    if (!$('github-sign-in-failed').hidden) return continueWithout();
+    if (following && stateOf(status) === 'signing_in') return cancelSignIn();
+    return undefined;
+  });
+  closedByPerson($('github-confirm-dialog'), () =>
+    following && stateOf(status) === 'confirming' ? answerConfirm(false) : undefined,
+  );
+  // Escape does not close a sign-in that is being finished: it can no longer be cancelled.
+  $('github-sign-in-dialog').addEventListener('cancel', event => {
+    if (panel === 'finishing') event.preventDefault();
+  });
+  $('welcome-sign-in').addEventListener('click', () => void startSignIn());
+  $('welcome-continue').addEventListener('click', () => {
+    welcomeClosed = true;
+    closeDialog($('welcome-dialog'));
+    void dialogStep(async () => {
+      try {
+        await apply(await api('/api/shared-library/welcome', {}));
+      } catch {
+        // Closed for this page; the welcome comes back at the next launch.
+      }
+    });
+  });
+  $('shared-library-github-start').addEventListener('click', () => void startSignIn());
+  $('web-signin')?.addEventListener('click', () => void startSignIn());
+  $('github-sign-in-cancel').addEventListener('click', () => void cancelSignIn());
+  $('github-sign-in-retry').addEventListener('click', () => void startSignIn());
+  $('github-sign-in-continue').addEventListener('click', () => void continueWithout());
+  $('github-sign-in-copy').addEventListener('click', () => void copySignInLink());
+  $('github-confirm-continue').addEventListener('click', () => void answerConfirm(true));
+  $('github-confirm-not-me').addEventListener('click', () => void answerConfirm(false));
 
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -601,5 +1221,5 @@
     render(first);
     void countUnpublished();
   } else await refresh();
-  showMember();
+  if (!viaGitHub(status)) showMember();
 })();

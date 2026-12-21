@@ -740,8 +740,9 @@ const SINK =
 const WRAPPED = /ThreatlintProfile\?\.url\?\.\(|profile\?\.url\?\.\(|profile\.url\(|withLaunch/;
 /**
  * The sinks, by file, that do not go through either, each read and found never to be an /api/ URL:
- * blob: downloads, '#', checked https links, /media/ and /vendor/ files, the sign-in pages, and
- * launch-secret.js's own link rewrite.
+ * blob: downloads, '#', checked https links, /media/ and /vendor/ files, the sign-in pages,
+ * launch-secret.js's own link rewrite, and shared-library.js's GitHub start link
+ * (/auth/github/start/<id>, a route before the launch guard that needs no secret).
  */
 const OTHER_SINKS = {
   'app.js': 3,
@@ -756,6 +757,7 @@ const OTHER_SINKS = {
   'management.js': 2,
   'scan-import.js': 2,
   'scanners.js': 1,
+  'shared-library.js': 1,
   'sidekick.js': 1,
   'sources-page.js': 1,
   'two-shell.js': 1,

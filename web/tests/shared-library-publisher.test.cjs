@@ -20,10 +20,12 @@ const {
   fakeSupabase,
   sealedSessionTokens,
   ALICE,
+  BOB,
   CODE,
   PROJECT_ENV,
 } = require('./helpers/supabase-fake.cjs');
 const { createSharedLibrary } = require('../lib/shared-library/index.cjs');
+const { createSharedPublisher } = require('../lib/shared-library/publisher.cjs');
 const { unsharedNotice } = require('../lib/shared-library/switch.cjs');
 
 const THREAT_MODEL = `# Threat model
@@ -202,7 +204,7 @@ describe('Feature: consent decides which reports are shared', () => {
       2000,
     );
     const narrowed = await harness.api('/api/shared-library/consent', { shareExisting: false });
-    assert.equal(narrowed.body.unshared, 0, 'consent only widens');
+    assert.equal(narrowed.body.unshared, 0, 'an answer never narrows it; only a new sign-in does');
     const again = await harness.api('/api/library/reports');
     assert.equal(again.body.notice, undefined);
     assert.deepEqual(again.body.reports.map(item => item.id).sort(), [before.id, after.id].sort());
@@ -222,6 +224,25 @@ describe('Feature: consent decides which reports are shared', () => {
       listed.body.reports.map(item => item.id),
       [report.id],
     );
+  });
+
+  it('Scenario: Given a report saved before Bob signed in here, when Alice signs in and shares only new reports, then the store is restricted, nothing counts as waiting to be shared and no notice offers it, and the report is never published', async t => {
+    const { harness, project } = await teamWorkbench(t, { timings: { debounceMs: 30 } });
+    const before = await saveReport(harness, 'Saved before anyone signed in');
+    await harness.api('/api/shared-library/code', { email: BOB.email });
+    await harness.api('/api/shared-library/verify', { email: BOB.email, code: CODE });
+    await harness.api('/api/shared-library/consent', { shareExisting: false });
+    await harness.api('/api/shared-library/sign-out', {});
+    await signIn(harness, { shareExisting: false });
+    const status = (await harness.api('/api/shared-library')).body;
+    assert.equal(status.active, true);
+    assert.equal(status.restricted, true);
+    assert.equal(status.unshared, 0, 'the earlier report can never be shared from this store');
+    const after = await saveReport(harness, 'Saved by Alice');
+    await until(() => publishedIds(project).includes(after.id), 'her new report');
+    const listed = await harness.api('/api/library/reports');
+    assert.equal(listed.body.notice, undefined);
+    assert.equal(publishedIds(project).includes(before.id), false);
   });
 });
 
@@ -418,6 +439,81 @@ describe('Feature: the publisher keeps to the member and to its own timing', () 
   });
 });
 
+/**
+ * A publisher over a stand-in session that is signed in without a library membership (member() is
+ * null, so it is never active), with membership as its status says, and a fake clock: the interval
+ * is node:test's mocked setInterval and now() the test's own. Counts the session's status reads
+ * (every interval reads it, so they prove the interval ran) and its membership checks.
+ */
+function signedInWithoutMember(t, { membership }) {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let clock = 1_765_700_000_000;
+  const counts = { status: 0, checkMembership: 0 };
+  const session = {
+    status() {
+      counts.status++;
+      return {
+        state: 'signed_in',
+        active: false,
+        ...(membership === undefined ? {} : { membership }),
+      };
+    },
+    member: () => null,
+    load: async () => {},
+    checkMembership: async () => {
+      counts.checkMembership++;
+      return null;
+    },
+    onChange: () => () => {},
+    shareFrom: () => null,
+    origin: () => '00000000-0000-4000-8000-000000000000',
+  };
+  const timings = { intervalMs: 60_000, membershipMs: 600_000, debounceMs: 600_000 };
+  const publisher = createSharedPublisher({
+    session,
+    repository: { upsert: async () => {}, versions: async () => [] },
+    localLibrary: { manifest: () => ({ reports: [] }) },
+    now: () => clock,
+    log: () => {},
+    timings,
+  });
+  t.after(() => publisher.close());
+  /** One interval on the fake clock, then the work it started. */
+  async function interval() {
+    const before = counts.status;
+    clock += timings.intervalMs;
+    t.mock.timers.tick(timings.intervalMs);
+    for (let turn = 0; turn < 3; turn++) await new Promise(resolve => setImmediate(resolve));
+    assert.ok(counts.status > before, 'the interval ran');
+  }
+  return { publisher, counts, timings, interval, advance: ms => (clock += ms) };
+}
+
+describe('Feature: a membership that does not apply is not waited for at every interval', () => {
+  it('Scenario: Given a GitHub sign-in on a 0004 project (membership none), when three intervals pass, then the membership is checked only at start, and again once its period has passed', async t => {
+    const { publisher, counts, timings, interval, advance } = signedInWithoutMember(t, {
+      membership: 'none',
+    });
+    await publisher.start();
+    assert.equal(counts.checkMembership, 1, 'start checks once');
+    for (let pass = 0; pass < 3; pass++) await interval();
+    assert.equal(counts.checkMembership, 1, 'no interval asked again within the period');
+    advance(timings.membershipMs - 3 * timings.intervalMs);
+    await interval();
+    assert.equal(counts.checkMembership, 2, 'the period has passed');
+    await publisher.close();
+  });
+
+  it('Scenario: Given a sign-in whose membership is not known yet (no membership field), when three intervals pass, then the membership is checked at every one', async t => {
+    const { publisher, counts, interval } = signedInWithoutMember(t, { membership: undefined });
+    await publisher.start();
+    assert.equal(counts.checkMembership, 1);
+    for (let pass = 0; pass < 3; pass++) await interval();
+    assert.equal(counts.checkMembership, 4);
+    await publisher.close();
+  });
+});
+
 /** The shared library alone, as server.js builds it, over a stand-in local library with no reports. */
 function sharedAlone(t, { fetchImpl, timings = {}, scanImports = null, storageDir, now }) {
   const directory = storageDir || fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-shared-'));
@@ -442,6 +538,131 @@ function sharedAlone(t, { fetchImpl, timings = {}, scanImports = null, storageDi
   t.after(() => shared.close());
   return { shared, storageDir: directory, logs };
 }
+
+/**
+ * A publisher over a stand-in session whose member Alice is active with her consent narrowed to
+ * SIGNED_IN (a sign-in after an earlier answer), a stand-in local library holding reports ({ id,
+ * createdAt (ms after SIGNED_IN), version }) whose manifest honours since and also as
+ * lib/report-library.cjs does, and a stand-in team library holding held (id -> version, or
+ * 'deleted'). Every call is recorded in order: versions, manifest (with the ids it listed) and the
+ * publish of each listed report (the local library answers 404 for it, so library-sync counts it
+ * unchanged and goes on).
+ */
+function narrowedMember(t, { reports, held, restricted = false, manifestFails = 0 }) {
+  const SIGNED_IN = 1_765_700_000_000;
+  const calls = [];
+  let failing = manifestFails;
+  const session = {
+    status: () => ({ state: 'signed_in', active: true, restricted }),
+    member: () => ({ id: ALICE.id, name: 'Alice', email: ALICE.email }),
+    load: async () => {},
+    checkMembership: async () => null,
+    onChange: () => () => {},
+    shareFrom: () => SIGNED_IN,
+    origin: () => '00000000-0000-4000-8000-000000000000',
+  };
+  const local = reports.map(report => ({ ...report, createdAt: SIGNED_IN + report.createdAt }));
+  const publisher = createSharedPublisher({
+    session,
+    repository: {
+      versions: async (_scope, ownerId) => {
+        assert.equal(ownerId, ALICE.id);
+        calls.push('versions');
+        return new Map(Object.entries(held));
+      },
+      upsert: async () => assert.fail('the local library answers no report'),
+      sweep: async () => 0,
+    },
+    localLibrary: {
+      manifest({ since = null, also = null } = {}) {
+        if (failing > 0) {
+          failing--;
+          calls.push('manifest failed');
+          throw new Error('the report library could not be read');
+        }
+        const listed = local
+          .filter(report => since === null || report.createdAt >= since || also?.has(report.id))
+          .map(report => ({ id: report.id, version: report.version, title: report.id }));
+        calls.push(`manifest ${listed.map(report => report.id).join(' ')}`);
+        return { reports: listed };
+      },
+      published: id => {
+        calls.push(`publish ${id}`);
+        throw Object.assign(new Error('gone'), { status: 404 });
+      },
+      countBefore: (since, { except = null } = {}) =>
+        local.filter(report => report.createdAt < since && !except?.has(report.id)).length,
+    },
+    now: () => SIGNED_IN + 60_000,
+    log: () => {},
+    timings: { debounceMs: 3_600_000, intervalMs: 3_600_000, sweepMs: 3_600_000 },
+  });
+  t.after(() => publisher.close());
+  return { publisher, calls };
+}
+
+describe('Feature: a report the member shared keeps being published after a new sign-in', () => {
+  const REPORTS = [
+    // Shared before she signed in again; its PDF was made since, so it has a new version.
+    { id: 'shared-earlier', createdAt: -3000, version: 'v2' },
+    // Shared, then deleted from the team library by her.
+    { id: 'deleted-earlier', createdAt: -2000, version: 'v1' },
+    // Saved while she was signed out: never shared.
+    { id: 'never-shared', createdAt: -1000, version: 'v1' },
+    { id: 'saved-since', createdAt: 1000, version: 'v1' },
+  ];
+  const HELD = { 'shared-earlier': 'v1', 'deleted-earlier': 'deleted' };
+
+  for (const restricted of [false, true])
+    it(`Scenario: Given reports saved before Alice signed in again, one in the team library in an older version and one she deleted there, on a store ${restricted ? 'someone else has used' : 'only she has used'}, when the first pass after a launch runs, then her versions are read once, before the manifest, which lists the one she shared with the new one, and never the report she did not share`, async t => {
+      const { publisher, calls } = narrowedMember(t, { reports: REPORTS, held: HELD, restricted });
+      await publisher.start();
+      await publisher.syncNow();
+      // The pass takes the read made for its manifest as its own: the team library is asked once,
+      // as a pass always did.
+      assert.deepEqual(calls, [
+        'versions',
+        'manifest shared-earlier deleted-earlier saved-since',
+        'publish shared-earlier',
+        'publish saved-since',
+      ]);
+      assert.equal(publisher.unshared(), restricted ? 0 : 1, 'only the report never shared waits');
+      calls.length = 0;
+      await publisher.syncNow();
+      assert.deepEqual(
+        calls.slice(0, 2),
+        ['manifest shared-earlier deleted-earlier saved-since', 'versions'],
+        'what the library holds is known now: no read before the manifest',
+      );
+    });
+
+  it('Scenario: Given the first pass read her versions for its manifest and then could not read the manifest, when the next pass runs, then it reads her versions again itself, after its manifest', async t => {
+    const { publisher, calls } = narrowedMember(t, {
+      reports: REPORTS,
+      held: HELD,
+      manifestFails: 1,
+    });
+    await publisher.start();
+    await publisher.syncNow();
+    assert.deepEqual(calls, ['versions', 'manifest failed']);
+    calls.length = 0;
+    await publisher.syncNow();
+    assert.deepEqual(calls.slice(0, 2), [
+      'manifest shared-earlier deleted-earlier saved-since',
+      'versions',
+    ]);
+  });
+
+  it('Scenario: Given no report saved here before her latest sign-in, when a pass runs, then her versions are read once, after the manifest, as before', async t => {
+    const { publisher, calls } = narrowedMember(t, {
+      reports: [{ id: 'saved-since', createdAt: 1000, version: 'v1' }],
+      held: {},
+    });
+    await publisher.start();
+    await publisher.syncNow();
+    assert.deepEqual(calls, ['manifest saved-since', 'versions', 'publish saved-since']);
+  });
+});
 
 describe('Feature: the shared library’s own wiring', () => {
   it('Scenario: Given an active member, when a scan import reports a change, then a pass runs', async t => {

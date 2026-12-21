@@ -30,6 +30,12 @@ Threatlint Desktop opens straight to the Workbench. Select a local repository: y
 
 Everyone who uses the same operating-system account on a computer shares its settings, reports and saved connections, so give each person their own operating-system account if their work must stay apart. Signing in to a [team library](shared-library.md) is separate and optional.
 
+### Signing in to a team library
+
+When your team library signs in with GitHub, the desktop app still opens straight to the Workbench. The first time it opens with that library, a **Welcome to Threatlint** dialog offers **Sign in with GitHub** or **Continue without signing in**; it does not come back once you have answered it. **Sign in** at the top right signs in later. Signing in opens GitHub in your browser, and back in Threatlint you confirm the account (**Continue as @login?**) before anything is saved.
+
+Signing in or out never moves or copies your work: the Workbench keeps one set of reports and settings for the operating-system account, signed in or not. Reports saved while nobody was signed in are shared only when you choose to. On a computer where someone else has signed in to the library under the same operating-system account, the reports already there when you sign in stay on it. [Share reports with your team](shared-library.md) explains what is shared and when.
+
 ### Reports from the previous sign-in
 
 From 18 December until this release, the desktop app asked for a Threatlint sign-in and kept each signed-in account's reports in a folder of its own. The first time the new release starts, it moves them back:

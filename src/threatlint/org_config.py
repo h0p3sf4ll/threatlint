@@ -52,11 +52,17 @@ ENV = {
     # Base directory for repositories cloned during scans (DAST, runtime red team, AVIT triage, rule tuning).
     # Unset means the system temporary location. See runtime_env.repo_store_base().
     "repoStore": "THREATLINT_REPO_STORE",
-    # The team's shared report library (web/lib/shared-library/config.cjs): a Supabase project URL and
-    # its publishable key, which is public by design. Never a secret key: _metadata refuses one.
+    # The team's shared report library (web/lib/shared-library/config.cjs): a Supabase project URL,
+    # its publishable key, which is public by design, and how members sign in to it (email or github).
+    # Never a secret key: _metadata refuses one. The Workbench reads these; the CLI only carries them
+    # into org.json, so an organization parameter can name the sign-in method beside the project.
     "supabaseUrl": "THREATLINT_SUPABASE_URL",
     "supabasePublishableKey": "THREATLINT_SUPABASE_PUBLISHABLE_KEY",
+    "supabaseSignIn": "THREATLINT_SUPABASE_SIGN_IN",
 }
+
+# The Workbench's sign-in methods for the shared library (config.cjs reads the value case-insensitively).
+SIGN_IN_METHODS = ("email", "github")
 
 
 def path() -> Path:
@@ -175,6 +181,13 @@ def _metadata(payload: object, region: str) -> dict:
                 )
         if key == "supabasePublishableKey" and normalized[key]:
             _publishable_key(normalized[key])
+        if key == "supabaseSignIn" and normalized[key]:
+            # Saved as the Workbench reads it; anything else would stop its shared library starting.
+            normalized[key] = normalized[key].lower()
+            if normalized[key] not in SIGN_IN_METHODS:
+                raise ParameterStoreError(
+                    "Organization setting supabaseSignIn must be github or email."
+                )
         if key == "awsRegion" and normalized[key]:
             validate_region(normalized[key])
         if key == "awsProfile" and normalized[key]:

@@ -224,11 +224,14 @@
    * Local mode (the desktop, or `npm start` in a browser): whether this Workbench is signed in to a
    * team's shared library (GET /api/shared-library, answered by the local server from memory).
    * Shared only when the answer says active: signed in as a member who answered the consent
-   * question. Anything else, an older server or a failed read, keeps today's local mode.
+   * question. Anything else, an older server or a failed read, keeps today's local mode. With a
+   * GitHub sign-in the person (GitHub account number, login, name) is kept for the header whatever
+   * the library makes of them; a 0004 project has no member, so it is never shared in this version.
    */
   async function readSharedLibrary() {
     profile.sharedLibrary = null;
     profile.shared = false;
+    profile.person = null;
     let status;
     try {
       const response = await profile.fetch('/api/shared-library', {
@@ -243,6 +246,7 @@
     }
     if (!status || typeof status !== 'object' || Array.isArray(status)) return;
     profile.sharedLibrary = status;
+    profile.person = githubPerson(status);
     const user = status.user;
     const member =
       user &&
@@ -258,8 +262,20 @@
       email: user.email,
     };
   }
+  /** The person of a GitHub-mode status's stored sign-in: { githubId, login, name }, or null. */
+  function githubPerson(status) {
+    const person = status.method === 'github' ? status.person : null;
+    if (!person || typeof person !== 'object' || !/^[1-9][0-9]{0,18}$/.test(person.githubId))
+      return null;
+    return {
+      githubId: person.githubId,
+      login: typeof person.login === 'string' ? person.login : '',
+      name: typeof person.name === 'string' ? person.name : '',
+    };
+  }
   profile.sharedLibrary = null;
   profile.shared = false;
+  profile.person = null;
   /** `npm start` without the per-launch secret: nothing here can work, so the boot stops. */
   function launchBlocked() {
     const blocked = launch()?.blocked;

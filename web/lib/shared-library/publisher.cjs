@@ -8,8 +8,10 @@
  *   library     the Supabase repository (repository.cjs): upsert, versions
  *   workers     one member: leaseIfReady(uid) leases this Workbench only while the member is active
  *               (signed in, a member, consent answered); runningIds() is [uid] then, else []
- *   fetchJson   /internal/library/manifest is localLibrary.manifest({ since: shareFrom }), so a
- *               report saved before the consent is shared only when the member said so;
+ *   fetchJson   /internal/library/manifest is localLibrary.manifest({ since: shareFrom, also }),
+ *               so a report saved before the consent is shared only when the member said so; also
+ *               is what the team library holds for the member (below), so a report saved earlier
+ *               that they did share keeps being published in its later versions;
  *               /internal/library/report/:id is localLibrary.published(id)
  *   fetchBinary /internal/library/report/:id/:format reads localLibrary.bytes(id, format).path
  *   canPublish  active()
@@ -26,13 +28,25 @@
  *   (at most twice more) when the one it joined read the manifest before the change, and a change
  *   made while the catch-up sweeps gets passes once the sweep is done;
  * - every intervalMs, with the membership re-read every membershipMs (each interval while the
- *   sign-in has no membership answer yet) and the stale-object sweep every sweepMs, on the member's
- *   sync chain (library-sync exclusive()) so it never runs beside a pass of theirs;
+ *   sign-in has no membership answer yet; a GitHub sign-in on a 0004 project, status membership
+ *   'none', has none to wait for, so its sync_me runs every membershipMs only) and the stale-object sweep
+ *   every sweepMs, on the member's sync chain (library-sync exclusive()) so it never runs beside a
+ *   pass of theirs;
  * - when the member becomes active (signed in and consent answered), when the consent is widened to
  *   reports saved earlier, and on syncNow().
  * The outcome of the last complete pass is lastSync() ({ at, published, unchanged, refused, failed }).
- * unshared() counts the reports saved here before "share only new reports" was answered: they are
- * never published, so the switch says why the team library does not list them.
+ * unshared() counts the reports saved here before "share only new reports" was answered, or before
+ * the member's latest sign-in, that the team library does not hold for them: they are never
+ * published, so the switch says why the team library does not list them. A report the member
+ * shared earlier (before signing out and in again, say) is listed there already and never counted:
+ * the last read of the member's versions (each pass makes one) says which those are; until the first
+ * one, every report saved before is counted. On a store someone else has used (the session's status
+ * restricted) it is always 0: those reports can never be shared from it.
+ * Such a report shared earlier is still the member's in the team library, so the manifest keeps
+ * listing it (a later version, with a PDF made since or a finding edited, is published as at any
+ * other time): a new sign-in narrows what is shared next, never what was shared. A pass reads the
+ * member's versions before its manifest when no pass has read them yet for this member and reports
+ * saved before shareFrom are here, so the first pass after a launch or a sign-in already lists them.
  * Nothing runs before start(); close() stops the timers and waits (each bounded by closeWaitMs) for
  * start()'s work, a membership check, a catch-up with its sweep, and the passes in flight.
  */
@@ -143,6 +157,18 @@ function createSharedPublisher({
   let starting = null;
   /** The shareFrom of the last status seen: a consent widened later starts a pass. */
   let sharedFrom = null;
+  /**
+   * The ids of the reports the team library held for a member at the last read of their versions
+   * (a pass's), and those published since: { memberId, ids }. Kept over a sign-out, so a member who
+   * signs in again is not told that reports they shared are not shared.
+   */
+  let held = null;
+  /**
+   * The versions heldEarlier read before a pass's manifest ({ scope, ownerId, known }), which that
+   * pass's own read of them, right after the manifest, takes instead of asking the library again:
+   * a pass asks the team library for them once, as it always did.
+   */
+  let prefetched = null;
 
   /** The signed-in member as library-sync.cjs's session user, or null. */
   function user() {
@@ -186,7 +212,33 @@ function createSharedPublisher({
     },
   };
 
+  /**
+   * The ids the team library holds for the signed-in member, when the manifest starts after the
+   * first report could have been saved (since > 0): the reports saved before since among them were
+   * shared by an earlier answer, so they stay listed. Read from the library first when no pass has
+   * read it yet for this member and this computer holds reports saved before since (the pass then
+   * takes that read as its own, so it still asks the library once); else null.
+   */
+  async function heldEarlier(since) {
+    if (!Number.isFinite(since) || since <= 0) return null;
+    const member = session.member();
+    if (!member) return null;
+    if (held?.memberId !== member.id) {
+      if (typeof localLibrary.countBefore !== 'function' || localLibrary.countBefore(since) === 0)
+        return null;
+      // A library error ends the pass here, as the pass's own read of the versions would.
+      const known = await library.versions(SCOPE, member.id);
+      prefetched = { scope: SCOPE, ownerId: member.id, known };
+    }
+    return held?.memberId === member.id && held.ids.size ? held.ids : null;
+  }
+
   async function fetchJson(_worker, pathname, { maxBytes = Infinity, signal } = {}) {
+    if (signal?.aborted) throw stopped();
+    // Only the pass that read them may take them: an earlier pass that ended before its own read
+    // leaves nothing for this one.
+    if (pathname === MANIFEST) prefetched = null;
+    const also = pathname === MANIFEST ? await heldEarlier(session.shareFrom()) : null;
     if (signal?.aborted) throw stopped();
     let value;
     try {
@@ -194,7 +246,9 @@ function createSharedPublisher({
         const since = session.shareFrom();
         included = changes;
         // Unanswered consent shares nothing (canPublish refuses first; this is the second lock).
-        value = Number.isFinite(since) ? localLibrary.manifest({ since }) : { reports: [] };
+        value = !Number.isFinite(since)
+          ? { reports: [] }
+          : localLibrary.manifest({ since, ...(also && since > 0 ? { also } : {}) });
       } else {
         const target = reportPath(pathname);
         if (!target || target.format !== null) throw notFound();
@@ -241,8 +295,27 @@ function createSharedPublisher({
     return { status: 200, contentType, body };
   }
 
+  /** The repository as library-sync.cjs uses it, noting what each read of the versions says. */
+  const library = {
+    async upsert(scope, owner, report, artifacts) {
+      const result = await repository.upsert(scope, owner, report, artifacts);
+      // The pass read the versions before it published: the library holds this one now too.
+      if (held && held.memberId === owner?.id) held.ids.add(report.id);
+      return result;
+    },
+    async versions(scope, ownerId) {
+      const early = prefetched;
+      prefetched = null;
+      // Read for this pass's manifest a moment ago: nothing was published since.
+      if (early && early.scope === scope && early.ownerId === ownerId) return early.known;
+      const known = await repository.versions(scope, ownerId);
+      held = { memberId: ownerId, ids: new Set(known.keys()) };
+      return known;
+    },
+  };
+
   const sync = createLibrarySync({
-    library: repository,
+    library,
     workers,
     fetchJson,
     fetchBinary,
@@ -255,18 +328,25 @@ function createSharedPublisher({
 
   /**
    * How many reports this computer holds that are never shared: saved before the member answered
-   * "share only new reports" (AVIT batch reviews are never listed). 0 unless active.
+   * "share only new reports", or before their latest sign-in, and not held by the team library for
+   * them (AVIT batch reviews are never listed). 0 unless active, and 0 on a store someone else has
+   * used (status restricted, sharing-rule.cjs): those reports can never be shared from it, so
+   * nothing offers to share them.
    */
   function unshared() {
-    if (!active()) return 0;
+    if (!active() || session.status().restricted === true) return 0;
     const since = session.shareFrom();
     if (!Number.isFinite(since) || since <= 0) return 0;
+    const member = session.member();
+    // A report the library holds for this member (in any version, or deleted by them) was shared.
+    const except = held && member && held.memberId === member.id ? held.ids : null;
     try {
-      if (typeof localLibrary.countBefore === 'function') return localLibrary.countBefore(since);
-      return Math.max(
-        0,
-        localLibrary.manifest().reports.length - localLibrary.manifest({ since }).reports.length,
-      );
+      if (typeof localLibrary.countBefore === 'function')
+        return localLibrary.countBefore(since, except ? { except } : {});
+      const recent = new Set(localLibrary.manifest({ since }).reports.map(report => report.id));
+      return localLibrary
+        .manifest()
+        .reports.filter(report => !recent.has(report.id) && !except?.has(report.id)).length;
     } catch {
       return 0;
     }
@@ -287,9 +367,10 @@ function createSharedPublisher({
   /** Re-reads membership when it is due (force: now); a failure is logged and tried again later. */
   function checkMembership(force = false) {
     if (closed || membershipCheck) return membershipCheck || Promise.resolve();
-    const { state } = session.status();
+    const { state, membership } = session.status();
     if (state !== 'signed_in' && state !== 'not_member') return Promise.resolve();
-    const unknown = state === 'signed_in' && !session.member();
+    // Membership that does not apply (a 0004 project) is known, not waited for at every interval.
+    const unknown = state === 'signed_in' && !session.member() && membership !== 'none';
     if (!force && !unknown && now() - lastMembership < settings.membershipMs)
       return Promise.resolve();
     lastMembership = now();

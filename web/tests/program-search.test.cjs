@@ -273,6 +273,7 @@ const ENTRY_POINTS = Object.freeze([
   'web/scripts/profile-image-smoke.cjs',
   'web/scripts/prompt-surfaces.cjs',
   'web/scripts/video-narration.cjs',
+  'web/scripts/write-bundled-org.cjs',
   'teams-app/bot.js',
   '.github/scripts/main-release-notes.cjs',
 ]);

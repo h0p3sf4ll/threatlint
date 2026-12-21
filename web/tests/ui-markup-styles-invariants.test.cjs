@@ -372,11 +372,20 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
     assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
   });
 
+  it('Scenario: Given the GitHub sign-in link of npm start when read then it is noopener noreferrer with no static href', () => {
+    // shared-library.js fills in the one-time local start link, and only a link of that shape.
+    const link = INDEX.byId('github-sign-in-open');
+    assert.equal(attr(link, 'target'), '_blank');
+    assert.deepEqual(attr(link, 'rel').split(/\s+/).sort(), ['noopener', 'noreferrer']);
+    assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
+  });
+
   it('Scenario: Given every new-tab link when read then each one is same-origin media', () => {
     const blank = INDEX.elements.filter(element => attr(element, 'target') === '_blank');
-    const hrefs = blank
-      .filter(link => link !== INDEX.byId('codex-verification-url'))
-      .map(link => attr(link, 'href'));
+    const filledInLater = new Set(
+      ['codex-verification-url', 'github-sign-in-open'].map(id => INDEX.byId(id)),
+    );
+    const hrefs = blank.filter(link => !filledInLater.has(link)).map(link => attr(link, 'href'));
     assert.deepEqual(hrefs, [
       '/media/platform/security-scanner.png',
       '/media/platform/security-fix-review.png',
@@ -411,7 +420,8 @@ describe('Feature: only the default view is visible when the page loads', () => 
 
   it('Scenario: Given every dialog when read then none is open', () => {
     const dialogs = INDEX.elements.filter(element => element.name === 'dialog');
-    assert.equal(dialogs.length, 12);
+    // 15 with the GitHub sign-in's welcome, waiting and confirmation dialogs.
+    assert.equal(dialogs.length, 15);
     for (const dialog of dialogs) assert.equal(has(dialog, 'open'), false, attr(dialog, 'id'));
   });
 
