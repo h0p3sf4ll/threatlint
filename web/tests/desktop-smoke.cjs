@@ -222,8 +222,33 @@ else
       );
       const previousOrigin = new URL(page.url()).origin;
       const previousPort = Number(new URL(previousOrigin).port);
+      // Commit the cookie store now (Chromium batches its writes for up to 30 seconds), so a launch
+      // cookie that did reach the store is on disk for the check after the quit.
+      await application.evaluate(({ session }) => session.defaultSession.cookies.flushStore());
       await application.close();
       application = null;
+      // The launch cookie is a session cookie, so Chromium never writes it to the profile: after the
+      // quit, none of the cookie store's files (at the top of the profile or under Network/, as the
+      // Chromium version keeps them) holds a threatlint_launch row. Chromium creates the store when
+      // it loads, so a profile without one means the store moved and this check would see nothing.
+      const cookieFiles = ['Cookies', path.join('Network', 'Cookies')]
+        .flatMap(store =>
+          ['', '-journal', '-wal'].map(suffix => path.join(userData, store + suffix)),
+        )
+        .filter(file => fs.existsSync(file));
+      assert.ok(
+        cookieFiles.some(file => path.basename(file) === 'Cookies'),
+        'the profile must have a cookie store (Cookies or Network/Cookies) to check',
+      );
+      for (const file of cookieFiles)
+        assert.equal(
+          fs.readFileSync(file).includes('threatlint_launch'),
+          false,
+          `${path.relative(userData, file)} must not hold the launch cookie after the quit`,
+        );
+      console.log(
+        `Cookie store after the quit: ${cookieFiles.map(file => path.relative(userData, file)).join(', ')}; no threatlint_launch row.`,
+      );
       // Reserve the old port so relaunch must use another localStorage origin.
       reservedPort = http.createServer();
       await new Promise((resolve, reject) => {
@@ -240,7 +265,7 @@ else
       assert.equal(await page.locator('#api-key').inputValue(), '');
       assert.deepEqual(errors, []);
       console.log(
-        `PASS: Electron startup, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, the launch cookie and the refusal of requests without it, report downloads through a link and window.open, and saved model preferences across application relaunch on a different port.`,
+        `PASS: Electron startup, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, the launch cookie and the refusal of requests without it, the cookie's absence from the profile after a quit, report downloads through a link and window.open, and saved model preferences across application relaunch on a different port.`,
       );
     } finally {
       if (application) await application.close();

@@ -56,8 +56,9 @@ function hasStoredSession(storageDir) {
  * Clears the saved sign-in in storageDir and keeps everything else the file holds: the origin,
  * consent, the dismissed banner and any field a newer build added. Synchronous and atomic (mode
  * 0600), with no network call. The desktop calls it when the refresh token saved here may already
- * have been used through a copy of this folder (desktop/store-migration.cjs): a refresh token works
- * once, and using it again ends the session everywhere. Answers whether a sign-in was cleared; a file
+ * have been used through a copy of this folder (desktop/store-migration.cjs): Supabase refuses a
+ * refresh token once a copy of it has been refreshed twice (refresh_token_already_used), and the two
+ * would otherwise go on sharing one session. Answers whether a sign-in was cleared; a file
  * that holds none (storedSignIn) is left as it is.
  */
 function forgetStoredSession(storageDir) {

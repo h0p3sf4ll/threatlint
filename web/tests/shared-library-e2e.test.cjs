@@ -744,7 +744,7 @@ describe(
 );
 
 describe(
-  'Feature: the sign-in lasts while its tokens are refreshed, and ends when they are reused',
+  'Feature: the sign-in lasts while its tokens are refreshed, and ends on this computer when its token was reused',
   { skip: SKIP },
   () => {
     it('Scenario: Given the project no longer accepts Alice’s access token, when she reads and downloads, then her Workbench refreshes once and answers from the team library', async t => {
@@ -785,7 +785,7 @@ describe(
       assert.ok(signInFile(alice).session.expiresAt > project.now());
     });
 
-    it('Scenario: Given a copy of Alice’s refresh token was used twice elsewhere, when her Workbench refreshes with it, then the project revokes the session and she is signed out', async t => {
+    it('Scenario: Given a copy of Alice’s refresh token was used twice elsewhere, when her Workbench refreshes with it, then she is signed out, and the project keeps the session for the copy', async t => {
       const project = await teamProject(t);
       const alice = await teamWorkbench(t, project);
       await signInAsMember(alice, project, ALICE);
@@ -832,12 +832,11 @@ describe(
       assert.equal(status.body.notice, NOTICES.signedOut);
       assert.equal(status.body.active, false);
       assert.equal(signInFile(alice).session, null);
-      // Every holder of the session is signed out: past the reuse interval, the copy's newest
-      // token is refused too.
+      // The project ends nothing (Phase 0 check 14 in deploy/supabase/README.md): past the reuse
+      // interval, the copy's newest token still refreshes. Only a sign-out ends the session there.
       project.advance(11_000);
       const copy = await refresh(third.body.refresh_token);
-      assert.equal(copy.status, 400);
-      assert.equal(copy.body.code, 'refresh_token_already_used');
+      assert.equal(copy.status, 200, JSON.stringify(copy.body));
     });
 
     it('Scenario: Given Alice’s access token has expired, when she signs out, then the Workbench refreshes, ends the session at the project and forgets it', async t => {

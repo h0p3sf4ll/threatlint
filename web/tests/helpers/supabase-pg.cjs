@@ -29,11 +29,12 @@
  *     over_email_send_rate_limit. Otherwise the code is "mailed": project.lastCode(email).
  *   - POST /verify { type: 'email', email, token }: the last code, within otpExpirySeconds and used
  *     once; anything else is 403 otp_expired. Answers a session (a new session id).
- *   - POST /token?grant_type=refresh_token { refresh_token }: single-use rotation. A revoked token
- *     that is the parent of the session's active one answers the active pair (a lost answer); any
+ *   - POST /token?grant_type=refresh_token { refresh_token }: rotation. A revoked token that is the
+ *     parent of the session's active one answers the active pair (a lost answer), however late; any
  *     other revoked token within reuseIntervalSeconds of its revocation is swapped once more; later,
- *     the whole family is revoked and the answer is 400 refresh_token_already_used. An unknown token
- *     is 400 refresh_token_not_found.
+ *     the answer is 400 refresh_token_already_used and nothing is revoked: the session goes on for
+ *     whoever holds its active token, as Supabase Auth v2.200.0 did (deploy/supabase/README.md,
+ *     Phase 0 check 14). An unknown token is 400 refresh_token_not_found.
  *   - POST /logout?scope=local|global|others needs a valid access token (401 no_authorization, 403
  *     bad_jwt when expired or unknown, 403 session_not_found when the session is gone) and answers 204.
  *   - Errors are { code: '<string>', message } with X-Supabase-Api-Version 2024-01-01, else the older
@@ -797,21 +798,14 @@ async function supabaseProject(
       if (active && !active.revoked && active.parent === presented)
         // The client lost the answer of its last refresh: the active pair again, no new token.
         return json(200, sessionAnswer(user, session, session.active));
-      if (now() > record.updatedAt + reuseIntervalSeconds * 1000) {
-        // Reuse detection: the whole session's tokens are revoked.
-        for (const other of refreshTokens.values())
-          if (other.sessionId === session.id && !other.revoked) {
-            other.revoked = true;
-            other.updatedAt = now();
-          }
-        session.active = null;
+      if (now() > record.updatedAt + reuseIntervalSeconds * 1000)
+        // Refused, and nothing else changes: the session's active token goes on working.
         return authError(
           headers,
           400,
           'refresh_token_already_used',
           'Invalid Refresh Token: Already Used',
         );
-      }
     }
     record.revoked = true;
     record.updatedAt = now();

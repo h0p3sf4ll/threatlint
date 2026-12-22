@@ -65,9 +65,10 @@
  *   to that moment, as at a new sign-in (below).
  * - member is the last membership answer: { name, email }, false (not a member) or null (unknown, or
  *   not applicable on a 0004 project).
- * - A refresh token is single use (Supabase revokes the whole session when one is reused), so one
- *   refresh runs at a time (every caller joins it) and the rotated pair is saved before the new access
- *   token is used. A refresh refused with a code that means the session is gone signs out locally;
+ * - A refresh token is rotated at each refresh: the one before it, reused, is answered with the
+ *   current pair, and an older one is refused (refresh_token_already_used), which ends nothing at the
+ *   project (deploy/supabase/README.md, Phase 0 check 14). So one refresh runs at a time (every caller
+ *   joins it) and the rotated pair is saved before the new access token is used. A refresh refused with a code that means the session is gone signs out locally;
  *   a network error, a timeout or a 5xx never does.
  * - A change of project (config.host differs from project) discards both sign-ins; consent is kept
  *   per project and user.
@@ -158,7 +159,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 const CODE = /^\d{6,10}$/;
 /**
- * Refresh answers that mean the session is gone: sign out locally and never retry.
+ * Refresh answers after which the saved refresh token never works again: sign out locally and never
+ * retry. refresh_token_already_used ends nothing at the project (Phase 0 check 14): the session goes
+ * on for whoever holds its current token.
  * validation_failed is GoTrue's answer to a refresh token this project never issued.
  */
 const SESSION_GONE = new Set([
@@ -943,7 +946,7 @@ function createSharedSession({
   /**
    * Makes plain the current session: encrypts its tokens when there is a box, keeps them in memory,
    * and saves the file before anyone uses them. Saving may fail (logged); memory is updated anyway,
-   * because a rotated refresh token is the only one that still works. expected is the stored session
+   * because the old refresh token is refused after the next rotation. expected is the stored session
    * the store replaces (a refresh's, a re-encryption's): when another took its place while the box
    * was encrypting (a sign-out), nothing is stored and it throws signed_out. A new sign-in passes
    * none: it replaces whatever is there. stillWanted, when given, is asked at the same moment: a
@@ -1263,8 +1266,9 @@ function createSharedSession({
     if (active() !== session) throw signedOutError();
     const next = sessionOf(answer.json, session.email);
     if (next.userId !== session.userId) throw signedOutError();
-    // Saved before the new access token is used: the old refresh token no longer works. Dropped
-    // (signed_out) when the session was signed out while the box encrypted.
+    // Saved before the new access token is used: the old refresh token only gives back this pair,
+    // and is refused after the next rotation. Dropped (signed_out) when the session was signed out
+    // while the box encrypted.
     await storeSession({ ...next, ...carried(session) }, session);
     // Only the 0001 library has a membership to re-read; a 0004 sync is the publisher's to make.
     if (method === 'email' || session.schema === '0001')
