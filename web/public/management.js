@@ -93,7 +93,9 @@
       id: 'github',
       label: 'GitHub',
       kind: 'scm',
-      fields: [{ name: 'organization', label: 'Organization filter (optional)', pattern: 'slug' }],
+      fields: [
+        { name: 'organization', label: 'Organization filter (optional)', pattern: 'githubOwner' },
+      ],
       secrets: [{ name: 'token', label: 'Personal access token', format: 'token' }],
     },
     {

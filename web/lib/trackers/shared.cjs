@@ -6,7 +6,7 @@
  * helpers. A helper only one adapter uses lives in that adapter's file.
  */
 const { HttpError } = require('../http.cjs');
-const { EMAIL, gitlabPath } = require('../scm-providers/shared.cjs');
+const { EMAIL, GITHUB_OWNER, gitlabPath } = require('../scm-providers/shared.cjs');
 
 const PAGE_SIZE = 100;
 const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
@@ -16,12 +16,12 @@ const DOMAIN =
 /**
  * The named rules a descriptor field may declare as `pattern` (checked by the facade on a non-blank value;
  * an organization field without one uses slug). Each is the rule of the code that later uses the value:
- * the source manager's owner, workspace and group checks, Entra's tenant and client ids, and the GitHub App
- * ids of ../github-app.cjs.
+ * the source manager's GitHub owner, workspace and group checks, Entra's tenant and client ids, and the
+ * GitHub App ids of ../github-app.cjs.
  */
 const PATTERNS = Object.freeze({
   slug: ORGANIZATION,
-  githubOwner: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/,
+  githubOwner: GITHUB_OWNER,
   bitbucketWorkspace: /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/,
   gitlabGroup: Object.freeze({
     test(value) {

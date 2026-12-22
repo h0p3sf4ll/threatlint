@@ -20,15 +20,20 @@ const {
   header,
   basicAuthorization,
   bearer,
-  slugOrganization,
+  GITHUB_OWNER,
   fixedEndpoint,
 } = require('./shared.cjs');
 
 const GITHUB_WEB = 'https://github.com';
 function githubOwner(value) {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value))
-    throw failure('SCM_INVALID_RESPONSE');
+  if (typeof value !== 'string' || !GITHUB_OWNER.test(value)) throw failure('SCM_INVALID_RESPONSE');
   return value;
+}
+/** The optional filter on discovered owners; blank means none. */
+function githubOrganization(value) {
+  if (value === undefined) return;
+  if (typeof value !== 'string' || !GITHUB_OWNER.test(value))
+    throw failure('SCM_INVALID_ORGANIZATION');
 }
 function githubRepository(connection, raw) {
   const id = typeof raw.id === 'number' && Number.isSafeInteger(raw.id) ? String(raw.id) : raw.id;
@@ -66,7 +71,7 @@ const githubAdapter = {
   host: 'github.com',
   blankOptional: false,
   acceptsEmail: false,
-  organization: value => slugOrganization(value, false, 39),
+  organization: githubOrganization,
   endpoint: fixedEndpoint,
   apiScope: () => null,
   accept: 'application/vnd.github+json',
