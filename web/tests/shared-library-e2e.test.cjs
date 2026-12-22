@@ -706,14 +706,17 @@ describe(
         const started = Date.now();
         await alice.api('/api/shared-library/sync', {});
         await until(
-          () => {
+          async () => {
             const calls = project.calls.slice(before);
             const publish = calls.indexOf('rpc:threatlint_publish_report');
             return (
-              publish >= 0 && calls.slice(publish + 1).some(call => call.startsWith('remove:'))
+              publish >= 0 &&
+              calls.slice(publish + 1).some(call => call.startsWith('remove:')) &&
+              // The project logs a remove when it arrives, before its delete has run.
+              (await project.objectNames(`${ALICE.id}/${report.id}/`)).length === 0
             );
           },
-          'the publish to give up waiting for the lock',
+          'the publish to give up waiting for the lock and remove its uploads',
           20_000,
         );
         const waited = Date.now() - started;
