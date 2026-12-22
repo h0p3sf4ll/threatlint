@@ -77,6 +77,8 @@ Signed in, the top right shows `@octocat` and **Sign out**; hover over it for th
 
 When something goes wrong (GitHub cancelled, the sign-in expired, the library does not offer GitHub sign-in yet), the dialog says why and offers **Try again** and **Continue without signing in**.
 
+If it says **GitHub has not verified your email address, so a confirmation email was sent to it**, open the link in that email once, then go back to Threatlint, whatever page the link opens, and choose **Try again**. If the link says it is invalid or expired, a mail scanner may have opened it first: try again in Threatlint anyway. This can happen with a GitHub account your company manages (its username ends in an underscore and a short code, such as `mona-cat_octo`). If the dialog says no confirmation email was sent, or that the library cannot send one, verify the address at GitHub, or ask the library owner if you cannot.
+
 Only open a sign-in link that Threatlint showed you. A sign-in link someone sends you could sign their program in as you (see [Limits](#limits)).
 
 ## Your existing reports

@@ -753,7 +753,14 @@ describe('Feature: the callback takes only an exact query', () => {
 
   for (const [outcome, text] of [
     ['cancel', 'Sign-in was cancelled at GitHub.'],
-    ['unverified', 'Verify your primary email address on GitHub, then try again.'],
+    [
+      'unverified',
+      'GitHub has not verified your email address, so a confirmation email was sent to it. Open the link in that email, or verify the address on GitHub, then try again.',
+    ],
+    [
+      'unverified_no_email',
+      'GitHub has not verified your email address, and no confirmation email was sent: another account of this library may already use that address. Verify the address on GitHub, then try again, or ask the library owner.',
+    ],
     ['signup_disabled', 'This team library is not accepting new sign-ins. Ask the library owner.'],
     ['server_error', 'The sign-in did not finish (unexpected_failure). Try again.'],
   ])

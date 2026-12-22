@@ -24,6 +24,7 @@ const {
   isAuthorizeUrl,
   ATTEMPT_MS,
   CONFIRM_MS,
+  LOGIN,
   NONCE,
   TEXTS,
 } = require('../lib/shared-library/github-sign-in.cjs');
@@ -211,9 +212,51 @@ describe('Feature: every failure has its own plain text, and nothing from outsid
     for (const [given, code, message] of [
       [{ error: 'access_denied' }, 'cancelled', 'Sign-in was cancelled at GitHub.'],
       [
-        { error: 'access_denied', errorCode: 'provider_email_needs_verification' },
+        {
+          error: 'access_denied',
+          errorCode: 'provider_email_needs_verification',
+          description:
+            'Unverified email with github. A confirmation email has been sent to your github email',
+        },
         'provider_email_needs_verification',
-        'Verify your primary email address on GitHub, then try again.',
+        'GitHub has not verified your email address, so a confirmation email was sent to it. Open the link in that email, or verify the address on GitHub, then try again.',
+      ],
+      // The same code when Supabase sent nothing: another user of the project has the address.
+      ...['Unverified email with github. Verify the email with github in order to sign in', ''].map(
+        description => [
+          { error: 'access_denied', errorCode: 'provider_email_needs_verification', description },
+          'provider_email_needs_verification',
+          'GitHub has not verified your email address, and no confirmation email was sent: another account of this library may already use that address. Verify the address on GitHub, then try again, or ask the library owner.',
+        ],
+      ),
+      [
+        { error: 'access_denied', errorCode: 'email_exists' },
+        'email_exists',
+        'GitHub has not verified your email address, and no confirmation email was sent: another account of this library may already use that address. Verify the address on GitHub, then try again, or ask the library owner.',
+      ],
+      [
+        {
+          error: 'server_error',
+          errorCode: 'unexpected_failure',
+          description: 'Error sending confirmation email',
+        },
+        'unexpected_failure',
+        'GitHub has not verified your email address, and this team library cannot send a confirmation email to it. Verify the address on GitHub, then try again, or ask the library owner.',
+      ],
+      [
+        { error: 'invalid_request', errorCode: 'email_address_invalid' },
+        'email_address_invalid',
+        'GitHub has not verified your email address, and this team library cannot send a confirmation email to it. Verify the address on GitHub, then try again, or ask the library owner.',
+      ],
+      [
+        { error: 'invalid_request', errorCode: 'email_address_not_authorized' },
+        'email_address_not_authorized',
+        'GitHub has not verified your email address, and this team library cannot send a confirmation email to it. Verify the address on GitHub, then try again, or ask the library owner.',
+      ],
+      [
+        { error: 'server_error', errorCode: 'over_email_send_rate_limit' },
+        'over_email_send_rate_limit',
+        'GitHub has not verified your email address, and no new confirmation email can be sent right now. If you already have one, open its link. Otherwise verify the address on GitHub or wait an hour, then try again.',
       ],
       [
         { error: 'access_denied', errorCode: 'signup_disabled' },
@@ -360,6 +403,38 @@ describe('Feature: who signed in comes from the GitHub identity Supabase control
     // An email identity beside the GitHub one does not change who GitHub says it is; 0004 refuses
     // such an account itself (not_signed_in).
     assert.equal(githubIdentityOf({ identities: [identity(), email] }).githubId, '583231');
+  });
+
+  it('Scenario: Given the username of a company-managed account (an underscore and a short code), when read, then it is the login, and an underscore anywhere else is not one', () => {
+    const loginOf = login =>
+      githubIdentityOf({
+        identities: [identity({}, { preferred_username: login, user_name: login })],
+      }).login;
+    assert.equal(loginOf('mona-cat_octo'), 'mona-cat_octo');
+    assert.equal(loginOf('Mona-Cat_Octo'), 'mona-cat_octo');
+    assert.equal(loginOf('12345678_company'), '12345678_company');
+    assert.equal(loginOf(`${'a'.repeat(34)}_octo`), `${'a'.repeat(34)}_octo`, '39 characters');
+    for (const refused of [
+      '_octo',
+      'octo_',
+      'mona__octo',
+      'mona_cat_octo',
+      'mona_o-cto',
+      `${'a'.repeat(35)}_octo`,
+      'mona_octo\n',
+    ])
+      assert.equal(loginOf(refused), null, JSON.stringify(refused));
+  });
+
+  it('Scenario: Given the username rule is written in the server, the page and migration 0004, when compared, then every copy is the same', () => {
+    const ROOT = path.join(__dirname, '..', '..');
+    const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+    const pageRule = /const LOGIN = \/(.+)\/;/.exec(read('web/public/shared-library.js'))[1];
+    assert.equal(pageRule, LOGIN.source);
+    const sql = read('deploy/supabase/migrations/0004_threatlint_organizations.sql');
+    const rules = [...sql.matchAll(/login\s*!?~\s*'([^']+)'/g)].map(match => match[1]);
+    assert.equal(rules.length, 9, 'three tables, their upgrade and three functions');
+    assert.deepEqual([...new Set(rules)], [LOGIN.source]);
   });
 
   it('Scenario: Given a login that is not a GitHub login, or a name holding an email, newlines or format characters, when read, then the login is null and the name one clean line or null', () => {

@@ -544,7 +544,7 @@ create index if not exists organizations_created_idx
 create table if not exists threatlint_private.people (
   github_id bigint primary key check (github_id > 0),
   user_id uuid constraint people_user_id_key unique references auth.users (id) on delete set null,
-  login text check (login is null or login ~ '^[a-z0-9](?:[a-z0-9-]{0,38})$'),
+  login text check (login is null or login ~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$'),
   display_name text check (
     display_name is null or (
       char_length(display_name) between 1 and 255
@@ -573,7 +573,7 @@ create index if not exists people_created_idx on threatlint_private.people (crea
 create table if not exists threatlint_private.invitations (
   id uuid primary key default gen_random_uuid(),
   org_id text not null references threatlint_private.organizations (id),
-  login text not null check (login ~ '^[a-z0-9](?:[a-z0-9-]{0,38})$'),
+  login text not null check (login ~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$'),
   role text not null check (role in ('administrator', 'analyst', 'viewer')),
   invited_by bigint not null,
   created_at timestamptz not null default now(),
@@ -615,7 +615,7 @@ create table if not exists threatlint_private.memberships (
   invitation_id uuid,
   -- For a pin (via github_account or email_invitation): the login the administrator's lookup
   -- returned when they added the account, shown until the person accepts.
-  pinned_login text check (pinned_login is null or pinned_login ~ '^[a-z0-9](?:[a-z0-9-]{0,38})$'),
+  pinned_login text check (pinned_login is null or pinned_login ~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$'),
   -- Whose grant a pin is: the administrator who made it, or who last set its role before it was
   -- accepted. Null for a creator and for a binding (its invitation's invited_by).
   added_by bigint,
@@ -640,6 +640,33 @@ create table if not exists threatlint_private.memberships (
   constraint memberships_invitation_fkey foreign key (invitation_id, org_id)
     references threatlint_private.invitations (id, org_id)
 );
+
+-- A project that took this migration before company-managed GitHub accounts were accepted (their
+-- usernames end in an underscore and a short code) keeps its old checks, since create table if not
+-- exists leaves a table as it is: replace those that still refuse the underscore.
+do $$
+declare
+  v_check record;
+begin
+  for v_check in
+    select c.conrelid::regclass::text as relation, c.conname, k.definition
+    from (values
+      ('threatlint_private.people', 'people_login_check',
+        $c$check (login is null or login ~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$')$c$),
+      ('threatlint_private.invitations', 'invitations_login_check',
+        $c$check (login ~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$')$c$),
+      ('threatlint_private.memberships', 'memberships_pinned_login_check',
+        $c$check (pinned_login is null or pinned_login ~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$')$c$)
+    ) as k(relation, conname, definition)
+      join pg_constraint c on c.conrelid = k.relation::regclass and c.conname = k.conname
+    where strpos(pg_get_constraintdef(c.oid), '_[a-z0-9]+') = 0
+  loop
+    execute format('alter table %s drop constraint %I, add constraint %I %s',
+      v_check.relation, v_check.conname, v_check.conname, v_check.definition);
+  end loop;
+end
+$$;
+
 create unique index if not exists memberships_current_key
   on threatlint_private.memberships (org_id, github_id) where ended_at is null;
 create index if not exists memberships_person_idx
@@ -1821,7 +1848,7 @@ declare
 begin
   perform threatlint_private.check_actor(p_actor);
   v_settings := threatlint_private.settings_row();
-  if v_login is null or v_login !~ '^[a-z0-9](?:[a-z0-9-]{0,38})$' then
+  if v_login is null or v_login !~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$' then
     v_login := null;
   end if;
   perform set_config('lock_timeout', '3s', true);
@@ -2370,7 +2397,7 @@ begin
   if p_github_id is null or p_github_id <= 0 then
     perform threatlint_private.refuse('invalid', 'the GitHub account number is missing');
   end if;
-  if v_login is null or v_login !~ '^[a-z0-9](?:[a-z0-9-]{0,38})$' then
+  if v_login is null or v_login !~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$' then
     perform threatlint_private.refuse('invalid', 'that is not a GitHub username');
   end if;
   if p_role is null or p_role not in ('administrator', 'analyst', 'viewer') then
@@ -2455,7 +2482,7 @@ declare
 begin
   perform threatlint_private.check_actor(p_actor);
   perform threatlint_private.require_administrator(p_actor, p_org);
-  if v_login is null or v_login !~ '^[a-z0-9](?:[a-z0-9-]{0,38})$' then
+  if v_login is null or v_login !~ '^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$' then
     perform threatlint_private.refuse('invalid', 'that is not a GitHub username');
   end if;
   if p_role is null or p_role not in ('administrator', 'analyst', 'viewer') then

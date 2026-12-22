@@ -772,7 +772,12 @@ describe('Feature: an exchanged sign-in waits for the person to confirm it is th
   it('Scenario: Given GitHub or Supabase answers the callback with an error, when it arrives, then each has its own text, the description is never shown, and nothing is exchanged', async t => {
     for (const [error, code, message] of [
       ['cancel', 'cancelled', TEXTS.cancelled],
-      ['unverified', 'provider_email_needs_verification', TEXTS.provider_email_needs_verification],
+      ['unverified', 'provider_email_needs_verification', TEXTS.confirmation_sent],
+      [
+        'unverified_no_email',
+        'provider_email_needs_verification',
+        TEXTS.provider_email_needs_verification,
+      ],
       ['signup_disabled', 'signup_disabled', TEXTS.signup_disabled],
       [
         'server_error',

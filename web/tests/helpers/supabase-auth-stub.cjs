@@ -14,7 +14,8 @@
  *                                       and answers 302 to redirect_to?code=<uuid> for the next
  *                                       outcome's GitHub account (the code is bound to the challenge
  *                                       given and to that account), or to redirect_to with the
- *                                       outcome's error query: cancel, unverified, signup_disabled or
+ *                                       outcome's error query: cancel, unverified (an email was
+ *                                       sent), unverified_no_email, signup_disabled or
  *                                       server_error. No apikey, as a browser sends none.
  *   POST /auth/v1/token?grant_type=pkce  { auth_code, code_verifier } (needs the apikey): 404
  *                                       flow_state_not_found for an unknown or used code, 422
@@ -82,7 +83,14 @@ const ERROR_QUERIES = Object.freeze({
   unverified: {
     error: 'access_denied',
     error_code: 'provider_email_needs_verification',
-    error_description: 'Unverified email with github.',
+    error_description:
+      'Unverified email with github. A confirmation email has been sent to your github email',
+  },
+  unverified_no_email: {
+    error: 'access_denied',
+    error_code: 'provider_email_needs_verification',
+    error_description:
+      'Unverified email with github. Verify the email with github in order to sign in',
   },
   signup_disabled: {
     error: 'access_denied',

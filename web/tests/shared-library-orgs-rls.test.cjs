@@ -73,6 +73,8 @@ const EVERYONE = Object.freeze([ALICE, BOB, CAROL, DAVE, OCTOCAT]);
 // Two more, for scenarios about people Threatlint has never recorded.
 const EVE = githubPerson(6, 1000006, 'eve', 'Eve Example');
 const FRANK = githubPerson(7, 1000007, 'frank', 'Frank Example');
+// A company-managed account (Enterprise Managed Users): its username ends in _<short code>.
+const MANAGED = githubPerson(8, 1000008, 'mona-cat_octo', 'Mona Cat');
 
 // ── The contract ─────────────────────────────────────────────────────────────
 
@@ -3438,12 +3440,27 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     it('Scenario: Given GitHub usernames when Alice invites them then valid ones are stored lower-cased and pending for 7 days and the rest are refused invalid', async t => {
       const db = await project(t);
       const acme = await organization(db, ALICE, 'Acme');
-      const valid = ['OctoCat', 'a', 'a-b', '0day', 'octo-', 'x'.repeat(39)];
+      const valid = [
+        'OctoCat',
+        'a',
+        'a-b',
+        '0day',
+        'octo-',
+        'x'.repeat(39),
+        // Company-managed accounts: an underscore and the company's short code.
+        'Mona-Cat_Octo',
+        '12345678_company',
+        `${'x'.repeat(34)}_octo`,
+      ];
       for (const value of valid) await invite(db, ALICE, acme.id, value);
       for (const value of [
         '',
         '-octo',
-        'octo_cat',
+        '_octo',
+        'octo_',
+        'octo__cat',
+        'mona_cat_octo',
+        `${'x'.repeat(35)}_octo`,
         'octo cat',
         'octo.cat',
         '@octocat',
@@ -3466,6 +3483,60 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
         assert.ok(Math.abs(row.lifetime - 7 * 86400) < 60, `${row.login}: ${row.lifetime}`);
       }
       assert.equal((await invitationHistory(db, acme.id)).length, valid.length);
+    });
+
+    it('Scenario: Given a company-managed GitHub account (mona-cat_octo) when Alice invites its username or adds the account then it signs in under that username, joins, and the gateway records it the same', async t => {
+      const db = await project(t, [...EVERYONE, MANAGED]);
+      const acme = await organization(db, ALICE, 'Acme');
+      const globex = await organization(db, BOB, 'Globex');
+      await invite(db, ALICE, acme.id, 'Mona-Cat_Octo');
+      await pin(db, BOB, globex.id, MANAGED);
+      await signInAgain(db, MANAGED);
+      const answer = await signIn(db, MANAGED);
+      assert.equal(answer.person.login, 'mona-cat_octo');
+      for (const orgId of [acme.id, globex.id]) {
+        assert.equal(entryOf(answer, orgId)?.accepted, false, 'invited, not yet accepted');
+        const entry = await desk(db, MANAGED, 'accept_organization', { p_org: orgId });
+        assert.equal(entry.accepted, true);
+      }
+      assert.equal((await gatewaySync(db, MANAGED)).person.login, 'mona-cat_octo');
+    });
+
+    it('Scenario: Given a project that took 0004 when usernames had no underscore when 0004 is applied again then its three checks accept a company-managed username, and a second time changes nothing', async t => {
+      const db = await project(t, [...EVERYONE, MANAGED]);
+      const acme = await organization(db, ALICE, 'Acme');
+      const checks = () =>
+        all(
+          db,
+          `SELECT oid::text AS oid, conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+           WHERE connamespace = 'threatlint_private'::regnamespace
+             AND conname IN ('people_login_check', 'invitations_login_check',
+               'memberships_pinned_login_check')
+           ORDER BY conname`,
+        );
+      const fresh = await checks();
+      assert.equal(fresh.length, 3, 'the names the upgrade looks for');
+      for (const [table, name, column] of [
+        ['people', 'people_login_check', 'login'],
+        ['invitations', 'invitations_login_check', 'login'],
+        ['memberships', 'memberships_pinned_login_check', 'pinned_login'],
+      ])
+        await db.query(
+          `ALTER TABLE threatlint_private.${table} DROP CONSTRAINT ${name},
+             ADD CONSTRAINT ${name} CHECK (${column} IS NULL OR ${column} ~ '^[a-z0-9](?:[a-z0-9-]{0,38})$')`,
+        );
+      await assert.rejects(signIn(db, MANAGED), /people_login_check|unavailable|23514/);
+      await db.migrate('0004');
+      const upgraded = await checks();
+      assert.deepEqual(
+        upgraded.map(check => check.definition),
+        fresh.map(check => check.definition),
+      );
+      await invite(db, ALICE, acme.id, MANAGED.login);
+      await signInAgain(db, MANAGED);
+      assert.ok(entryOf(await signIn(db, MANAGED), acme.id));
+      await db.migrate('0004');
+      assert.deepEqual(await checks(), upgraded, 'nothing left to replace');
     });
 
     it('Scenario: Given email addresses or unknown roles when Alice invites them then each is refused invalid and nothing is stored: there is no email kind, invitations name a GitHub username', async t => {

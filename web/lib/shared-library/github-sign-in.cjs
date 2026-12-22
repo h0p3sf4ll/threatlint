@@ -33,8 +33,12 @@ const NONCE = /^[A-Za-z0-9_-]{22}$/;
 const CODE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A GitHub account number as Supabase stores it (provider_id), within bigint like 0004 checks it. */
 const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
-/** A GitHub login, lower-cased. */
-const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
+/**
+ * A GitHub login, lower-cased: letters, digits and hyphens, at most 39 characters. A company-managed
+ * account's (Enterprise Managed Users) ends in an underscore and its company's short code
+ * (mona-cat_octo). public/shared-library.js and migration 0004 hold the same pattern.
+ */
+const LOGIN = /^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$/;
 /** A code shown in a failure text; anything else is shown as unknown. */
 const SHOWN_CODE = /^[a-z0-9_]{1,64}$/;
 const ERROR_FIELDS = new Set(['error', 'error_code', 'error_description']);
@@ -43,7 +47,17 @@ const MAX_ERROR_FIELD = 500;
 const RETRY = 'Try again.';
 const TEXTS = Object.freeze({
   cancelled: 'Sign-in was cancelled at GitHub.',
-  provider_email_needs_verification: 'Verify your primary email address on GitHub, then try again.',
+  // GitHub did not call the account's email verified. Supabase then sends its own confirmation email
+  // (confirmation_sent), the way in for a company-managed account that cannot verify it at GitHub; or
+  // none, when another user of the project has that address (failureText tells the two apart).
+  confirmation_sent:
+    'GitHub has not verified your email address, so a confirmation email was sent to it. Open the link in that email, or verify the address on GitHub, then try again.',
+  provider_email_needs_verification:
+    'GitHub has not verified your email address, and no confirmation email was sent: another account of this library may already use that address. Verify the address on GitHub, then try again, or ask the library owner.',
+  email_address_not_authorized:
+    'GitHub has not verified your email address, and this team library cannot send a confirmation email to it. Verify the address on GitHub, then try again, or ask the library owner.',
+  over_email_send_rate_limit:
+    'GitHub has not verified your email address, and no new confirmation email can be sent right now. If you already have one, open its link. Otherwise verify the address on GitHub or wait an hour, then try again.',
   signup_disabled: 'This team library is not accepting new sign-ins. Ask the library owner.',
   expired: `The sign-in expired. ${RETRY}`,
   github_off: 'This team library does not offer GitHub sign-in yet. Ask the library owner.',
@@ -54,6 +68,10 @@ const TEXTS = Object.freeze({
   not_confirmed: `The sign-in was not confirmed in time. ${RETRY}`,
   not_me: 'Sign-in cancelled. Nothing was saved.',
 });
+/** Supabase's description of provider_email_needs_verification when it did send the email. */
+const CONFIRMATION_SENT = /\bconfirmation email has been sent\b/i;
+/** Its description of unexpected_failure when the project's mail server refused or failed. */
+const CONFIRMATION_FAILED = /^Error sending confirmation email\b/i;
 /** Codes that mean the flow state is gone: the person simply starts again. */
 const EXPIRED = new Set(['expired', 'flow_state_expired', 'flow_state_not_found']);
 
@@ -139,14 +157,25 @@ function callbackQuery(rawSearch) {
 }
 
 /**
- * { code, message } for a failed sign-in: an error the callback carried ({ error, errorCode }), a
- * GoTrue code of the exchange, or one of the Workbench's own (expired, github_off, identity,
- * not_signed_in, limit, not_confirmed, not_me). Too many requests and a project that cannot be
- * reached keep the email code's texts (session.cjs exchangeFailure). The description GitHub or
- * Supabase sent is never shown: it is text from outside, and the code says enough.
+ * { code, message } for a failed sign-in: an error the callback carried ({ error, errorCode,
+ * description }), a GoTrue code of the exchange, or one of the Workbench's own (expired, github_off,
+ * identity, not_signed_in, limit, not_confirmed, not_me). Too many requests and a project that cannot
+ * be reached keep the email code's texts (session.cjs exchangeFailure). The description GitHub or
+ * Supabase sent is never shown: it is text from outside. It only chooses between texts of ours where
+ * one code has two meanings: whether a confirmation email was sent, and whether sending it failed.
  */
-function failureText({ error = '', errorCode = '' } = {}) {
+function failureText({ error = '', errorCode = '', description = '' } = {}) {
   const code = typeof errorCode === 'string' ? errorCode : '';
+  const described = typeof description === 'string' ? description : '';
+  if (code === 'provider_email_needs_verification' && CONFIRMATION_SENT.test(described))
+    return { code, message: TEXTS.confirmation_sent };
+  // Instead of provider_email_needs_verification, on a project set to refuse an address in use.
+  if (code === 'email_exists') return { code, message: TEXTS.provider_email_needs_verification };
+  if (
+    code === 'email_address_invalid' ||
+    (code === 'unexpected_failure' && CONFIRMATION_FAILED.test(described))
+  )
+    return { code, message: TEXTS.email_address_not_authorized };
   if (!code && error === 'access_denied') return { code: 'cancelled', message: TEXTS.cancelled };
   if (EXPIRED.has(code)) return { code: 'expired', message: TEXTS.expired };
   if (Object.hasOwn(TEXTS, code)) return { code, message: TEXTS[code] };

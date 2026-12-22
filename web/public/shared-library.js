@@ -96,7 +96,8 @@
   // The one-time start link the local server hands out (lib/shared-library/github-sign-in.cjs).
   const START_LINK = /^http:\/\/127\.0\.0\.1:\d{1,5}\/auth\/github\/start\/[A-Za-z0-9_-]{22}$/;
   const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
-  const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
+  // As LOGIN of lib/shared-library/github-sign-in.cjs.
+  const LOGIN = /^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$/;
   const text = value => (typeof value === 'string' ? value.trim() : '');
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;

@@ -1984,6 +1984,12 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         'GitHub signed you in as The Octocat (GitHub account 583231).',
       ],
       [
+        'a company-managed username',
+        { githubId: '583231', login: 'mona-cat_octo', name: 'Mona Cat' },
+        'Continue as @mona-cat_octo?',
+        'GitHub signed you in as Mona Cat (@mona-cat_octo, GitHub account 583231).',
+      ],
+      [
         'no name',
         { githubId: '583231', login: 'octocat', name: null },
         'Continue as @octocat?',
