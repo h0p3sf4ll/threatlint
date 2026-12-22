@@ -17,7 +17,8 @@
  *   workbench folder stays the store, every account store stays where it is, and the person is told
  *   where they are. When a copy was made, workbench's team library sign-in is cleared: the account
  *   store has probably refreshed the copied token since, and Supabase refuses a refresh token two
- *   rotations old.
+ *   rotations old and answers one a rotation old with the account store's current pair (the two
+ *   would share one session).
  *
  * store-migration.json (written atomically, mode 0600) says what was decided. Before the first
  * rename it records the intent ('adopting': the account, its copy time and the kept name), and before

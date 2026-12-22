@@ -68,8 +68,9 @@
  * - A refresh token is rotated at each refresh: the one before it, reused, is answered with the
  *   current pair, and an older one is refused (refresh_token_already_used), which ends nothing at the
  *   project (deploy/supabase/README.md, Phase 0 check 14). So one refresh runs at a time (every caller
- *   joins it) and the rotated pair is saved before the new access token is used. A refresh refused with a code that means the session is gone signs out locally;
- *   a network error, a timeout or a 5xx never does.
+ *   joins it) and the rotated pair is saved before the new access token is used. A refresh refused
+ *   with a code after which the saved refresh token never works again (SESSION_GONE) signs out on
+ *   this computer only, with no logout; a network error, a timeout or a 5xx never does.
  * - A change of project (config.host differs from project) discards both sign-ins; consent is kept
  *   per project and user.
  * - origin is this installation's random UUID: a shared report keeps its local reference only on the

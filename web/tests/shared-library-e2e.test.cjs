@@ -744,7 +744,7 @@ describe(
 );
 
 describe(
-  'Feature: the sign-in lasts while its tokens are refreshed, and ends on this computer when its token was reused',
+  'Feature: the sign-in lasts while its tokens are refreshed, and ends on this computer when the project refuses its token as already used',
   { skip: SKIP },
   () => {
     it('Scenario: Given the project no longer accepts Alice’s access token, when she reads and downloads, then her Workbench refreshes once and answers from the team library', async t => {
@@ -785,7 +785,7 @@ describe(
       assert.ok(signInFile(alice).session.expiresAt > project.now());
     });
 
-    it('Scenario: Given a copy of Alice’s refresh token was used twice elsewhere, when her Workbench refreshes with it, then she is signed out, and the project keeps the session for the copy', async t => {
+    it('Scenario: Given a copy of Alice’s session was refreshed twice elsewhere, when her Workbench refreshes with her token, now two rotations old, then she is signed out on this computer only, and the project keeps the session for the copy', async t => {
       const project = await teamProject(t);
       const alice = await teamWorkbench(t, project);
       await signInAsMember(alice, project, ALICE);
@@ -815,6 +815,7 @@ describe(
       project.advance(11_000);
       // Alice's access token expires, so her next read refreshes with her (reused) token.
       project.advance(3600 * 1000);
+      const before = project.calls.length;
       const listed = await alice.api('/api/library/reports');
       assert.equal(listed.status, 200, JSON.stringify(listed.body));
       assert.equal(listed.body.notice, SIGNED_OUT_NOTICE, 'signed out (and told so), not offline');
@@ -832,9 +833,16 @@ describe(
       assert.equal(status.body.notice, NOTICES.signedOut);
       assert.equal(status.body.active, false);
       assert.equal(signInFile(alice).session, null);
-      // The project ends nothing (Phase 0 check 14 in deploy/supabase/README.md): past the reuse
-      // interval, the copy's newest token still refreshes. Only a sign-out ends the session there.
-      project.advance(11_000);
+      // The project ends nothing (Phase 0 check 14 in deploy/supabase/README.md), and the Workbench
+      // asks it to end nothing: the copy's newest token still refreshes. Only a sign-out ends the
+      // session there.
+      const calls = project.calls.slice(before);
+      assert.ok(calls.includes('POST /auth/v1/token'), 'the refresh went through the project');
+      assert.equal(
+        calls.includes('POST /auth/v1/logout'),
+        false,
+        'signed out on this computer only: no logout reached the project',
+      );
       const copy = await refresh(third.body.refresh_token);
       assert.equal(copy.status, 200, JSON.stringify(copy.body));
     });
