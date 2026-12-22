@@ -78,6 +78,7 @@ const {
 const { sharedLibraryConfig } = require('./lib/shared-library/config.cjs');
 const { pauseStoredGitHubSession } = require('./lib/shared-library/session-file.cjs');
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
+const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
 const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
 const {
   createLaunchGuard,
@@ -425,6 +426,7 @@ function createWorkbench(options = {}) {
   registerFindingIntelligenceRoutes(app, { intelligence, store });
   registerLibraryRoutes(app, { library: shared?.library || library });
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
+  registerSharedOrganizationRoutes(app, { shared });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
     store,

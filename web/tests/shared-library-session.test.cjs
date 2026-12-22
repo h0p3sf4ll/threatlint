@@ -893,6 +893,31 @@ describe('Feature: origin, consent and the banner', () => {
     assert.equal(make().shareFrom(), 0);
   });
 
+  it('Scenario: Given the file cannot be saved, when consent is answered, then the answer is refused in plain words and nothing is shared by it; tried again once it can be, it holds', async t => {
+    const { session, clock, file } = await signedIn(t);
+    const refusedFor = (shareExisting, shareFrom) => {
+      const rename = t.mock.method(fs, 'renameSync', () => {
+        throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      });
+      assert.throws(() => session.consent(shareExisting), {
+        status: 500,
+        code: 'not_saved',
+        message: TEXTS.not_saved(),
+      });
+      rename.mock.restore();
+      assert.equal(session.shareFrom(), shareFrom);
+      assert.equal(session.status().active, shareFrom !== null);
+    };
+    refusedFor(true, null);
+    refusedFor(false, null);
+    assert.deepEqual(session.status().consent, { needed: true });
+    session.consent(false);
+    refusedFor(true, clock());
+    session.consent(true);
+    assert.equal(session.shareFrom(), 0);
+    assert.deepEqual(Object.values(saved(file).consent), [0]);
+  });
+
   it('Scenario: Given no sign-in or a non-boolean answer when consent is given then it is refused', async t => {
     const { session } = setup(t);
     assert.equal(

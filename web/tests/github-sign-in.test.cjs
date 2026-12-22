@@ -491,13 +491,19 @@ describe('Feature: the sign-in files hold no character a reviewer cannot see, ev
     path.join(WEB, 'lib', 'org-config.cjs'),
     path.join(WEB, 'lib', 'routes', 'github-sign-in.cjs'),
     path.join(WEB, 'lib', 'routes', 'shared-library.cjs'),
+    path.join(WEB, 'lib', 'routes', 'shared-organizations.cjs'),
     path.join(WEB, 'desktop', 'main.cjs'),
     path.join(WEB, 'desktop', 'security-policy.cjs'),
     __filename,
     path.join(__dirname, 'shared-library-github-session.test.cjs'),
     path.join(__dirname, 'github-sign-in-routes.test.cjs'),
     path.join(__dirname, 'shared-library-routes.test.cjs'),
+    path.join(__dirname, 'shared-library-organization-state.test.cjs'),
+    path.join(__dirname, 'shared-library-organizations.test.cjs'),
+    path.join(__dirname, 'shared-library-organizations-routes.test.cjs'),
+    path.join(__dirname, 'supabase-orgs-fake.test.cjs'),
     path.join(__dirname, 'helpers', 'supabase-auth-stub.cjs'),
+    path.join(__dirname, 'helpers', 'supabase-orgs-fake.cjs'),
   ];
 
   /** Each unseen character of text as "line: U+XXXX". */

@@ -22,6 +22,7 @@ const { describe, it } = require('node:test');
 const { createSupabaseClient } = require('../lib/shared-library/client.cjs');
 const {
   createSharedSession,
+  forgetStoredSession,
   NOTICES,
   SETTINGS_TIMEOUT_MS,
 } = require('../lib/shared-library/session.cjs');
@@ -33,7 +34,9 @@ const {
   CONFIRM_MS,
   TEXTS,
 } = require('../lib/shared-library/github-sign-in.cjs');
+const { opened } = require('../lib/shared-library/organization-state.cjs');
 const { createSharedPublisher } = require('../lib/shared-library/publisher.cjs');
+const { pauseStoredGitHubSession } = require('../lib/shared-library/session-file.cjs');
 const { FILE: PEOPLE_FILE, MAX_PEOPLE } = require('../lib/shared-library/sharing-rule.cjs');
 const { createSecretBox, readSecret } = require('../lib/secret-box.cjs');
 const {
@@ -1452,6 +1455,242 @@ describe('Feature: each mode keeps the other’s sign-in as the rules say', () =
     const stored = saved(context.file);
     assert.equal(stored.githubSession, null);
     assert.equal(stored.project, otherHost);
+  });
+});
+
+describe('Feature: the sign-in file keeps each person’s organizations', () => {
+  const KEY = `${HOST}|${OCTOCAT.githubId}`;
+  /** Acme as the project lists it for octocat. */
+  const ACME = Object.freeze({
+    id: 'org_acme',
+    slug: 'acme',
+    name: 'Acme',
+    role: 'viewer',
+    accepted: true,
+    opened: true,
+    createdAt: '2026-12-01T09:00:00+00:00',
+    addedAt: '2026-12-02T09:00:00+00:00',
+    addedBy: { githubId: 9919, login: 'alice' },
+  });
+
+  /** A signed-in octocat with Acme open. */
+  async function withRecord(t) {
+    const context = await setup(t);
+    await signedIn(context);
+    context.session.updateOrganizationRecord(context.session.pin(), record => opened(record, ACME));
+    assert.equal(saved(context.file).organizations[KEY].active, 'org_acme');
+    return context;
+  }
+
+  it('Scenario: Given an open organization, when the person signs out, then the record stays and nobody reads it; when they sign in again, then it is theirs', async t => {
+    const context = await withRecord(t);
+    const { organizations } = saved(context.file);
+    const who = context.session.pin();
+    await context.session.signOut();
+    assert.deepEqual(saved(context.file).organizations, organizations);
+    assert.equal(context.session.organizationRecord(who), null);
+    await signedIn(context, ALICE_GITHUB);
+    assert.equal(context.session.organizationRecord(context.session.pin()), null, 'not Alice’s');
+    await signedIn(context);
+    assert.equal(context.session.organizationRecord(context.session.pin()).active, 'org_acme');
+  });
+
+  it('Scenario: Given an open organization, when the person signs out, the Workbench starts again and something writes the file, then the record is still there, and theirs at the next sign-in', async t => {
+    const context = await withRecord(t);
+    const { organizations } = saved(context.file);
+    await context.session.signOut();
+    context.session = context.make();
+    context.session.dismissBanner();
+    assert.equal(saved(context.file).bannerDismissed, true);
+    assert.equal(saved(context.file).githubSession, null);
+    assert.deepEqual(saved(context.file).organizations, organizations);
+    await signedIn(context);
+    assert.equal(context.session.organizationRecord(context.session.pin()).active, 'org_acme');
+  });
+
+  it('Scenario: Given a record, when the store is used for another project, then it is kept under its own project', async t => {
+    const context = await withRecord(t);
+    const { organizations } = saved(context.file);
+    const host = 'bbbbbbbbbbbbbbbbbbbb.supabase.co';
+    const other = context.make({ config: { ...context.stub.config, host } });
+    other.markWelcomed();
+    assert.equal(other.pin(), null);
+    assert.equal(saved(context.file).project, host);
+    assert.deepEqual(saved(context.file).organizations, organizations);
+  });
+
+  it('Scenario: Given a record, or a field this version cannot read, when email mode writes the file, forgetStoredSession clears it or the sign-in is paused, then the field is as it was found', async t => {
+    const context = await withRecord(t);
+    const { organizations } = saved(context.file);
+    const email = context.make({ config: { ...context.stub.config, signIn: 'email' } });
+    email.dismissBanner();
+    assert.equal(email.pin(), null, 'the email code has no organizations');
+    assert.equal(email.schema(), null);
+    assert.equal(saved(context.file).githubSessionPaused, true);
+    assert.deepEqual(saved(context.file).organizations, organizations);
+    fs.writeFileSync(context.file, JSON.stringify({ ...saved(context.file), session: {} }));
+    forgetStoredSession(context.storageDir);
+    assert.equal(saved(context.file).session, null, 'the email sign-in was cleared');
+    assert.deepEqual(saved(context.file).organizations, organizations);
+    const { githubSessionPaused: _mark, ...running } = saved(context.file);
+    fs.writeFileSync(context.file, JSON.stringify(running));
+    pauseStoredGitHubSession(context.storageDir);
+    assert.equal(saved(context.file).githubSessionPaused, true);
+    assert.deepEqual(saved(context.file).organizations, organizations);
+    const later = { ...saved(context.file), organizations: ['of a later version'] };
+    fs.writeFileSync(context.file, JSON.stringify(later));
+    context.make({ config: { ...context.stub.config, signIn: 'email' } }).origin();
+    assert.deepEqual(saved(context.file).organizations, ['of a later version']);
+    assert.equal(context.make().pin()?.githubId, OCTOCAT.githubId, 'GitHub mode ignores it');
+  });
+
+  it('Scenario: Given an older build that wrote the file without the field, when GitHub mode reads it, then the person is signed in and only asked again', async t => {
+    const context = await withRecord(t);
+    const { organizations: _dropped, ...older } = saved(context.file);
+    fs.writeFileSync(context.file, JSON.stringify(older));
+    const session = context.make();
+    assert.equal(session.status().state, 'signed_in');
+    assert.equal(session.schema(), '0004');
+    assert.equal(session.organizationRecord(session.pin()), null);
+  });
+
+  it('Scenario: Given a record that cannot be saved, when it is changed, then the change is refused and memory keeps the record before it', async t => {
+    const context = await withRecord(t);
+    const { session } = context;
+    const who = session.pin();
+    const events = [];
+    session.onChange(() => events.push('change'));
+    t.mock.method(fs, 'renameSync', () => {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    });
+    assert.throws(
+      () => session.updateOrganizationRecord(who, record => ({ ...record, active: null })),
+      { status: 500, code: 'not_saved' },
+    );
+    t.mock.restoreAll();
+    assert.equal(session.organizationRecord(who).active, 'org_acme');
+    assert.deepEqual(events, []);
+    assert.throws(() => {
+      session.organizationRecord(who).entries.push({});
+    }, TypeError);
+  });
+});
+
+describe('Feature: a 0001 project that its owner moves to organizations while a member is signed in', () => {
+  /** Alice, a member of the 0001 project, whose project is then migrated. */
+  async function migrated(t) {
+    const context = await setup(t, { stub: { syncMe: 'missing' } });
+    await signedIn(context, ALICE_GITHUB);
+    assert.equal(context.session.schema(), '0001');
+    context.stub.syncMe = '0004';
+    return Object.assign(context, { syncs: () => callsNamed(context.stub, 'sync_me').length });
+  }
+  const GONE = [
+    { status: 404, body: { code: 'PGRST205', message: 'no such table' } },
+    { status: 403, body: { code: '42501', message: 'permission denied' } },
+  ];
+
+  for (const gone of GONE)
+    it(`Scenario: Given the members table answers ${gone.status} ${gone.body.code}, when the membership is checked, then one sync says it is a 0004 project now, without signing in again`, async t => {
+      const context = await migrated(t);
+      const before = context.syncs();
+      context.stub.failures.members = () => gone;
+      assert.equal(await context.session.checkMembership(), null);
+      assert.equal(context.syncs(), before + 1);
+      assert.equal(context.session.schema(), '0004');
+      assert.equal(context.session.status().state, 'signed_in');
+      assert.equal(saved(context.file).githubSession.schema, '0004');
+    });
+
+  it('Scenario: Given library calls the project does not know any more, when several fail between two checks, then one background sync is made; the calls themselves still fail', async t => {
+    const context = await migrated(t);
+    const { session } = context;
+    const before = context.syncs();
+    const unknown = () =>
+      Promise.reject(
+        new (require('../lib/shared-library/client.cjs').SupabaseError)(
+          'not_found',
+          'PGRST202',
+          'no such function',
+        ),
+      );
+    context.stub.failures.sync_me = () => ({ status: 503, body: { message: 'down' } });
+    for (let turn = 0; turn < 3; turn++)
+      assert.equal((await rejection(session.withToken(unknown))).code, 'PGRST202');
+    await session.settle();
+    assert.equal(context.syncs(), before + 1, 'once until the next membership check');
+    assert.equal(session.schema(), '0001', 'unchanged when the sync fails');
+    delete context.stub.failures.sync_me;
+    await session.checkMembership();
+    await rejection(session.withToken(unknown));
+    await session.settle();
+    assert.equal(context.syncs(), before + 2);
+    assert.equal(session.schema(), '0004');
+  });
+
+  it('Scenario: Given a token refresh whose encryption is slow, when a sync meanwhile finds a 0004 project, then the refresh keeps what the sync recorded, here and in the file', async t => {
+    const box = gatedBox();
+    const context = await setup(t, {
+      stub: { syncMe: 'missing' },
+      session: { secretBox: box },
+    });
+    await signedIn(context, ALICE_GITHUB);
+    const { session, stub } = context;
+    assert.equal(session.schema(), '0001');
+    stub.syncMe = '0004';
+    const answer = stub.hold('sync_me');
+    const before = callsNamed(stub, 'sync_me').length;
+    const syncing = session.syncMe();
+    await until(() => callsNamed(stub, 'sync_me').length === before + 1, 'the sync');
+    context.advance(3600 * 1000);
+    const encryption = box.hold();
+    const refreshing = session.accessToken();
+    await encryption.entered;
+    answer.release();
+    await syncing;
+    assert.equal(session.schema(), '0004');
+    encryption.release();
+    assert.equal(await refreshing, 'stub-access-2');
+    assert.equal(session.schema(), '0004');
+    const { githubSession } = saved(context.file);
+    assert.deepEqual([githubSession.schema, githubSession.member], ['0004', null]);
+    assert.equal(githubSession.login, ALICE_GITHUB.login);
+  });
+
+  it('Scenario: Given the access token also has to be refreshed, when the refresh and the membership check both find the members table gone, then one sync answers for both, also when it fails', async t => {
+    for (const fails of [false, true]) {
+      const context = await migrated(t);
+      const { session, stub } = context;
+      stub.failures.members = () => GONE[0];
+      if (fails) stub.failures.sync_me = () => ({ status: 503, body: { message: 'down' } });
+      context.advance(2 * 60 * 60_000);
+      const before = context.syncs();
+      if (fails) assert.equal((await rejection(session.checkMembership())).kind, 'unavailable');
+      else assert.equal(await session.checkMembership(), null);
+      await session.settle();
+      assert.equal(context.syncs(), before + 1);
+      assert.equal(session.schema(), fails ? '0001' : '0004');
+    }
+  });
+
+  it('Scenario: Given the access token also has to be refreshed, when the refresh finds the members table gone while a sync waits for it, then neither waits for the other', async t => {
+    const context = await migrated(t);
+    const { session } = context;
+    context.stub.failures.members = () => GONE[0];
+    context.advance(2 * 60 * 60_000);
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('deadlock')), 5000);
+    });
+    try {
+      await Promise.race([Promise.all([session.syncMe(), session.checkMembership()]), late]);
+      await Promise.race([session.settle(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+    assert.equal(callsNamed(context.stub, 'token:refresh_token').length, 1);
+    assert.equal(session.schema(), '0004');
+    assert.equal(session.status().state, 'signed_in');
   });
 });
 

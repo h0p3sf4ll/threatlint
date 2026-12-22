@@ -25,13 +25,14 @@
  *     session: { protection, email, userId, refreshToken, accessToken, expiresAt, member } | null,
  *     githubSession: { protection, userId, githubId, login, name, schema, refreshToken,
  *                      accessToken, expiresAt, member } | null,
+ *     organizations?: { "<host>|<GitHub number>": PersonRecord },
  *     githubSessionPaused?: true }
  *
  * - session is the email sign-in, githubSession the GitHub one; each mode uses its own. Version 1
  *   files (no welcomedProject, no githubSession) read as version 2. An older build reads only
  *   session, so it can never take a GitHub sign-in for an email one.
- * - Email mode does not use githubSession or welcomedProject and writes them back exactly as it
- *   found them, so a developer who switches back and forth keeps both sign-ins. It marks the file
+ * - Email mode does not use githubSession, welcomedProject or organizations and writes them back
+ *   exactly as it found them, so a developer who switches back and forth keeps both sign-ins. It marks the file
  *   githubSessionPaused while it holds a GitHub sign-in: nobody shows as signed in meanwhile, so when
  *   GitHub mode takes that sign-in up again it narrows its person's consent to that moment, as at a
  *   new sign-in. A verified email sign-in of another user replaces a GitHub sign-in it holds (the
@@ -50,6 +51,11 @@
  *   '0004' (threatlint_sync_me exists: organizations, no library membership in this version, so the
  *   library stays on this computer), '0001' (the members table decides, as for email), or null (not
  *   known yet: the publisher's membership checks ask again).
+ * - organizations is what each person of a 0004 project chose on this computer, and what the last
+ *   sync listed for them (organization-state.cjs; organizations.cjs runs the steps). It is read before
+ *   anything else of the file is judged, so it outlives a sign-out and a change of project. It never
+ *   holds a token, an email or a key, and is left out while it is empty. An older build drops it: this
+ *   computer then asks again.
  * - welcomedProject is the project whose welcome dialog was answered (Continue without signing in,
  *   or a sign-in): it is shown once per project.
  * - protection 'safeStorage': the two token fields hold base64 ciphertext of the secretBox Electron
@@ -97,6 +103,20 @@
  *   decryption, the refresh and the best-effort sign-outs in flight; after close() a late write
  *   never creates the storage folder again.
  *
+ * The person (GitHub mode). What the project answers for one person must never be taken for another's,
+ * nor for the same person's later sign-in: pin() names the stored sign-in, isCurrent(pin) says whether
+ * it still is the one, and everything that runs after an await for a 0004 project is asked again with
+ * the pin (withTokenFor does it before the token is used, before the retry, and after the answer).
+ * exclusive(pin, work) is the one queue of a sign-in: every sync and every organization step runs in
+ * it, one after the other, so an older sync answer never undoes a newer step. The rules that keep it
+ * from waiting for itself:
+ * - work gets a turn whose sync() runs a sync inside the queue. Every other way to a sync (syncMe,
+ *   checkMembership, a confirmation) waits for its own turn, so work never awaits one of those.
+ * - A refresh, or a 0001 library call, that finds the 0001 library gone asks for a sync and never
+ *   waits for it: the call itself may be running in the queue, and the sync may need that refresh.
+ * - A failed piece of work fails its caller only. The next one runs.
+ * - A new sign-in has a queue of its own, so it never waits for the last person's slow request.
+ *
  * GitHub sign-in in memory: at most one attempt (5 minutes: Supabase forgets the flow then), deleted
  * by takeAttempt before anything is awaited so two callbacks can never both exchange it; at most one
  * exchanged sign-in waiting for confirmation (2 minutes, then ended at the project). A new start
@@ -129,6 +149,12 @@ const {
   applySharingRule,
 } = require('./sharing-rule.cjs');
 const { adoptedProfile, UNKNOWN_PROFILE } = require('./legacy-profile.cjs');
+const {
+  readOrganizations,
+  boundPeople,
+  personKey,
+  atNewSignIn,
+} = require('./organization-state.cjs');
 const {
   createAttempt,
   authorizeUrl,
@@ -206,6 +232,8 @@ const TEXTS = Object.freeze({
   invalid_confirmation: () => 'Answer whether to continue as this GitHub account.',
   earlier_reports_not_yours: () =>
     'Reports saved on this computer before you signed in stay on this computer, because someone else has used Threatlint here.',
+  not_saved: () =>
+    'This change could not be saved on this computer. Free some disk space, or check that Threatlint may write to its data folder, then try again.',
   // Also the GitHub sign-in's text when the code could not be exchanged (exchangeFailure).
   library_unavailable: () => UNAVAILABLE,
 });
@@ -267,8 +295,25 @@ function emailOf(value) {
   return email;
 }
 
+/**
+ * Whether reading the 0001 library's members says that this library is not there any more: 0004 moves
+ * its table away (404), and a project may refuse what is left of it (42501).
+ */
+function libraryGone(error) {
+  return (
+    error instanceof SupabaseError &&
+    (error.kind === 'not_found' || (error.kind === 'forbidden' && error.code === '42501'))
+  );
+}
+
 const objectOf = value =>
   value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+
+/** value and everything in it, frozen. */
+function frozen(value) {
+  if (value && typeof value === 'object') Object.values(Object.freeze(value)).forEach(frozen);
+  return value;
+}
 
 /** The stored membership answer: { name, email }, false or null. */
 function memberOf(value) {
@@ -336,8 +381,8 @@ function createSharedSession({
 
   /**
    * What the file holds. session and githubSession are stored records (tokens as stored). In GitHub
-   * mode session is an email sign-in waiting to be ended; in email mode githubSession and
-   * welcomedProject are whatever the file held, written back unchanged.
+   * mode session is an email sign-in waiting to be ended; in email mode githubSession,
+   * welcomedProject and organizations are whatever the file held, written back unchanged.
    */
   const saved = {
     origin: null,
@@ -347,6 +392,7 @@ function createSharedSession({
     welcomedProject: null,
     session: null,
     githubSession: null,
+    organizations: undefined,
   };
   /** The session's plain tokens, once load() has read them; null while unread or unreadable. */
   let tokens = null;
@@ -379,6 +425,16 @@ function createSharedSession({
   let githubOffered = false;
   /** How many organizations the last 0004 sync listed, or null. */
   let organizations = null;
+  /** The queue of the current sign-in (exclusive): { epoch, tail }, tail settling with its last work. */
+  let queue = { epoch: 0, tail: Promise.resolve() };
+  /** The sync by which this membership check asked again which library the project runs, or null. */
+  let schemaAsked = null;
+  /** Told of each sync's outcome (onSynced), and of a sign-in stored or cleared (onPerson). */
+  const syncListeners = new Set();
+  const personListeners = new Set();
+  /** together(): how many calls of it run, and whether one of them had something to tell. */
+  let holding = 0;
+  let untold = false;
   /** The attempts takeAttempt handed out, each completed once. */
   const handedOut = new WeakSet();
   /** Best-effort sign-outs (and the email sign-in's clean-up) in flight, awaited by settle(). */
@@ -436,6 +492,9 @@ function createSharedSession({
           ? value.welcomedProject
           : null;
     else if (value.welcomedProject !== undefined) saved.welcomedProject = value.welcomedProject;
+    // Before the returns below: the next write would lose it for a person who is signed out.
+    saved.organizations =
+      method === 'github' ? readOrganizations(value.organizations) : value.organizations;
     const email = storedSession(value.session);
     // Email mode keeps the GitHub sign-in as the file had it, without reading it.
     const github =
@@ -568,7 +627,10 @@ function createSharedSession({
     };
   }
 
-  /** Writes the file from memory (sync, atomic, 0600). The stored sessions are written as stored. */
+  /**
+   * Writes the file from memory (sync, atomic, 0600). The stored sessions are written as stored.
+   * Throws the HttpError 500 not_saved, once the reason is logged.
+   */
   function write() {
     const content = {
       version: VERSION,
@@ -579,6 +641,11 @@ function createSharedSession({
       welcomedProject: saved.welcomedProject,
       session: saved.session,
       githubSession: saved.githubSession,
+      // Email mode has what the file held; undefined is left out of the JSON.
+      organizations:
+        method === 'github' && !Object.keys(saved.organizations || {}).length
+          ? undefined
+          : saved.organizations,
       // Email mode keeps a GitHub sign-in it does not use, and says so: GitHub mode then narrows that
       // person's consent when it takes the sign-in up again (read()).
       ...(method === 'email' && saved.githubSession ? { githubSessionPaused: true } : {}),
@@ -589,6 +656,18 @@ function createSharedSession({
       writeFileAtomic(file, `${JSON.stringify(content, null, 2)}\n`);
     } catch (error) {
       log(`Shared library: the sign-in file could not be saved (${error?.code || 'error'}).`);
+      throw refusal(TEXTS.not_saved(), 500, 'not_saved');
+    }
+  }
+
+  /** Sets one field of saved and writes the file; when that fails, memory is as before and this throws. */
+  function saveField(field, value) {
+    const before = saved[field];
+    saved[field] = value;
+    try {
+      write();
+    } catch (error) {
+      saved[field] = before;
       throw error;
     }
   }
@@ -792,6 +871,12 @@ function createSharedSession({
       saved.githubSession = null;
       endStoredSignIn(othersGitHub, 'the GitHub sign-in');
     }
+    if (method === 'github') {
+      // They start with the chooser, not with the notice of an earlier loss.
+      const key = personKey(config.host, person.githubId);
+      const record = atNewSignIn(saved.organizations?.[key]);
+      if (record) saved.organizations = { ...saved.organizations, [key]: record };
+    }
     narrowConsent(userId);
   }
 
@@ -950,12 +1035,14 @@ function createSharedSession({
    * and saves the file before anyone uses them. Saving may fail (logged); memory is updated anyway,
    * because the old refresh token is refused after the next rotation. expected is the stored session
    * the store replaces (a refresh's, a re-encryption's): when another took its place while the box
-   * was encrypting (a sign-out), nothing is stored and it throws signed_out. A new sign-in passes
-   * none: it replaces whatever is there. stillWanted, when given, is asked at the same moment: a
-   * confirmed GitHub sign-in that a sign-out or a new start overtook while the box was encrypting
-   * answers false, so it is never stored after the person's later choice. beforeStore, when given,
-   * runs once nothing can stop the store any more, before the record replaces the stored one and
-   * the file is written (a new sign-in's sharing rule, whose narrowed consent goes in that write).
+   * was encrypting (a sign-out), nothing is stored and it throws signed_out. What it carries over
+   * besides the tokens (carried) is read at that same moment, so nothing that a sync recorded while
+   * the box was encrypting is undone. A new sign-in passes none: it replaces whatever is there.
+   * stillWanted, when given, is asked at the same moment: a confirmed GitHub sign-in that a
+   * sign-out or a new start overtook while the box was encrypting answers false, so it is never
+   * stored after the person's later choice. beforeStore, when given, runs once nothing can stop the
+   * store any more, before the record replaces the stored one and the file is written (a new
+   * sign-in's sharing rule, whose narrowed consent goes in that write).
    */
   async function storeSession(plain, expected, stillWanted = null, beforeStore = null) {
     const protection = box ? 'safeStorage' : 'sealed';
@@ -971,6 +1058,9 @@ function createSharedSession({
         typeof sealedTokens.accessToken !== 'string')
     )
       throw new TypeError('The secret box answered no ciphertext');
+    if (expected !== undefined && active() !== expected) throw signedOutError();
+    if (stillWanted && !stillWanted()) throw signedOutError();
+    if (expected) plain = { ...plain, ...carried(expected) };
     const record =
       method === 'github'
         ? {
@@ -992,13 +1082,17 @@ function createSharedSession({
             expiresAt: plain.expiresAt,
             member: plain.member ?? null,
           };
-    if (expected !== undefined && active() !== expected) throw signedOutError();
-    if (stillWanted && !stillWanted()) throw signedOutError();
     beforeStore?.();
     if (expected === undefined) signIns++;
     saved[FIELD] = record;
     tokens = { refreshToken: plain.refreshToken, accessToken: plain.accessToken };
     unreadable = false;
+    if (expected === undefined && method === 'github') {
+      // The last person's refresh in flight answers nothing for this one, who must not wait for it.
+      refreshing = null;
+      schemaAsked = null;
+      tellPerson();
+    }
     writeQuietly();
   }
 
@@ -1009,6 +1103,7 @@ function createSharedSession({
     refreshing = null;
     notice = withNotice;
     organizations = null;
+    tellPerson();
     writeQuietly();
     emit();
   }
@@ -1171,6 +1266,10 @@ function createSharedSession({
 
   function emit() {
     if (closed) return;
+    if (holding) {
+      untold = true;
+      return;
+    }
     const snapshot = status();
     for (const listener of [...listeners]) {
       try {
@@ -1179,6 +1278,150 @@ function createSharedSession({
         log(`Shared library: a status listener failed: ${error?.message || error}`);
       }
     }
+  }
+
+  /** Runs work (synchronous) and tells the status listeners once, after it, whatever it changed. */
+  function together(work) {
+    holding++;
+    try {
+      return work();
+    } finally {
+      holding--;
+      if (!holding && untold) {
+        untold = false;
+        emit();
+      }
+    }
+  }
+
+  /** Tells listeners (synchronous) something; one that fails is logged and stops no other. */
+  function tell(told, what, ...args) {
+    for (const listener of [...told]) {
+      try {
+        listener(...args);
+      } catch (error) {
+        log(`Shared library: ${what} failed (${error?.code || error?.name || 'error'}).`);
+      }
+    }
+  }
+
+  const tellPerson = () => tell(personListeners, 'a sign-in listener');
+
+  function subscribe(told, listener) {
+    if (typeof listener !== 'function') throw new TypeError('A listener is required');
+    told.add(listener);
+    return () => told.delete(listener);
+  }
+
+  // ── The person, their queue and their organization record (GitHub mode) ───────────────────────
+
+  /**
+   * Who the stored sign-in is, { userId, githubId, epoch }, or null: in email mode, signed out, when
+   * the sign-in cannot be read here, and once closed. epoch counts the sign-ins stored this launch, so
+   * the same person's next sign-in is another one.
+   */
+  function pin() {
+    const session = active();
+    if (method !== 'github' || closed || !session || unreadable) return null;
+    return Object.freeze({
+      userId: session.userId,
+      githubId: session.githubId,
+      epoch: signIns,
+    });
+  }
+
+  function isCurrent(who) {
+    const current = pin();
+    return Boolean(
+      current &&
+      who &&
+      current.epoch === who.epoch &&
+      current.userId === who.userId &&
+      current.githubId === who.githubId,
+    );
+  }
+
+  function requireCurrent(who) {
+    if (!isCurrent(who)) throw signedOutError();
+  }
+
+  /**
+   * withToken for the sign-in who names, and no other: signed_out when it is not the current one
+   * before the token is used, before the retry with a refreshed token, or once the project answered
+   * (also with a refusal, which then is not this person's).
+   */
+  async function withTokenFor(who, work) {
+    requireCurrent(who);
+    let answer;
+    try {
+      answer = await withToken(token => {
+        requireCurrent(who);
+        return work(token);
+      });
+    } catch (error) {
+      requireCurrent(who);
+      throw error;
+    }
+    requireCurrent(who);
+    return answer;
+  }
+
+  /**
+   * Runs work(turn) after everything queued before it for this sign-in, and answers what it does.
+   * signed_out, without running it, when the sign-in is replaced or gone before its turn.
+   * turn.sync() is a sync inside this turn; work must not await any other sync, nor exclusive().
+   */
+  function exclusive(who, work) {
+    if (!isCurrent(who)) return Promise.reject(signedOutError());
+    if (queue.epoch !== who.epoch) queue = { epoch: who.epoch, tail: Promise.resolve() };
+    const running = queue.tail.then(() => {
+      requireCurrent(who);
+      return work({ sync: () => syncNow(who) });
+    });
+    // The tail never rejects: a failed piece of work must not stop the ones after it.
+    queue.tail = running.then(
+      () => undefined,
+      () => undefined,
+    );
+    return running;
+  }
+
+  /** The person's organization record as saved, a frozen copy, or null (none, or not current). */
+  function organizationRecord(who) {
+    if (!isCurrent(who)) return null;
+    const record = saved.organizations?.[personKey(config.host, who.githubId)];
+    return record ? frozen(structuredClone(record)) : null;
+  }
+
+  /**
+   * Replaces the person's record with change(record | null), saves it and tells the listeners. When
+   * it cannot be saved, memory keeps the record before it and this throws, so what the Workbench
+   * shows is always what a restart shows. Answers the new record (a frozen copy).
+   */
+  function updateOrganizationRecord(who, change) {
+    requireCurrent(who);
+    const key = personKey(config.host, who.githubId);
+    const next = change(organizationRecord(who));
+    saveField('organizations', boundPeople({ ...saved.organizations, [key]: next }, key));
+    emit();
+    return organizationRecord(who);
+  }
+
+  /**
+   * Whether this person may choose to share reports saved here earlier: the sharing rule, applied
+   * now. false on a restricted store, and for a sign-in that is not the current one.
+   */
+  function mayShareEarlier(who) {
+    if (!isCurrent(who)) return false;
+    const wasRestricted = restrictedNow();
+    const restricted = applyRule(storedPerson(), { record: false });
+    if (restricted && !wasRestricted) emit();
+    return !restricted;
+  }
+
+  /** Which library the project runs, as the stored sign-in knows it: '0001', '0004' or null. */
+  function schema() {
+    return pin() ? active().schema : null;
   }
 
   /** The session of a verify, PKCE or refresh answer, or a SupabaseError when it is not one. */
@@ -1271,22 +1514,27 @@ function createSharedSession({
     // Saved before the new access token is used: the old refresh token only gives back this pair,
     // and is refused after the next rotation. Dropped (signed_out) when the session was signed out
     // while the box encrypted.
-    await storeSession({ ...next, ...carried(session) }, session);
+    await storeSession(next, session);
     // Only the 0001 library has a membership to re-read; a 0004 sync is the publisher's to make.
     if (method === 'email' || session.schema === '0001')
       try {
         recordMembership(next.userId, await readMembership(next.accessToken, next.userId));
       } catch (error) {
         log(`Shared library: membership could not be read after a refresh (${reasonOf(error)}).`);
+        if (libraryGone(error)) askSchemaAgain(pin());
       }
     return next.accessToken;
   }
 
   /** The one refresh in flight, joined by every caller. */
   function refreshOnce() {
-    refreshing ||= refresh().finally(() => {
-      refreshing = null;
-    });
+    if (!refreshing) {
+      const running = refresh().finally(() => {
+        // Not a later one: a sign-out or a new sign-in forgets this refresh while it runs.
+        if (refreshing === running) refreshing = null;
+      });
+      refreshing = running;
+    }
     return refreshing;
   }
 
@@ -1313,6 +1561,38 @@ function createSharedSession({
       if (!(error instanceof SupabaseError) || error.kind !== 'unauthorized') throw error;
       return work(await accessToken({ refused: token }));
     }
+  }
+
+  /**
+   * withToken for the 0001 library's calls. One that the project does not know (PGRST202) may mean
+   * that its owner moved to organizations while this person was signed in: the project is asked.
+   */
+  async function withLibraryToken(work) {
+    const who = pin();
+    try {
+      return await withToken(work);
+    } catch (error) {
+      if (error instanceof SupabaseError && error.code === 'PGRST202') askSchemaAgain(who);
+      throw error;
+    }
+  }
+
+  /**
+   * Syncs, at most once per membership check, when a 0001 project may have become a 0004 one, and
+   * answers that sync. Only the check waits for it; a refresh or a library call that found out never
+   * does (see the queue's rules in the header). The schema stays as it was when the sync fails.
+   */
+  function askSchemaAgain(who) {
+    if (!schemaAsked && isCurrent(who) && active().schema === '0001') {
+      const asked = sync(who);
+      schemaAsked = asked;
+      inBackground(() =>
+        asked.catch(error =>
+          log(`Shared library: the project could not be asked again (${reasonOf(error)}).`),
+        ),
+      );
+    }
+    return schemaAsked;
   }
 
   /** Refuses a step of the other sign-in method. */
@@ -1746,7 +2026,7 @@ function createSharedSession({
     // Signed out since it was stored (the sign-out ended it at the project): nothing to ask.
     if (active()?.userId === plain.userId)
       try {
-        await sync(plain.userId, { atSignIn: true });
+        await sync(pin(), { atSignIn: true });
       } catch (error) {
         // The project could not be reached: signed in, its schema unknown until a later check.
         log(`Shared library: the account could not be checked after sign-in (${reasonOf(error)}).`);
@@ -1780,22 +2060,28 @@ function createSharedSession({
   }
 
   /**
-   * One threatlint_sync_me() for the stored GitHub sign-in of userId, and what its answer means:
+   * One threatlint_sync_me() for the stored GitHub sign-in of who, inside its queue (exclusive), and
+   * what its answer means:
    * 200 is a 0004 project (person recorded, the organization count kept, no library membership);
    * 404 PGRST202 a 0001 project (the members row decides); 403 not_signed_in (another sign-in
-   * method on the account) and 400 limit (no new people today) sign out locally; a person whose
-   * GitHub account number is not the identity's is refused. Anything else (network, 5xx, timeout)
-   * throws, and the schema stays as it was. Answers the sync answer, or null.
+   * method on the account) signs out locally, and so does 400 limit (no new people today) at a
+   * sign-in or while the schema is not known: a person the project knows already stays signed in;
+   * a person whose GitHub account number is not the identity's is refused. Anything else (network,
+   * 5xx, timeout) throws, and the schema stays as it was. On a 0004 project the outcome, { answer } or
+   * { error }, goes to the onSynced listeners before the status listeners are told, once, of both.
+   * Answers the sync answer, or null. signed_out when who was replaced meanwhile: nothing is kept.
    */
-  async function sync(userId, { atSignIn = false } = {}) {
-    let answer;
+  async function syncNow(who, { atSignIn = false } = {}) {
+    const { userId } = who;
+    let value;
     try {
-      answer = await withToken(token => client.rpc('threatlint_sync_me', {}, { token }));
+      value = await withTokenFor(who, token => client.rpc('threatlint_sync_me', {}, { token }));
     } catch (error) {
+      requireCurrent(who);
       if (!(error instanceof SupabaseError)) throw error;
       if (error.kind === 'not_found' && error.code === 'PGRST202') {
         recordChanges(userId, { schema: '0001' });
-        const read = () => withToken(token => readMembership(token, userId));
+        const read = () => withTokenFor(who, token => readMembership(token, userId));
         if (atSignIn) await readMembershipAfterSignIn(userId, read);
         else recordMembership(userId, await read());
         return null;
@@ -1804,39 +2090,62 @@ function createSharedSession({
         refuseAccount(userId, 'not_signed_in');
         return null;
       }
-      if (error.kind === 'refused' && error.code === 'limit') {
+      const newcomer = atSignIn || active().schema === null;
+      if (error.kind === 'refused' && error.code === 'limit' && newcomer) {
         refuseAccount(userId, 'limit');
         return null;
       }
+      if (active().schema === '0004')
+        together(() => {
+          tell(syncListeners, 'a sync listener', { error }, who);
+          emit();
+        });
       throw error;
     }
     const session = active();
-    if (!session || session.userId !== userId) return null;
-    const value = objectOf(answer);
-    const person = objectOf(value?.person);
+    const answer = objectOf(value);
+    const person = objectOf(answer?.person);
     if (!person || String(person.githubId) !== session.githubId) {
       log('Shared library: the project named another GitHub account than the sign-in did.');
       refuseAccount(userId, 'identity');
       return null;
     }
     const said = typeof person.login === 'string' ? person.login.toLowerCase() : '';
-    organizations = Array.isArray(value.organizations) ? value.organizations.length : 0;
-    recordChanges(userId, {
-      schema: '0004',
-      member: null,
-      login: LOGIN.test(said) ? said : session.login,
+    together(() => {
+      organizations = Array.isArray(answer.organizations) ? answer.organizations.length : 0;
+      recordChanges(userId, {
+        schema: '0004',
+        member: null,
+        login: LOGIN.test(said) ? said : session.login,
+      });
+      tell(syncListeners, 'a sync listener', { answer }, who);
+      emit();
     });
-    emit();
-    return value;
+    return answer;
   }
 
-  /** threatlint_sync_me() for the stored GitHub sign-in (see sync); null when signed out. */
+  /**
+   * syncNow after everything queued for this sign-in. A sign-in replaced or ended meanwhile answers
+   * null: what the project said, or refused, was for the one before.
+   */
+  async function sync(who, options) {
+    try {
+      return await exclusive(who, () => syncNow(who, options));
+    } catch (error) {
+      if (!isCurrent(who)) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * threatlint_sync_me() for the stored GitHub sign-in (see syncNow); null when signed out. Never
+   * awaited by work that runs in exclusive(): that has its turn's sync().
+   */
   async function syncMe() {
     requireMethod('github');
     await load();
-    const session = active();
-    if (!session || unreadable) return null;
-    return sync(session.userId);
+    const who = pin();
+    return who ? sync(who) : null;
   }
 
   /** The welcome dialog was answered (Continue without signing in): never shown again for this project. */
@@ -1853,18 +2162,30 @@ function createSharedSession({
 
   /**
    * Re-reads membership: the member ({ id, name, email }) or null; throws when it cannot be read. A
-   * GitHub sign-in on a 0004 project, or one whose project is not known yet, syncs instead.
+   * GitHub sign-in on a 0004 project, or one whose project is not known yet, syncs instead; so does
+   * one whose 0001 library is not there any more, once, and the answer says which library it is now.
    */
   async function checkMembership() {
     await load();
     const session = active();
     if (!session || unreadable) return null;
-    if (method === 'github' && session.schema !== '0001') {
-      await sync(session.userId);
+    if (method === 'email') {
+      const membership = await withToken(token => readMembership(token, session.userId));
+      recordMembership(session.userId, membership);
       return member();
     }
-    const membership = await withToken(token => readMembership(token, session.userId));
-    recordMembership(session.userId, membership);
+    const who = pin();
+    schemaAsked = null;
+    if (session.schema === '0001')
+      try {
+        const read = token => readMembership(token, who.userId);
+        recordMembership(who.userId, await withTokenFor(who, read));
+      } catch (error) {
+        if (!libraryGone(error)) throw error;
+        // The token refresh of that read may have asked already: one sync answers for both.
+        await askSchemaAgain(who);
+      }
+    else await sync(who);
     return member();
   }
 
@@ -1939,10 +2260,10 @@ function createSharedSession({
       throw refusal(TEXTS.earlier_reports_not_yours(), 409, 'earlier_reports_not_yours');
     }
     // Consent widens only by an explicit answer: "only new" after an earlier answer keeps that
-    // answer's shareFrom. Each new sign-in narrows it (signedInHere).
-    if (shareExisting) saved.consent[key] = 0;
-    else if (!Object.hasOwn(saved.consent, key)) saved.consent[key] = now();
-    write();
+    // answer's shareFrom. Each new sign-in narrows it (signedInHere). An answer that cannot be saved
+    // shares nothing.
+    const earlier = Object.hasOwn(saved.consent, key) ? saved.consent[key] : now();
+    saveField('consent', { ...saved.consent, [key]: shareExisting ? 0 : earlier });
     emit();
     return status();
   }
@@ -1962,11 +2283,16 @@ function createSharedSession({
     return saved.origin;
   }
 
-  function onChange(listener) {
-    if (typeof listener !== 'function') throw new TypeError('A listener is required');
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }
+  const onChange = listener => subscribe(listeners, listener);
+
+  /**
+   * listener({ answer } | { error }, pin) after each sync of a 0004 project, synchronously and inside
+   * the queue: it must not wait for another sync.
+   */
+  const onSynced = listener => subscribe(syncListeners, listener);
+
+  /** listener() as soon as a GitHub sign-in is stored or the stored sign-in is cleared. */
+  const onPerson = listener => subscribe(personListeners, listener);
 
   /**
    * Resolves once the decryption, the refresh and the best-effort sign-outs in flight (if any) have
@@ -1981,6 +2307,8 @@ function createSharedSession({
   function close() {
     closed = true;
     listeners.clear();
+    syncListeners.clear();
+    personListeners.clear();
     if (attempt) timers.clearTimeout(attempt.timer);
     if (pending) timers.clearTimeout(pending.timer);
   }
@@ -2003,7 +2331,17 @@ function createSharedSession({
     markWelcomed,
     signOut,
     accessToken,
-    withToken,
+    withToken: method === 'github' ? withLibraryToken : withToken,
+    withTokenFor,
+    pin,
+    isCurrent,
+    exclusive,
+    schema,
+    organizationRecord,
+    updateOrganizationRecord,
+    mayShareEarlier,
+    onSynced,
+    onPerson,
     checkMembership,
     member,
     origin,
@@ -2021,6 +2359,7 @@ module.exports = {
   forgetStoredSession,
   TEXTS,
   NOTICES,
+  UNAVAILABLE,
   FILE,
   VERSION,
   REFRESH_MARGIN_MS,

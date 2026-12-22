@@ -24,6 +24,10 @@
  *                 session answers them; takeStart answers only the project's own authorize URL;
  *                 startTaken(startId) whether a refused start id is the live attempt's own, used;
  *     syncMe():   threatlint_sync_me() for the stored GitHub sign-in (session.cjs)
+ *     organizations: { refresh({ check }), create({ name, request }), accept(id), decline(id),
+ *                 open(id), leave(id), notNow() }: the steps of the person's organizations on a 0004
+ *                 project (organizations.cjs), what the /api/shared-library/organizations routes
+ *                 (lib/routes/shared-organizations.cjs) answer, each the status JSON
  *   }
  *
  * It is null (the Workbench stays local and GET /api/shared-library says off) without a storage
@@ -32,7 +36,7 @@
  * marks a GitHub sign-in saved in the store paused once it listens (session-file.cjs
  * pauseStoredGitHubSession), so that sign-in is not taken up later on its person's earlier answer.
  *
- * The session, repository and publisher are made (and their modules required) only by start(), which
+ * The session, repository, publisher and organizations are made (and their modules required) only by start(), which
  * server.js calls once its server is listening: the default Workbench that requiring server.js
  * builds (the desktop app builds its own) never listens, so it never reads the sign-in file, holds a
  * timer or calls the project. The one injection point is integrations.sharedLibrary = { fetchImpl, now,
@@ -42,9 +46,9 @@
  * Workbench's own one-time sign-in start link in the system browser; and focus, which brings the
  * window forward when a GitHub sign-in waits for the person's Continue. Tests pass a fake project's
  * fetchImpl, a clock and timers: { setTimeout, clearTimeout } for the sign-in's attempt and
- * confirmation, which server.js also gives the callback route), plus timings for tests
- * ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }, and requestMs: the client's base
- * timeout of one request).
+ * confirmation and the organizations' repeated syncs, which server.js also gives the callback route),
+ * plus timings for tests ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }, and
+ * requestMs: the client's base timeout of one request).
  */
 const { sharedLibraryConfig } = require('./config.cjs');
 const { createLibrarySwitch } = require('./switch.cjs');
@@ -90,7 +94,7 @@ function createSharedLibrary({
     closed = false,
     unsubscribe = null;
 
-  /** The client, session, repository and publisher, made on first use (start(), or a route). */
+  /** The client, session, repository, publisher and organizations, made on first use (start(), or a route). */
   function build() {
     if (parts) return parts;
     if (closed) throw Object.assign(new Error(NOT_STARTED), { status: 503 });
@@ -98,6 +102,7 @@ function createSharedLibrary({
     const { createSharedSession } = require('./session.cjs');
     const { createSupabaseRepository } = require('./repository.cjs');
     const { createSharedPublisher } = require('./publisher.cjs');
+    const { createOrganizations } = require('./organizations.cjs');
     const now = typeof options.now === 'function' ? options.now : Date.now;
     const { requestMs, ...timings } = options.timings || {};
     const client = createSupabaseClient({
@@ -127,7 +132,14 @@ function createSharedLibrary({
       log,
       timings,
     });
-    parts = { client, session, publisher };
+    const organizations = createOrganizations({
+      session,
+      client,
+      now,
+      ...(timersOf(options.timers) ? { timers: options.timers } : {}),
+      log,
+    });
+    parts = { client, session, publisher, organizations };
     return parts;
   }
 
@@ -169,20 +181,23 @@ function createSharedLibrary({
   }
 
   /**
-   * GET /api/shared-library: the session's status plus consent.existing, lastSync and, while active,
+   * GET /api/shared-library: the session's status plus consent.existing, lastSync, organization (on
+   * a 0004 project: the person's organizations, organizations.cjs block()) and, while active,
    * unshared (reports saved here before "share only new reports", which are never published). From
    * memory and this computer's library; never waits on the project. On a restricted store
    * consent.existing is 0: none of those reports can be shared from it, so the consent question
    * offers no "share them all".
    */
   function status() {
-    const { session, publisher } = build();
+    const { session, publisher, organizations } = build();
     const answer = { ...session.status() };
     if (answer.consent?.needed)
       answer.consent = { needed: true, existing: answer.restricted === true ? 0 : existing() };
     const lastSync = publisher.lastSync();
     if (lastSync && answer.state === 'signed_in') answer.lastSync = lastSync;
     if (answer.active) answer.unshared = publisher.unshared();
+    const organization = organizations.block();
+    if (organization) answer.organization = organization;
     return answer;
   }
 
@@ -205,16 +220,21 @@ function createSharedLibrary({
   }
 
   /**
-   * Stops publishing, then waits (bounded) for the session's work in flight, so a rotated refresh
-   * token is saved before the app quits and nothing is written after close() resolves.
+   * Stops publishing, then waits (bounded) for the session's work and the organization steps in
+   * flight, so a rotated refresh token, and the choice a step made at the project, are saved before
+   * the app quits, and nothing is written after close() resolves.
    */
   async function close() {
     if (closed) return;
     closed = true;
     unsubscribe?.();
     if (!parts) return;
+    parts.organizations.close();
     await parts.publisher.close();
-    await atMost(parts.session.settle(), SESSION_WAIT_MS);
+    await atMost(
+      Promise.all([parts.session.settle(), parts.organizations.settle()]),
+      SESSION_WAIT_MS,
+    );
     // A request still in flight (a hung refresh or download) is aborted, not left to its time limit.
     parts.client.close();
     parts.session.close();
@@ -258,6 +278,15 @@ function createSharedLibrary({
     completeGitHubSignIn: (attempt, outcome) =>
       build().session.completeGitHubSignIn(attempt, outcome),
     syncMe: async () => build().session.syncMe(),
+    organizations: {
+      refresh: step(({ organizations }, options) => organizations.refresh(options)),
+      create: step(({ organizations }, options) => organizations.create(options)),
+      accept: step(({ organizations }, org) => organizations.accept(org)),
+      decline: step(({ organizations }, org) => organizations.decline(org)),
+      open: step(({ organizations }, org) => organizations.open(org)),
+      leave: step(({ organizations }, org) => organizations.leave(org)),
+      notNow: step(({ organizations }) => organizations.notNow()),
+    },
   };
   return api;
 }

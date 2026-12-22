@@ -38,7 +38,8 @@
  * is lib/routes/github-sign-in.cjs.
  *
  * Every POST that succeeds answers the status; a refused step answers { error, code } with its
- * HTTP status. One refusal changes the state: verify for an account that is not a member of the
+ * HTTP status: consent, welcome and dismiss 500 not_saved when this computer could not save the
+ * change. One refusal changes the state: verify for an account that is not a member of the
  * library answers 403 { error, code: 'not_member' } and keeps the session signed in as not_member,
  * so the page reads the status again (GET) to show the remedy and Sign out.
  *
@@ -56,7 +57,11 @@
  *     membership?: 'none' (0004), person: { githubId, login, name } | null, welcome,
  *     signIn?: { expiresAt, opened, link, finishing? }, confirm?: { githubId, login, name, expiresAt },
  *     error?: { code, message }, user, consent?, restricted, active, bannerDismissed, lastSync?,
- *     notice?, unshared?, protection, organizations? }
+ *     notice?, unshared?, protection, organizations?, organization? }
+ *
+ * organizations is how many organizations the last sync of a 0004 project listed. organization is
+ * there on a 0004 project only: the person's organizations and the open one, from memory
+ * (lib/shared-library/organizations.cjs block()). Its steps are lib/routes/shared-organizations.cjs.
  *
  * signIn.link is the one-time local start link while it is unused (null once used): the page offers
  * it when no browser was opened (opened false), and offers to open it again while it stays unused. It never carries a token, the PKCE verifier or
@@ -73,30 +78,8 @@
  * Without a configured project only { configured: false, state: 'off' } answers (with configError
  * when a value is set but not valid), and every POST is 409 shared_library_off.
  */
-const { handle, HttpError } = require('../http.cjs');
-
-const OFF = 'No team library is configured for this Workbench.';
-const UNREACHABLE =
-  'The shared library could not be reached. Check your connection and try again shortly.';
-
-function refusal(message, status, code) {
-  return Object.assign(new HttpError(message, status), { code });
-}
-
-/** The answer for a failed step: a Workbench HttpError as it is, anything else 503 (logged). */
-function answerable(error, log) {
-  if (
-    error instanceof HttpError &&
-    Number.isInteger(error.status) &&
-    error.status >= 400 &&
-    error.status < 600
-  )
-    return error;
-  log(
-    `Shared library: a request failed (${[error?.kind, error?.code].filter(Boolean).join(' ') || error?.name || 'error'}).`,
-  );
-  return refusal(UNREACHABLE, 503, 'library_unavailable');
-}
+const { handle } = require('../http.cjs');
+const { routeSteps, UNREACHABLE } = require('../shared-library/route-step.cjs');
 
 /**
  * shared: the shared library (createSharedLibrary), or null when none is configured; configError:
@@ -115,17 +98,7 @@ function registerSharedLibraryRoutes(
     '/api/shared-library',
     handle(() => (shared ? shared.status() : off)),
   );
-  const body = req =>
-    req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const step = work =>
-    handle(async req => {
-      if (!shared) throw refusal(OFF, 409, 'shared_library_off');
-      try {
-        return await work(body(req), req);
-      } catch (error) {
-        throw answerable(error, log);
-      }
-    });
+  const step = routeSteps(shared, log);
   app.post(
     '/api/shared-library/code',
     step(({ email }) => shared.requestCode(email)),

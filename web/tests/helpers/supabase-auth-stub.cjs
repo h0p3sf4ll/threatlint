@@ -41,6 +41,13 @@
  * next requests of that name waiting until release(). stub.now is the stub's own clock (code
  * expiry), Date.now unless a test replaces it.
  *
+ * stub.extend(handler) adds the parts of a project this stub does not have (helpers/
+ * supabase-orgs-fake.cjs adds organizations): handler(call, account) answers { status, body, headers }
+ * or null, for a request the stub does not know (account is null without a known access token), and
+ * for a signed-in caller's sync_me and members, which the stub answers itself when no handler wants
+ * to. Handlers are asked in the order they were added; the first answer is sent. The apikey is
+ * checked, and stub.failures and stub.hold apply, before any handler is asked.
+ *
  * stub.browse(startLink, outcome) is the browser: it GETs the Workbench's start link (expecting
  * 302), GETs the authorize URL it leads to without following redirects (as outcome's account), then
  * GETs the Location (the Workbench callback) with the real Host header and Sec-Fetch-Site:
@@ -213,6 +220,7 @@ async function startSupabaseAuthStub(
     expiresIn = 3600,
   } = {},
 ) {
+  const handlers = [];
   const stub = {
     url: PROJECT_URL,
     host: HOST,
@@ -247,6 +255,21 @@ async function startSupabaseAuthStub(
     next: null,
     issued: 0,
   };
+
+  /** handler(call, account) => { status, body, headers } | null, asked as the header says. */
+  stub.extend = handler => {
+    if (typeof handler !== 'function') throw new TypeError('stub.extend needs a function');
+    handlers.push(handler);
+  };
+
+  /** The first answer of the handlers, or null when none wants to answer. */
+  async function extended(call, account) {
+    for (const handler of handlers) {
+      const reply = await handler(call, account);
+      if (reply) return reply;
+    }
+    return null;
+  }
 
   /** A code for user bound to challenge, as /authorize mints one after GitHub answers. */
   stub.mint = ({ challenge, user: account = stub.user }) => {
@@ -434,10 +457,14 @@ async function startSupabaseAuthStub(
       return { status: 204, headers: {}, body: null };
     }
     if (call.name === 'sync_me' && req.method === 'POST')
-      return account ? syncAnswer(account) : restError(401, 'PGRST301', 'JWT expired');
+      return account
+        ? (await extended(call, account)) || syncAnswer(account)
+        : restError(401, 'PGRST301', 'JWT expired');
     if (call.name === 'members' && req.method === 'GET')
-      return account ? memberRows(url, account) : restError(401, 'PGRST301', 'JWT expired');
-    return json(404, { message: 'unknown' });
+      return account
+        ? (await extended(call, account)) || memberRows(url, account)
+        : restError(401, 'PGRST301', 'JWT expired');
+    return (await extended(call, account)) || json(404, { message: 'unknown' });
   }
 
   const server = http.createServer(async (req, res) => {

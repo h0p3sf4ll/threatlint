@@ -119,6 +119,7 @@ describe('Feature: with a launch secret, the Workbench answers only requests tha
     ['GET', '/API/shared-library'],
     ['POST', '/Api/shared-library/consent', { shareExisting: true }],
     ['POST', '/Api/shared-library/sign-in', {}],
+    ['POST', '/Api/shared-library/organizations/open', { organization: 'org_acme' }],
     ['GET', '/api/Library/reports'],
     ['GET', '/api'],
     ['GET', '/internal/activity'],
