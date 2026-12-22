@@ -327,6 +327,105 @@ describe('Feature: starting, cancelling and expiring a GitHub sign-in', () => {
     assert.match(failing.logs.join('\n'), /browser could not be opened \(ENOENT\)/);
   });
 
+  it('Scenario: Given an opener and an unused start link, when the person asks to open it again, then the same link is opened again and the deadline stays; once the link is used, nothing more is opened', async t => {
+    const opened = [];
+    const { session, stub, advance } = await setup(t, {
+      session: { openExternal: async link => opened.push(link) },
+    });
+    const started = await session.startGitHubSignIn({ port: PORT });
+    advance(12_000);
+    const again = await session.reopenGitHubSignIn();
+    assert.deepEqual(opened, [started.signIn.link, started.signIn.link]);
+    assert.equal(again.state, 'signing_in');
+    assert.equal(again.signIn.opened, true);
+    assert.equal(again.signIn.link, started.signIn.link);
+    assert.equal(again.signIn.expiresAt, started.signIn.expiresAt, 'no new deadline');
+    assert.equal(session.startTaken(startIdOf(again)), false, 'not used yet');
+    assert.ok(session.takeStart(startIdOf(again)), 'the link still works once');
+    assert.equal(session.startTaken(startIdOf(again)), true, 'a second tab of this sign-in');
+    assert.equal(session.startTaken('A'.repeat(22)), false, 'another id is not');
+    const used = await session.reopenGitHubSignIn();
+    assert.equal(opened.length, 2, 'a used link is not opened again');
+    assert.equal(used.signIn.link, null);
+    assert.equal(callsNamed(stub, 'settings').length, 1, 'the project is not asked again');
+    session.cancelGitHubSignIn();
+    assert.equal(session.startTaken(startIdOf(again)), false, 'once the attempt is over');
+  });
+
+  it('Scenario: Given the opener fails when the link is opened again, then opened is false, the attempt stays, and the log holds no link', async t => {
+    let fails = false;
+    const { session, logs } = await setup(t, {
+      session: {
+        openExternal: async () => {
+          if (fails)
+            throw Object.assign(new Error('no browser for http://127.0.0.1/auth'), {
+              code: 'ENOENT',
+            });
+          return true;
+        },
+      },
+    });
+    const started = await session.startGitHubSignIn({ port: PORT });
+    fails = true;
+    const again = await session.reopenGitHubSignIn();
+    assert.equal(again.state, 'signing_in');
+    assert.equal(again.signIn.opened, false, 'the page offers the link to copy instead');
+    assert.equal(again.signIn.link, started.signIn.link);
+    assert.equal(logs.join('\n').includes('127.0.0.1'), false);
+    assert.match(logs.join('\n'), /browser could not be opened \(ENOENT\)/);
+    const refused = await (async () => {
+      fails = false;
+      return session.reopenGitHubSignIn();
+    })();
+    assert.equal(refused.signIn.opened, true, 'a later open that works says so');
+  });
+
+  it('Scenario: Given no sign-in in progress, a cancelled or expired one, or no opener, when the person asks to open the link again, then nothing is opened and the status is answered as it is', async t => {
+    const opened = [];
+    const { session, advance } = await setup(t, {
+      session: { openExternal: async link => opened.push(link) },
+    });
+    assert.equal((await session.reopenGitHubSignIn()).state, 'signed_out');
+    await session.startGitHubSignIn({ port: PORT });
+    session.cancelGitHubSignIn();
+    assert.equal((await session.reopenGitHubSignIn()).state, 'signed_out');
+    await session.startGitHubSignIn({ port: PORT });
+    advance(5 * 60_000 + 1);
+    assert.equal((await session.reopenGitHubSignIn()).signIn, undefined);
+    assert.equal(opened.length, 2, 'only the two starts opened the browser');
+    const bare = await setup(t);
+    const started = await bare.session.startGitHubSignIn({ port: PORT });
+    const again = await bare.session.reopenGitHubSignIn();
+    assert.equal(again.signIn.opened, false);
+    assert.equal(again.signIn.link, started.signIn.link);
+  });
+
+  it('Scenario: Given the link is being opened again, when a new sign-in starts meanwhile, then the new attempt keeps its own opened', async t => {
+    let release;
+    let calls = 0;
+    const { session } = await setup(t, {
+      session: {
+        openExternal: async () => {
+          calls += 1;
+          if (calls !== 2) return true;
+          await new Promise(resolve => {
+            release = resolve;
+          });
+          return false;
+        },
+      },
+    });
+    const first = await session.startGitHubSignIn({ port: PORT });
+    const reopening = session.reopenGitHubSignIn();
+    await new Promise(resolve => setImmediate(resolve));
+    const second = await session.startGitHubSignIn({ port: PORT });
+    assert.notEqual(second.signIn.link, first.signIn.link);
+    release();
+    const answered = await reopening;
+    assert.equal(answered.signIn.link, second.signIn.link);
+    assert.equal(answered.signIn.opened, true, 'the first attempt’s failed open changes nothing');
+  });
+
   it('Scenario: Given an attempt, when another starts, then the first start id and nonce are refused and the second works', async t => {
     const { session } = await setup(t);
     const first = await session.startGitHubSignIn({ port: PORT });
@@ -415,6 +514,7 @@ describe('Feature: starting, cancelling and expiring a GitHub sign-in', () => {
     const email = make({ config: { url: stub.url, key: stub.key, host: HOST, signIn: 'email' } });
     for (const step of [
       () => email.startGitHubSignIn({ port: PORT }),
+      () => email.reopenGitHubSignIn(),
       () => email.cancelGitHubSignIn(),
       () => email.confirmGitHubSignIn(true),
       () => email.markWelcomed(),
@@ -426,6 +526,7 @@ describe('Feature: starting, cancelling and expiring a GitHub sign-in', () => {
       assert.equal(error.message, 'This team library signs in with an email code.');
     }
     assert.equal(email.takeStart('A'.repeat(22)), null);
+    assert.equal(email.startTaken('A'.repeat(22)), false);
     assert.equal(email.takeAttempt('A'.repeat(22)), null);
     assert.equal(email.status().method, undefined, 'the email status is unchanged');
     const github = make();

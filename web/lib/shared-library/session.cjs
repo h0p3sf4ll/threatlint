@@ -9,9 +9,9 @@
  * - 'email' (the default): an emailed one-time code (requestCode, verifyCode), the 0001 library's
  *   sign-in. The GitHub steps answer 409 wrong_method.
  * - 'github': GitHub through Supabase's PKCE flow with a loopback redirect (github-sign-in.cjs).
- *   startGitHubSignIn arms one attempt; the Workbench's start route hands the browser on once
- *   (takeStart), its callback route takes the attempt (takeAttempt) and completeGitHubSignIn
- *   exchanges the code. The exchanged sign-in is only held, in memory, until the person confirms
+ *   startGitHubSignIn arms one attempt, and reopenGitHubSignIn opens its start link again while it
+ *   is unused; the Workbench's start route hands the browser on once (takeStart), its callback
+ *   route takes the attempt (takeAttempt) and completeGitHubSignIn exchanges the code. The exchanged sign-in is only held, in memory, until the person confirms
  *   it is their account in the Workbench (confirmGitHubSignIn): Supabase does not bind a flow to a
  *   browser, so anyone who learns an attempt could otherwise deliver their own sign-in to it. Then
  *   threatlint_sync_me() says which library the project runs (below). The email steps answer 409
@@ -285,7 +285,8 @@ function memberOf(value) {
  * for it).
  *
  * GitHub mode only: openExternal(link) opens the one-time start link in the system browser
- * (Electron; without it the page offers the link itself); focus() brings the Workbench window to
+ * (Electron; without it the page offers the link itself), at the start and again when the person
+ * asks while the link is unused (reopenGitHubSignIn); focus() brings the Workbench window to
  * the front when an exchanged sign-in waits for the person. Both modes: adoptedFrom is the id (32
  * hex) of the 18 December per-account folder this store was adopted from
  * (desktop/store-migration.cjs), 'unknown' (legacy-profile.cjs UNKNOWN_PROFILE: adopted from such a
@@ -1508,12 +1509,37 @@ function createSharedSession({
     attempt = next;
     emit();
     if (typeof openExternal === 'function') {
-      try {
-        next.opened = (await openExternal(startLink(port, next.startId))) !== false;
-      } catch (error) {
-        next.opened = false;
-        log(`Shared library: the browser could not be opened (${error?.code || 'error'}).`);
-      }
+      next.opened = await openStart(next);
+      emit();
+    }
+    return status();
+  }
+
+  /** Opens the attempt's start link with the opener: whether it did. Logs never hold the link. */
+  async function openStart(current) {
+    try {
+      return (await openExternal(startLink(current.port, current.startId))) !== false;
+    } catch (error) {
+      log(`Shared library: the browser could not be opened (${error?.code || 'error'}).`);
+      return false;
+    }
+  }
+
+  /**
+   * Opens the sign-in's start link in the browser again, for a browser that was launched but never
+   * loaded it (the page offers this while the link stays unused). Only the live attempt's own link,
+   * through the same opener; nothing once the link is used or the attempt is over, nor without an
+   * opener (npm start: the page holds the link). It arms nothing and leaves the deadline as it was.
+   * A failure leaves opened false, so the page offers the link to copy instead.
+   */
+  async function reopenGitHubSignIn() {
+    requireMethod('github');
+    const current = liveAttempt();
+    if (!current || current.startUsed || typeof openExternal !== 'function') return status();
+    const opened = await openStart(current);
+    // A later start or a cancel meanwhile: that attempt's own record is the one that counts.
+    if (attempt === current) {
+      current.opened = opened;
       emit();
     }
     return status();
@@ -1546,6 +1572,18 @@ function createSharedSession({
     current.startUsed = true;
     emit();
     return authorizeUrl(config, current, { selectAccount: current.selectAccount });
+  }
+
+  /**
+   * The start route's answer to a refused id, synchronous: whether it is the live attempt's own
+   * start link, already used: most likely a second tab of the same sign-in (Open it again while the
+   * browser was only slow). The route tells it to finish in the other tab if the person opened
+   * one, and otherwise to cancel in Threatlint and start again.
+   */
+  function startTaken(startId) {
+    if (method !== 'github') return false;
+    const current = liveAttempt();
+    return Boolean(current && current.startUsed && sameSecret(startId, current.startId));
   }
 
   /**
@@ -1954,8 +1992,10 @@ function createSharedSession({
     requestCode,
     verifyCode,
     startGitHubSignIn,
+    reopenGitHubSignIn,
     cancelGitHubSignIn,
     takeStart,
+    startTaken,
     takeAttempt,
     completeGitHubSignIn,
     confirmGitHubSignIn,

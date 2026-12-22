@@ -14,7 +14,7 @@
  *     changed(),  a report changed: a debounced publish pass
  *     start(), close(),  close() also waits (bounded) for the session's refresh in flight
  *     status(), requestCode(email), verifyCode(email, code), consent(shareExisting), signOut(),
- *     sync(), dismiss(), startGitHubSignIn(port), cancelGitHubSignIn(),
+ *     sync(), dismiss(), startGitHubSignIn(port), reopenGitHubSignIn(), cancelGitHubSignIn(),
  *     confirmGitHubSignIn(accept), markWelcomed(): what the /api/shared-library routes
  *                 (lib/routes/shared-library.cjs, which server.js registers: a domain module never
  *                 requires a route module) answer, each the status JSON. The email steps answer 409
@@ -22,6 +22,7 @@
  *     takeStart(startId), takeAttempt(nonce), completeGitHubSignIn(attempt, outcome): the steps of
  *                 the browser's start link and callback (lib/routes/github-sign-in.cjs), as the
  *                 session answers them; takeStart answers only the project's own authorize URL;
+ *                 startTaken(startId) whether a refused start id is the live attempt's own, used;
  *     syncMe():   threatlint_sync_me() for the stored GitHub sign-in (session.cjs)
  *   }
  *
@@ -243,6 +244,7 @@ function createSharedLibrary({
     }),
     dismiss: step(({ session }) => session.dismissBanner()),
     startGitHubSignIn: step(({ session }, port) => session.startGitHubSignIn({ port })),
+    reopenGitHubSignIn: step(({ session }) => session.reopenGitHubSignIn()),
     cancelGitHubSignIn: step(({ session }) => session.cancelGitHubSignIn()),
     confirmGitHubSignIn: step(({ session }, accept) => session.confirmGitHubSignIn(accept)),
     markWelcomed: step(({ session }) => session.markWelcomed()),
@@ -251,6 +253,7 @@ function createSharedLibrary({
       const url = live()?.takeStart(startId) ?? null;
       return typeof url === 'string' && isAuthorizeUrl(config, url) ? url : null;
     },
+    startTaken: startId => live()?.startTaken(startId) === true,
     takeAttempt: nonce => live()?.takeAttempt(nonce) ?? null,
     completeGitHubSignIn: (attempt, outcome) =>
       build().session.completeGitHubSignIn(attempt, outcome),

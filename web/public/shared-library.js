@@ -68,6 +68,8 @@
   const WAITING = 'Finish signing in with GitHub in your browser…';
   const FINISHING = 'Finishing your sign-in…';
   const COPIED = 'Sign-in link copied.';
+  const NOT_OPENED = 'Your browser has not opened the sign-in yet.';
+  const REOPENED = 'Sent to your browser again.';
   // Said when the page stops following a sign-in the local server has not ended (it says its own).
   const EXPIRED = 'The sign-in expired. Try again.';
   const NOT_CONFIRMED_IN_TIME = 'The sign-in was not confirmed in time. Try again.';
@@ -77,6 +79,11 @@
   const FOLLOW_MS = 1500;
   const FOLLOW_GRACE_MS = 5000;
   const ATTEMPT_MS = 5 * 60 * 1000;
+  // The desktop offers to open the start link again once the browser has left it unused this long
+  // (a browser launched by the link can come up without it). A browser that takes the link uses it
+  // within a few seconds, so Open it again never shows then: the waiting dialog keeps its size, and
+  // the click aimed at Cancel as "Continue as @login?" replaces it lands on Not me.
+  const REOPEN_AFTER_MS = 10_000;
   // A sign-in the local server says it is finishing keeps no deadline here: each read that says so
   // lets the page follow it this much longer, so only reads that keep failing (the local server
   // gone) end it, never a project that is slow to answer.
@@ -106,6 +113,14 @@
   let followUntil = 0;
   let answering = false;
   let panel = '';
+  // The start link this page last saw unused, and since when (by this page's clock).
+  let linkSeen = { link: '', at: 0 };
+  // Whether Open it again shows, and whether its request is on its way. It is no dialog step: Cancel
+  // and Escape stay theirs meanwhile, and its answer never overrides a step the person took since
+  // (flowTurn counts them: a start, a cancel, an answer, Continue without signing in).
+  let againShown = false;
+  let reopening = false;
+  let flowTurn = 0;
   let focusAfter = null;
   let signoutBound = false;
   // Continue is held for CONTINUE_HOLD_MS after the confirmation opens; holdTurn ends an older hold.
@@ -848,15 +863,27 @@
     const signIn = status.signIn && typeof status.signIn === 'object' ? status.signIn : {};
     const finishing = signIn.finishing === true;
     const link = typeof signIn.link === 'string' && START_LINK.test(signIn.link) ? signIn.link : '';
+    if (link && link !== linkSeen.link) linkSeen = { link, at: Date.now() };
     // Electron opens the browser itself; where it could not, the link is there to copy by hand
     // (its clipboard API is off). In a browser tab (npm start) the link is the way to sign in.
     const desktop = Boolean(window.threatlintDesktop);
     const unopened = !finishing && desktop && signIn.opened !== true && Boolean(link);
     const local = !finishing && !desktop && Boolean(link);
+    // Opened, but the browser has not taken the link: Open it again, in the body, never the footer.
+    const again =
+      !finishing &&
+      desktop &&
+      signIn.opened === true &&
+      Boolean(link) &&
+      Date.now() - linkSeen.at >= REOPEN_AFTER_MS;
     const next = finishing ? 'finishing' : unopened ? 'unopened' : local ? 'local' : 'waiting';
     $('github-sign-in-failed').hidden = true;
     $('github-sign-in-waiting').hidden = false;
     $('github-sign-in-lead').textContent = finishing ? FINISHING : WAITING;
+    // Focusable only while it is all the dialog holds (finishing), so the dialog's own first focus
+    // stays a button or the link at every other time.
+    if (finishing) $('github-sign-in-lead').setAttribute('tabindex', '-1');
+    else $('github-sign-in-lead').removeAttribute('tabindex');
     $('github-sign-in-note').hidden = finishing;
     // A code being exchanged, or a confirmed sign-in being stored, cannot be cancelled.
     $('github-sign-in-cancel').hidden = finishing;
@@ -866,12 +893,30 @@
     if (local) $('github-sign-in-open').setAttribute('href', link);
     else $('github-sign-in-open').removeAttribute('href');
     if (!local) $('github-sign-in-copied').textContent = '';
+    // Its note is also said in the dialog's announcer, a live region always in the dialog (one that
+    // appears with its text is often not read out); Cancel keeps the focus.
+    if (again && !againShown) sayAgain(NOT_OPENED);
+    if (!again) {
+      if (againShown && document.activeElement === $('github-sign-in-reopen'))
+        focusSoon('github-sign-in-cancel');
+      sayAgain('');
+    }
+    againShown = again;
+    $('github-sign-in-again').hidden = !again;
     openDialog($('github-sign-in-dialog'));
     if (next === panel) return;
     panel = next;
     if (next === 'unopened') focusSoon('github-sign-in-link', true);
     else if (next === 'local') focusSoon('github-sign-in-open');
     else if (next === 'waiting') focusSoon('github-sign-in-cancel');
+    // Cancel and Open it again are gone: the focus stays in the dialog, on what it says.
+    else if (next === 'finishing') focusSoon('github-sign-in-lead');
+  }
+
+  /** Open it again's note, shown beside it and read out by screen readers. */
+  function sayAgain(message) {
+    $('github-sign-in-again-note').textContent = message;
+    $('github-sign-in-announce').textContent = message;
   }
 
   /** Why the sign-in did not finish, with Try again and Continue without signing in. */
@@ -974,6 +1019,7 @@
       'web-signin',
       'welcome-sign-in',
       'welcome-continue',
+      'github-sign-in-reopen',
       'github-sign-in-cancel',
       'github-sign-in-retry',
       'github-sign-in-continue',
@@ -986,6 +1032,7 @@
 
   /** Sign in with GitHub (welcome, header, Settings, Try again): starts a new sign-in. */
   function startSignIn() {
+    flowTurn++;
     welcomeClosed = true;
     closeDialog($('welcome-dialog'));
     return dialogStep(async () => {
@@ -1006,8 +1053,36 @@
     });
   }
 
+  /**
+   * Open it again (the desktop): the browser was opened but has not taken the start link, so the
+   * local server opens it again. Where it cannot, the status says opened false, and the link shows
+   * to copy instead. The page goes on following the same sign-in.
+   */
+  async function reopenSignIn() {
+    if (reopening || answering) return;
+    reopening = true;
+    const turn = flowTurn;
+    // Emptied, so the same answer twice is read out twice.
+    $('github-sign-in-announce').textContent = '';
+    let next = null;
+    let refused = '';
+    try {
+      next = statusOf(await api('/api/shared-library/sign-in/open', {}));
+    } catch (error) {
+      refused = error.message;
+    } finally {
+      reopening = false;
+    }
+    // Cancelled, answered or started again meanwhile: that step stands.
+    if (turn !== flowTurn || !following || answering) return;
+    if (next) render(next);
+    if (!againShown || !$('github-sign-in-dialog').open) return;
+    sayAgain(refused || REOPENED);
+  }
+
   /** Cancel while waiting: the sign-in ends here, and the page stays as it was. */
   function cancelSignIn() {
+    flowTurn++;
     following = false;
     followTurn++;
     closeDialog($('github-sign-in-dialog'));
@@ -1022,6 +1097,7 @@
 
   /** Continue without signing in, after a sign-in that did not finish (and for the welcome). */
   function continueWithout() {
+    flowTurn++;
     following = false;
     followTurn++;
     welcomeClosed = true;
@@ -1044,6 +1120,7 @@
    * button meant.
    */
   function answerConfirm(accept) {
+    flowTurn++;
     following = false;
     followTurn++;
     const asked = personOf(status?.confirm);
@@ -1159,6 +1236,7 @@
   $('github-sign-in-retry').addEventListener('click', () => void startSignIn());
   $('github-sign-in-continue').addEventListener('click', () => void continueWithout());
   $('github-sign-in-copy').addEventListener('click', () => void copySignInLink());
+  $('github-sign-in-reopen').addEventListener('click', () => void reopenSignIn());
   $('github-confirm-continue').addEventListener('click', () => void answerConfirm(true));
   $('github-confirm-not-me').addEventListener('click', () => void answerConfirm(false));
 

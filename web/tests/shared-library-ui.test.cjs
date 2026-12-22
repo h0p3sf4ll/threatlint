@@ -1562,6 +1562,279 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
       assert.equal(p.node('github-sign-in-open').getAttribute('href'), null);
     });
 
+    it('Scenario: Given the desktop opened the browser, when the start link is still unused 10 seconds later, then Open it again shows in the body with Cancel still focused, and it goes once the browser uses the link', async () => {
+      let clock = Date.now();
+      const p = await page({
+        first: github(),
+        desktop: true,
+        now: () => clock,
+        table: signInTable(signingIn(), [signingIn(), signingIn(), signingIn({ link: null })]),
+      });
+      await p.click('web-signin');
+      assert.equal(p.node('github-sign-in-lead').getAttribute('tabindex'), null, 'not focusable');
+      assert.equal(p.shown('github-sign-in-again'), false, 'not at once');
+      clock += 9_000;
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-again'), false, 'not within 10 seconds');
+      clock += 1_000;
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-again'), true);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-cancel'), 'the focus stays');
+      assert.equal(
+        p.node('github-sign-in-again-note').textContent,
+        'Your browser has not opened the sign-in yet.',
+      );
+      // Said in the announcer too: a live region already in the dialog, outside the row that only
+      // now shows, so a screen reader reads it out.
+      assert.equal(
+        p.node('github-sign-in-announce').textContent,
+        'Your browser has not opened the sign-in yet.',
+      );
+      const markup = publicSource('index.html').replace(/\s+/g, ' ');
+      const row = markup.slice(markup.indexOf('id="github-sign-in-again"'));
+      assert.ok(
+        row.indexOf('id="github-sign-in-announce"') > row.indexOf('</div>'),
+        'the announcer is outside the row',
+      );
+      assert.match(
+        markup,
+        /class="github-sign-in-announce" id="github-sign-in-announce" role="status" aria-live="polite"/,
+      );
+      assert.match(
+        markup,
+        /id="github-sign-in-reopen" type="button" aria-describedby="github-sign-in-again-note"/,
+      );
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-again'), false, 'the browser used the link');
+      assert.equal(p.node('github-sign-in-again-note').textContent, '');
+      assert.equal(p.node('github-sign-in-announce').textContent, '');
+      assert.equal(p.document.activeElement, p.node('github-sign-in-cancel'));
+    });
+
+    it('Scenario: Given Open it again, when a keyboard user chooses it, then the local server is asked to open the link, the note says it was sent, the focus stays on it, Cancel stays usable and the page goes on following the sign-in', async () => {
+      let clock = Date.now();
+      const p = await page({
+        first: github(),
+        desktop: true,
+        now: () => clock,
+        table: signInTable(signingIn(), [signingIn()], {
+          'POST /api/shared-library/sign-in/open': response(signingIn()),
+        }),
+      });
+      await p.click('web-signin');
+      clock += 10_000;
+      await follow(p);
+      await p.press('github-sign-in-reopen');
+      const request = p.requests.find(r => r.url === '/api/shared-library/sign-in/open');
+      assert.equal(request?.method, 'POST');
+      assert.deepEqual(request.body, {});
+      assert.equal(p.node('github-sign-in-again-note').textContent, 'Sent to your browser again.');
+      assert.equal(p.node('github-sign-in-announce').textContent, 'Sent to your browser again.');
+      assert.equal(p.node('github-sign-in-reopen').disabled, false);
+      assert.equal(p.node('github-sign-in-cancel').disabled, false);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-reopen'));
+      assert.equal(open(p, 'github-sign-in-dialog'), true);
+      const before = p.asked().length;
+      await follow(p);
+      assert.equal(p.asked().length, before + 1, 'still following');
+      assert.equal(p.node('github-sign-in-again-note').textContent, 'Sent to your browser again.');
+    });
+
+    it('Scenario: Given Open it again, when the browser cannot be opened, then Open it again goes and the start link shows to copy, focused and selected', async () => {
+      let clock = Date.now();
+      let selected = 0;
+      const p = await page({
+        first: github(),
+        desktop: true,
+        now: () => clock,
+        table: signInTable(signingIn(), [signingIn()], {
+          'POST /api/shared-library/sign-in/open': response(signingIn({ opened: false })),
+        }),
+      });
+      p.node('github-sign-in-link').select = () => {
+        selected += 1;
+      };
+      await p.click('web-signin');
+      clock += 10_000;
+      await follow(p);
+      await p.press('github-sign-in-reopen');
+      assert.equal(p.shown('github-sign-in-again'), false);
+      assert.equal(p.node('github-sign-in-again-note').textContent, '');
+      assert.equal(p.shown('github-sign-in-unopened'), true);
+      assert.equal(p.node('github-sign-in-link').value, LINK);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-link'));
+      assert.equal(selected, 1);
+    });
+
+    it('Scenario: Given Open it again, when the local server refuses it, then its reason shows beside the button, which keeps the focus', async () => {
+      let clock = Date.now();
+      const p = await page({
+        first: github(),
+        desktop: true,
+        now: () => clock,
+        table: signInTable(signingIn(), [signingIn()], {
+          'POST /api/shared-library/sign-in/open': response(
+            { error: 'The team library cannot be reached.', code: 'library_unavailable' },
+            { status: 503 },
+          ),
+        }),
+      });
+      await p.click('web-signin');
+      clock += 10_000;
+      await follow(p);
+      await p.press('github-sign-in-reopen');
+      assert.equal(
+        p.node('github-sign-in-again-note').textContent,
+        'The team library cannot be reached.',
+      );
+      assert.equal(p.shown('github-sign-in-again'), true);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-reopen'));
+    });
+
+    for (const [how, act] of [
+      ['Cancel is chosen', p => p.click('github-sign-in-cancel')],
+      ['the person presses Escape', p => closeByPerson(p, 'github-sign-in-dialog')],
+    ])
+      it(`Scenario: Given Open it again is still on its way, when ${how}, then the sign-in is cancelled, and the late answer opens nothing again`, async () => {
+        let clock = Date.now();
+        let answer;
+        const p = await page({
+          first: github(),
+          desktop: true,
+          now: () => clock,
+          table: signInTable(signingIn(), [signingIn()], {
+            'POST /api/shared-library/sign-in/open': () =>
+              new Promise(resolve => {
+                answer = () => resolve(response(signingIn()));
+              }),
+            'POST /api/shared-library/sign-in/cancel': response(github()),
+          }),
+        });
+        await p.click('web-signin');
+        clock += 10_000;
+        await follow(p);
+        await p.press('github-sign-in-reopen');
+        assert.ok(answer, 'the request is on its way');
+        assert.equal(p.node('github-sign-in-cancel').disabled, false, 'Cancel stays usable');
+        await act(p);
+        assert.ok(p.asked().includes('POST /api/shared-library/sign-in/cancel'));
+        assert.equal(open(p, 'github-sign-in-dialog'), false);
+        answer();
+        await settle(5);
+        assert.equal(open(p, 'github-sign-in-dialog'), false, 'the cancel stands');
+        assert.notEqual(
+          p.node('github-sign-in-again-note').textContent,
+          'Sent to your browser again.',
+          'the late answer writes nothing',
+        );
+        assert.equal(p.asked().filter(a => a.endsWith('/sign-in/cancel')).length, 1);
+      });
+
+    it('Scenario: Given Open it again was used in one sign-in, when the person cancels and starts another, then the row and its note go at once and the 10 seconds start again for the new link', async () => {
+      const LINK2 = 'http://127.0.0.1:4173/auth/github/start/ZyXwVuTsRqPoNmLkJiHgFe';
+      let clock = Date.now();
+      let current = signingIn();
+      const starts = [signingIn(), signingIn({ link: LINK2 })];
+      const p = await page({
+        first: github(),
+        desktop: true,
+        now: () => clock,
+        table: {
+          'POST /api/shared-library/sign-in': () => response(starts.shift()),
+          'GET /api/shared-library': () => response(current),
+          'POST /api/shared-library/sign-in/open': response(signingIn()),
+          'POST /api/shared-library/sign-in/cancel': response(github()),
+        },
+      });
+      await p.click('web-signin');
+      clock += 30_000;
+      await follow(p);
+      await p.press('github-sign-in-reopen');
+      assert.equal(p.node('github-sign-in-again-note').textContent, 'Sent to your browser again.');
+      await p.click('github-sign-in-cancel');
+      current = signingIn({ link: LINK2 });
+      await p.click('web-signin');
+      assert.equal(open(p, 'github-sign-in-dialog'), true);
+      assert.equal(p.shown('github-sign-in-again'), false, 'not at once for the new link');
+      assert.equal(p.node('github-sign-in-again-note').textContent, '');
+      clock += 9_000;
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-again'), false);
+      clock += 1_000;
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-again'), true);
+      assert.equal(
+        p.node('github-sign-in-again-note').textContent,
+        'Your browser has not opened the sign-in yet.',
+      );
+    });
+
+    it('Scenario: Given the focus is on Open it again, when the sign-in comes back and is being finished, then the focus goes to what the dialog says, not off it', async () => {
+      let clock = Date.now();
+      const p = await page({
+        first: github(),
+        desktop: true,
+        now: () => clock,
+        table: signInTable(signingIn(), [signingIn(), signingIn({ link: null, finishing: true })], {
+          'POST /api/shared-library/sign-in/open': response(signingIn()),
+        }),
+      });
+      await p.click('web-signin');
+      clock += 10_000;
+      await follow(p);
+      await p.press('github-sign-in-reopen');
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-again'), false);
+      assert.equal(p.shown('github-sign-in-cancel'), false);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-lead'));
+      assert.equal(p.node('github-sign-in-lead').getAttribute('tabindex'), '-1');
+      assert.doesNotMatch(
+        publicSource('index.html'),
+        /id="github-sign-in-lead"[^>]*tabindex/,
+        'focusable only while finishing',
+      );
+      assert.match(publicSource('styles.css'), /#github-sign-in-lead:focus \{\s*outline: none;/);
+    });
+
+    it('Scenario: Given the focus is on Open it again, when the browser then uses the link, then the focus goes to Cancel, not off the dialog', async () => {
+      let clock = Date.now();
+      const p = await page({
+        first: github(),
+        desktop: true,
+        now: () => clock,
+        table: signInTable(signingIn(), [signingIn(), signingIn({ link: null })], {
+          'POST /api/shared-library/sign-in/open': response(signingIn()),
+        }),
+      });
+      await p.click('web-signin');
+      clock += 10_000;
+      await follow(p);
+      await p.press('github-sign-in-reopen');
+      assert.equal(p.document.activeElement, p.node('github-sign-in-reopen'));
+      await follow(p);
+      assert.equal(p.shown('github-sign-in-again'), false);
+      assert.equal(p.document.activeElement, p.node('github-sign-in-cancel'));
+    });
+
+    for (const [where, desktop] of [
+      ['npm start in a browser tab', false],
+      ['the desktop could not open the browser', true],
+    ])
+      it(`Scenario: Given ${where}, when the start link stays unused, then Open it again never shows: the link is already offered`, async () => {
+        let clock = Date.now();
+        const p = await page({
+          first: github(),
+          desktop,
+          now: () => clock,
+          table: signInTable(signingIn({ opened: false }), [signingIn({ opened: false })]),
+        });
+        await p.click('web-signin');
+        clock += 60_000;
+        await follow(p);
+        assert.equal(p.shown('github-sign-in-again'), false);
+        assert.equal(p.shown(desktop ? 'github-sign-in-unopened' : 'github-sign-in-local'), true);
+      });
+
     it('Scenario: Given the sign-in is being finished, when the dialog shows, then it says so and cannot be cancelled', async () => {
       const p = await page({
         first: signingIn({ link: null, finishing: true }),

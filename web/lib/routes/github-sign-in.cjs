@@ -20,9 +20,12 @@
  *      cannot decode (a malformed percent-escape) gets the same checks and answer from the error
  *      handler registered right after the two routes.
  *
- * The start link works once (takeStart). Its 302 is the only place the authorize URL, which holds
- * the PKCE challenge and the nonce, is handed out, so the browser's launch (xdg-open on Linux, whose
- * arguments other users can read) holds only a local link that is used up. The callback takes the
+ * The start link works once (takeStart). A second GET of the live attempt's own link (most likely a
+ * second tab of the same sign-in, after Open it again in the Workbench) is told to finish in the
+ * other tab if the person opened one, else to cancel and start again; any other refused link, to
+ * start again. Its 302 is the only place the authorize URL, which holds the PKCE challenge and the
+ * nonce, is handed out, so the browser's launch (xdg-open on Linux, whose arguments other users can
+ * read) holds only a local link that is used up. The callback takes the
  * attempt before anything is awaited (takeAttempt), so a second callback finds nothing; a query that
  * is not exactly one code, or GoTrue's error fields, ends the attempt with 400. A code is exchanged,
  * and the sign-in then waits in the Workbench for the person to confirm it is their account, which
@@ -48,6 +51,8 @@ const HEADERS = Object.freeze({
 });
 const PAGES = Object.freeze({
   used: 'This sign-in link was already used or has expired. Start again in Threatlint.',
+  elsewhere:
+    'This sign-in link was already opened. If you opened it in another tab or window, finish signing in there. If not, cancel the sign-in in Threatlint and start again.',
   exchanged: who =>
     `Return to Threatlint and choose Continue to finish signing in as ${who}. You can close this tab.`,
   finishing: 'Threatlint is finishing your sign-in. Return to Threatlint.',
@@ -171,7 +176,11 @@ function registerGitHubSignInRoutes(
   app.all('/auth/github/start/:id', (req, res) => {
     if (!admitted(req, res)) return;
     const url = taken(id => shared.takeStart(id), req.params.id);
-    if (typeof url !== 'string' || !url) return send(res, 404, [PAGES.used]);
+    if (typeof url !== 'string' || !url) {
+      if (taken(id => shared.startTaken?.(id) === true, req.params.id) === true)
+        return send(res, 409, [PAGES.elsewhere]);
+      return send(res, 404, [PAGES.used]);
+    }
     res.status(302);
     for (const [name, value] of Object.entries(HEADERS)) res.setHeader(name, value);
     // Set as it is, not through res.location(): the URL is the session's own, already encoded.

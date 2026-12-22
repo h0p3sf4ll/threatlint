@@ -7758,6 +7758,22 @@
 .github-confirm-body {
   overflow-wrap: anywhere;
 }
+/* Focused by the page only while a sign-in is being finished: no ring around its text. */
+#github-sign-in-lead:focus {
+  outline: none;
+}
+/* Read out by screen readers (a live region always there, so its changes are announced), not shown. */
+.github-sign-in-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 
 /* ── Scan import upload status ── */
 .scanimport-upload {

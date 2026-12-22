@@ -12,6 +12,9 @@
  *                                       opens its one-time start link in the browser where the
  *                                       desktop can; 409 github_off when the project offers no
  *                                       GitHub sign-in
+ *   POST /api/shared-library/sign-in/open      {}: opens the GitHub sign-in's start link in the
+ *                                       browser again where the desktop can, while it is unused
+ *                                       (a browser that launched without it); the status either way
  *   POST /api/shared-library/sign-in/cancel    {}: cancels the GitHub sign-in in progress
  *   POST /api/shared-library/sign-in/confirm   { accept: boolean }: the person's answer to
  *                                       "Continue as @login?"; true stores the sign-in, false ends
@@ -29,8 +32,8 @@
  *   POST /api/shared-library/dismiss    hides the desktop sign-in banner
  *
  * The project's sign-in method (supabaseSignIn, lib/shared-library/config.cjs) decides which steps
- * answer: with 'email' (the default) code and verify, with 'github' sign-in, sign-in/cancel,
- * sign-in/confirm and welcome. A step of the other method answers 409 { error, code: 'wrong_method' }
+ * answer: with 'email' (the default) code and verify, with 'github' sign-in, sign-in/open,
+ * sign-in/cancel, sign-in/confirm and welcome. A step of the other method answers 409 { error, code: 'wrong_method' }
  * and changes nothing. The browser's own part of a GitHub sign-in, its start link and the callback,
  * is lib/routes/github-sign-in.cjs.
  *
@@ -56,7 +59,7 @@
  *     notice?, unshared?, protection, organizations? }
  *
  * signIn.link is the one-time local start link while it is unused (null once used): the page offers
- * it when no browser was opened (opened false). It never carries a token, the PKCE verifier or
+ * it when no browser was opened (opened false), and offers to open it again while it stays unused. It never carries a token, the PKCE verifier or
  * challenge, the nonce, a code or the project's authorize URL.
  *
  * unshared is set while active: how many reports saved on this computer before the member chose
@@ -151,6 +154,10 @@ function registerSharedLibraryRoutes(
   app.post(
     '/api/shared-library/sign-in',
     step((_body, req) => shared.startGitHubSignIn(req.socket.localPort)),
+  );
+  app.post(
+    '/api/shared-library/sign-in/open',
+    step(() => shared.reopenGitHubSignIn()),
   );
   app.post(
     '/api/shared-library/sign-in/cancel',

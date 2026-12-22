@@ -286,6 +286,7 @@ async function githubSignIn({ harness, stub }, user) {
 
 const GITHUB_STEPS = Object.freeze([
   ['/api/shared-library/sign-in', {}],
+  ['/api/shared-library/sign-in/open', {}],
   ['/api/shared-library/sign-in/cancel', {}],
   ['/api/shared-library/sign-in/confirm', { accept: true }],
   ['/api/shared-library/welcome', {}],
@@ -380,6 +381,27 @@ describe('Feature: a member signs in with GitHub through the Workbench', () => {
     const status = (await harness.api('/api/shared-library')).body;
     assert.equal(status.state, 'signed_out');
     assertNoToken(stub, status);
+  });
+
+  it('Scenario: Given a sign-in in progress whose link the browser has not used, when the page asks to open it again, then the desktop opener gets the same start link and the status answers; once used, it is not opened again', async t => {
+    const opened = [];
+    const { harness, stub } = await githubWorkbench(t, {
+      more: { openExternal: async link => opened.push(link) },
+    });
+    const started = (await harness.api('/api/shared-library/sign-in', {})).body;
+    const again = await harness.api('/api/shared-library/sign-in/open', {});
+    assert.equal(again.status, 200);
+    assert.equal(again.body.state, 'signing_in');
+    assert.equal(again.body.signIn.opened, true);
+    assert.equal(again.body.signIn.link, started.signIn.link);
+    assert.deepEqual(opened, [started.signIn.link, started.signIn.link]);
+    assertNoToken(stub, again.body);
+    const start = await stub.get(started.signIn.link);
+    assert.equal(start.status, 302);
+    const used = await harness.api('/api/shared-library/sign-in/open', {});
+    assert.equal(used.status, 200);
+    assert.equal(used.body.signIn.link, null);
+    assert.equal(opened.length, 2);
   });
 
   it('Scenario: Given a sign-in in progress, when it is cancelled, then the status is signed out with no sign-in, and its start link no longer works', async t => {

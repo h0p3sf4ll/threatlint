@@ -247,7 +247,7 @@ function capturedLogs(t) {
 }
 
 describe('Feature: the start link hands the browser to the project once', () => {
-  it('Scenario: Given a GitHub sign-in was started, when the browser opens its start link, then it answers 302 to the project’s own authorize URL, with every guarding header; and a second time 404, with the text, while no status ever carries the authorize URL', async t => {
+  it('Scenario: Given a GitHub sign-in was started, when the browser opens its start link, then it answers 302 to the project’s own authorize URL, with every guarding header; a second time, while the sign-in goes on, 409 saying to finish it in the other tab; once it is over, 404 saying to start again; and no status ever carries the authorize URL', async t => {
     const context = await githubWorkbench(t);
     const { stub, harness, port } = context;
     const started = await startSignIn(context);
@@ -272,10 +272,18 @@ describe('Feature: the start link hands the browser to the project once', () => 
 
     const used = await status(harness);
     assert.equal(used.signIn.link, null, 'a used start link is not offered again');
+    // A second tab of the same sign-in (Open it again while the browser was slow): finish in the first.
     const again = await send(started.signIn.link);
-    assert.equal(again.status, 404);
+    assert.equal(again.status, 409);
     assertGuarded(again, 'the second GET');
-    assert.deepEqual(paragraphs(again.body), [PAGES.used]);
+    assert.deepEqual(paragraphs(again.body), [PAGES.elsewhere]);
+    assert.equal(
+      PAGES.elsewhere,
+      'This sign-in link was already opened. If you opened it in another tab or window, finish signing in there. If not, cancel the sign-in in Threatlint and start again.',
+    );
+    const wrong = await send(started.signIn.link.replace(/.$/, c => (c === 'A' ? 'B' : 'A')));
+    assert.equal(wrong.status, 404, 'another id is only refused');
+    assert.deepEqual(paragraphs(wrong.body), [PAGES.used]);
     assert.equal(
       PAGES.used,
       'This sign-in link was already used or has expired. Start again in Threatlint.',
@@ -286,6 +294,11 @@ describe('Feature: the start link hands the browser to the project once', () => 
       for (const secret of ['/auth/v1/authorize', challenge, nonce])
         assert.equal(text.includes(secret), false, `the status carried ${secret}`);
     }
+    await harness.api('/api/shared-library/sign-in/cancel', {});
+    const over = await send(started.signIn.link);
+    assert.equal(over.status, 404, 'the sign-in is over');
+    assertGuarded(over, 'a GET after the sign-in ended');
+    assert.deepEqual(paragraphs(over.body), [PAGES.used]);
   });
 });
 

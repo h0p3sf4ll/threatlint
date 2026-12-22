@@ -16,6 +16,8 @@
  *      dialog when the page next reads the status. A click aimed at Cancel just as that happens
  *      lands on Not me, and Continue takes no click in its first second, so neither stores the
  *      sign-in. The page's clock is Playwright's here, so that second is held still while it clicks.
+ *      Then a browser that came up without the link: 10 seconds on, Open it again shows inside the
+ *      dialog (never over Cancel) and opens the link again; once the browser uses it, it goes.
  *   4. An email-code project: no welcome dialog and no header Sign in, as before GitHub sign-in.
  */
 const assert = require('node:assert/strict');
@@ -68,9 +70,15 @@ const dialog = (page, id, open = true) =>
   const stub = await startSupabaseAuthStub(null, { syncMe: '0004' });
   // Whether the desktop's opener opened the browser: not in steps 1 and 2, as when it could not.
   let opens = false;
+  // The start links it was asked to open.
+  const opened = [];
+  const opener = async link => {
+    opened.push(link);
+    return opens;
+  };
   const harness = await startWorkbench(null, {
     env: { ...stub.env, THREATLINT_PROFILE_WORKER: undefined },
-    integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl, openExternal: async () => opens } },
+    integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl, openExternal: opener } },
   });
   const origin = harness.base;
   // Started once the GitHub one is closed: each Workbench sets its own environment while it runs.
@@ -250,6 +258,53 @@ const dialog = (page, id, open = true) =>
       await dialog(page, 'github-sign-in-dialog', false);
       now = (await harness.api('/api/shared-library')).body;
       assert.equal(now.person, null);
+
+      // A browser that came up without the link: Open it again, 10 seconds on, inside the dialog.
+      await page.locator('#web-signin').click();
+      await page.locator('#github-sign-in-cancel').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#github-sign-in-reopen').isVisible(), false, 'not at once');
+      const link = await startLink();
+      const asked = opened.length;
+      await page.clock.runFor(9_000);
+      assert.equal(await page.locator('#github-sign-in-reopen').isVisible(), false);
+      await page.clock.runFor(1_500);
+      await page.locator('#github-sign-in-reopen').waitFor({ state: 'visible' });
+      const inside = await page.evaluate(() => {
+        const box = id => document.getElementById(id).getBoundingClientRect();
+        const [frame, again, cancel] = [
+          'github-sign-in-dialog',
+          'github-sign-in-reopen',
+          'github-sign-in-cancel',
+        ].map(box);
+        return (
+          again.left >= frame.left &&
+          again.right <= frame.right &&
+          again.bottom <= cancel.top &&
+          document.activeElement?.id === 'github-sign-in-cancel'
+        );
+      });
+      assert.equal(inside, true, 'inside the dialog, above Cancel, which keeps the focus');
+      const where = async () => page.locator('#github-sign-in-reopen').boundingBox();
+      const before = await where();
+      await page.locator('#github-sign-in-reopen').click();
+      await page
+        .locator('#github-sign-in-again-note')
+        .filter({ hasText: 'Sent to your browser again.' })
+        .waitFor();
+      assert.deepEqual(opened.slice(asked), [link], 'the same start link, once more');
+      const after = await where();
+      assert.ok(
+        Math.abs(after.x - before.x) < 1 && Math.abs(after.y - before.y) < 1,
+        `Open it again stays where it was clicked: ${JSON.stringify({ before, after })}`,
+      );
+      await stub.browse(link, { user: OCTOCAT });
+      await nextRead();
+      await dialog(page, 'github-confirm-dialog');
+      await page.locator('#github-confirm-not-me').click();
+      await page.locator('#github-sign-in-failed').waitFor({ state: 'visible' });
+      await page.locator('#github-sign-in-continue').click();
+      await dialog(page, 'github-sign-in-dialog', false);
+      assert.equal((await harness.api('/api/shared-library')).body.person, null);
       assert.deepEqual(errors, []);
       assert.deepEqual(outside, []);
       await context.close();
@@ -279,7 +334,7 @@ const dialog = (page, id, open = true) =>
       await context.close();
     }
     console.log(
-      'PASS: GitHub sign-in in a real browser: the welcome, the waiting dialog and its start link, "Continue as @octocat?" with Not me and Continue, a click aimed at Cancel landing on Not me, Continue held in its first second, the header and Sign out; an email-code project shows none of it.',
+      'PASS: GitHub sign-in in a real browser: the welcome, the waiting dialog and its start link, "Continue as @octocat?" with Not me and Continue, a click aimed at Cancel landing on Not me, Continue held in its first second, Open it again for a browser that came up without the link, the header and Sign out; an email-code project shows none of it.',
     );
   } finally {
     await browser.close();
