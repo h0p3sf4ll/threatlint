@@ -23,6 +23,7 @@ const {
   installationAccountFor,
   clearInstallationTokens,
 } = require('../lib/github-app.cjs');
+const { MANAGED, NOT_LOGINS } = require('./helpers/github-logins.cjs');
 const { createWorkbench } = require('../server.js');
 
 const APP_ID = '1000001',
@@ -219,6 +220,8 @@ describe('Feature: GitHub App API URLs follow the GitHub host rule and custom ho
 
   for (const [login, expected] of [
     ['second-org', 'second-org'],
+    [MANAGED, MANAGED],
+    ...NOT_LOGINS.map(login => [login, '']),
     ['https://evil.example/', ''],
   ])
     it(`Scenario: Given an installation on account ${JSON.stringify(login)}, when its account is asked twice and then cleared, then ${JSON.stringify(expected)} is answered from one request per mint`, async () => {

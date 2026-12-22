@@ -79,7 +79,7 @@ const githubProbe = {
     id: 'github',
     label: 'GitHub',
     kind: 'scm',
-    fields: [{ name: 'organization', label: 'Organization filter (optional)', pattern: 'slug' }],
+    fields: [OWNER],
     secrets: TOKEN,
   },
   scopeFields: ['organization'],

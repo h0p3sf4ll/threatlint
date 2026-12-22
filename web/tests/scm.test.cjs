@@ -12,6 +12,7 @@ const {
   SOURCE_MANAGER_CAPABILITIES: CAPABILITIES,
 } = require('../lib/scm.cjs');
 const { createRepositoryDirectory } = require('../lib/repo-store.cjs');
+const { MANAGED, NOT_LOGINS } = require('./helpers/github-logins.cjs');
 
 // All credentials, responses, DNS answers, and Git executions are synthetic.
 // Filesystem fixtures live exclusively in the checkout's OS temporary directory.
@@ -445,6 +446,81 @@ describe('Provider discovery, search, and bounded pagination', () => {
         .repositories,
       [],
     );
+  });
+
+  it('Scenario: Given a company-managed account (mona-cat_octo), when it connects, then it is named, its repositories are listed beside others and the owner filter finds them', async t => {
+    const f = fixture(t, {
+      github: [
+        githubRepository(1, { owner: { login: MANAGED } }),
+        githubRepository(2),
+        githubRepository(3, { owner: { login: 'Mona-Cat_OCTO' } }),
+      ],
+      handle: url => (url.pathname === '/user' ? json({ login: MANAGED }) : undefined),
+    });
+    const { connection, repositories } = await f.discovered();
+    assert.equal(connection.account, MANAGED);
+    assert.equal(connection.label, `GitHub · ${MANAGED}`);
+    assert.deepEqual(
+      repositories.map(repo => repo.fullName),
+      [`${MANAGED}/repo-1`, 'octocat/repo-2', 'Mona-Cat_OCTO/repo-3'],
+    );
+    assert.equal(repositories[0].webUrl, `https://github.com/${MANAGED}/repo-1`);
+    const { branches } = await f.managers.branches(connection.id, '1');
+    assert.equal(branches.length, 1);
+    assert.equal(new URL(f.requests.at(-1).url).pathname, `/repos/${MANAGED}/repo-1/branches`);
+    await f.managers.checkout(connection.id, { repositoryId: '1' });
+    const clone = f.executions.find(execution => execution.args.includes('clone'));
+    assert.equal(clone.args.at(-2), `https://github.com/${MANAGED}/repo-1.git`);
+
+    const filtered = await f.discovered('github', { organization: 'MONA-CAT_octo' });
+    assert.deepEqual(
+      filtered.repositories.map(repo => repo.id),
+      ['1', '3'],
+    );
+  });
+
+  it('Scenario: Given a GitHub App installation on a company-managed account, when it connects, then the account is its owner', async t => {
+    const f = fixture(t, {
+      installation: true,
+      github: [githubRepository(1, { owner: { login: MANAGED } })],
+    });
+    assert.equal((await f.connect()).account, MANAGED);
+  });
+
+  for (const login of NOT_LOGINS)
+    it(`Scenario: Given ${JSON.stringify(login)}, when it is the account, a repository owner or the owner filter, then each is refused`, async t => {
+      const account = fixture(t, {
+        handle: url => (url.pathname === '/user' ? json({ login }) : undefined),
+      });
+      await rejectsCode(() => account.connect(), 'SCM_INVALID_RESPONSE');
+      const owner = fixture(t, { github: [githubRepository(1, { owner: { login } })] });
+      await rejectsCode(() => owner.discovered(), 'SCM_INVALID_RESPONSE');
+      const filter = fixture(t);
+      await rejectsCode(
+        () => filter.connect('github', { organization: login }),
+        'SCM_INVALID_ORGANIZATION',
+      );
+      assert.equal(filter.requests.length, 0);
+    });
+
+  it('Scenario: Given a login of 39 characters, when it is the owner filter, then it is accepted with or without a company code', async t => {
+    const f = fixture(t);
+    for (const organization of ['a'.repeat(39), `${'a'.repeat(34)}_octo`])
+      assert.ok((await f.connect('github', { organization })).id);
+  });
+
+  it('Scenario: Given an Azure DevOps organization with an underscore, when it connects, then it is still refused; 50 characters are still accepted', async t => {
+    const f = fixture(t);
+    await rejectsCode(
+      () => f.connect('azure-devops', { organization: MANAGED }),
+      'SCM_INVALID_ORGANIZATION',
+    );
+    await rejectsCode(
+      () => f.connect('azure-devops', { organization: 'a'.repeat(51) }),
+      'SCM_INVALID_ORGANIZATION',
+    );
+    assert.equal(f.requests.length, 0);
+    assert.ok((await f.connect('azure-devops', { organization: 'a'.repeat(50) })).id);
   });
 
   it('honors GitHub hasMore relations without following untrusted Link URLs', async t => {

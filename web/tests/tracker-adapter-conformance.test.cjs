@@ -21,6 +21,7 @@ const { HttpError } = require('../lib/http.cjs');
 const registry = require('../lib/trackers/registry.cjs');
 const { contextFor } = require('../lib/trackers/transport.cjs');
 const { recorder } = require('./helpers/fetch-recorder.cjs');
+const { MANAGED, NOT_LOGINS } = require('./helpers/github-logins.cjs');
 
 const FAMILY_SAMPLES = {
   atlassian: 'https://example.atlassian.net/rest/api/3/myself',
@@ -888,6 +889,89 @@ for (const [name, fixture] of Object.entries(PROBE_FIXTURES)) {
   });
 }
 
+describe('Feature: Issue management accepts company-managed GitHub accounts', () => {
+  const {
+    validateConnection,
+    testConnection,
+    getIssue,
+    createIssue,
+    pullIssues,
+  } = require('../lib/issue-trackers.cjs');
+  const repository = `${MANAGED}/app`;
+  const saved = { ...TICKET_FIXTURES['github-issues'].connection, repository };
+  const issue = { ...githubRow('7'), repository_url: `https://api.github.com/repos/${repository}` };
+
+  it('Scenario: Given a repository of such an account, when GitHub Issues tests, reads, pulls and creates, then each request names that repository', async () => {
+    const { id: _id, ...input } = saved;
+    assert.equal(validateConnection(input).repository, repository);
+    const requests = [];
+    const fetchImpl = async (url, options = {}) => {
+      const { pathname } = new URL(url);
+      requests.push(pathname);
+      if (options.method === 'POST') return json({ number: 7 });
+      return json(pathname.endsWith('/issues') ? [issue] : issue);
+    };
+    await testConnection(saved, { fetchImpl });
+    assert.equal((await getIssue(saved, '7', { fetchImpl })).externalId, '7');
+    assert.equal((await pullIssues(saved, { fetchImpl })).issues.length, 1);
+    await createIssue(saved, { title: 'T', body: 'B' }, { fetchImpl });
+    const root = `/repos/${repository}`;
+    // Creating an issue reads it back.
+    assert.deepEqual(requests, [
+      root,
+      `${root}/issues/7`,
+      `${root}/issues`,
+      `${root}/issues`,
+      `${root}/issues/7`,
+    ]);
+  });
+
+  for (const provider of ['github', 'github-enterprise-cloud', 'github-enterprise-server'])
+    it(`Scenario: Given the ${provider} organization filter, when it is validated, then such an account passes and a name GitHub does not give is refused`, () => {
+      const row = organization => ({
+        provider,
+        kind: 'scm',
+        name: 'Filter',
+        token: 't'.repeat(20),
+        ...(provider === 'github-enterprise-server'
+          ? { baseUrl: 'https://github.example.com' }
+          : {}),
+        organization,
+      });
+      assert.equal(validateConnection(row(MANAGED)).organization, MANAGED);
+      for (const login of NOT_LOGINS)
+        assert.throws(() => validateConnection(row(login)), { status: 400 }, JSON.stringify(login));
+    });
+
+  it('Scenario: Given an owner GitHub does not give, when a GitHub Issues repository is saved or used, then it is refused before any request', async () => {
+    const fetchImpl = async () => assert.fail('no request may be made');
+    for (const login of NOT_LOGINS) {
+      const connection = { ...saved, repository: `${login}/app` };
+      assert.throws(() => validateConnection(connection), { status: 400 }, JSON.stringify(login));
+      await assert.rejects(
+        testConnection(connection, { fetchImpl }),
+        { status: 400, message: 'Use owner/repository for GitHub Issues' },
+        JSON.stringify(login),
+      );
+    }
+  });
+
+  it('Scenario: Given Azure Boards and Azure DevOps, when the organization has an underscore, then it is still refused', () => {
+    const { id: _id, ...boards } = TICKET_FIXTURES['azure-boards'].connection;
+    for (const provider of ['azure-boards', 'azure-devops'])
+      assert.throws(
+        () =>
+          validateConnection({
+            ...boards,
+            provider,
+            kind: provider === 'azure-boards' ? 'tracker' : 'scm',
+            organization: MANAGED,
+          }),
+        /Use an organization slug, not a URL/,
+      );
+  });
+});
+
 describe('Feature: Each field pattern refuses what its provider does not accept', () => {
   const { validateConnection } = require('../lib/issue-trackers.cjs');
   const base = (provider, fields) => ({
@@ -898,9 +982,9 @@ describe('Feature: Each field pattern refuses what its provider does not accept'
   });
   for (const [label, input, message] of [
     [
-      'a GitHub organization filter with an underscore',
-      base('github', { organization: 'bad_org', token: 't'.repeat(20) }),
-      /organization slug/,
+      'a GitHub organization filter with two underscores',
+      base('github', { organization: 'a_b_c', token: 't'.repeat(20) }),
+      /GitHub organization or user name/,
     ],
     [
       'an Azure DevOps organization URL',

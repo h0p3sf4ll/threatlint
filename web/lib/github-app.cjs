@@ -26,6 +26,7 @@ const path = require('node:path');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const { githubEndpoints } = require('./github-endpoints.cjs');
 const { pinnedFetch, resolveHost, privateHostsAllowed } = require('./pinned-https.cjs');
+const { GITHUB_OWNER } = require('./scm-providers/shared.cjs');
 
 const DEFAULT_API_URL = 'https://api.github.com';
 const REFRESH_MARGIN_MS = 5 * 60_000;
@@ -34,8 +35,6 @@ const JWT_LIFETIME_S = 540;
 const TIMEOUT_MS = 15_000;
 const APP_ID = /^[A-Za-z0-9.]{1,64}$/;
 const INSTALLATION_ID = /^[0-9]{1,20}$/;
-/** A GitHub account login: what an installation's owner may be called. */
-const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const ENV = {
   appId: 'THREATLINT_GITHUB_APP_ID',
   installationId: 'THREATLINT_GITHUB_APP_INSTALLATION_ID',

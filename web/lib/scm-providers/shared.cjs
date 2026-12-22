@@ -188,6 +188,12 @@ function slugOrganization(value, required, maxLength) {
   if (typeof value !== 'string' || !ORGANIZATION_SLUG.test(value) || value.length > maxLength)
     throw failure('SCM_INVALID_ORGANIZATION');
 }
+/**
+ * A GitHub account login (a user or an organization): letters, digits and hyphens, at most 39 characters. A
+ * company-managed account's (Enterprise Managed Users) ends in an underscore and its company's short code
+ * (mona-cat_octo). Every GitHub owner check of the source manager, Issue management and the GitHub App uses it.
+ */
+const GITHUB_OWNER = /^(?=.{1,39}$)[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]+)?$/;
 const GITLAB_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/;
 /**
  * A GitLab group or project full path, split into validated segments; URLs are built from these, segment by
@@ -230,6 +236,7 @@ module.exports = {
   serverBase,
   BITBUCKET_SLUG,
   slugOrganization,
+  GITHUB_OWNER,
   gitlabPath,
   fixedEndpoint,
 };

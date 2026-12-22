@@ -7,6 +7,7 @@
  */
 const { HttpError } = require('../http.cjs');
 const {
+  PATTERNS,
   PAGE_SIZE,
   severityLabel,
   GITHUB_HOSTS,
@@ -19,7 +20,14 @@ const {
   frozen,
 } = require('./shared.cjs');
 
-const GITHUB_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
+const REPOSITORY_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+/** owner/repository, with the owner a GitHub login as every other GitHub check reads it. */
+function githubRepository(value) {
+  const parts = typeof value === 'string' ? value.split('/') : [];
+  return (
+    parts.length === 2 && PATTERNS.githubOwner.test(parts[0]) && REPOSITORY_NAME.test(parts[1])
+  );
+}
 const REPOSITORY_MESSAGE = 'Use owner/repository for GitHub Issues';
 
 const githubIssuesAdapter = {
@@ -46,11 +54,10 @@ const githubIssuesAdapter = {
     'reviewReference',
   ],
   checkStored(connection) {
-    if (typeof connection.repository !== 'string' || !GITHUB_REPOSITORY.test(connection.repository))
-      throw new HttpError(REPOSITORY_MESSAGE);
+    if (!githubRepository(connection.repository)) throw new HttpError(REPOSITORY_MESSAGE);
   },
   validate(value) {
-    if (!GITHUB_REPOSITORY.test(value.repository)) throw new HttpError(REPOSITORY_MESSAGE);
+    if (!githubRepository(value.repository)) throw new HttpError(REPOSITORY_MESSAGE);
   },
   url: (connection, suffix) =>
     'https://api.github.com/repos/' +
