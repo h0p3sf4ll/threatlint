@@ -37,6 +37,8 @@
     initialized: false,
     busy: false,
   };
+  // Why there are no issue sources and tickets while an organization is open, or ''.
+  const noTickets = profile?.noTickets?.() || '';
   const fallbackProviders = [
     {
       id: 'jira',
@@ -322,6 +324,8 @@
     b.addEventListener('click', () => action(b));
     return b;
   }
+  /** Whether the focus is lost: to a control that was disabled or replaced while a request ran. */
+  const focusLost = () => document.activeElement === document.body;
   function option(value, label) {
     const n = node('option', '', label);
     n.value = value;
@@ -363,6 +367,7 @@
     button,
     option,
     toast,
+    noTickets,
     refreshPullControls,
   });
   const issuePull = {
@@ -608,7 +613,8 @@
         node(
           'p',
           'subtle',
-          'No issue sources are available. Connect Jira, Azure Boards, GitHub Issues or ServiceNow AVR in Settings → Integrations.',
+          noTickets ||
+            'No issue sources are available. Connect Jira, Azure Boards, GitHub Issues or ServiceNow AVR in Settings → Integrations.',
         ),
       );
       return;
@@ -883,6 +889,7 @@
     toast,
     can,
     providerFor,
+    noTickets,
     pullOnly,
     automaticServiceNow,
     loadFindings,
@@ -960,11 +967,13 @@
     option,
     toast,
     can,
+    focusLost,
     providerFor,
     renderConnections: () => renderConnections(),
   });
   const {
     renderConnections,
+    providerControl,
     openSection,
     integrationStatus,
     integrationConnected,
@@ -999,11 +1008,13 @@
     toast,
     navigate,
     can,
+    focusLost,
     providerFor,
     automaticServiceNow,
     fallbackProviders,
     fillTrackerFilters,
     renderConnections,
+    providerControl,
     wireSecretSource,
     organization,
   });
@@ -1098,6 +1109,11 @@
     if (!rows.length) {
       pullRequests.refreshSelection();
       const empty = node('div', 'management-empty');
+      if (noTickets) {
+        empty.append(node('h3', '', 'No issues yet.'), node('p', 'subtle', noTickets));
+        list.append(empty);
+        return;
+      }
       empty.append(
         node(
           'h3',

@@ -155,6 +155,7 @@ describe('Feature: reports that wait here to be delivered', () => {
     assert.equal(list.reports[0].mine, true);
     const findings = await here.library.findings({});
     assert.equal(findings.notice, OFFLINE);
+    assert.deepEqual([list.waiting, findings.waiting], [true, true]);
     assert.deepEqual([...new Set(findings.findings.map(item => item.report.id))], [forAcme.id]);
     const facets = await here.library.facets({});
     assert.equal(facets.notice, OFFLINE);

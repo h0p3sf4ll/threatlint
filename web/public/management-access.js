@@ -17,6 +17,7 @@
   button,
   option,
   toast,
+  noTickets,
   refreshPullControls,
 }) {
   const ROLE_NAMES = {
@@ -30,12 +31,16 @@
   function applyAccess() {
     for (const item of document.querySelectorAll('[data-management-admin]'))
       item.disabled = !can('manageSettings');
-    for (const item of document.querySelectorAll('[data-management-write]'))
-      item.disabled = !can('manageFindings');
+    for (const item of document.querySelectorAll('[data-management-write]')) {
+      item.disabled = !can('manageFindings') || Boolean(noTickets);
+      if (noTickets) item.title = noTickets;
+    }
     for (const form of document.querySelectorAll(
       '.settings-sections > form, #integration-connect-body > form',
     )) {
-      const allowed = form.id === 'settings-form' ? can('read') : can('manageSettings');
+      // The model choice and the sign-in to the team library are each person's own.
+      const own = ['settings-form', 'shared-library-form'].includes(form.id);
+      const allowed = can(own ? 'read' : 'manageSettings');
       form.inert = !allowed;
       form.classList.toggle('management-readonly', !allowed);
     }

@@ -590,6 +590,10 @@ begin
     where i.org_id = new.id and s.ended_at is null
     order by s.integration_id, s.name
   loop
+    -- The project owner may delete one by hand, too.
+    if new.deleted_by is null then
+      raise exception 'This organization has saved secrets, and each says who ended it: set deleted_by, the GitHub number of who deletes the organization, together with deleted_at. Nothing was changed';
+    end if;
     perform threatlint_private.end_integration_secret(
       new.deleted_by, new.id, v_secret.integration_id, v_secret.name, 'removed'
     );
@@ -744,8 +748,20 @@ begin
   ) then
     perform threatlint_private.refuse('invalid', 'a field is a text of 1 byte to 8 KiB');
   end if;
+  -- Every member reads an address, so its server follows at once and has no @ or \ in it. What only
+  -- looks like a user part to one program is one to another.
   if exists (
-    select 1 from jsonb_each_text(v_fields) f where f.value ~* '^[a-z][a-z0-9+.-]*://[^/?#]*@'
+    select 1 from jsonb_each_text(v_fields) f
+    where f.key in ('baseUrl', 'instance', 'repositoryUrl')
+      and f.value !~* '^https?://[^/?#\\@[:space:]]+([/?#]|$)'
+  ) then
+    perform threatlint_private.refuse('invalid',
+      'an address starts with https:// or http:// and holds no username or password');
+  end if;
+  -- An address in a field for something else (github-issues repository) holds none either.
+  if exists (
+    select 1 from jsonb_each_text(v_fields) f
+    where f.value ~* '^[[:space:]]*[a-z][a-z0-9+.-]*:[/\\]*[^/?#]*@'
   ) then
     perform threatlint_private.refuse('invalid', 'an address holds no username or password');
   end if;

@@ -30,7 +30,6 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const model = require('../lib/data/library-model.cjs');
 const { publishedReport } = require('./helpers/library-conformance.cjs');
@@ -50,6 +49,12 @@ const {
   ANON_ROLE,
   BUCKET,
 } = require('./helpers/supabase-pg.cjs');
+const {
+  README,
+  readmeBlocks,
+  readmeStatements,
+  runAsOwner,
+} = require('./helpers/owner-readme.cjs');
 
 // ── People ───────────────────────────────────────────────────────────────────
 
@@ -9195,54 +9200,12 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
 
 // ── The owner's README (deploy/supabase/README.md, section 8) ────────────────
 
-const README = path.join(__dirname, '..', '..', 'deploy', 'supabase', 'README.md');
-
-/**
- * The SQL statements of the owner's README section 8 in its ```sql block that contains marker, as
- * the owner runs them: comments dropped, split at semicolons.
- */
-function readmeStatements(marker) {
-  const heading = '8. Organizations (migration 0004)';
-  const text = fs.readFileSync(README, 'utf8');
-  const section = text.split(/^## /m).find(part => part.startsWith(heading));
-  assert.ok(section, `README section ${heading}`);
-  const block = [...section.matchAll(/```sql\n([\s\S]*?)```/g)]
-    .map(match => match[1])
-    .find(sql => sql.includes(marker));
-  assert.ok(block, `README ${heading}: a sql block with ${marker}`);
-  return block
-    .replace(/^\s*--.*$/gm, '')
-    .split(';')
-    .map(statement => statement.trim())
-    .filter(Boolean);
-}
+/** What only the README's block that redacts a deleted report names. */
+const REDACTION = 'disable trigger threatlint_report_versions_append_only';
 
 /** The README's redaction of deleted report reportId of orgId, run as the project owner runs it. */
-async function redactAsReadme(db, orgId, reportId) {
-  const statements = readmeStatements('disable trigger').map(statement =>
-    statement.replaceAll('<org_id>', orgId).replaceAll('<report id>', reportId),
-  );
-  const client = await db.pool.connect();
-  try {
-    for (const statement of statements) await client.query(statement);
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-/** Every ```sql block of the README's section 8, each as its text. */
-function readmeBlocks() {
-  const heading = '8. Organizations (migration 0004)';
-  const section = fs
-    .readFileSync(README, 'utf8')
-    .split(/^## /m)
-    .find(part => part.startsWith(heading));
-  assert.ok(section, `README section ${heading}`);
-  return [...section.matchAll(/```sql\n([\s\S]*?)```/g)].map(match => match[1]);
-}
+const redactAsReadme = (db, orgId, reportId) =>
+  runAsOwner(db, readmeStatements(REDACTION, { '<org_id>': orgId, '<report id>': reportId }));
 
 /**
  * The rows of the README's Troubleshooting table ({ shows, fix }) whose message, a quoted text in
@@ -9559,16 +9522,7 @@ describe(
       );
       const before = await contents(db);
 
-      const statements = readmeStatements('disable trigger').map(statement =>
-        statement.replaceAll('<org_id>', acme.id).replaceAll('<report id>', first.id),
-      );
-      const client = await db.pool.connect();
-      try {
-        for (const statement of statements) await client.query(statement);
-      } finally {
-        await client.query('ROLLBACK').catch(() => {});
-        client.release();
-      }
+      await redactAsReadme(db, acme.id, first.id);
 
       const redacted = await texts(first.id);
       assert.deepEqual(

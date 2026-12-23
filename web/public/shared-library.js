@@ -375,7 +375,10 @@
         ? 'You are not in an organization yet. Ask an administrator to add you. Your reports stay on this computer.'
         : 'You are not using an organization, so your reports stay on this computer.';
     }
-    const line = resultsLine(organization);
+    // The line at the top of the page says it already for who starts nothing (role-controls.js).
+    const line = window.ThreatlintProfile?.explanation
+      ? `${name} is open.`
+      : resultsLine(organization);
     return organization.state === 'offline' ? `${line} ${name} cannot be reached right now.` : line;
   }
 

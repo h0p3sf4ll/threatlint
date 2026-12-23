@@ -32,6 +32,13 @@ const { HttpError } = require('../http.cjs');
 const { routeSteps } = require('../shared-library/route-step.cjs');
 
 const refusal = (message, status, code) => Object.assign(new HttpError(message, status), { code });
+/** Why nothing uses a connection while this organization is open. */
+const connectionsNotUsed = organization =>
+  refusal(
+    `Threatlint cannot use the connections of ${organization.name} for this yet, and does not use your own while it is open.`,
+    409,
+    'not_available',
+  );
 /** The organization the page that sent a change shows. */
 const namedBy = req => req.query.organization;
 
@@ -113,15 +120,11 @@ function registerOrganizationIntegrationRoutes(
   );
   routes.use(
     step((_body, req) => {
-      throw refusal(
-        `Threatlint cannot use the connections of ${req.openOrganization.name} for this yet, and does not use your own while it is open.`,
-        409,
-        'not_available',
-      );
+      throw connectionsNotUsed(req.openOrganization);
     }),
   );
 
   app.use('/api/management', routes);
 }
 
-module.exports = { registerOrganizationIntegrationRoutes };
+module.exports = { registerOrganizationIntegrationRoutes, connectionsNotUsed };

@@ -366,7 +366,7 @@
             </div>
           </div>
 
-          <ol class="onboarding" id="onboarding" aria-label="Get started">
+          <ol class="onboarding" id="onboarding" aria-label="Get started" data-needs="review">
             <li data-step="repo">
               <span class="onboarding-mark" aria-hidden="true"></span>
               <div>
@@ -410,7 +410,11 @@
               </button>
             </li>
           </ol>
-          <section class="guided-path panel" aria-label="A guided path to safer code">
+          <section
+            class="guided-path panel"
+            aria-label="A guided path to safer code"
+            data-needs="review"
+          >
             <div>
               <span class="eyebrow">START WHERE YOU ARE</span>
               <h2>You do not need to be a security expert.</h2>
@@ -455,20 +459,20 @@
                 <span class="stat-value stat-provider" id="stat-provider">Local</span
                 ><span class="stat-label">Model provider</span>
               </div>
-              <button class="text-button stat-note" id="configure-provider">
+              <button class="text-button stat-note" id="configure-provider" data-needs="review">
                 Configure model ↗
               </button>
             </div>
           </div>
 
-          <div class="operations-button-row">
+          <div class="operations-button-row" data-needs="review">
             <button class="button secondary" type="button" data-go-view="sources">
               Connect source</button
             ><span id="scanner-engine-description" class="small subtle" aria-live="polite"
               >Checking Semgrep engine…</span
             >
           </div>
-          <div class="section-heading">
+          <div class="section-heading" data-needs="review">
             <div>
               <h2>Start with a workflow</h2>
               <p>Curated specialists. Shared context. A clear next step.</p>
@@ -478,9 +482,9 @@
               ><span data-tip="playbooks"></span
             ></span>
           </div>
-          <div class="workflow-grid" id="workflow-presets"></div>
+          <div class="workflow-grid" id="workflow-presets" data-needs="review"></div>
 
-          <div class="workbench-grid">
+          <div class="workbench-grid" data-needs="review">
             <section class="panel pipeline-panel" aria-labelledby="pipeline-title">
               <div class="panel-header">
                 <div>
@@ -963,7 +967,12 @@
                 reported, so you know you are impacted.
               </p>
             </div>
-            <button class="button secondary" type="button" data-go-view="sources">
+            <button
+              class="button secondary"
+              type="button"
+              data-go-view="sources"
+              data-needs="review"
+            >
               Manage sources
             </button>
           </div>
@@ -972,9 +981,16 @@
             id="twoshell-status"
             aria-live="polite"
             aria-atomic="true"
+            data-needs="review"
             >Loading connected sources…</output
           >
-          <form id="twoshell-form" class="two-shell-form" autocomplete="off" novalidate>
+          <form
+            id="twoshell-form"
+            class="two-shell-form"
+            autocomplete="off"
+            novalidate
+            data-needs="review"
+          >
             <section class="panel" aria-labelledby="twoshell-sources-title">
               <div class="panel-header">
                 <div>
@@ -1286,7 +1302,9 @@
                 Focused specialists, equipped with the skills their work demands.
               </p>
             </div>
-            <button class="button primary" data-go-view="workbench">Review pipeline →</button>
+            <button class="button primary" data-go-view="workbench" data-needs="review">
+              Review pipeline →
+            </button>
           </div>
           <div class="library-toolbar">
             <label class="search-field"
@@ -1516,10 +1534,15 @@
               >
             </div>
           </div>
-          <output class="operations-status" id="scm-status" aria-live="polite" aria-atomic="true"
+          <output
+            class="operations-status"
+            id="scm-status"
+            aria-live="polite"
+            aria-atomic="true"
+            data-needs="review"
             >Loading source connections…</output
           >
-          <div class="sources-grid">
+          <div class="sources-grid" data-needs="review">
             <section class="panel" aria-labelledby="scm-connect-title">
               <div class="panel-header">
                 <h2 id="scm-connect-title">Connected accounts</h2>
@@ -2705,7 +2728,12 @@
             </div>
           </div>
           <div class="workflow-grid sidekick-grid">
-            <button class="workflow-card" type="button" data-go-view="sk-vreports">
+            <button
+              class="workflow-card"
+              type="button"
+              data-go-view="sk-vreports"
+              data-needs="review"
+            >
               <div class="workflow-top">
                 <span class="workflow-icon" aria-hidden="true">▣</span
                 ><span class="workflow-arrow" aria-hidden="true">→</span>
@@ -2742,7 +2770,12 @@
               </p>
               <div class="workflow-meta"><b>REPORT</b><span>Open →</span></div>
             </button>
-            <button class="workflow-card" type="button" data-go-view="sk-branch">
+            <button
+              class="workflow-card"
+              type="button"
+              data-go-view="sk-branch"
+              data-needs="review"
+            >
               <div class="workflow-top">
                 <span class="workflow-icon" aria-hidden="true">⑂</span
                 ><span class="workflow-arrow" aria-hidden="true">→</span>
@@ -2754,7 +2787,12 @@
               </p>
               <div class="workflow-meta"><b>REPORT</b><span>Open →</span></div>
             </button>
-            <button class="workflow-card" type="button" data-go-view="sk-ownership">
+            <button
+              class="workflow-card"
+              type="button"
+              data-go-view="sk-ownership"
+              data-needs="review"
+            >
               <div class="workflow-top">
                 <span class="workflow-icon" aria-hidden="true">☺</span
                 ><span class="workflow-arrow" aria-hidden="true">→</span>
@@ -2785,7 +2823,7 @@
               </p>
               <div class="workflow-meta"><b>SETUP</b><span>Open →</span></div>
             </button>
-            <button class="workflow-card" type="button" data-go-view="sk-find">
+            <button class="workflow-card" type="button" data-go-view="sk-find" data-needs="review">
               <div class="workflow-top">
                 <span class="workflow-icon" aria-hidden="true">⌕</span
                 ><span class="workflow-arrow" aria-hidden="true">→</span>
@@ -2805,7 +2843,7 @@
             </div>
           </div>
           <div class="workflow-grid sidekick-grid">
-            <button class="workflow-card" type="button" data-go-view="sk-avit">
+            <button class="workflow-card" type="button" data-go-view="sk-avit" data-needs="review">
               <div class="workflow-top">
                 <span class="workflow-icon" aria-hidden="true">✕</span
                 ><span class="workflow-arrow" aria-hidden="true">→</span>
@@ -2817,7 +2855,12 @@
               </p>
               <div class="workflow-meta"><b>ACTION</b><span>Open →</span></div>
             </button>
-            <button class="workflow-card" type="button" data-go-view="sk-triage">
+            <button
+              class="workflow-card"
+              type="button"
+              data-go-view="sk-triage"
+              data-needs="review"
+            >
               <div class="workflow-top">
                 <span class="workflow-icon" aria-hidden="true">⇊</span
                 ><span class="workflow-arrow" aria-hidden="true">→</span>
@@ -3870,6 +3913,7 @@
                   <h3 id="organization-settings-title">Settings of the organization</h3>
                   <div id="organization-settings-list"></div>
                 </section>
+                <h3 id="aws-company-title" hidden>On this computer</h3>
                 <details class="aws-company" id="aws-company" hidden>
                   <summary>Company AWS sign-in</summary>
                   <p class="field-note small subtle">
@@ -4149,9 +4193,11 @@
                 <div class="privacy-notice">
                   <span>◇</span>
                   <p id="settings-model-privacy">
-                    Credentials stay in memory and are never saved. Non-secret preferences and
-                    report history are stored locally. A remote provider receives prompts and the
-                    source inspected by its agents.
+                    Credentials stay in memory and are never saved.
+                    <span id="settings-report-history"
+                      >Non-secret preferences and report history are stored locally.</span
+                    >
+                    A remote provider receives prompts and the source inspected by its agents.
                   </p>
                 </div>
                 <p class="form-error" id="settings-error" role="alert"></p>

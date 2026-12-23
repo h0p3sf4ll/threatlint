@@ -17,6 +17,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { FormAwareElement, aggregateForm, loadManagementPage } = require('./helpers/management.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
 const { BASE, MARKER, inAcme } = require('./helpers/organization-workbench.cjs');
@@ -32,10 +33,15 @@ async function until(predicate, what) {
 }
 
 /** The Management page of the person of a Workbench, on the Integrations settings unless closed. */
-async function pageOf({ api, acme }, { storage = new Map(), settings = true } = {}) {
-  const document = createDocument({ autoCreate: true, Element: FormAwareElement });
+async function pageOf({ api, acme }, { storage = new Map(), settings = true, before } = {}) {
+  const document = createDocument({
+    autoCreate: true,
+    Element: FormAwareElement,
+    focusRules: true,
+  });
   document.register('view-management').hidden = true;
   aggregateForm(document);
+  before?.(document);
   const requests = [];
   const toasts = [];
   document.addEventListener('threatlint:toast', event => toasts.push(event.detail.message));
@@ -47,6 +53,7 @@ async function pageOf({ api, acme }, { storage = new Map(), settings = true } = 
     user: null,
     person: { githubId: '583231' },
     organization: { id: acme.id, name: 'Acme' },
+    noTickets: () => connectionsNotUsed({ name: 'Acme' }).message, // role-controls.test.cjs holds the page's
     storage: createStorage(storage),
     ready: new Promise(resolve => {
       ready = resolve;
@@ -187,6 +194,33 @@ describe('Feature: an administrator changes the organization’s connections', (
     );
   });
 
+  it('Scenario: Given the keyboard on a button of a card, when its request is answered or refused, then the keyboard stays in that row', async t => {
+    const here = await inAcme(t);
+    for (const name of ['First', 'Second', 'Third']) await here.save({ name });
+    const page = await pageOf(here);
+    const cards = () => [...page.row('jira').querySelectorAll('.management-connection')];
+    const press = async (name, text) => {
+      const card = cards().find(item => item.textContent.includes(name));
+      const button = [...card.querySelectorAll('button')].find(item => item.textContent === text);
+      button.focus();
+      const said = page.toasts.length;
+      button.click();
+      await until(() => page.toasts.length > said, text);
+      await settle(5);
+      return button;
+    };
+    await press('Second', 'Set default');
+    assert.ok(page.document.activeElement === page.action('jira'), 'the row’s own button');
+    // Somebody else removes the last one: what this page still shows of it is refused.
+    const { body } = await here.api(BASE);
+    await here.remove(body.connections.find(item => item.name === 'Third').id);
+    for (const text of ['Set default', 'Remove']) {
+      const refused = await press('Third', text);
+      assert.doesNotMatch(page.toasts.at(-1), /now the default|removed\.$/, text);
+      assert.ok(page.document.activeElement === refused, `the refused button: ${text}`);
+    }
+  });
+
   it('Scenario: Given the services that have a settings form on a computer, when Acme is open, then each is one saved connection, DefectDojo is one row, and a form’s own status changes nothing', async t => {
     const page = await pageOf(await inAcme(t));
     assert.equal(page.row('defectdojo'), undefined);
@@ -272,6 +306,68 @@ describe('Feature: the connections of the open organization cannot be read', () 
         assert.equal(page.$('management-connections-error').textContent, '');
         assert.equal(page.action('jira').hidden, role === 'viewer');
       });
+});
+
+describe('Feature: nothing says that Threatlint uses the configuration of Acme before it does', () => {
+  it('Scenario: Given a connection with a token and one without, when the rows are read, then the one is Saved and the other has No token, never Connected, and the note says that none is used yet', async t => {
+    const here = await inAcme(t);
+    await here.aliceSaves({}, { token: here.sealed });
+    await here.aliceSaves({
+      ...{ provider: 'azure-devops', name: 'Azure' },
+      fields: { organization: 'acme', signIn: 'pat' },
+    });
+    const page = await pageOf(here);
+    const badge = id => page.row(id).querySelector('.integration-status').textContent;
+    assert.deepEqual([badge('jira'), badge('azure-devops')], ['Saved', 'No token']);
+    assert.match(page.$('organization-note').textContent, /Threatlint does not use them yet\./);
+  });
+
+  const TICKETS = ['management-sync', 'management-create', 'management-import'];
+  const withTicketButtons = document => {
+    for (const id of TICKETS)
+      document.register(id, 'button').setAttribute('data-management-write', '');
+  };
+  const issues = async here => {
+    const page = await pageOf(here, { settings: false, before: withTicketButtons });
+    page.document.dispatchEvent(
+      new DetailEvent('threatlint:view', { detail: { view: 'management' } }),
+    );
+    await until(() => page.$('management-findings').textContent, 'the inbox');
+    await settle(20);
+    return page;
+  };
+
+  it('Scenario: Given a tracker of Acme, when Issue management opens, then it gives the server’s own reason instead of a way to Settings, and what would be refused cannot be pressed', async t => {
+    const here = await inAcme(t);
+    await here.aliceSaves({}, { token: here.sealed });
+    const refused = await here.api('/api/management/findings/sync', {}, 'POST');
+    assert.equal(refused.status, 409);
+    const page = await issues(here);
+    for (const id of ['management-pull-sources', 'management-findings']) {
+      assert.ok(page.$(id).textContent.includes(refused.body.error), id);
+      assert.doesNotMatch(page.$(id).textContent, /Settings|Manage integrations/, id);
+    }
+    for (const id of TICKETS)
+      assert.deepEqual([page.$(id).disabled, page.$(id).title], [true, refused.body.error], id);
+  });
+
+  it('Scenario: Given a finding in the report reader, when a ticket is to be made of it, then the dialog says why it cannot, offers no tracker of Acme and sends nothing', async t => {
+    const here = await inAcme(t);
+    await here.aliceSaves({}, { token: here.sealed });
+    const page = await issues(here);
+    page.document.dispatchEvent(new DetailEvent('threatlint:ticket-create', { detail: {} }));
+    await until(() => page.$('management-ticket-dialog').open, 'the dialog');
+    assert.match(
+      page.$('management-ticket-error').textContent,
+      /^Threatlint cannot use the connections of Acme for this yet/,
+    );
+    assert.equal(page.$('management-ticket-submit').disabled, true);
+    const choices = [...page.$('management-ticket-tracker').querySelectorAll('option')];
+    assert.deepEqual(
+      choices.map(item => item.textContent),
+      ['No issue tracker can be used yet'],
+    );
+  });
 });
 
 describe('Feature: the history of a connection', () => {

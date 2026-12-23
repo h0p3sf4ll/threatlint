@@ -325,7 +325,7 @@ describe('Feature: the in-page repository picker keeps only the latest answer', 
 
 // --- *-Shell fleet scan
 
-function twoShellPage({ route, profile, sources, timers } = {}) {
+function twoShellPage({ route, profile, sources, notUsed, timers } = {}) {
   const document = createDocument({ ids: IDS });
   const node = id => document.getElementById(id);
   // The fake DOM has no :not(); filter the one selector two-shell uses the way a browser would.
@@ -356,7 +356,8 @@ function twoShellPage({ route, profile, sources, timers } = {}) {
   const { requests, fetch } = recorder(route);
   const window = {};
   if (profile) window.ThreatlintProfile = { ...profile, fetch };
-  if (sources) window.ThreatlintSources = { activateSaved: sources };
+  if (sources)
+    window.ThreatlintSources = { activateSaved: sources, savedNotUsed: () => notUsed || '' };
   // two-shell.js orders its polls and pages through poller-pager.js, loaded first as on the page.
   const context = loadPublicScript('poller-pager.js', {
     document,
@@ -505,6 +506,26 @@ describe('Feature: the *-Shell fleet scan', () => {
       });
     },
   );
+
+  for (const [what, saved] of [
+    ['a connection', [{ ...SAVED[1], unusable: true, reason: 'not used yet' }]],
+    ['no connection', []],
+  ])
+    it(`Scenario: Given Acme open with ${what}, when sources load, then the page says why none is used, not that something needs a repair in Settings`, async () => {
+      const notUsed = 'Threatlint cannot use the connections of Acme yet.';
+      const page = twoShellPage({
+        ...{ sources: async () => saved, notUsed },
+        route: router([
+          ['/api/scm/connections', response([])],
+          ['/api/detect-xshell/scans', response([])],
+        ]),
+      });
+      page.open();
+      await settle(6);
+      const status = page.node('twoshell-status');
+      assert.equal(status.textContent, notUsed);
+      assert.equal(status.classList.contains('error'), false);
+    });
 
   it('Scenario: Given Acme open, when the scan starts, then the body names it', async () => {
     const page = fleetPage(undefined, { startsFor: () => ({ organization: 'org_acme' }) });

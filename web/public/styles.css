@@ -302,6 +302,7 @@
     height: 20px;
   }
   .session-list {
+    flex-shrink: 0;
     max-height: 30vh;
     overflow: auto;
     padding: 0 5px;
@@ -2511,6 +2512,9 @@
     }
     .report-workspace-label {
       font-size: 12px;
+    }
+    .report-workspace-label > span:nth-child(2) {
+      white-space: normal;
     }
     .report-workspace-label button {
       white-space: nowrap;
@@ -7078,12 +7082,24 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+#organization-settings-title,
+#aws-company-title {
+  margin: 32px 0 14px;
+}
+#metrics-organization {
+  margin-bottom: 18px;
+}
 .organization-setting {
   display: grid;
   gap: 6px;
   justify-items: start;
   padding: 14px 0;
   border-top: 1px solid var(--border);
+}
+/* Nothing narrower than the other fields: a textarea has a width of its own. */
+.organization-setting textarea {
+  width: 100%;
+  resize: vertical;
 }
 .organization-setting p {
   margin: 0;
@@ -7340,7 +7356,7 @@
   opacity: 0.65;
 }
 .management-dialog {
-  max-width: 640px;
+  max-width: min(640px, calc(100vw - 30px));
 }
 .management-dialog label:not(.checkbox-label) {
   display: block;

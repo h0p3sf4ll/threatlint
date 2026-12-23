@@ -28,7 +28,7 @@ const WAITING = {
 const READY = { ...MANAGED, signedIn: true, state: 'ready', message: 'Signed in.' };
 
 /** The page with aws-sign-in.js loaded; `table` answers requests by "METHOD url". */
-async function page({ table = {}, web = false } = {}) {
+async function page({ table = {}, web = false, organization = null } = {}) {
   const document = createDocument({ ids: IDS });
   const requests = [];
   const timers = [];
@@ -46,7 +46,7 @@ async function page({ table = {}, web = false } = {}) {
   };
   loadPublicScript('aws-sign-in.js', {
     document,
-    window: { ThreatlintProfile: { web, ready: Promise.resolve(), fetch } },
+    window: { ThreatlintProfile: { web, organization, ready: Promise.resolve(), fetch } },
     fetch: () => assert.fail('the unbound global fetch was used'),
     CustomEvent: DetailEvent,
     setTimeout: (callback, ms) => timers.push({ callback, ms }),
@@ -74,6 +74,18 @@ describe('Feature: the company AWS sign-in reads Parameter Store references with
     assert.equal(f.node('aws-company').hidden, false);
     assert.equal(f.node('aws-setup').hidden, false);
     assert.equal(f.node('aws-easy').hidden, true);
+  });
+
+  it('Scenario: Given an organization open or none, when the section shows, then only under the settings of an organization has it the heading that it is this computer’s', async () => {
+    for (const [organization, answer, hidden] of [
+      [{ id: 'org_acme', name: 'Acme' }, IDLE, false],
+      [{ id: 'org_acme', name: 'Acme' }, { available: false }, true],
+      [null, IDLE, true],
+    ]) {
+      const table = { 'GET /api/aws/login': response(answer) };
+      const f = await page({ table, organization });
+      assert.equal(f.node('aws-company-title').hidden, hidden);
+    }
   });
 
   it('Scenario: Given a setup code, when it is saved, then only the code is posted and the company sign-in is offered', async () => {

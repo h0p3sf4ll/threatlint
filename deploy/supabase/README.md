@@ -310,6 +310,41 @@ where p.login = 'octocat'
 order by c.received_at;
 ```
 
+If someone put a token or password into a field that is no secret, such as the username, or into the connection's name, every member can read it, also after the field was corrected or the connection removed: **History** keeps what it was. Revoke it at the service it belongs to first; removing it here does not make it safe again. Then have an administrator correct the field, or remove the connection, and find the connection's id and the field:
+
+```sql
+select i.id, r.name as connection, f.name as field, i.deleted_at
+from threatlint_private.integrations i
+  join threatlint_private.organizations o on o.id = i.org_id
+  join threatlint_private.integration_revisions r
+    on r.integration_id = i.id and r.revision = i.revision
+  join threatlint_private.integration_fields f on f.integration_id = i.id
+where o.slug = 'acme'
+group by i.id, r.name, f.name
+order by r.name, f.name;
+```
+
+Run this in the SQL editor, with `<connection id>` and `<field>` replaced (`name` for the connection's name), in one transaction. It turns the triggers that keep earlier values unchanged off and on again, and changes what that field was before; every row stays. What a connection has now stays too, unless it was removed:
+
+```sql
+begin;
+alter table threatlint_private.integration_fields disable trigger integration_fields_append_only;
+alter table threatlint_private.integration_revisions disable trigger integration_revisions_append_only;
+update threatlint_private.integration_fields f set value = 'Redacted'
+from threatlint_private.integrations i
+where i.id = '<connection id>' and f.integration_id = i.id and f.name = '<field>'
+  and (f.revision < i.revision or i.deleted_at is not null);
+update threatlint_private.integration_revisions r set name = 'Redacted'
+from threatlint_private.integrations i
+where i.id = '<connection id>' and r.integration_id = i.id and '<field>' = 'name'
+  and (r.revision < i.revision or i.deleted_at is not null);
+alter table threatlint_private.integration_revisions enable always trigger integration_revisions_append_only;
+alter table threatlint_private.integration_fields enable always trigger integration_fields_append_only;
+commit;
+```
+
+Database backups made before still hold the text for their retention period.
+
 ### Sign-in with GitHub only
 
 A person is their GitHub account, and an account that can also sign in another way is refused (`not_signed_in`). Supabase links a GitHub sign-in to an existing user with the same verified email address, so a member of this library who signs in with GitHub keeps their email sign-in too. Remove the other sign-in methods of every user who has GitHub; the users and everything else stay:

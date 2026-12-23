@@ -346,6 +346,7 @@ async function bootShell(options = {}) {
         profile.checks += 1;
         return true;
       },
+      noTickets: () => options.profile.noTickets || '',
       loginPath: options.profile.noLoginPath ? undefined : () => '/c/acme/login',
     };
     window.ThreatlintProfile = profile;

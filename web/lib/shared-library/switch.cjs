@@ -51,7 +51,7 @@
  *   say) is an outage.
  * - This computer adds only the person's own reports for this organization that its library does not
  *   have yet, each marked waiting: true. All of them when the project cannot be reached, with a notice
- *   that this is not the whole library (facets() counts only these then, and is waiting: true itself);
+ *   that this is not the whole library (each answer is waiting: true itself then, also an empty one);
  *   one of them when the library does not have the report asked for.
  *   list() and findings() say in a notice when some wait because the library does not take them now.
  *   While the project is not reached, any other report is 503.
@@ -368,6 +368,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
           ...answer,
           reports: answer.reports.map(report => waitingReport(open, report)),
           unpublished: shared.unpublished(),
+          waiting: true,
           notice: offlineNotice(open.name),
           ...named(open),
         };
@@ -409,6 +410,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
         ...(id
           ? ofWaiting(open, id, fromHere, offlineElsewhere(open))
           : fromHere(waitingFor(open))),
+        waiting: true,
         notice: offlineNotice(open.name),
       }),
       ended: () => local.findings(query),

@@ -20,6 +20,7 @@
   option,
   toast,
   can,
+  focusLost,
   providerFor,
   renderConnections,
 }) {
@@ -128,6 +129,7 @@
     title.htmlFor = control.id;
     const save = node('button', 'button secondary small-button', 'Save');
     save.type = 'submit';
+    save.id = `${control.id}-save`;
     save.setAttribute('aria-label', `Save ${label}`);
     const failure = node('p', 'form-error');
     failure.setAttribute('role', 'alert');
@@ -136,6 +138,7 @@
     row.append(failure);
     row.addEventListener('submit', async event => {
       event.preventDefault();
+      const focused = document.activeElement?.id;
       save.disabled = true;
       failure.textContent = '';
       const value = type === 'list' ? control.value.split('\n') : control.value;
@@ -152,6 +155,7 @@
         failure.textContent = error.message;
       } finally {
         save.disabled = false;
+        if (focusLost() && [control.id, save.id].includes(focused)) $(focused).focus();
       }
     });
     return row;
@@ -175,7 +179,7 @@
         ? '1 connection saved on this computer is your own: it is not listed here.'
         : `${count} connections saved on this computer are your own: they are not listed here.`;
     return [
-      `These are the connections and settings of ${name}. Every member sees the same.`,
+      `These are the connections and settings of ${name}. Every member sees the same. Threatlint does not use them yet.`,
       canChange
         ? 'Administrators change them. A connection is not tested when it is saved.'
         : `Only an administrator of ${name} can change them.`,

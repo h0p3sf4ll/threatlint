@@ -2026,7 +2026,27 @@ given(
       [fields({ username: '' })],
       [fields({ username: 5 })],
       [fields({ username: 'ä'.repeat(4097) })],
-      [fields({ baseUrl: 'https://user:secret@acme.example' })],
+      ...[
+        'https://user:secret@acme.example',
+        ' https://user:secret@acme.example',
+        '\nhttps://user:secret@acme.example',
+        'https:/user:secret@acme.example',
+        'https:user:secret@acme.example',
+        'https:\\\\user:secret@acme.example',
+        'https://acme.example\\@other.example',
+        'https://',
+        'acme.example',
+      ].map(baseUrl => [fields({ baseUrl })]),
+      [fields({ username: 'https://user:secret@acme.example' })],
+      // A new connection of another provider: only its address is wrong.
+      ...[
+        ['github-issues', { repository: 'https://user:secret@github.com/acme/app' }],
+        ['azure-boards', { organization: 'https://user:secret@dev.azure.com/a', project: 'p' }],
+        ['github', { organization: ' https:user:secret@github.com/acme' }],
+      ].map(([provider, own]) => [
+        { provider, fields: own },
+        { p_integration: crypto.randomUUID(), p_revision: 0 },
+      ]),
       [{}, { p_secrets: [] }],
       [{}, { p_secrets: { password: SEALED } }],
       [{}, { p_secrets: { token: 'plain' } }],

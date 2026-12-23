@@ -740,6 +740,7 @@
           () => toggleAgent(agent.id),
         );
         add.disabled = state.running;
+        add.dataset.needs = 'review';
         footer.append(
           button('View expertise ↗', 'text-button', () => openAgent(agent)),
           add,
@@ -786,6 +787,7 @@
       },
     );
     add.disabled = state.running;
+    add.dataset.needs = 'review';
     $('detail-footer').replaceChildren(
       el('span', 'small subtle', 'Analysis only. Every fix is a proposal.'),
       add,
@@ -1995,6 +1997,11 @@
     listKeptReviews();
   }
 
+  /** Where a finished report is: an organization's is kept here until it arrives there. */
+  function savedWhere() {
+    if (profile?.web) return 'to your profile';
+    return profile?.organization ? `for ${profile.organization.name}` : 'locally';
+  }
   function handleEvent(event) {
     switch (event.type) {
       // Finding triage: every set's events carry its runId, and the review-sets module routes
@@ -2143,7 +2150,7 @@
           report: event.report || event,
         });
         log(
-          `${event.label} report saved ${profile?.web ? 'to your profile' : 'locally'}${event.hasPdf ? ' · PDF ready' : ''}`,
+          `${event.label} report saved ${savedWhere()}${event.hasPdf ? ' · PDF ready' : ''}`,
           'success',
         );
         refreshReports().catch(error => toast(error.message, true));
@@ -2299,6 +2306,8 @@
   function showTicketSource() {
     const tracker = ticketSource();
     $('ticket-source-empty').hidden = !!tracker;
+    const noTickets = profile?.noTickets?.();
+    if (noTickets) $('ticket-source-empty').textContent = noTickets;
     for (const id of [
       'ticket-source-label',
       'ticket-source',

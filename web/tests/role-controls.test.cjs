@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { PERMISSIONS, viewerText } = require('../lib/permissions.cjs');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', 'public', name), 'utf8');
@@ -38,12 +39,16 @@ async function page(profile) {
 }
 
 /** web-profile.js on the desktop, whose local server answers `answers[path]`. */
-async function profileOf(answers) {
+async function profileOf(answers, nodes = {}) {
   const asked = [];
   const window = { threatlintDesktop: { version: '1.0' }, addEventListener() {} };
   vm.runInNewContext(read('web-profile.js'), {
     window,
-    document: { readyState: 'complete', getElementById: () => null, addEventListener() {} },
+    document: {
+      readyState: 'complete',
+      getElementById: id => nodes[id] ?? null,
+      addEventListener() {},
+    },
     location: { href: 'http://127.0.0.1/', origin: 'http://127.0.0.1', pathname: '/', hash: '' },
     fetch: async url => {
       asked.push(url);
@@ -136,6 +141,33 @@ describe('Feature: the desktop page takes the role from the local server', () =>
     assert.equal(profile.role, 'viewer');
     assert.equal(profile.explanation, viewerText('Acme'));
     assert.equal(profile.permissions.review, false);
+  });
+
+  it('Scenario: Given Acme open or no organization, when the page loads, then the repository dialog and Settings say that reports are saved for Acme, or as before on this computer', async () => {
+    const texts = async active => {
+      const nodes = Object.fromEntries(
+        ['repository-history-note', 'settings-report-history'].map(id => {
+          assert.ok(IDS.has(id), id);
+          return [id, { textContent: 'as before' }];
+        }),
+      );
+      await profileOf({ '/api/shared-library': status(active) }, nodes);
+      return Object.values(nodes).map(node => node.textContent);
+    };
+    const saved = 'Reports are saved for Acme, and everyone in Acme sees them.';
+    assert.deepEqual(await texts({ id: 'org_acme', name: 'Acme', role: 'analyst' }), [
+      saved,
+      `Non-secret preferences are stored locally. ${saved}`,
+    ]);
+    assert.deepEqual(await texts(null), ['as before', 'as before']);
+  });
+
+  it('Scenario: Given Acme open or no organization, when a page asks why no tracker can be used, then it gets the words of the server’s refusal, or none', async () => {
+    const acme = { id: 'org_acme', name: 'Acme', role: 'analyst' };
+    const inAcme = await profileOf({ '/api/shared-library': status(acme) });
+    assert.equal(inAcme.profile.noTickets(), connectionsNotUsed(acme).message);
+    const alone = await profileOf({ '/api/shared-library': status(null) });
+    assert.equal(alone.profile.noTickets(), '');
   });
 
   it('Scenario: Given no organization is open, or no library, when the page loads, then the person is the administrator of their own work and nothing more is asked', async () => {

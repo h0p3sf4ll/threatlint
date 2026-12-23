@@ -33,8 +33,9 @@
  * avit_writeback_discarded. A retry or discard refused before it starts answers only the asking page, with
  * avit_writeback_error naming the review.
  *
- * On the desktop a role that may only view can follow and list (VIEWING) but not start or steer anything:
- * desktop-access.cjs decides. In a worker of the web gateway the gateway decided before the connection was made.
+ * On the desktop a role that may only view can follow, list and stop its own page's work (ANY_ROLE) but not start or
+ * steer anything: desktop-access.cjs decides. In a worker of the web gateway the gateway decided before the
+ * connection was made.
  */
 
 const { WebSocketServer } = require('ws');
@@ -72,8 +73,13 @@ function pipelineTargets(message) {
  */
 const organizationOf = message => message.organization ?? null;
 
-/** The actions that change nothing; every other one starts or steers work. */
-const VIEWING = new Set([
+/**
+ * The actions for every role: they change nothing, or only stop what this connection started. That may be work
+ * of another organization than the one open now, where the person has another role.
+ */
+const ANY_ROLE = new Set([
+  'cancel',
+  'chat_cancel',
   'avit_runs_attach',
   'avit_batch_attach',
   'avit_writeback_list',
@@ -390,7 +396,7 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, 
         send({ type: 'error', message: 'Unknown action' });
         return;
       }
-      const refused = VIEWING.has(message.action) ? null : access.refusal('review');
+      const refused = ANY_ROLE.has(message.action) ? null : access.refusal('review');
       if (refused) {
         send({
           type: REFUSED_AS[message.action] ?? 'error',

@@ -237,21 +237,24 @@
   function connected(item) {
     return item.providers ? enabledOf(item).length > 0 : configured.get(item.id) === true;
   }
+  /** What a row with these enabled connections is. Those of an organization are only kept, never tried. */
+  function statusOf(enabled) {
+    if (!state.organization) return 'Connected';
+    return enabled.every(connection => connection.secrets?.length) ? 'Saved' : 'No token';
+  }
   function rowOf(id) {
     return [...$('management-connections').querySelectorAll('.integration-row')].find(
       entry => entry.dataset.integration === id,
     );
   }
-  /** Focuses a row's Connect or Manage button, or its Add connection button when asked. */
-  function focusRow(id, control = 'action') {
+  /** A row's Connect or Manage button, or its Add connection button when asked. */
+  function controlOf(id, control = 'action') {
     const entry = rowOf(id);
-    if (!entry) return;
+    if (!entry) return null;
     const another = entry.querySelector('.integration-connect-another');
-    const target =
-      control === 'another' && another && !another.parentNode.hidden
-        ? another
-        : entry.querySelector('.integration-row-actions button');
-    target?.focus();
+    return control === 'another' && another && !another.parentNode.hidden
+      ? another
+      : entry.querySelector('.integration-row-actions button');
   }
   /**
    * Rebuilds every row. The focus stays on the row it was in (its new Connect or Manage button,
@@ -278,7 +281,7 @@
       section.append(heading, rows);
       list.append(section);
     }
-    if (focused) focusRow(focused.dataset.integration, control);
+    if (focused) controlOf(focused.dataset.integration, control)?.focus();
   }
   function row(item) {
     const entry = node('li', 'integration-row');
@@ -293,9 +296,7 @@
       'span',
       `management-badge integration-status${isConnected ? '' : ' muted'}`,
       isConnected
-        ? enabled.length > 1
-          ? `Connected · ${enabled.length}`
-          : 'Connected'
+        ? `${statusOf(enabled)}${enabled.length > 1 ? ` · ${enabled.length}` : ''}`
         : 'Not connected',
     );
     const action = node(
@@ -450,7 +451,7 @@
     const entry = rowOf(item.id);
     if (!entry) return;
     entry.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    focusRow(item.id);
+    controlOf(item.id)?.focus();
   }
   /**
    * Opens what a Settings section names (servicenow, tracker-jira, ...), if anything. A
@@ -571,11 +572,12 @@
       if (current === item.id) $('integration-connect-dialog').close();
     }
     renderConnections();
-    focusRow(item.id);
+    controlOf(item.id)?.focus();
     toast(`${item.name} ${state.organization ? 'saved' : 'connected'}.`);
   }
   return {
     renderConnections,
+    providerControl: provider => controlOf(shown().providerRows.get(provider)),
     openIntegration,
     openSection,
     integrationStatus,

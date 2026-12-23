@@ -156,7 +156,7 @@ A report belongs to the organization that was open when its work **started** (a 
 
 - **Administrators** do everything.
 - **Analysts** start work, decide findings, and see and delete every report. They can read the configuration, but not change it.
-- **Viewers** see and download everything, and start, change and delete nothing. They can still switch organizations, leave, sign out and change their own preferences.
+- **Viewers** see and download everything, and start, change and delete nothing. They can still switch organizations, leave, sign out and change their own preferences. Cards and forms for starting work are not shown to them, and one line at the top of the page says why.
 
 The role applies in Threatlint Desktop as in the browser, while the organization is open. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
 
@@ -170,7 +170,9 @@ When the library has migration 0005, **Settings → Integrations** shows the con
 - **A tracker, source or model connection that somebody adds, or that goes to another address**, is announced to every other member the next time they open Threatlint, with the address and the name of the person who did it.
 - **Your own connections**, saved on this computer, stay for work without an organization. They are not listed while an organization is open.
 
-This version cannot save tokens, passwords or keys for an organization yet, and does not test, import or use its connections.
+This version only keeps them: it cannot save tokens, passwords or keys for an organization yet, and does not test, import or use its connections or settings. A connection therefore shows **Saved** or **No token**, never **Connected**. See [Limits of organizations](#limits-of-organizations).
+
+**Company AWS sign-in**, under **On this computer**, is not part of the organization's configuration.
 
 ### Switch organizations
 
@@ -207,7 +209,7 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 
 ### Offline, suspended, or no longer a member
 
-- **Offline:** Threatlint says that the organization cannot be reached, and shows only your reports that wait on this computer to be delivered to it. Other people's reports are not kept on your computer.
+- **Offline:** Threatlint says that the organization cannot be reached, and shows only your reports that wait on this computer to be delivered to it. Other people's reports are not kept on your computer, so an empty list does not mean that the organization has none.
 - **Suspended:** the library owner can suspend an organization. Its reports can still be read. Work that runs for it stops, nothing new can be started there, and finished reports wait on this computer until that ends.
 - **No longer a member:** Threatlint says **You no longer have access to Acme. What you made for it stays there.** If you leave or are removed, you can no longer see or delete its reports.
 
@@ -219,10 +221,11 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
 - The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
 - **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
+- The settings of an organization are not in force yet, for example its allowed models: Threatlint shows them to every member and does not apply them.
 - Scans, reviews and models still use the keys and sign-ins of this computer, also while an organization is open. So does **Connect source**, but not with saved connections: neither yours nor the organization's can be used there, so enter a token for the session.
 - **History** is on the card of a connection, so the page does not show the history of one that was removed.
 - If the library does not have migration 0005, **Integrations** says so while an organization is open, and shows no connections.
-- **Findings** shows no tickets of an organization yet.
+- **Findings** shows no tickets of an organization yet. **Issue management**, the ticket forms and **Triage tickets** (Jira, Azure Boards and GitHub Issues) say so: neither the organization's trackers nor your own can be used there.
 - Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
 - Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.
 - Two Workbenches that use the same storage folder at the same time each remember the open organization. The one that saves last wins.

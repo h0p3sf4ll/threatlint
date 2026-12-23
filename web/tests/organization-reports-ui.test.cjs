@@ -488,6 +488,20 @@ describe('Feature: the library is the organization’s alone', () => {
   });
 });
 
+describe('Feature: a report of Acme is not said to be on this computer only', () => {
+  const place = async organization => {
+    const page = await open({
+      organization,
+      route: ({ url }) => (url === '/api/session/s1/reports' ? reply([{ id: 'r1' }]) : undefined),
+    });
+    return page.node('stat-reports-note').textContent;
+  };
+  it('Scenario: Given a workspace with a report, when Review code counts it, then it is saved for Acme while Acme is open, and locally with no organization', async () => {
+    assert.equal(await place(ACME), 'Saved for Acme · ready for handoff');
+    assert.equal(await place(null), 'Saved locally · ready for handoff');
+  });
+});
+
 describe('Feature: a report that waits to be delivered is shown as that', () => {
   const WAITING = report({
     id: 'r9',
@@ -512,6 +526,21 @@ describe('Feature: a report that waits to be delivered is shown as that', () => 
       page.confirmations.at(-1),
       'Delete "MobSF import" from the report library? Downloaded copies and tracker attachments will remain.',
     );
+  });
+
+  it('Scenario: Given Acme cannot be reached and nothing waits here, when the page opens, then no role is told that Acme has no reports or how to start', async () => {
+    for (const role of ['viewer', 'analyst']) {
+      const page = await open({
+        organization: { ...ACME, role },
+        ...{ reports: [], findings: [] },
+        answer: { organization: HERE(ACME), waiting: true, notice: 'Acme cannot be reached.' },
+      });
+      for (const id of ['findings-empty', 'report-list']) {
+        const said = page.node(id).textContent;
+        assert.match(said, /The reports of Acme are shown when it can be reached again\./, id);
+        assert.doesNotMatch(said, /There are no reports|Run a specialist/, `${id} ${role}`);
+      }
+    }
   });
 
   it('Scenario: Given Acme cannot be reached, when the page says what it shows, then it is what waits here, never what everyone in Acme sees', async () => {

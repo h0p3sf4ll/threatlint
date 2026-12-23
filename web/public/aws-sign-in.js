@@ -45,6 +45,8 @@
       managed = available && view.managed === true,
       active = ACTIVE.has(view.state);
     section.hidden = !available;
+    // Above it are the settings of the open organization: this sign-in is not one of them.
+    $('aws-company-title').hidden = !available || !window.ThreatlintProfile?.organization;
     $('aws-easy').hidden = !managed;
     $('aws-setup').hidden = !available || managed;
     $('aws-status').textContent = typeof view.message === 'string' ? view.message : '';

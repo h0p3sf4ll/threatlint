@@ -601,6 +601,7 @@ describe('Feature: saved Settings sources are activated on every listing', () =>
       const acme = response({ connections: SAVED, organization: { name: 'Acme' } });
       const page = operationsPage({
         sourcesVisible: true,
+        profile: { organization: { id: 'org_acme', name: 'Acme' } },
         route: router([[table[0][0], acme], ...table.slice(1)]),
       });
       await settle(10);
@@ -614,6 +615,12 @@ describe('Feature: saved Settings sources are activated on every listing', () =>
         ),
       );
       assert.ok(rows.every(row => !row.querySelector('button')));
+      const status = page.node('scm-status');
+      assert.equal(
+        status.textContent,
+        'Threatlint cannot use the connections of Acme yet. To connect for this session, enter a token.',
+      );
+      assert.equal(status.classList.contains('error'), false);
     },
   );
 
@@ -2014,7 +2021,7 @@ const EMPTY_SOURCES = [
 describe('Feature: the Operations pages initialize once, on a page that has both views', () => {
   it(
     'Scenario: Given index.html ids without #view-runtime, when the script loads, then nothing ' +
-      'is wired, yet window.ThreatlintSources is frozen with only activateSaved',
+      'is wired, yet window.ThreatlintSources is frozen with only activateSaved and savedNotUsed',
     async () => {
       const page = operationsPage({
         ids: IDS.filter(entry => entry.id !== 'view-runtime'),
@@ -2028,7 +2035,10 @@ describe('Feature: the Operations pages initialize once, on a page that has both
       assert.equal(page.node('runtime-scan-form').dataset.operationsReady, undefined);
       assert.equal(page.observers.length, 0);
       assert.equal(Object.isFrozen(page.window.ThreatlintSources), true);
-      assert.deepEqual(Object.keys(page.window.ThreatlintSources), ['activateSaved']);
+      assert.deepEqual(Object.keys(page.window.ThreatlintSources), [
+        'activateSaved',
+        'savedNotUsed',
+      ]);
     },
   );
 

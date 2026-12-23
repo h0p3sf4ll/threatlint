@@ -132,6 +132,12 @@
     }
     return true;
   };
+  /** Runs write once the page's own text is there to be replaced. */
+  function whenParsed(write) {
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', write, { once: true });
+    else write();
+  }
   function showIdentity() {
     if (!profile.web || !profile.user) return;
     document.body.classList.add('web-workbench');
@@ -268,9 +274,31 @@
       email: user.email,
     };
   }
+  /** Says where reports are saved while an organization is open: not only on this computer. */
+  function sayWhereReportsGo() {
+    const name = profile.organization?.name;
+    if (!name) return;
+    const saved = `Reports are saved for ${name}, and everyone in ${name} sees them.`;
+    for (const [id, text] of [
+      ['repository-history-note', saved],
+      ['settings-report-history', `Non-secret preferences are stored locally. ${saved}`],
+    ]) {
+      const node = document.getElementById(id);
+      if (node) node.textContent = text;
+    }
+  }
+  /**
+   * Why no tracker can be used while an organization is open, in the words of the server's refusal
+   * (lib/routes/organization-integrations.cjs connectionsNotUsed), or ''.
+   */
+  profile.noTickets = () =>
+    profile.organization
+      ? `Threatlint cannot use the connections of ${profile.organization.name} for this yet, and does not use your own while it is open.`
+      : '';
   /** The person's role in the open organization, and what it may do: the local server decides both. */
   async function readRole() {
     if (!profile.organization) return;
+    whenParsed(sayWhereReportsGo);
     profile.role = profile.organization.role;
     try {
       const response = await profile.fetch('/api/access', { cache: 'no-store' });
@@ -360,9 +388,7 @@
     };
     profile.explanation = data.explanation || '';
     identityResolved = true;
-    if (document.readyState === 'loading')
-      document.addEventListener('DOMContentLoaded', showIdentity, { once: true });
-    else showIdentity();
+    whenParsed(showIdentity);
     window.addEventListener('focus', () => profile.check().catch(() => {}));
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) profile.check().catch(() => {});

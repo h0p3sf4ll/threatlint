@@ -118,6 +118,40 @@ describe('Feature: the organization’s connections, as an administrator', () =>
     assert.deepEqual((await remove(saved.body.connections[0].id)).body.connections, []);
   });
 
+  it('Scenario: Given a default or a setting whose answer was lost, when it was changed all the same, then it counts as made', async t => {
+    const { save, setDefault, set, project } = await inAcme(t);
+    const { id } = (await save({ isDefault: false })).body.connections[0];
+    project.loseAnswer('threatlint_set_default_integration');
+    const chosen = await setDefault(id);
+    assert.deepEqual([chosen.status, chosen.body.connections?.[0].isDefault], [200, true]);
+    project.loseAnswer('threatlint_set_setting');
+    const changed = await set('aws_region', 'eu-central-1');
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal(only(changed.body.settings, 'aws_region').value, 'eu-central-1');
+  });
+
+  it('Scenario: Given a project that fails before it changes anything, when a connection or setting is changed, then no change is told as made', async t => {
+    const { save, api, setDefault, remove, set, stub } = await inAcme(t);
+    const { id } = (await save({ isDefault: false })).body.connections[0];
+    const setting = only((await set('aws_region', 'us-east-1')).body.settings, 'aws_region');
+    const before = (await api(BASE)).body;
+    for (const [name, change] of [
+      ['save_integration', () => save({ name: 'Another' })],
+      ['save_integration', () => save({ id, revision: 1, name: 'Changed', isDefault: false })],
+      ['remove_integration', () => remove(id)],
+      ['set_default_integration', () => setDefault(id)],
+      ['set_setting', () => set('aws_region', 'eu-central-1', setting.id)],
+      ['set_setting', () => set('aws_role', 'reader')],
+    ]) {
+      const called = callName(`threatlint_${name}`);
+      stub.failures[called] = () => ({ status: 503, body: {} });
+      const answer = await change();
+      delete stub.failures[called];
+      assert.equal(answer.status, 503, `${name}: ${JSON.stringify(answer.body)}`);
+      assert.deepEqual((await api(BASE)).body, before, name);
+    }
+  });
+
   it('Scenario: Given two connections of a provider, when one becomes the default and is removed, then the list follows, and the history says who did what without a secret', async t => {
     const { save, api, setDefault, remove } = await inAcme(t);
     const { id } = (await save({ token: MARKER, isDefault: false })).body.connections[0];
@@ -184,7 +218,14 @@ describe('Feature: the organization’s connections, as an administrator', () =>
     assert.match(full.body.error, /already has 1 connections/);
     project.suspend(acme);
     const refused = await save({ id, revision: 1 });
-    assert.deepEqual([refused.status, refused.body.code], [409, 'suspended']);
+    assert.deepEqual(refused, {
+      status: 409,
+      body: {
+        error:
+          'Acme is suspended by the library owner. Its connections and settings can be read, and connections can be removed.',
+        code: 'suspended',
+      },
+    });
     assert.equal((await remove(id)).status, 200);
   });
 });

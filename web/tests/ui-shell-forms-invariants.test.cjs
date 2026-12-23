@@ -1575,6 +1575,23 @@ describe('Feature: the Workbench triages tickets from a configured issue tracker
   );
 
   it(
+    'Scenario: Given an open organization whose trackers cannot be used, when none is listed, then ' +
+      'the note gives that reason instead of the link to Settings',
+    async () => {
+      const f = await bootShell({
+        ...options({}, {}),
+        profile: { noTickets: 'No tracker of Acme can be used yet.' },
+      });
+      await f.flush();
+      assert.equal(f.node('ticket-source-empty').hidden, false);
+      assert.equal(
+        f.node('ticket-source-empty').textContent,
+        'No tracker of Acme can be used yet.',
+      );
+    },
+  );
+
+  it(
     'Scenario: Given no tracker configured, when Settings is left after GitHub Issues is ' +
       'connected, then the trackers are read again and GitHub Issues is listed',
     async () => {

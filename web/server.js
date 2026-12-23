@@ -64,6 +64,7 @@ const { registerScannerRoutes } = require('./lib/routes/scanners.cjs');
 const { registerManagementRoutes } = require('./lib/routes/management.cjs');
 const {
   registerOrganizationIntegrationRoutes,
+  connectionsNotUsed,
 } = require('./lib/routes/organization-integrations.cjs');
 const { createSavedSourceActivator, pickActivation } = require('./lib/saved-sources.cjs');
 const { activationInput, activationAuth } = require('./lib/connection-activation.cjs');
@@ -256,7 +257,10 @@ function createWorkbench(options = {}) {
       return result;
     };
     server.once('listening', () => {
-      shared.onOrganizationsChange(() => work.stopEnded());
+      shared.onOrganizationsChange(() => {
+        work.stopEnded();
+        sources.dropUnused();
+      });
       void shared.start().catch(() => {});
     });
   } else if (store.directory && process.env.THREATLINT_PROFILE_WORKER !== '1') {
@@ -420,6 +424,7 @@ function createWorkbench(options = {}) {
     scm,
     activateSavedSource,
     integrations: { managedSources, ...options.integrations },
+    ownSources: () => !work.current(),
   });
   registerRuntimeRoutes(app, { runtime, history });
   // Ticket triage and Metrics use the encrypted Integrations connections (routes/management.cjs,
@@ -429,12 +434,13 @@ function createWorkbench(options = {}) {
   // tracker-<id>.json is still read when there is no row.
   let hostedTrackers = [],
     hostedTrackerChoices = [];
-  const trackerConnections = async () =>
-    process.env.THREATLINT_PROFILE_WORKER === '1'
-      ? hostedTrackers
-      : !management
-        ? []
-        : (await management.storeFor({})).state.connections;
+  const trackerConnections = async () => {
+    if (process.env.THREATLINT_PROFILE_WORKER === '1') return hostedTrackers;
+    // The person's own trackers do not stand in for those of an open organization, older files included.
+    const open = shared?.openOrganization();
+    if (open) throw connectionsNotUsed(open);
+    return management ? (await management.storeFor({})).state.connections : [];
+  };
   registerInsightRoutes(app, { conversations });
   registerOrganizationMetricsRoutes(app, {
     organizationFor: () => shared?.organizationData() ?? null,

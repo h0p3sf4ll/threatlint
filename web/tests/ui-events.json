@@ -257,7 +257,13 @@
     "threatlint:navigate": {
       "kind": "command",
       "summary": "Asks the shell to show a view. The sonarreview and dojoreview aliases also dispatch triage-source before the view event.",
-      "dispatchers": ["insights.js", "management.js", "runtime-scan.js", "unified-workflows.js"],
+      "dispatchers": [
+        "insights.js",
+        "management.js",
+        "review-source.js",
+        "runtime-scan.js",
+        "unified-workflows.js"
+      ],
       "listeners": ["app.js"],
       "detail": {
         "view": "A view name from the shell's title table."

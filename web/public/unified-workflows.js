@@ -122,10 +122,16 @@
         }),
       ),
     );
+    // While an organization is open, no tracker can be used, and Settings cannot change that.
+    const noTickets = window.ThreatlintProfile?.noTickets?.() || '';
+    connect.hidden = Boolean(noTickets);
     form.append(connect);
+    if (noTickets) form.append(node('p', noTickets));
     const start = node('button', 'Triage tickets');
     start.className = 'button primary';
     start.type = 'submit';
+    start.disabled = Boolean(noTickets);
+    start.title = noTickets;
     const error = node('p');
     error.setAttribute('role', 'alert');
     // Where the results go: shared-organizations.js writes it while an organization is open.
@@ -159,6 +165,7 @@
     document.addEventListener('threatlint:triage-source', event => choose(event.detail.source));
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      if (noTickets) return;
       error.textContent = '';
       if (!context?.ready) {
         error.textContent =

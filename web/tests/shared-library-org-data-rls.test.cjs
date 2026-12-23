@@ -37,6 +37,7 @@ const {
   GATEWAY_ROLE,
   ANON_ROLE,
 } = require('./helpers/supabase-pg.cjs');
+const { readmeStatements, runAsOwner } = require('./helpers/owner-readme.cjs');
 
 const MIGRATIONS = Object.freeze(['0001', '0002', '0003', '0004', '0005']);
 const person = (n, githubId, login) =>
@@ -508,10 +509,12 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
         ]),
         [jira({ token: marker }), {}],
         [jira({}, { username: { token: marker } }), {}],
-        ...[`https://u:${marker}@acme.example`, `HTTPS://${marker}@acme.example/a`].map(baseUrl => [
-          jira({}, { baseUrl }),
-          {},
-        ]),
+        ...[
+          `https://u:${marker}@acme.example`,
+          `HTTPS://${marker}@acme.example/a`,
+          ` https://u:${marker}@acme.example`,
+          `https:/u:${marker}@acme.example`,
+        ].map(baseUrl => [jira({}, { baseUrl }), {}]),
       ])
         await assert.rejects(attempt(connection, secrets), error => {
           assert.ok(!JSON.stringify({ ...error, message: error.message }).includes(marker));
@@ -625,7 +628,9 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
         for (const { name } of provider.secrets) {
           const bound = boundFields(provider.id, name);
           const address = addressFields(provider.id);
-          const fields = Object.fromEntries(bound.map(field => [field, `old-${field}`]));
+          const isUrl = field => provider.fields.find(each => each.name === field).type === 'url';
+          const valueOf = (field, word) => (isUrl(field) ? `https://${word}.example` : word);
+          const fields = Object.fromEntries(bound.map(field => [field, valueOf(field, 'old')]));
           const free = provider.fields.find(field => !bound.includes(field.name))?.name;
           const connection = {
             provider: provider.id,
@@ -681,7 +686,10 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
             );
             assert.equal(await opened(id), 'secret', what);
             // Changed, and also taken away.
-            for (const changed of [{ ...fields, [field]: 'elsewhere' }, { ...fields }]) {
+            for (const changed of [
+              { ...fields, [field]: valueOf(field, 'elsewhere') },
+              { ...fields },
+            ]) {
               if (changed[field] === fields[field]) delete changed[field];
               const moved = await put(id, revision++, changed);
               assert.deepEqual(moved.secrets, {}, what);
@@ -1120,15 +1128,15 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
         jira({ name: 'x'.repeat(201) }),
         jira({ name: '' }),
         jira({ name: 'a\u202eb' }),
-        jira({}, { baseUrl: 'x'.repeat(8193) }),
-        jira({}, { baseUrl: '' }),
+        jira({}, { triageQuery: 'x'.repeat(8193) }),
+        jira({}, { triageQuery: '' }),
         { ...jira(), fields: null },
         { ...jira(), enabled: 'yes' },
         { ...jira(), more: true },
         null,
       ])
         await assert.rejects(save(db, acme, connection ?? null), INVALID);
-      await save(db, acme, jira({ name: 'x'.repeat(200) }, { baseUrl: 'x'.repeat(8192) }));
+      await save(db, acme, jira({ name: 'x'.repeat(200) }, { triageQuery: 'x'.repeat(8192) }));
       const set = (name, value) =>
         desk(db, ALICE, 'set_setting', { p_org: acme, p_name: name, p_value: value, p_from: null });
       for (const [name, value] of [
@@ -1234,6 +1242,96 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
       ]);
       const ended = (await events(db, ['integration_secret_ended'])).map(row => row.integration);
       assert.deepEqual(ended, [removed.id, id]);
+    });
+
+    it('Scenario: Given the project owner when they delete an organization by hand then one with a saved secret needs who does it, and says so', async t => {
+      const { db, acme, beta } = await project(t);
+      await save(db, acme, jira(), { secret: 'token-1' });
+      const deleted = (org, by) =>
+        db.query(
+          'UPDATE threatlint_private.organizations SET deleted_at = now(), deleted_by = $2 WHERE id = $1',
+          [org, by],
+        );
+      const before = await contents(db);
+      await assert.rejects(deleted(acme, null), /has saved secrets.*set deleted_by/);
+      assert.deepEqual(await contents(db), before);
+      await deleted(beta, null);
+      await deleted(acme, ALICE.githubId);
+      assert.deepEqual(
+        await one(
+          db,
+          `SELECT ciphertext, ended_by::int AS by, end_reason AS reason
+           FROM threatlint_private.integration_secrets`,
+        ),
+        { ciphertext: null, by: ALICE.githubId, reason: 'removed' },
+      );
+    });
+
+    it('Scenario: Given a token someone put into a field and into a name when the project owner redacts them as the README says then no member reads it any more, and nothing else changed', async t => {
+      const { db, acme } = await project(t);
+      const marker = 'marker-7d21';
+      const other = await save(db, acme, jira({ name: 'Other' }, { username: marker }));
+      const kept = await save(db, acme, jira({ name: marker }, { username: marker }));
+      const { id } = kept;
+      await save(db, acme, jira({ name: marker }, { username: marker, project: 'OPS' }), {
+        ...{ id, from: 1 },
+      });
+      await save(db, acme, jira({}, { project: 'OPS' }), { id, from: 2, secret: 'token-1' });
+      const removed = await save(db, acme, jira({ name: 'Gone' }, { username: marker }));
+      await desk(db, ALICE, 'remove_integration', { p_org: acme, p_integration: removed.id });
+
+      const [find] = readmeStatements('f.name as field');
+      const found = await all(db, find);
+      assert.ok(found.some(row => row.id === removed.id && row.field === 'username'));
+      const triggers = () =>
+        all(
+          db,
+          `SELECT tgname AS name, tgenabled AS enabled FROM pg_trigger
+           WHERE tgrelid::regclass::text ~ 'integration_(fields|revisions)' AND NOT tgisinternal
+           ORDER BY 1`,
+        );
+      const [enabled, before] = [await triggers(), await contents(db)];
+      const redact = (connection, field) =>
+        runAsOwner(
+          db,
+          readmeStatements('disable trigger integration_fields_append_only', {
+            '<connection id>': connection,
+            '<field>': field,
+          }),
+        );
+      await redact(id, 'username');
+      await redact(id, 'name');
+      await redact(removed.id, 'username');
+      // The current value of one that is still there is corrected in Threatlint, never here.
+      await redact(other.id, 'username');
+
+      const history = connection =>
+        desk(db, CAROL, 'integration_history', { p_org: acme, p_integration: connection });
+      for (const connection of [id, removed.id])
+        assert.ok(!JSON.stringify(await history(connection)).includes(marker));
+      const saved = (await history(id)).entries.filter(({ kind }) => kind === 'saved');
+      assert.deepEqual(saved[0].changes, [
+        { field: 'name', from: 'Redacted', to: 'Jira' },
+        { field: 'username', from: 'Redacted', to: 'bot@example.com' },
+      ]);
+      const { integrations } = await desk(db, BOB, 'integrations', { p_org: acme });
+      assert.deepEqual(
+        integrations.map(({ name, fields, secrets }) => [
+          name,
+          fields.username,
+          Object.keys(secrets),
+        ]),
+        [
+          ['Jira', 'bot@example.com', ['token']],
+          ['Other', marker, []],
+        ],
+      );
+      assert.deepEqual(await triggers(), enabled);
+      const after = await contents(db);
+      for (const table of Object.keys(before))
+        if (['integration_fields', 'integration_revisions'].includes(table))
+          assert.equal(after[table].length, before[table].length, table);
+        else assert.deepEqual(after[table], before[table], table);
     });
 
     it('Scenario: Given a project with connections when 0005 is applied again then nothing changes, and 0004 refuses', async t => {

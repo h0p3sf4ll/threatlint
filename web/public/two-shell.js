@@ -229,11 +229,13 @@
       );
       renderSources();
       state.loaded = true;
+      const notUsed = window.ThreatlintSources?.savedNotUsed?.();
       if (!running()) {
         if (state.sources.length)
           status(
             `${state.sources.length} connected source${state.sources.length === 1 ? '' : 's'} ready. Choose what to scan.`,
           );
+        else if (notUsed) status(notUsed);
         else if (state.unavailable.length)
           status(
             `${state.unavailable.length} saved source${state.unavailable.length === 1 ? '' : 's'} could not connect. Check the token and permissions in Settings, then Refresh.`,

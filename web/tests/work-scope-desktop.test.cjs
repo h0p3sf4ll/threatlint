@@ -334,9 +334,7 @@ describe('Feature: the role in the open organization decides on the desktop', ()
     const socket = await c.harness.connect();
     for (const [action, refusedAs] of Object.entries({
       run_pipeline: 'error',
-      cancel: 'error',
       chat: 'chat_error',
-      chat_cancel: 'error',
       run_avit_batch: 'avit_batch_error',
       avit_batch_cancel: 'error',
       avit_run_dismiss: 'error',
@@ -361,6 +359,72 @@ describe('Feature: the role in the open organization decides on the desktop', ()
     assert.equal(calls, 0);
     assert.deepEqual(c.harness.workbench.reviewSets.list(), []);
     assert.equal(c.runtime.scans.size, 0);
+  });
+
+  it('Scenario: Given a review and a chat answer of Acme, where the person is an analyst, when Beta, where they are a viewer, is opened and Stop is chosen, then both stop', async t => {
+    const { calls, provider } = endless();
+    const c = await computer(t, { runProvider: provider });
+    c.project.member(c.beta, OCTOCAT, 'viewer');
+    await c.signIn(OCTOCAT);
+    await c.open(c.acme);
+    const { sessionId } = await c.harness.createWorkspace('api');
+    const work = { sessionId, organization: c.acme.id, ...MODEL };
+    for (const [start, stop, terminal] of [
+      [
+        { action: 'run_pipeline', agentIds: ['appsec-code-reviewer'], ...work },
+        'cancel',
+        ['pipeline_complete', 'error'],
+      ],
+      [
+        { action: 'chat', question: 'What did you find?', ...work },
+        'chat_cancel',
+        ['chat_error', 'chat_cancelled', 'error'],
+      ],
+    ]) {
+      await c.open(c.acme);
+      const before = calls.started;
+      const socket = await c.harness.connect();
+      const ended = c.harness.run(socket, start, { terminal });
+      await until(() => calls.started > before, `${start.action} runs`);
+      await c.open(c.beta);
+      assert.equal(calls.stopped, before);
+      socket.send(JSON.stringify({ action: stop }));
+      const last = (await ended).at(-1);
+      assert.notEqual(last.code, 'role_forbidden', JSON.stringify(last));
+      await until(() => calls.stopped === calls.started, `${start.action} stopped`);
+    }
+  });
+
+  it('Scenario: Given an Azure DevOps connection of this computer in use, when Acme is opened, then it is disconnected at once and not offered or used, and it is back without an organization', async t => {
+    const live = [];
+    let connects = 0;
+    const c = await computer(t, {
+      sourceManagers: {
+        list: () => [...live],
+        connect: async ({ provider, organization }) => {
+          const session = { id: `s-${++connects}`, provider, account: organization, host: 'x' };
+          live.push(session);
+          return session;
+        },
+        disconnect: id => live.splice(0, live.length, ...live.filter(item => item.id !== id)),
+      },
+      integrations: { fetchImpl: async () => Response.json({}) },
+    });
+    const { api } = c.harness;
+    const accounts = async () => (await api('/api/scm/connections')).body.map(item => item.account);
+    const saved = await api('/api/management/connections/connect', {
+      ...{ provider: 'azure-devops', kind: 'scm', name: 'Azure', organization: 'contoso' },
+      ...{ signIn: 'pat', token: 'fixture-pat' },
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual(await accounts(), ['contoso']);
+    await c.signIn(OCTOCAT);
+    await c.open(c.acme);
+    assert.deepEqual(live, [], 'nothing else can use it either');
+    assert.deepEqual(await accounts(), []);
+    assert.equal(connects, 1);
+    await c.closeOrganization();
+    assert.deepEqual(await accounts(), ['contoso']);
   });
 
   it('Scenario: Given a viewer, when they read, change a preference, close the organization or sign out, then they may, and then they are the administrator of their own work', async t => {

@@ -22,6 +22,7 @@ const {
   ALICE_GITHUB,
 } = require('./helpers/organizations-computer.cjs');
 const onePager = require('../lib/one-pager.cjs');
+const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { ACCESS_ENDED } = require('../lib/work-scope.cjs');
 
 const REVIEWER = 'appsec-findings-reviewer';
@@ -218,6 +219,50 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     for (const ask of posts) await c.harness.api(...ask);
     assert.equal((await c.harness.api(...issue)).body.code, 'not_available');
     assert.deepEqual(new Set(reached), new Set(['acme.service-now.com', 'dojo']));
+  });
+
+  it('Scenario: Given a person’s own Jira, saved in Integrations and by an older build, when they triage a ticket with Acme open, then it is refused with the reason and Jira is not asked, and without an organization it is', async t => {
+    const asked = [];
+    const c = await computer(t, {
+      integrations: {
+        fetchImpl: async url => {
+          asked.push(new URL(url).pathname);
+          return Response.json({ key: 'SEC-7', fields: { summary: 'Injection' } });
+        },
+      },
+    });
+    await c.signIn(OCTOCAT);
+    const own = { url: 'https://own.atlassian.net', email: 'me@example.test' };
+    fs.writeFileSync(
+      path.join(c.harness.home, 'tracker-jira.json'),
+      JSON.stringify({ ...own, token: 'synthetic-old-token' }),
+    );
+    const saved = await c.harness.api('/api/management/connections', {
+      ...{ provider: 'jira', kind: 'tracker', name: 'Mine', isDefault: true },
+      ...{ baseUrl: own.url, username: own.email, project: 'SEC', issueType: 'Task' },
+      token: 'synthetic-jira-token',
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const connected = async () =>
+      (await c.harness.api('/api/issue-trackers/jira/settings')).body.hasToken;
+    const triage = organization =>
+      c.harness.api('/api/issue-trackers/jira/triage', {
+        ...{ ...MODEL, references: 'SEC-7', organization },
+      });
+    asked.length = 0;
+    await c.open(c.acme);
+    assert.equal(await connected(), false);
+    const { message } = connectionsNotUsed({ name: 'Acme' });
+    refusedAs(await triage(c.acme.id), 409, new RegExp(`^${message}$`), 'triage');
+    const tool = await mcp(c)('triage_tickets', {
+      ...{ tracker: 'jira', references: 'SEC-7', ...MODEL, confirm: true },
+    });
+    assert.match(tool.refused, /^Threatlint cannot use the connections of Acme/);
+    assert.deepEqual(asked, []);
+    await c.closeOrganization();
+    assert.equal(await connected(), true);
+    assert.equal((await triage('none')).status, 201);
+    assert.deepEqual(asked, ['/rest/api/3/issue/SEC-7']);
   });
 
   it('Scenario: Given a workspace of Acme, when Beta asks about it or builds it for a runtime scan, then it is not there', async t => {

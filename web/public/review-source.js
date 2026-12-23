@@ -392,18 +392,25 @@
         : state.source || '';
       setup.replaceChildren();
       if (!live.length) {
+        const notUsed = window.ThreatlintSources?.savedNotUsed?.();
         const message = el(
           'p',
           'small',
-          offline.length
-            ? 'Your saved source accounts could not connect. Check their tokens in Settings → Integrations, then refresh.'
-            : `No source control account is connected yet. Add GitHub, GitLab, Azure DevOps or Bitbucket in Settings → Integrations, then refresh. You can still review a local folder${context.workspaces.length ? ' or a recent workspace' : ''}.`,
+          notUsed
+            ? `${notUsed} You can still review a local folder.`
+            : offline.length
+              ? 'Your saved source accounts could not connect. Check their tokens in Settings → Integrations, then refresh.'
+              : `No source control account is connected yet. Add GitHub, GitLab, Azure DevOps or Bitbucket in Settings → Integrations, then refresh. You can still review a local folder${context.workspaces.length ? ' or a recent workspace' : ''}.`,
         );
         setup.append(
           message,
-          button('Open Settings → Integrations', 'button secondary small-button', () =>
-            emit('threatlint:settings-open', { section: 'integrations' }),
-          ),
+          notUsed
+            ? button('Open Connect source', 'button secondary small-button', () =>
+                emit('threatlint:navigate', { view: 'sources' }),
+              )
+            : button('Open Settings → Integrations', 'button secondary small-button', () =>
+                emit('threatlint:settings-open', { section: 'integrations' }),
+              ),
         );
       }
     }

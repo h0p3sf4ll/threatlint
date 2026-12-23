@@ -11,7 +11,8 @@
  *   routes.connects  // every scm.connect input, tokens included, in call order
  *
  * options.managedSources yields Integrations rows; options.connect(input) answers scm.connect (default: refused),
- * and a session it returns is listed until disconnected.
+ * and a session it returns is listed until disconnected. options.githubApp mints the installation tokens of a GitHub
+ * App (default: there is none), and options.ownSources() says whether what is saved here may be used.
  */
 
 const fs = require('node:fs');
@@ -83,7 +84,7 @@ function savedTokenRoutes(t, options = {}) {
   const app = {};
   for (const method of ['get', 'post', 'delete'])
     app[method] = (route, handler) => routes.push({ method, route, handler });
-  const githubApp = {
+  const githubApp = options.githubApp || {
     installationToken: async () => {
       throw new Error('no GitHub App in this test');
     },
@@ -93,6 +94,7 @@ function savedTokenRoutes(t, options = {}) {
     store: {},
     scm,
     integrations: { threatlintCli: cli, githubApp, managedSources: options.managedSources },
+    ownSources: options.ownSources,
   });
   return { facade, commands, connects, routes };
 }

@@ -4,7 +4,7 @@
 // data-needs with the permission it takes (lib/permissions.cjs), and the style sheet hides it while the
 // page's body says that this permission is missing. One line at the top gives the server's reason. The
 // server refuses the same things whatever the page shows. Controls that a script makes set data-needs
-// themselves; the ones in index.html are named here.
+// themselves; the ones in index.html are named here, and whole parts for starting work carry it there.
 (() => {
   const CONTROLS = {
     review: [

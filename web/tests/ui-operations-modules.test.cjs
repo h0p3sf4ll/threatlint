@@ -109,14 +109,14 @@ function modulePage(files, route = () => response({ connections: [] })) {
 }
 
 describe('Feature: sources-page.js is the Sources page and wires nothing until asked', () => {
-  it('Scenario: Given sources-page.js loaded without operations.js, when the page settles and Refresh is clicked, then nothing is sent, ThreatlintSources is frozen with only activateSaved and ThreatlintSourcesPage is frozen with exactly its five functions', async () => {
+  it('Scenario: Given sources-page.js loaded without operations.js, when the page settles and Refresh is clicked, then nothing is sent, ThreatlintSources is frozen with only activateSaved and savedNotUsed and ThreatlintSourcesPage is frozen with exactly its five functions', async () => {
     const page = modulePage(['operations-shared.js', 'sources-page.js']);
     await settle(2);
     page.node('scm-refresh-connections').click();
     await settle(2);
     assert.deepEqual(page.requests, []);
     assert.equal(Object.isFrozen(page.window.ThreatlintSources), true);
-    assert.deepEqual(Object.keys(page.window.ThreatlintSources), ['activateSaved']);
+    assert.deepEqual(Object.keys(page.window.ThreatlintSources), ['activateSaved', 'savedNotUsed']);
     assert.equal(Object.isFrozen(page.window.ThreatlintSourcesPage), true);
     assert.deepEqual(Object.keys(page.window.ThreatlintSourcesPage), [
       'wire',

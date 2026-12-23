@@ -15,11 +15,13 @@
   toast,
   can,
   providerFor,
+  noTickets,
   pullOnly,
   automaticServiceNow,
   loadFindings,
 }) {
   function trackerConnections() {
+    if (noTickets) return [];
     return state.connections.filter(
       c => c.kind === 'tracker' && c.enabled !== false && !pullOnly(c),
     );
@@ -32,7 +34,11 @@
     select.replaceChildren(
       option(
         '',
-        trackers.length ? 'Choose an issue tracker' : 'Add an issue tracker in Settings first',
+        trackers.length
+          ? 'Choose an issue tracker'
+          : noTickets
+            ? 'No issue tracker can be used yet'
+            : 'Add an issue tracker in Settings first',
       ),
       ...trackers.map(c => option(c.id, selectedConnectionLabel(c))),
     );
@@ -56,7 +62,8 @@
       return;
     state.ticket = { mode, finding };
     $('management-ticket-form').reset();
-    $('management-ticket-error').textContent = '';
+    $('management-ticket-error').textContent = noTickets;
+    $('management-ticket-submit').disabled = Boolean(noTickets);
     $('management-ticket-preview').textContent = '';
     const closing = mode === 'close',
       pushing = mode === 'push';

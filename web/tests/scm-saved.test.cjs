@@ -1,6 +1,8 @@
 'use strict';
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { savedTokenRoutes } = require('./helpers/saved-token-routes.cjs');
 
 // Connections, organizations and tokens below are synthetic.
@@ -84,4 +86,64 @@ describe('Feature: Azure DevOps connections in Integrations connect themselves o
       assert.deepEqual(await routes.facade.list(), []);
       assert.equal(routes.connects.length, 1);
     });
+});
+
+describe('Feature: nothing saved on this computer connects while an organization is open', () => {
+  /** Everything a person can save here, and one token they entered for the session. */
+  async function everythingSaved(t, mint = async () => {}) {
+    const state = { own: true };
+    let sessions = 0;
+    const routes = savedTokenRoutes(t, {
+      ownSources: () => state.own,
+      managedSources: () => [row('Contoso')],
+      status: {
+        bitbucket: [{ provider: 'bitbucket', workspace: 'acme' }],
+        gitlab: [{ provider: 'gitlab', baseUrl: 'https://gitlab.example' }],
+      },
+      tokens: {
+        'bitbucket token --workspace acme': 'b'.repeat(40),
+        'gitlab token --base-url https://gitlab.example': 'g'.repeat(40),
+      },
+      githubApp: {
+        async installationToken() {
+          await mint(state);
+          return { token: 'installation', expiresAt: Date.now() + 3_600_000 };
+        },
+        clearTokens() {},
+      },
+      connect: ({ provider, organization, baseUrl }) => ({
+        id: `session-${++sessions}`,
+        provider,
+        account: (organization || (baseUrl && new URL(baseUrl).host) || 'app').toLowerCase(),
+        host: 'source.example',
+      }),
+    });
+    fs.writeFileSync(
+      path.join(process.env.THREATLINT_HOME, 'github-app.json'),
+      JSON.stringify({ appId: '123', installationId: '456', privateKeyFile: 'fixture.pem' }),
+    );
+    await routes.facade.connect({ provider: 'github', token: 'typed', organization: 'typed' });
+    const accounts = async () => (await routes.facade.list()).map(item => item.account).sort();
+    return { ...routes, state, accounts };
+  }
+  const ALL = ['acme', 'app', 'contoso', 'gitlab.example', 'typed'];
+
+  it('Scenario: Given a GitHub App, an Azure DevOps row and saved Bitbucket and GitLab tokens, when an organization is opened, then all of them are disconnected and none connects, only a token entered for the session stays, and without it they are back', async t => {
+    const { facade, state, accounts, connects } = await everythingSaved(t);
+    assert.deepEqual(await accounts(), ALL);
+    state.own = false;
+    const before = connects.length;
+    assert.deepEqual(await accounts(), ['typed']);
+    assert.deepEqual((await facade.reconnect({ provider: 'github' })).length, 1);
+    assert.equal(connects.length, before);
+    state.own = true;
+    assert.deepEqual(await accounts(), ALL);
+  });
+
+  it('Scenario: Given saved sources that are connecting, when an organization is opened meanwhile, then none stays connected', async t => {
+    const { accounts } = await everythingSaved(t, state => {
+      state.own = false;
+    });
+    assert.deepEqual(await accounts(), ['typed']);
+  });
 });

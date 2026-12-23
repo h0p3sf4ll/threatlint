@@ -379,7 +379,7 @@
     $('stat-reports-note').textContent = state.reports.length
       ? profile?.web
         ? 'Saved to your profile · ready for handoff'
-        : 'Saved locally · ready for handoff'
+        : `Saved ${organization() ? `for ${organization().name}` : 'locally'} · ready for handoff`
       : 'Ready when you are';
     publishContext();
   }
@@ -509,6 +509,10 @@
   const viewer = () => organization()?.role === 'viewer';
   const nothingToView = () =>
     `There are no reports from ${organization().name} yet. Its analysts and administrators start the reviews.`;
+  /** An empty list while the open organization cannot be reached: it says nothing of its reports. */
+  const unreachable = list => organization() !== null && list.waiting;
+  const notReached = () =>
+    `The reports of ${organization().name} are shown when it can be reached again.`;
 
   /** Where the library's findings and reports come from, as the page says it. */
   function libraryScope(facets) {
@@ -618,6 +622,8 @@
       list.pages = 1;
     }
     list.reported = whole(page.total);
+    // Only what waits on this computer: the organization cannot be reached.
+    list.waiting = page.waiting === true;
     list.total = Math.max(list.reported, list.items.length);
     list.loaded = true;
     spec.received?.(page);
@@ -877,6 +883,10 @@
       );
       return;
     }
+    if (unreachable(list)) {
+      empty.append(el('h3', '', 'No findings to show now.'), el('p', '', notReached()));
+      return;
+    }
     const someReports = whole(library.facets?.reports) > 0 || library.reports.items.length > 0;
     if (!someReports && viewer()) {
       empty.append(el('h3', '', 'No findings yet.'), el('p', '', nothingToView()));
@@ -1099,6 +1109,12 @@
         el('h3', '', 'No reports match these filters.'),
         el('p', '', 'Clear the search or choose All sources to see every saved report.'),
         button('Clear filters', 'button secondary', clearReportFilters),
+      );
+    } else if (unreachable(list)) {
+      empty.append(
+        el('span', 'empty-symbol', '▤'),
+        el('h3', '', 'No reports to show now.'),
+        el('p', '', notReached()),
       );
     } else if (viewer()) {
       empty.append(

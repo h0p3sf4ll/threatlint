@@ -52,7 +52,9 @@ const CONFIGURATION_CHANGES = new Set([
   'integration_removed',
   'setting_set',
 ]);
-const WITH_USER = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i;
+const URL_FIELDS = new Set(['baseUrl', 'instance', 'repositoryUrl']);
+const ADDRESS = /^https?:\/\/[^/?#\\@\s]+([/?#]|$)/i;
+const WITH_USER = /^\s*[a-z][a-z0-9+.-]*:[/\\]*[^/?#]*@/i;
 const SEALED = /^v1:[0-9a-f]{8}:[A-Za-z0-9+/]+={0,2}$/;
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -237,6 +239,11 @@ function organizationData(project, tools) {
       );
     if (fields.some(([, text]) => !isText(text, 8192)))
       refuse('invalid', 'a field is a text of 1 byte to 8 KiB');
+    if (fields.some(([name, text]) => URL_FIELDS.has(name) && !ADDRESS.test(text)))
+      refuse(
+        'invalid',
+        'an address starts with https:// or http:// and holds no username or password',
+      );
     if (fields.some(([, text]) => WITH_USER.test(text)))
       refuse('invalid', 'an address holds no username or password');
     const names = provider.secrets.map(secret => secret.name);

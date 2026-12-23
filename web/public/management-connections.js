@@ -27,11 +27,13 @@
   toast,
   navigate,
   can,
+  focusLost,
   providerFor,
   automaticServiceNow,
   fallbackProviders,
   fillTrackerFilters,
   renderConnections,
+  providerControl,
   wireSecretSource,
   organization,
 }) {
@@ -158,12 +160,14 @@
           organization.take(result);
           renderConnections();
         } else await loadConnections();
+        if (focusLost()) providerControl(connection.provider)?.focus();
         toast(
           `${connection.name} is now the default ${providerFor(connection.provider)?.label || connection.provider} connection.`,
         );
       } catch (error) {
         toast(error.message, true);
         b.disabled = !can('manageSettings');
+        if (focusLost()) b.focus();
       }
     });
     const edit = button('Edit', () => openConnection(connection));
@@ -184,10 +188,12 @@
             method: 'DELETE',
           });
           await loadConnections();
+          if (focusLost()) providerControl(connection.provider)?.focus();
           toast('Connection removed.');
         } catch (error) {
           toast(error.message, true);
           b.disabled = false;
+          if (focusLost()) b.focus();
         }
       },
       'button secondary small-button management-danger',
@@ -594,6 +600,7 @@
       $('management-connection-error').textContent = error.message;
     } finally {
       submit.disabled = false;
+      if (focusLost() && $('management-connection-dialog').open) submit.focus();
     }
   }
   $('management-connection-dialog').addEventListener('close', clearSecrets);

@@ -94,10 +94,20 @@ const SAVED_TOKEN_COMMANDS = Object.freeze({
  * registry; enabled Azure DevOps rows connect themselves through options.activateSavedSource (the server's one
  * activator, so a session it renews is the session a member activated), and a GitHub App already in
  * Integrations is not connected a second time from the CLI's settings.
+ *
+ * ownSources() says whether what the person saved on this computer may be used: not while an organization is open.
+ * Until it may again, nothing saved connects, and dropUnused() disconnects what had: server.js calls it when an
+ * organization is opened. A token entered for the session stays connected.
  */
 function registerSourceRoutes(
   app,
-  { store, scm, integrations = {}, activateSavedSource = createSavedSourceActivator(scm) },
+  {
+    store,
+    scm,
+    integrations = {},
+    activateSavedSource = createSavedSourceActivator(scm),
+    ownSources = () => true,
+  },
 ) {
   const cli = (...args) =>
     (integrations.threatlintCli || require('../python-cli.cjs').runCli)(...args);
@@ -128,8 +138,12 @@ function registerSourceRoutes(
     appConnection = null;
     appFailedAt = 0;
   }
-  /** The CLI's GitHub App and its provider, or null when none is saved, it is unusable, or it is in Integrations. */
+  /**
+   * The CLI's GitHub App and its provider, or null when none is saved, it is unusable, it is in Integrations, or
+   * nothing saved may be used.
+   */
   function cliApp() {
+    if (!ownSources()) return null;
     const config = githubAppModule.readConfig();
     if (!config) return null;
     let endpoints;
@@ -310,14 +324,28 @@ function registerSourceRoutes(
     managedFailed = failed;
   }
   async function connectSaved() {
-    await connectApp();
-    await connectManaged();
-    await connectSavedTokens();
+    if (ownSources()) {
+      await connectApp();
+      await connectManaged();
+      await connectSavedTokens();
+    }
+    // Also when an organization was opened meanwhile.
+    dropUnused();
+  }
+  function dropUnused() {
+    if (ownSources()) return;
+    dropAppConnection();
+    activateSavedSource.retain?.(new Set());
+    for (const id of savedTokenSessions) scm.disconnect(id);
+    savedTokenSessions.clear();
+    savedTokens = [];
+    managedFailed = [];
   }
   // Bitbucket workspaces and servers saved with `threatlint bitbucket login`, and GitLab instances saved with
   // `threatlint gitlab login`, connect the same way: the token is read over a pipe, held only by the source manager,
   // and never returned. An older CLI without the command is skipped.
   let savedTokens = [];
+  const savedTokenSessions = new Set();
   function savedTargets(stdout, owned) {
     let parsed;
     try {
@@ -360,7 +388,8 @@ function registerSourceRoutes(
         const token = await cli([command, 'token', ...source.tokenArgs(target)]);
         if (token.code !== 0)
           throw Object.assign(new Error('no saved token'), { code: 'SAVED_TOKEN_UNREADABLE' });
-        await scm.connect(source.connectInput(target, token.stdout.trim()));
+        const session = await scm.connect(source.connectInput(target, token.stdout.trim()));
+        savedTokenSessions.add(session.id);
         failedAt.delete(key);
         failureReasons.delete(key);
       } catch (error) {
@@ -531,6 +560,7 @@ function registerSourceRoutes(
     repositories,
     branches,
     checkout,
+    dropUnused,
   };
   // Host-internal and non-enumerable, so spreading or serializing the facade never carries it. It refreshes
   // saved credentials exactly like discovery, then returns the token for a local child-process environment only.

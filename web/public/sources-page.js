@@ -9,8 +9,8 @@
 //   InputError, localError, SOURCE_ERRORS, api and the untrusted-text helpers). Without the
 //   shared helpers it defines nothing, and operations.js names the script that did not load.
 //   $ is this file's own getElementById alias.
-// - Exposes window.ThreatlintSources, frozen { activateSaved }, assigned at load for the pages
-//   that activate saved sources themselves (review-source.js, two-shell.js), and
+// - Exposes window.ThreatlintSources, frozen { activateSaved, savedNotUsed }, assigned at load for
+//   the pages that activate saved sources themselves (review-source.js, two-shell.js), and
 //   window.ThreatlintSourcesPage, frozen { wire, providerChanged, syncSourceControls, listOnce,
 //   pageHidden }, which only operations.js calls. It reads no runtime state or namespace.
 (() => {
@@ -423,6 +423,14 @@
     if (liveCount) state.textContent = `${liveCount} CONNECTED`;
     syncSourceControls();
   }
+  /** Why the connections of an open organization are not in use here. */
+  const notYet = organization =>
+    `Threatlint cannot use the connections of ${organization.name} yet. To connect for this session, enter a token.`;
+  /** The same while an organization is open in this page, else ''. */
+  function savedNotUsed() {
+    const open = window.ThreatlintProfile?.organization;
+    return open ? notYet(open) : '';
+  }
   async function namedSourceConnections() {
     const saved = await api('/api/management/connections');
     if (!Array.isArray(saved.connections)) throw new Error('Invalid saved connections.');
@@ -446,7 +454,7 @@
         connected: false,
         unusable,
         reason: unusable
-          ? `Threatlint cannot use the connections of ${saved.organization.name} yet. To connect for this session, enter a token.`
+          ? notYet(saved.organization)
           : 'Could not connect. Check this connection’s token and permissions in Settings, then retry.',
       };
       if (unusable) {
@@ -470,7 +478,8 @@
   }
   // Other pages (the *-Shell fleet scan) activate Settings' saved sources the same way before listing
   // live connections; session connections are memory-only and empty after a profile restart.
-  window.ThreatlintSources = Object.freeze({ activateSaved: namedSourceConnections });
+  // savedNotUsed() says why there are none of them while an organization is open.
+  window.ThreatlintSources = Object.freeze({ activateSaved: namedSourceConnections, savedNotUsed });
   async function refreshConnections(preferredId) {
     if (typeof preferredId === 'string') scm.preferredConnectionId = preferredId;
     if (scm.refreshing || sourceLocked()) return;
@@ -519,8 +528,9 @@
       else if (!liveId)
         status(
           'scm-status',
-          `${unconnected} saved source${unconnected === 1 ? '' : 's'} could not connect. Check the saved token and permissions in Settings, then use Reconnect under Connected accounts.`,
-          'error',
+          savedNotUsed() ||
+            `${unconnected} saved source${unconnected === 1 ? '' : 's'} could not connect. Check the saved token and permissions in Settings, then use Reconnect under Connected accounts.`,
+          savedNotUsed() ? '' : 'error',
         );
     } catch {
       status(

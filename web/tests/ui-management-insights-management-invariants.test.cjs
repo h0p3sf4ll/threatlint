@@ -85,6 +85,7 @@ function management({
   const sections = document.register('fixture-settings-sections');
   sections.className = 'settings-sections';
   child(document, sections, 'form', { id: 'settings-form' });
+  child(document, sections, 'form', { id: 'shared-library-form' });
   child(document, sections, 'form', { id: 'settings-servicenow-form' });
   document.register('fixture-admin', 'button').setAttribute('data-management-admin', '');
   document.register('fixture-write', 'button').setAttribute('data-management-write', '');
@@ -241,6 +242,17 @@ describe('Feature: permission gating fails closed', () => {
       assert.equal(page.$('runtime-scan-form').inert, false);
     },
   );
+
+  it('Scenario: Given an analyst or a viewer, when access loads, then the Team library card stays theirs to use: they can sign out', async () => {
+    for (const role of ['analyst', 'viewer']) {
+      const permissions = { read: true, review: role === 'analyst', manageSettings: false };
+      const page = management({ access: { role, permissions } });
+      await page.ready();
+      const card = page.$('shared-library-form');
+      assert.equal(card.inert, false, role);
+      assert.equal(card.classList.contains('management-readonly'), false, role);
+    }
+  });
 });
 
 describe('Feature: the shared AVIT filter form is cloned clean', () => {

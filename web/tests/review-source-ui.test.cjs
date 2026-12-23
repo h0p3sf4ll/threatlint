@@ -91,10 +91,10 @@ describe('Feature: the repository picker draws the selection and applies a choic
     { id: 'r2', name: 'web', fullName: 'acme/web', defaultBranch: 'main' },
   ];
   const branches = [{ name: 'dev' }, { name: 'main' }];
-  const EVENTS = ['review-targets', 'choose-repository', 'settings-open'];
+  const EVENTS = ['review-targets', 'choose-repository', 'settings-open', 'navigate'];
 
   // Mounts the real picker on a page with one [data-review-source] element and a fake runner.
-  function picker({ mode = 'multiple', connections = [account], refuse = [] } = {}) {
+  function picker({ mode = 'multiple', connections = [account], refuse = [], sources } = {}) {
     const document = createDocument();
     const root = document.createElement('section');
     root.id = 'review-source';
@@ -121,7 +121,7 @@ describe('Feature: the repository picker draws the selection and applies a choic
     }
     loadWithKernel('review-source.js', {
       document,
-      window: { localStorage: createStorage(entries) },
+      window: { localStorage: createStorage(entries), ThreatlintSources: sources },
       fetch,
       CustomEvent: DetailEvent,
       URLSearchParams,
@@ -296,6 +296,24 @@ describe('Feature: the repository picker draws the selection and applies a choic
       assert.equal(p.use.disabled, false);
     },
   );
+
+  it('Scenario: Given Acme open, whose connections are not used yet, when the picker opens, then it says so and leads to Connect source, not to Settings', async () => {
+    const reason = 'Threatlint cannot use the connections of Acme yet.';
+    const saved = { id: 'settings:s1', provider: 'github', connected: false, reason };
+    for (const list of [[saved], []]) {
+      const p = picker({
+        connections: [],
+        sources: { activateSaved: async () => list, savedNotUsed: () => reason },
+      });
+      p.publish({});
+      await settle(2);
+      const guidance = p.find('setup');
+      assert.ok(guidance.textContent.startsWith(reason));
+      assert.doesNotMatch(guidance.textContent, /Settings/);
+      guidance.querySelector('button').click();
+      assert.deepEqual(p.emitted, [['navigate', { view: 'sources' }]]);
+    }
+  });
 
   it(
     'Scenario: Given no connected account and nothing selected, when the page is ready, ' +

@@ -77,6 +77,7 @@ async function page({
   clipboard,
   hidden = [],
   now = null,
+  explanation = '',
 } = {}) {
   const document = createDocument({ ids: IDS, focusRules: true });
   // The stand-ins do not read the markup's hidden attribute: these start hidden as the markup has them.
@@ -97,7 +98,8 @@ async function page({
       return response({ error: `unexpected ${request.method} ${url}` }, { status: 404 });
     return typeof reply === 'function' ? reply(request) : reply;
   };
-  const profile = { web, shared: first?.active === true, sharedLibrary: first, ready, fetch };
+  const shared = first?.active === true;
+  const profile = { web, shared, sharedLibrary: first, ready, fetch, explanation };
   const window = {
     ThreatlintProfile: profile,
     ...(desktop ? { threatlintDesktop: {} } : {}),
@@ -2664,6 +2666,19 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         assert.equal(line.textContent, `Signed in as @octocat. ${said}`);
         assert.equal(line.children.length, 0);
       });
+
+    it('Scenario: Given a viewer, whose role the line at the top of the page explains, when Settings shows the Team library, then it does not say it again', async () => {
+      const startRefused = 'You are a viewer in Acme: you can look at everything.';
+      for (const [state, said] of [
+        ['ready', 'Acme is open.'],
+        ['offline', 'Acme is open. Acme cannot be reached right now.'],
+      ]) {
+        const first = onOrganizations({ active: ACME, startRefused, state });
+        const p = await page({ first, explanation: startRefused });
+        const line = p.node('shared-library-identity').textContent;
+        assert.equal(line, `Signed in as @octocat. ${said}`);
+      }
+    });
 
     it('Scenario: Given an open organization, when the page loads, then Sync now, the last sync and the unpublished count show only where the person may publish', async () => {
       for (const [what, organization, publishes] of [
