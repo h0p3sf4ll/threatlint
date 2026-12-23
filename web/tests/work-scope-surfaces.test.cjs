@@ -225,6 +225,7 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     const asked = [];
     const c = await computer(t, {
       integrations: {
+        semgrepVersion: async () => '1.99.0',
         fetchImpl: async url => {
           asked.push(new URL(url).pathname);
           return Response.json({ key: 'SEC-7', fields: { summary: 'Injection' } });
@@ -235,7 +236,7 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     const own = { url: 'https://own.atlassian.net', email: 'me@example.test' };
     fs.writeFileSync(
       path.join(c.harness.home, 'tracker-jira.json'),
-      JSON.stringify({ ...own, token: 'synthetic-old-token' }),
+      JSON.stringify({ ...own, query: 'project = SEC', token: 'synthetic-old-token' }),
     );
     const saved = await c.harness.api('/api/management/connections', {
       ...{ provider: 'jira', kind: 'tracker', name: 'Mine', isDefault: true },
@@ -258,11 +259,25 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
       ...{ tracker: 'jira', references: 'SEC-7', ...MODEL, confirm: true },
     });
     assert.match(tool.refused, /^Threatlint cannot use the connections of Acme/);
+    // A review with tickets reads the older file by itself (pipeline.cjs).
+    const tickets = { tracker: 'jira', references: 'SEC-7' };
+    const review = async organization => {
+      const { sessionId } = await c.harness.createWorkspace(`shop-${organization}`);
+      const events = await c.harness.run(await c.harness.connect(), {
+        ...{ action: 'run_pipeline', sessionId, agentIds: [REVIEWER], tickets, organization },
+        ...MODEL,
+      });
+      return events.at(-1);
+    };
+    assert.equal((await review(c.acme.id)).message, message);
     assert.deepEqual(asked, []);
     await c.closeOrganization();
     assert.equal(await connected(), true);
     assert.equal((await triage('none')).status, 201);
     assert.deepEqual(asked, ['/rest/api/3/issue/SEC-7']);
+    const alone = await review('none');
+    assert.equal(alone.status, 'complete', JSON.stringify(alone));
+    assert.equal(asked.length, 2);
   });
 
   it('Scenario: Given a workspace of Acme, when Beta asks about it or builds it for a runtime scan, then it is not there', async t => {

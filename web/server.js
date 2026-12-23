@@ -182,6 +182,11 @@ function createWorkbench(options = {}) {
   const designInputs = createDesignInputs();
   const intelligence = createScopedIntelligence({ directory: store.directory, work });
   let securityScanner;
+  // The person's own trackers do not stand in for those of an open organization, older files included.
+  const refuseOwnTrackers = () => {
+    const open = shared?.openOrganization();
+    if (open) throw connectionsNotUsed(open);
+  };
   const pipeline = createPipeline({
     sessions: store.sessions,
     reports,
@@ -190,6 +195,7 @@ function createWorkbench(options = {}) {
     designInputs,
     isSessionBusy: sessionId => securityScanner?.isBusy(sessionId) || false,
     work,
+    refuseOwnTrackers,
   });
   securityScanner = createSecurityScanner({
     store,
@@ -436,9 +442,7 @@ function createWorkbench(options = {}) {
     hostedTrackerChoices = [];
   const trackerConnections = async () => {
     if (process.env.THREATLINT_PROFILE_WORKER === '1') return hostedTrackers;
-    // The person's own trackers do not stand in for those of an open organization, older files included.
-    const open = shared?.openOrganization();
-    if (open) throw connectionsNotUsed(open);
+    refuseOwnTrackers();
     return management ? (await management.storeFor({})).state.connections : [];
   };
   registerInsightRoutes(app, { conversations });

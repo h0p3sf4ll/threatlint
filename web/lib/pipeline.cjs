@@ -298,7 +298,7 @@ function validateAvitRequest(message) {
  * connection saved in Settings; null when no tickets were entered. One tracker and one target per review
  * (socket.cjs).
  */
-function validateTicketRequest(message) {
+function validateTicketRequest(message, refuseOwnTrackers) {
   const request = message.tickets;
   if (request == null) return null;
   if (
@@ -328,6 +328,7 @@ function validateTicketRequest(message) {
     throw new HttpError('Enter the ticket IDs to triage');
   const references = ticketReferences(tracker, value);
   const dojo = tracker === 'defectdojo';
+  if (!dojo) refuseOwnTrackers();
   const config = dojo ? scanners.publicConfig('dojo') : tickets.publicConfig(tracker);
   if (!config.hasToken || (dojo && !config.url))
     throw new HttpError(`Connect ${label} in Settings before triaging its tickets`, 412);
@@ -367,7 +368,11 @@ const imageNote = provider => (index, image) =>
     ? `[Image ${index + 1}: ${image.name} — provided as a file; its path is listed at the end of this message]`
     : `[Image ${index + 1}: ${image.name} is attached to this message]`;
 
-/** options.designInputs: the store from design-inputs.cjs (bundles uploaded before a run, referenced by id). */
+/**
+ * options.designInputs: the store from design-inputs.cjs (bundles uploaded before a run, referenced by id).
+ * options.refuseOwnTrackers(): throws while the issue trackers saved on this computer may not be used (DefectDojo
+ * is a scanner's own settings and stays).
+ */
 function createPipeline({
   sessions,
   reports,
@@ -376,6 +381,7 @@ function createPipeline({
   designInputs = null,
   isSessionBusy: externalBusy = () => false,
   work = OWN_WORK,
+  refuseOwnTrackers = () => {},
 }) {
   const active = new Map();
   const pending = new Set();
@@ -453,7 +459,7 @@ function createPipeline({
       session,
       attachment: validateAttachment(message.attachment),
       // Tickets first: tickets and AVITs together are refused as two trackers, not for the ServiceNow fields.
-      ticketRequest: validateTicketRequest(message),
+      ticketRequest: validateTicketRequest(message, refuseOwnTrackers),
       avitRequest: validateAvitRequest(message),
       settings,
       design,
