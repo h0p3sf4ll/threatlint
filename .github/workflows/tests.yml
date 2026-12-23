@@ -117,6 +117,7 @@ jobs:
               tests/shared-library-e2e.test.cjs
           - part: connections and settings
             files: >-
+              tests/organization-metrics-conformance.test.cjs
               tests/shared-library-org-data-rls.test.cjs
     services:
       postgres:
