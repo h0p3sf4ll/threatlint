@@ -2359,7 +2359,7 @@
             <div>
               <div class="eyebrow"><span class="tiny-line"></span>MEASURE WHAT YOU FIX</div>
               <h1 id="metrics-title">Your security, in numbers.</h1>
-              <p class="page-description">
+              <p class="page-description" data-own-metrics>
                 Explore saved reports, runtime scans, and findings synced from your defect trackers.
                 Build dashboards for your team, your repo, or your sprint.
               </p>
@@ -2367,12 +2367,19 @@
             <div class="heading-actions">
               <a class="button secondary" id="metrics-export" href="/api/metrics/export" download
                 >↓ Export CSV</a
-              ><button class="button secondary" type="button" data-help-topic="dashboards">
+              ><button
+                class="button secondary"
+                type="button"
+                data-help-topic="dashboards"
+                data-own-metrics
+              >
                 How to build dashboards ▷
               </button>
             </div>
           </div>
-          <section class="panel" aria-labelledby="repository-progress-title">
+          <p id="metrics-organization" class="field-note subtle" hidden></p>
+          <p id="metrics-as-of" class="field-note" role="status" hidden></p>
+          <section class="panel" aria-labelledby="repository-progress-title" data-own-metrics>
             <div class="panel-header">
               <div>
                 <span class="eyebrow">CURRENT WORKSPACE · VERIFIED PROGRESS</span>
@@ -2394,7 +2401,7 @@
               <p class="subtle">Open a workspace to see its evidence history.</p>
             </div>
           </section>
-          <details class="panel platform-advanced" id="developer-coaching">
+          <details class="panel platform-advanced" id="developer-coaching" data-own-metrics>
             <summary>Private developer coaching · preview</summary>
             <p class="small subtle">
               Opt in to a private, temporary assessment of verified introduced issues. Commit
@@ -2449,7 +2456,7 @@
                 <option value="90">Last 90 days</option>
               </select></label
             >
-            <div class="metrics-actions">
+            <div class="metrics-actions" data-own-metrics>
               <button class="button secondary small-button" id="dashboard-new" type="button">
                 ＋ New dashboard</button
               ><button class="button secondary small-button" id="dashboard-duplicate" type="button">
@@ -2459,7 +2466,11 @@
               ><span data-tip="dashboard-builder"></span>
             </div>
           </div>
-          <section class="panel avit-aggregate" aria-labelledby="avit-aggregate-title">
+          <section
+            class="panel avit-aggregate"
+            aria-labelledby="avit-aggregate-title"
+            data-own-metrics
+          >
             <div class="metrics-connections-heading">
               <div>
                 <span class="eyebrow">SERVICENOW AVR · ALL READABLE AVITS</span>
@@ -2603,7 +2614,11 @@
             </div>
             <p class="form-error" id="avit-aggregate-error" role="alert"></p>
           </section>
-          <section class="panel metrics-connections" aria-labelledby="metrics-connections-title">
+          <section
+            class="panel metrics-connections"
+            aria-labelledby="metrics-connections-title"
+            data-own-metrics
+          >
             <div class="metrics-connections-heading">
               <div>
                 <span class="eyebrow">DEFECT TRACKERS</span>
@@ -2659,8 +2674,9 @@
           <div id="dashboard-grid" class="dashboard-grid" aria-live="polite"></div>
           <p class="field-note subtle metrics-note">
             Open risk score = Σ severity weight of findings not marked false positive or remediated
-            (CRITICAL 10 · HIGH 6 · MEDIUM 3 · LOW 1). Tracker findings reflect the last completed
-            sync. Metrics are not a certification.
+            (CRITICAL 10 · HIGH 6 · MEDIUM 3 · LOW 1).
+            <span data-own-metrics>Tracker findings reflect the last completed sync.</span> Metrics
+            are not a certification.
           </p>
           <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
         </section>

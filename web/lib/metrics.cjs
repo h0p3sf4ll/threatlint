@@ -1,14 +1,18 @@
 'use strict';
 
 /**
- * Metrics and dashboards over locally saved reports and runtime scans.
+ * Metrics and dashboards over saved reports and runtime scans: the person's own (collectFacts), or an
+ * organization's (organization-data/metric-facts.cjs). Both count by the same facts.
  *
  * collectFacts({ sessions, runtimeScans, agents }) -> flat finding facts, one per
  *   (report, finding), each { source, agentId, agentLabel, category, sessionId,
  *   workspace, timestamp, day, severity, confidence, disposition, findingId,
  *   title, fingerprint, hasEvidence }.
- * aggregate(facts, { metric, groupBy, filters }) -> { rows: [{ key, value }] }.
- * overview(facts, sessions) -> KPI summary used by the default dashboard.
+ * reportFacts(report, { sessionId, workspace, agents }) -> the facts of one report, whatever its source.
+ * aggregate(facts, { metric, groupBy, filters, locale }) -> { rows: [{ key, value }] }. locale is the
+ *   language that rows of the same value are sorted by; without one it is this computer's.
+ * overview(facts, workspaces, { locale }) -> KPI summary used by the default dashboard. workspaces is the Map or
+ *   Set of them, of which only the size counts.
  * createDashboardStore(directory) -> { list, get, save, remove } persisting
  *   user-defined dashboards as JSON (no report content is copied into them).
  */
@@ -48,6 +52,38 @@ function isoWeek(timestamp) {
   return date.toISOString().slice(0, 10);
 }
 
+/** A report without findings is one empty fact, so that it still counts as a report. */
+function reportFacts(report, { sessionId = null, workspace, agents = {} }) {
+  // A stored report may name a retired agent id; facts carry the current one.
+  const agentId = canonicalAgentId(report.agentId);
+  const agent = agents[agentId];
+  const base = {
+    source: 'report',
+    reportId: report.id,
+    agentId,
+    agentLabel: agent?.label || report.label || agentId,
+    category: agent?.category || 'Analysis',
+    sessionId,
+    workspace,
+    timestamp: report.timestamp,
+    day: isoDay(report.timestamp),
+    week: isoWeek(report.timestamp),
+  };
+  if (!report.findings?.length) return [{ ...base, empty: true }];
+  return report.findings.map(finding => ({
+    ...base,
+    severity: finding.severity || 'UNSPECIFIED',
+    confidence: finding.confidence || 'UNSPECIFIED',
+    disposition: finding.disposition || 'OPEN',
+    findingType: findingType(finding),
+    findingId: finding.id,
+    rule: finding.rule || finding.id.replace(/-\d+$/, ''),
+    title: finding.title,
+    fingerprint: finding.fingerprint || `${report.agentId}|${finding.id}`,
+    hasEvidence: !!finding.evidence?.length,
+  }));
+}
+
 function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts = [] }) {
   const facts = [];
   for (const session of sessions.values()) {
@@ -55,39 +91,8 @@ function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts =
     for (const report of session.reports) {
       // Made for an organization (report-writer.cjs): never among the person's own numbers.
       if (report.organization) continue;
-      // A stored report may name a retired agent id; facts carry the current one.
-      const agentId = canonicalAgentId(report.agentId);
-      const agent = agents[agentId];
-      const base = {
-        source: 'report',
-        reportId: report.id,
-        agentId,
-        agentLabel: agent?.label || report.label || agentId,
-        category: agent?.category || 'Analysis',
-        sessionId: session.id,
-        workspace,
-        timestamp: report.timestamp,
-        day: isoDay(report.timestamp),
-        week: isoWeek(report.timestamp),
-      };
-      if (!report.findings?.length) {
-        facts.push({ ...base, empty: true });
-        continue;
-      }
-      for (const finding of report.findings) {
-        facts.push({
-          ...base,
-          severity: finding.severity || 'UNSPECIFIED',
-          confidence: finding.confidence || 'UNSPECIFIED',
-          disposition: finding.disposition || 'OPEN',
-          findingType: findingType(finding),
-          findingId: finding.id,
-          rule: finding.rule || finding.id.replace(/-\d+$/, ''),
-          title: finding.title,
-          fingerprint: finding.fingerprint || `${report.agentId}|${finding.id}`,
-          hasEvidence: !!finding.evidence?.length,
-        });
-      }
+      for (const fact of reportFacts(report, { sessionId: session.id, workspace, agents }))
+        facts.push(fact);
     }
   }
   for (const scan of runtimeScans) {
@@ -150,7 +155,10 @@ function keyOf(fact, dimension) {
   return fact[dimension] ?? 'n/a';
 }
 
-function aggregate(facts, { metric = 'findings', groupBy = 'severity', filters = {} } = {}) {
+function aggregate(
+  facts,
+  { metric = 'findings', groupBy = 'severity', filters = {}, locale } = {},
+) {
   if (!METRICS.includes(metric)) throw new Error(`Unknown metric ${metric}`);
   if (groupBy && !DIMENSIONS.includes(groupBy)) throw new Error(`Unknown dimension ${groupBy}`);
   const selected = facts.filter(fact => matches(fact, filters));
@@ -190,11 +198,12 @@ function aggregate(facts, { metric = 'findings', groupBy = 'severity', filters =
         return 0;
     }
   };
+  const byKey = (a, b) => a.key.localeCompare(b.key, locale);
   let rows = [...groups].map(([key, items]) => ({ key: String(key), value: value(items) }));
   if (groupBy === 'severity')
     rows.sort((a, b) => SEVERITY_ORDER.indexOf(a.key) - SEVERITY_ORDER.indexOf(b.key));
-  else if (groupBy === 'day' || groupBy === 'week') rows.sort((a, b) => a.key.localeCompare(b.key));
-  else rows.sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+  else if (groupBy === 'day' || groupBy === 'week') rows.sort(byKey);
+  else rows.sort((a, b) => b.value - a.value || byKey(a, b));
   if (groupBy === 'severity') rows = rows.filter(row => row.key !== 'n/a');
   return { metric, groupBy, rows, total: value(selected) };
 }
@@ -220,7 +229,7 @@ function matrix(facts, { rows = 'agent', columns = 'severity', filters = {} } = 
   return { rows: [...rowKeys].sort(), columns: sortColumns, cells: Object.fromEntries(cells) };
 }
 
-function overview(facts, sessions) {
+function overview(facts, workspaces, { locale } = {}) {
   const findings = facts.filter(fact => !fact.empty);
   const open = findings.filter(
     fact => !['FALSE POSITIVE', 'REMEDIATED', 'RESOLVED'].includes(fact.disposition),
@@ -231,7 +240,7 @@ function overview(facts, sessions) {
     fact => fact.timestamp < Date.now() - 7 * day && fact.timestamp >= Date.now() - 14 * day,
   ).length;
   return {
-    workspaces: sessions.size,
+    workspaces: workspaces.size,
     reports: new Set(facts.filter(fact => fact.source === 'report').map(fact => fact.reportId))
       .size,
     runtimeScans: new Set(
@@ -253,7 +262,7 @@ function overview(facts, sessions) {
       : 0,
     last7Days: recent,
     previous7Days: previous,
-    topRules: aggregate(facts, { metric: 'findings', groupBy: 'rule' }).rows.slice(0, 5),
+    topRules: aggregate(facts, { metric: 'findings', groupBy: 'rule', locale }).rows.slice(0, 5),
   };
 }
 
@@ -443,6 +452,7 @@ function createDashboardStore(directory) {
 }
 
 module.exports = {
+  reportFacts,
   collectFacts,
   aggregate,
   matrix,

@@ -32,6 +32,8 @@
  *     members: { list(id), find, add, invite, revoke, setRole, remove }: the people of the open
  *                 organization (organization-members.cjs), what the /api/shared-library/members routes
  *                 (lib/routes/shared-members.cjs) answer: the members answer, not the status
+ *     openOrganization(): the open organization's data (organization-reads.cjs), which Metrics counts;
+ *                 null with none open
  *     workContext(named): the organization and person that work started now is for (organizations.cjs),
  *                 asked by the report writer (lib/report-writer.cjs); null before start() and with no
  *                 organization open. Synchronous, and never asks the project. Throws for a viewer, and
@@ -119,6 +121,7 @@ function createSharedLibrary({
     const { createOrganizations } = require('./organizations.cjs');
     const { createOrganizationRepository } = require('./organization-repository.cjs');
     const { createOrganizationMembers } = require('./organization-members.cjs');
+    const { createOrganizationReads } = require('./organization-reads.cjs');
     const { createGitHubLookup } = require('../github-lookup.cjs');
     const now = typeof options.now === 'function' ? options.now : Date.now;
     const { requestMs, ...timings } = options.timings || {};
@@ -177,7 +180,15 @@ function createSharedLibrary({
       now,
       log,
     });
-    parts = { client, session, publisher, organizations, members };
+    const reads = createOrganizationReads({
+      client,
+      session,
+      organizations,
+      organization: () => publisher.organization(),
+      now,
+      log,
+    });
+    parts = { client, session, publisher, organizations, members, reads };
     return parts;
   }
 
@@ -278,6 +289,7 @@ function createSharedLibrary({
     closed = true;
     unsubscribe?.();
     if (!parts) return;
+    parts.reads.close();
     parts.organizations.close();
     parts.members.close();
     await parts.publisher.close();
@@ -301,6 +313,7 @@ function createSharedLibrary({
     active: () => Boolean(parts) && !closed && parts.publisher.reading(),
     library,
     workContext: named => (closed ? null : (parts?.organizations.workContext(named) ?? null)),
+    openOrganization: () => (closed ? null : (parts?.reads.open() ?? null)),
     changed: () => parts?.publisher.changed(),
     start,
     close,

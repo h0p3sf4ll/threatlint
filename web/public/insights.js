@@ -50,6 +50,15 @@
     'createdFrom',
     'createdTo',
   ];
+  /** How often the page asks whether an organization's library has changed, while it is visible. */
+  const CHECK_MS = 60 * 1000;
+  /** The focus asks too, but not again and again. */
+  const FOCUS_GAP_MS = 5 * 1000;
+  /** Refusals after which another organization, or none, is open: the status, read again, loads the page again. */
+  const MOVED_ON = new Set(['organization_changed', 'not_member']);
+  /** The requests that name the organization this page shows. AVIT suggestions have a filter of that name. */
+  const NAMED =
+    /^\/api\/(?:metrics|dashboards|organization|trackers(?!\/servicenow-avit\/context-values))\b/;
   const state = {
     schema: null,
     dashboards: [],
@@ -64,17 +73,57 @@
     avitAggregate: null,
     aggregateDirty: false,
     avitConfigured: false,
+    renders: 0,
+    // The change number that the organization's numbers shown here were counted at, null while there
+    // are none, and when they were confirmed last.
+    shownChange: null,
+    confirmedAt: null,
+    checkedAt: 0,
+    // Whether the sources to choose from have been read.
+    sourcesListed: false,
+    watching: false,
   };
 
-  async function api(url, options = {}) {
+  /** The organization this page was loaded with: { id, name }, or null. */
+  const organization = () => window.ThreatlintProfile?.organization ?? null;
+  const hasOrganizations = () => window.ThreatlintProfile?.sharedLibrary?.schema === '0004';
+  /** url, naming that organization, or none, where there are organizations: the server refuses another. */
+  function named(url) {
+    if (!hasOrganizations() || !NAMED.test(url)) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}organization=${encodeURIComponent(organization()?.id ?? 'none')}`;
+  }
+
+  /**
+   * Whether the answer is of another organization than this page shows. A page whose first read of the
+   * status failed shows none and names none, and the server answers it with the one that is open.
+   */
+  const isOfAnother = (path, payload) =>
+    NAMED.test(path) &&
+    Boolean(payload?.organization) &&
+    payload.organization.id !== organization()?.id;
+
+  async function api(path, options = {}) {
+    const url = named(path);
     const response = await (window.ThreatlintProfile?.fetch || fetch)(url, {
       cache: 'no-store',
       ...options,
       headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     });
     if (response.status === 204) return null;
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    let payload = await response.json();
+    const another = response.ok && isOfAnother(path, payload);
+    if (another)
+      payload = {
+        error: 'The open organization has changed. Load the page again.',
+        code: 'organization_changed',
+      };
+    if (!response.ok || another) {
+      if (MOVED_ON.has(payload.code))
+        void window.ThreatlintSharedLibrary?.api('/api/shared-library').catch(() => {});
+      throw Object.assign(new Error(payload.error || `Request failed (${response.status})`), {
+        code: payload.code,
+      });
+    }
     return payload;
   }
   function select(options, value, label) {
@@ -513,13 +562,15 @@
     );
   }
   function updateExportLink() {
-    const url =
+    const url = named(
       state.source === 'all'
         ? '/api/metrics/export'
-        : `/api/metrics/export?source=${encodeURIComponent(state.source)}`;
+        : `/api/metrics/export?source=${encodeURIComponent(state.source)}`,
+    );
     $('metrics-export').href = window.ThreatlintProfile?.url?.(url) || url;
   }
   function renderSources(sources) {
+    state.sourcesListed = true;
     const node = $('metrics-source');
     node.replaceChildren();
     for (const source of sources) {
@@ -739,10 +790,17 @@
     node.value = state.current;
     $('dashboard-edit').textContent = dashboard()?.builtIn ? 'Customize' : 'Edit layout';
   }
-  async function renderDashboard() {
+  /**
+   * Draws the dashboard. quietly keeps what is shown until every widget is there, and also when one
+   * is not: for a change nobody on this page made.
+   */
+  async function renderDashboard({ quietly = false } = {}) {
     const current = dashboard();
-    const grid = $('dashboard-grid');
+    const render = ++state.renders;
+    const answers = [];
+    const grid = quietly ? el('div') : $('dashboard-grid');
     grid.replaceChildren();
+    if (!quietly && organization()) forgetShown();
     if (!current) return;
     const tooltip = $('chart-tooltip');
     await Promise.all(
@@ -770,6 +828,7 @@
               filters: { ...widget.filters, ...rangeFilter(), ...sourceFilter() },
             }),
           });
+          answers.push(data);
           Charts().render(body, widget.chart, data, { metric: widget.metric, tooltip });
           if (!['kpi', 'table', 'heatmap'].includes(widget.chart)) {
             let tabular = false;
@@ -794,8 +853,74 @@
         }
       }),
     );
+    if (render !== state.renders || answers.length < current.widgets.length) return;
+    if (quietly) $('dashboard-grid').replaceChildren(...grid.children);
+    if (organization()) keepShown(answers);
+  }
+
+  // ── Metrics of an organization ────────────────────────────────────────────
+  /** What the page says while an organization is open, and hides since it is the person's own. */
+  function renderOrganization() {
+    const open = organization();
+    $('metrics-organization').hidden = !open;
+    if (!open) return;
+    for (const node of document.querySelectorAll('[data-own-metrics]')) node.hidden = true;
+    if (!state.watching) {
+      state.watching = true;
+      window.addEventListener('focus', checkOrganization);
+      setInterval(checkOrganization, CHECK_MS);
+    }
+    $('metrics-organization').textContent =
+      `These are the numbers of ${open.name}: every report in its library, the same for all its members. Not yet available in ${open.name}: findings synced from defect trackers, runtime scans, repository risk over time, and dashboards of your own. What you have of these stays on this computer and is there when no organization is open.`;
+  }
+  function renderAsOf(completeAt) {
+    const node = $('metrics-as-of');
+    node.hidden = !completeAt;
+    node.textContent = completeAt
+      ? `These numbers of ${organization().name} were complete ${dateLabel(completeAt)}. Newer ones cannot be read right now; the page tries again every minute.`
+      : '';
+  }
+  function forgetShown() {
+    state.shownChange = null;
+    renderAsOf(null);
+  }
+  /** Notes what the widgets that are shown now were counted at. */
+  function keepShown(answers) {
+    const [oldest] = answers
+      .map(answer => answer.completeAt)
+      .filter(Boolean)
+      .sort((a, b) => a - b);
+    state.shownChange = Math.min(...answers.map(answer => answer.change));
+    state.confirmedAt = oldest ?? Date.now();
+    renderAsOf(oldest);
+  }
+  /**
+   * Whether a colleague has changed the library since: the numbers are read again only then, or when
+   * there are none. Asking changes nothing at the project.
+   */
+  async function checkOrganization() {
+    if (!organization() || document.hidden || $('view-metrics').hidden || !state.schema) return;
+    if (Date.now() - state.checkedAt < FOCUS_GAP_MS) return;
+    state.checkedAt = Date.now();
+    // A saved choice may name a source that the organization does not have: the list corrects it.
+    if (!state.sourcesListed) await loadConnections();
+    try {
+      const { changes } = await api('/api/organization/changes');
+      if (state.shownChange !== changes.library) {
+        await renderDashboard({ quietly: state.shownChange !== null });
+        return;
+      }
+      state.confirmedAt = Date.now();
+      renderAsOf(null);
+    } catch (error) {
+      if (state.shownChange !== null && error.code === 'needs_connection')
+        renderAsOf(state.confirmedAt);
+    }
   }
   async function loadMetrics() {
+    renderOrganization();
+    // Before anything can fail: the link of index.html names no organization.
+    if (hasOrganizations()) updateExportLink();
     try {
       if (!state.preferencesLoaded) {
         const preference = await api('/api/metrics/preferences');
@@ -807,7 +932,7 @@
         state.schema || api('/api/metrics/schema'),
         api('/api/dashboards'),
       ]);
-      await Promise.all([loadConnections(), loadAggregate()]);
+      await Promise.all([loadConnections(), organization() ? null : loadAggregate()]);
       if (!state.dashboards.some(item => item.id === state.current)) state.current = 'default';
       renderDashboardSelect();
       await renderDashboard();

@@ -1,0 +1,640 @@
+'use strict';
+
+/**
+ * Feature: the facts of an organization (lib/organization-data), over a hand-made project that
+ * answers threatlint_organization_state, _metric_reports and _metric_facts, and over the desktop's
+ * own way to them (lib/shared-library/organization-reads.cjs) with the project in memory.
+ */
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createOrganizationData } = require('../lib/organization-data/index.cjs');
+const { createMetricFacts } = require('../lib/organization-data/metric-facts.cjs');
+const { createOrganizationReads } = require('../lib/shared-library/organization-reads.cjs');
+const { AGENTS } = require('../lib/agents.cjs');
+const { collectFacts } = require('../lib/metrics.cjs');
+const { HttpError } = require('../lib/http.cjs');
+const { callName } = require('./helpers/supabase-orgs-fake.cjs');
+const {
+  startOrganizationLibrary,
+  workingInAcme,
+  until,
+  OCTOCAT,
+  ALICE_GITHUB,
+} = require('./helpers/organization-library.cjs');
+
+const refusal = code => Object.assign(new Error(code), { kind: 'forbidden', code });
+const offline = () => Object.assign(new Error('fetch failed'), { kind: 'unavailable', code: '' });
+
+/** A project of one organization: reports by id, { version, findings: count }. */
+function project({ pageSize = 2, factsLimit = 5 } = {}) {
+  const reports = new Map();
+  const calls = [];
+  const here = { reports, calls, change: 0, fail: null, during: async () => {} };
+  here.publish = (id, version, findings = 1) => {
+    reports.set(id, { version, findings });
+    here.change++;
+  };
+  here.remove = id => {
+    reports.delete(id);
+    here.change++;
+  };
+  const answers = {
+    organization_state: () => ({ role: 'viewer', changes: { library: here.change, members: 7 } }),
+    metric_reports: ({ p_after: after }) => {
+      const ids = [...reports.keys()].sort().filter(id => after === null || id > after);
+      const page = ids.slice(0, pageSize);
+      return {
+        change: here.change,
+        reports: page.map(id => ({
+          id,
+          version: reports.get(id).version,
+          agent_id: 'appsec-code-reviewer',
+          label: 'Code review',
+          source_kind: 'agent-review',
+          workspace: 'shop',
+          created_at: 1_700_000_000_000,
+        })),
+        next: ids.length > pageSize ? page.at(-1) : null,
+      };
+    },
+    metric_facts: ({ p_reports: asked }) => {
+      const answer = { reports: [], left: [] };
+      let total = 0;
+      for (const { id, version } of asked) {
+        const report = reports.get(id);
+        if (report?.version !== version) continue;
+        if (answer.left.length || total + report.findings > factsLimit) {
+          answer.left.push(id);
+          continue;
+        }
+        total += report.findings;
+        answer.reports.push({
+          id,
+          version,
+          findings: Array.from({ length: report.findings }, (_, n) => ({
+            finding_id: `${id}-${n}`,
+            title: `${id} ${version}`,
+            severity: 'HIGH',
+            confidence: 'CONFIRMED',
+            disposition: '',
+            rule: '',
+            cwe: '',
+            fingerprint: '',
+            has_evidence: true,
+          })),
+        });
+      }
+      return answer;
+    },
+  };
+  here.call = async (name, args) => {
+    calls.push({ name, args });
+    if (here.fail) throw here.fail;
+    const answer = structuredClone(answers[name](args));
+    await here.during(name, args, answer);
+    return answer;
+  };
+  here.count = name => calls.filter(call => call.name === name).length;
+  /** The versions that metric_facts was asked for since the last clear, in order. */
+  here.asked = () =>
+    calls
+      .filter(call => call.name === 'metric_facts')
+      .flatMap(call => call.args.p_reports.map(({ id, version }) => `${id} ${version}`));
+  return here;
+}
+
+const placeOf = (acme, reader = '1', org = 'acme') => ({ org, reader, call: acme.call });
+const titles = ({ facts }) => facts.map(fact => fact.title);
+const quietly = () => {};
+
+describe('Feature: the facts of an organization are complete, or none', () => {
+  it('Scenario: Given more reports than one page and more findings than one answer, when they are read, then every fact is there once', async () => {
+    const acme = project();
+    for (const [n, id] of ['a', 'b', 'c', 'd', 'e'].entries()) acme.publish(id, 'v1', n);
+    const facts = createMetricFacts({ log: quietly, now: () => 42 });
+    const read = await facts.read(placeOf(acme));
+    assert.equal(acme.count('metric_reports'), 3);
+    assert.equal(acme.count('metric_facts'), 3, 'what an answer left out is asked for again');
+    // Report a has no finding, and still counts as a report.
+    assert.deepEqual(
+      ['a', 'b', 'c', 'd', 'e'].map(
+        id => read.facts.filter(fact => fact.reportId === id && !fact.empty).length,
+      ),
+      [0, 1, 2, 3, 4],
+    );
+    assert.equal(read.facts.find(fact => fact.reportId === 'a').empty, true);
+    assert.deepEqual([read.change, read.at, read.current], [5, 42, true]);
+  });
+
+  it('Scenario: Given an organization without reports, when it is read, then the numbers are zero and complete, and no facts are asked for', async () => {
+    const acme = project();
+    const read = await createMetricFacts().read(placeOf(acme));
+    assert.deepEqual([read.facts, read.current], [[], true]);
+    assert.equal(acme.count('metric_facts'), 0);
+  });
+
+  it('Scenario: Given a colleague publishes between two pages, when the change number differs, then the reading starts again and shows one state', async () => {
+    const acme = project();
+    for (const id of ['b', 'c', 'd']) acme.publish(id, 'v1');
+    let published = false;
+    acme.during = async name => {
+      if (name !== 'metric_reports' || published) return;
+      published = true;
+      acme.publish('a', 'v1');
+      acme.remove('d');
+    };
+    const read = await createMetricFacts().read(placeOf(acme));
+    assert.deepEqual(titles(read), ['a v1', 'b v1', 'c v1']);
+    assert.equal(read.change, 5);
+  });
+
+  it('Scenario: Given a version stops being the current one before its facts are read, then the list is read again and the new version counted', async () => {
+    const acme = project();
+    for (const id of ['a', 'b']) acme.publish(id, 'v1');
+    let published = false;
+    acme.during = async name => {
+      if (name !== 'metric_reports' || published) return;
+      published = true;
+      acme.publish('b', 'v2');
+    };
+    const read = await createMetricFacts().read(placeOf(acme));
+    assert.deepEqual(titles(read), ['a v1', 'b v2']);
+    assert.deepEqual(acme.asked(), ['a v1', 'b v1', 'b v2'], 'a v1 was not read twice');
+  });
+
+  it('Scenario: Given the library changes under every try, when it is read, then it gives up without a partial number', async () => {
+    const acme = project();
+    for (const id of ['a', 'b', 'c']) acme.publish(id, 'v1');
+    acme.during = async name => {
+      if (name === 'metric_reports') acme.change++;
+    };
+    await assert.rejects(createMetricFacts().read(placeOf(acme)), { code: 'changing' });
+    assert.ok(acme.calls.length < 30);
+  });
+
+  it('Scenario: Given answers that never end or make no sense, when they are read, then the reading ends with an error', async () => {
+    const list = { change: 1, reports: [{ id: 'a', version: 'v1' }], next: null };
+    for (const [what, answers] of Object.entries({
+      'a page that points to itself': { metric_reports: { ...list, next: 'a' } },
+      'no list': { metric_reports: {} },
+      'nothing at all': { metric_reports: null },
+      'a change number that is none': { metric_reports: { ...list, change: 'x' } },
+      'facts that leave everything out': {
+        metric_reports: list,
+        metric_facts: { reports: [], left: ['a'] },
+      },
+      'no facts': { metric_reports: list, metric_facts: null },
+      'findings that are none': {
+        metric_reports: list,
+        metric_facts: { reports: [{ id: 'a', version: 'v1', findings: null }], left: [] },
+      },
+    })) {
+      let calls = 0;
+      const call = async name => {
+        assert.ok(++calls < 30, `${what}: it goes on`);
+        return answers[name];
+      };
+      await assert.rejects(
+        createMetricFacts().read({ org: 'acme', reader: '1', call }),
+        undefined,
+        what,
+      );
+    }
+  });
+
+  it('Scenario: Given facts of a report nobody asked for, when they arrive, then they are not counted', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    acme.during = async (name, _args, answer) => {
+      if (name === 'metric_facts')
+        answer.reports.push({ ...answer.reports[0], id: 'z', version: 'v9' });
+    };
+    assert.deepEqual(titles(await createMetricFacts().read(placeOf(acme))), ['a v1']);
+  });
+});
+
+describe('Feature: what was read is kept in memory, for whoever may read it', () => {
+  it('Scenario: Given nothing changed, when it is read again, then only the change numbers are asked for; given one new version, then only that one', async () => {
+    const acme = project();
+    for (const id of ['a', 'b', 'c']) acme.publish(id, 'v1');
+    const facts = createMetricFacts();
+    const first = await facts.read(placeOf(acme));
+    acme.calls.length = 0;
+    const second = await facts.read(placeOf(acme));
+    assert.deepEqual(
+      acme.calls.map(call => call.name),
+      ['organization_state'],
+    );
+    assert.deepEqual(second.facts, first.facts);
+    acme.publish('b', 'v2');
+    acme.remove('c');
+    acme.calls.length = 0;
+    assert.deepEqual(titles(await facts.read(placeOf(acme))), ['a v1', 'b v2']);
+    assert.deepEqual(acme.asked(), ['b v2']);
+  });
+
+  it('Scenario: Given two requests at once, when they read, then they share one reading', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    const facts = createMetricFacts();
+    const [one, two] = await Promise.all([facts.read(placeOf(acme)), facts.read(placeOf(acme))]);
+    assert.equal(one, two);
+    assert.equal(acme.count('metric_reports'), 1);
+    assert.equal(acme.count('metric_facts'), 1);
+  });
+
+  it('Scenario: Given what one member read, when another one asks, then the project is asked for them, and the facts are not read again', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    const facts = createMetricFacts();
+    const first = await facts.read(placeOf(acme, '1'));
+    acme.calls.length = 0;
+    assert.deepEqual((await facts.read(placeOf(acme, '2'))).facts, first.facts);
+    assert.deepEqual(
+      acme.calls.map(call => call.name),
+      ['organization_state'],
+    );
+  });
+
+  it('Scenario: Given what a member read, when a stranger asks, or the project cannot be asked for them, then they get nothing of it', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    const facts = createMetricFacts({ log: quietly });
+    await facts.read(placeOf(acme, '1'));
+    for (const error of [refusal('not_member'), offline()]) {
+      acme.fail = error;
+      await assert.rejects(facts.read(placeOf(acme, 'stranger')), error);
+    }
+    // The member still has their last complete ones.
+    assert.deepEqual(titles(await facts.read(placeOf(acme, '1'))), ['a v1']);
+  });
+
+  it('Scenario: Given the project cannot be reached, when it is read again, then the last complete numbers come with their time, also when the outage comes in the middle', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    let time = 100;
+    const facts = createMetricFacts({ log: quietly, now: () => time });
+    await facts.read(placeOf(acme));
+    time = 200;
+    acme.publish('b', 'v1');
+    acme.during = async name => {
+      if (name === 'metric_facts') throw offline();
+    };
+    const old = await facts.read(placeOf(acme));
+    assert.deepEqual([titles(old), old.at, old.change, old.current], [['a v1'], 100, 1, false]);
+    acme.during = async () => {};
+    const fresh = await facts.read(placeOf(acme));
+    assert.deepEqual([titles(fresh), fresh.at, fresh.current], [['a v1', 'b v1'], 200, true]);
+  });
+
+  it('Scenario: Given a member the project refuses, whichever way, when they ask again, then the old numbers are not shown, and nothing of them stays', async () => {
+    for (const code of ['not_member', 'not_accepted', 'not_signed_in', 'signed_out']) {
+      const acme = project();
+      acme.publish('a', 'v1');
+      const facts = createMetricFacts({ log: quietly });
+      await facts.read(placeOf(acme));
+      acme.fail = refusal(code);
+      await assert.rejects(facts.read(placeOf(acme)), { code });
+      acme.fail = offline();
+      await assert.rejects(facts.read(placeOf(acme)), { message: 'fetch failed' }, code);
+      acme.fail = null;
+      acme.calls.length = 0;
+      await facts.read(placeOf(acme));
+      assert.deepEqual(acme.asked(), ['a v1'], `${code}: it was dropped`);
+    }
+  });
+
+  it('Scenario: Given a slow reading of an older state, when it ends after a newer one, then the newer one stays', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    const facts = createMetricFacts();
+    let release;
+    const gate = new Promise(resolve => {
+      release = resolve;
+    });
+    const slow = facts.read({
+      ...placeOf(acme, 'slow'),
+      call: async (name, args) => {
+        const answer = await acme.call(name, args);
+        if (name === 'metric_facts') await gate;
+        return answer;
+      },
+    });
+    await until(() => acme.count('metric_facts'), 'the slow reading');
+    acme.publish('b', 'v1');
+    await facts.read(placeOf(acme, 'quick'));
+    release();
+    assert.deepEqual(titles(await slow), ['a v1', 'b v1']);
+    acme.calls.length = 0;
+    await facts.read(placeOf(acme, 'quick'));
+    assert.equal(acme.count('metric_reports'), 0);
+  });
+
+  it('Scenario: Given a change number lower than before (a restored project), when it is read, then the numbers are the project’s', async () => {
+    const acme = project();
+    for (const id of ['a', 'b']) acme.publish(id, 'v1');
+    const facts = createMetricFacts();
+    await facts.read(placeOf(acme));
+    acme.reports.delete('b');
+    acme.change = 1;
+    assert.deepEqual(titles(await facts.read(placeOf(acme))), ['a v1']);
+  });
+
+  it('Scenario: Given more findings than are kept, when another organization is read, then the one read longest ago goes, and the one being read is whole', async () => {
+    const [acme, beta, gamma] = [project(), project(), project()];
+    for (const org of [acme, beta]) org.publish('a', 'v1', 3);
+    gamma.publish('a', 'v1', 5);
+    gamma.publish('b', 'v1', 5);
+    const facts = createMetricFacts({ maxFindings: 6 });
+    const read = (org, name) => {
+      org.calls.length = 0;
+      return facts.read(placeOf(org, '1', name));
+    };
+    await read(acme, 'acme');
+    await read(beta, 'beta');
+    await read(acme, 'acme');
+    assert.equal(acme.count('metric_facts'), 0, 'both fit');
+    assert.equal((await read(gamma, 'gamma')).facts.length, 10, 'more than is kept, and complete');
+    await read(gamma, 'gamma');
+    assert.equal(gamma.count('metric_facts'), 0);
+    await read(beta, 'beta');
+    assert.equal(beta.count('metric_facts'), 1, 'it had to go');
+  });
+
+  it('Scenario: Given forget() while a reading runs, when it ends, then nothing of it is kept', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    const facts = createMetricFacts();
+    const reading = facts.read(placeOf(acme));
+    facts.forget();
+    await reading;
+    acme.calls.length = 0;
+    await facts.read(placeOf(acme));
+    assert.deepEqual(acme.asked(), ['a v1']);
+  });
+});
+
+describe('Feature: what an organization’s data answers to a page', () => {
+  const dataOf = (acme, { isOpen = () => true, call = acme.call } = {}) =>
+    createOrganizationData({ log: quietly }).of({
+      ...placeOf(acme),
+      name: 'Acme',
+      isOpen,
+      call,
+    });
+
+  it('Scenario: Given the change numbers, when a page asks, then it gets them all', async () => {
+    const acme = project();
+    assert.deepEqual(await dataOf(acme).changes(), { library: 0, members: 7 });
+  });
+
+  it('Scenario: Given nothing complete and no connection, when the numbers are asked for, then the answer says that they need one', async () => {
+    const acme = project();
+    acme.fail = offline();
+    for (const work of ['metricFacts', 'changes'])
+      await assert.rejects(dataOf(acme)[work](), {
+        status: 503,
+        code: 'needs_connection',
+        message:
+          'Needs a connection: Acme cannot be reached, so its numbers cannot be shown. Try again when you are back online.',
+      });
+  });
+
+  it('Scenario: Given a project that answered, but not with the numbers, when they are asked for, then nobody is sent to check their connection', async () => {
+    const acme = project();
+    for (const error of [
+      Object.assign(new Error('slow down'), {
+        kind: 'rate_limited',
+        code: 'http_429',
+        status: 429,
+      }),
+      Object.assign(new Error('down'), { kind: 'unavailable', code: 'http_503', status: 503 }),
+      Object.assign(new Error('changing'), { code: 'changing' }),
+    ]) {
+      acme.fail = error;
+      for (const work of ['metricFacts', 'changes'])
+        await assert.rejects(dataOf(acme)[work](), {
+          status: 503,
+          code: 'needs_connection',
+          message: 'The numbers of Acme cannot be read right now. Try again in a minute.',
+        });
+    }
+  });
+
+  it('Scenario: Given an answer that arrives after a switch, when it or its failure is there, then it is dropped', async () => {
+    const acme = project();
+    acme.publish('a', 'v1');
+    for (const fail of [null, offline()]) {
+      let isOpen = true;
+      acme.fail = null;
+      acme.during = async () => {
+        isOpen = false;
+        if (fail) throw fail;
+      };
+      for (const work of ['metricFacts', 'changes']) {
+        isOpen = true;
+        await assert.rejects(dataOf(acme, { isOpen: () => isOpen })[work](), {
+          status: 409,
+          code: 'organization_changed',
+        });
+      }
+    }
+  });
+
+  it('Scenario: Given a refusal that the app has put into words, when it is thrown, then the page gets it as it is', async () => {
+    const acme = project();
+    const gone = Object.assign(new HttpError('You no longer have access to Acme.', 403), {
+      code: 'not_member',
+    });
+    acme.fail = gone;
+    await assert.rejects(dataOf(acme).metricFacts(), gone);
+  });
+});
+
+describe('Feature: what the desktop has read goes when the organization or the sign-in does', () => {
+  /** The desktop's reads over a hand-made project and sign-in; changed() is the listener's call. */
+  function desktop() {
+    const acme = project();
+    acme.publish('a', 'v1');
+    const here = { acme, listener: null };
+    const target = (org, epoch = 1) => ({
+      org,
+      name: 'Acme',
+      reader: { id: '1' },
+      context: { pin: { epoch } },
+      isOpen: () => true,
+    });
+    here.open = (...which) => {
+      here.now = which.length ? target(...which) : null;
+    };
+    here.open('acme');
+    here.reads = createOrganizationReads({
+      client: { rpc: (name, args) => acme.call(name.replace('threatlint_', ''), args) },
+      session: { withTokenFor: (_pin, work) => work('token') },
+      organizations: {
+        onChange: listener => {
+          here.listener = listener;
+          return () => {
+            here.listener = null;
+          };
+        },
+      },
+      organization: () => here.now,
+      log: quietly,
+    });
+    /** Whether the facts had to be read anew. */
+    here.readsAnew = async () => {
+      const before = acme.count('metric_facts');
+      await here.reads.open().metricFacts();
+      return acme.count('metric_facts') > before;
+    };
+    return here;
+  }
+
+  it('Scenario: Given another organization, or none, for a moment in which nobody asks for numbers, when Acme is open again, then it is read anew', async () => {
+    const here = desktop();
+    assert.equal(await here.readsAnew(), true);
+    here.listener();
+    assert.equal(await here.readsAnew(), false, 'a change that is none keeps it');
+    for (const other of [['beta'], []]) {
+      here.open(...other);
+      here.listener();
+      here.open('acme');
+      assert.equal(await here.readsAnew(), true, other[0] ?? 'signed out');
+    }
+  });
+
+  it('Scenario: Given another sign-in with the same organization open, when it asks, then it is read anew', async () => {
+    const here = desktop();
+    await here.readsAnew();
+    here.open('acme', 2);
+    assert.equal(await here.readsAnew(), true);
+  });
+
+  it('Scenario: Given the Workbench closes, when that is done, then nothing is kept and nothing is listened to', async () => {
+    const here = desktop();
+    await here.readsAnew();
+    here.reads.close();
+    assert.equal(here.listener, null);
+    assert.equal(await here.readsAnew(), true);
+  });
+});
+
+describe('Feature: the desktop reads the open organization with the person’s own session', () => {
+  const read = here => here.shared.openOrganization().metricFacts();
+
+  it('Scenario: Given nobody signed in, or no organization open, when Metrics asks, then there is no organization to count', async t => {
+    const here = await startOrganizationLibrary(t);
+    assert.equal(here.shared.openOrganization(), null);
+    await here.signIn();
+    await here.shared.organizations.notNow();
+    assert.equal(here.shared.openOrganization(), null);
+    assert.equal(here.callsOf('threatlint_metric_reports').length, 0);
+  });
+
+  it('Scenario: Given one report, when it is counted from this computer and from the organization, then the facts are the same, but for the session here', async t => {
+    const here = await workingInAcme(t);
+    const report = await here.save('Orders');
+    await here.published(here.acme, report);
+    const { organization: _stamp, ...own } = here.saved(report);
+    const session = [...here.store.sessions.values()][0];
+    const local = collectFacts({
+      sessions: new Map([[session.id, { ...session, reports: [own] }]]),
+      agents: AGENTS,
+    });
+    assert.equal(local.length, 1);
+    assert.deepEqual(
+      (await read(here)).facts,
+      local.map(fact => ({ ...fact, sessionId: null })),
+    );
+  });
+
+  it('Scenario: Given reports of two members in Acme and one in Beta, when the octocat reads Acme, switches and comes back, then each organization has its own, and nothing was kept over the switch or written to the disk', async t => {
+    const here = await workingInAcme(t);
+    here.project.publish(ALICE_GITHUB, here.acme, { workspace: 'marker-workspace' });
+    here.project.publish(OCTOCAT, here.acme);
+    const { version } = here.project.publish(OCTOCAT, here.beta);
+    assert.equal((await read(here)).facts.length, 4);
+    await read(here);
+    assert.equal(here.callsOf('threatlint_metric_facts').length, 1);
+    await here.open(here.beta);
+    assert.equal((await read(here)).facts.length, 2);
+    const asked = here.callsOf('threatlint_metric_facts').at(-1).body;
+    assert.deepEqual([asked.p_org, asked.p_reports[0].version], [here.beta.id, version]);
+    await here.open(here.acme);
+    await read(here);
+    assert.equal(here.callsOf('threatlint_metric_facts').length, 3, 'Acme was read anew');
+    const files = fs.readdirSync(here.directory, { recursive: true, withFileTypes: true });
+    for (const file of files.filter(entry => entry.isFile()))
+      assert.ok(
+        !fs.readFileSync(path.join(file.parentPath, file.name)).includes('marker-workspace'),
+        file.name,
+      );
+  });
+
+  it('Scenario: Given a reading that runs, when another organization is opened, then its answer is dropped', async t => {
+    const here = await workingInAcme(t);
+    here.project.publish(ALICE_GITHUB, here.acme);
+    const held = here.stub.hold(callName('threatlint_metric_facts'));
+    const reading = assert.rejects(read(here), { status: 409, code: 'organization_changed' });
+    await until(() => here.callsOf('threatlint_metric_facts').length, 'the reading');
+    await here.open(here.beta);
+    held.release();
+    await reading;
+    assert.deepEqual((await read(here)).facts, []);
+  });
+
+  it('Scenario: Given a person who signs out, when another one signs in, then nothing read for the first is there', async t => {
+    const here = await workingInAcme(t);
+    here.project.publish(ALICE_GITHUB, here.acme);
+    await read(here);
+    await here.shared.signOut();
+    assert.equal(here.shared.openOrganization(), null);
+    await here.signIn();
+    await here.open(here.acme);
+    await read(here);
+    assert.equal(here.callsOf('threatlint_metric_facts').length, 2);
+  });
+
+  it('Scenario: Given a member who was removed, when Metrics asks, then one sync confirms it, the page is told, and no number is left', async t => {
+    const here = await workingInAcme(t);
+    here.project.publish(ALICE_GITHUB, here.acme);
+    const open = here.shared.openOrganization();
+    await open.metricFacts();
+    here.project.end(here.acme, OCTOCAT);
+    const syncs = here.callsOf('threatlint_sync_me').length;
+    await assert.rejects(open.metricFacts(), {
+      status: 403,
+      code: 'not_member',
+      message: 'You no longer have access to Acme. What you made for it stays there.',
+    });
+    assert.equal(here.callsOf('threatlint_sync_me').length, syncs + 1);
+    assert.equal(here.shared.openOrganization(), null);
+  });
+
+  it('Scenario: Given a 403 of a web filter, when Metrics asks, then it is an outage: the last complete numbers stay', async t => {
+    const here = await workingInAcme(t);
+    here.project.publish(ALICE_GITHUB, here.acme);
+    const { at } = await read(here);
+    here.advance(1000);
+    here.stub.failures[callName('threatlint_organization_state')] = () => ({
+      status: 403,
+      body: { message: 'blocked by the web filter' },
+    });
+    const kept = await read(here);
+    assert.deepEqual([kept.facts.length, kept.at, kept.current], [2, at, false]);
+  });
+
+  it('Scenario: Given a person who looks at Metrics again and again, when the audit trail is read, then looking wrote nothing', async t => {
+    const here = await workingInAcme(t);
+    here.project.publish(ALICE_GITHUB, here.acme);
+    const before = here.project.events.length;
+    for (let n = 0; n < 3; n++) {
+      await read(here);
+      await here.shared.openOrganization().changes();
+    }
+    assert.equal(here.project.events.length, before);
+  });
+});

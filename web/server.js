@@ -32,6 +32,10 @@ const { registerUiPreferenceRoutes } = require('./lib/routes/ui-preferences.cjs'
 const { registerSourceRoutes } = require('./lib/routes/sources.cjs');
 const { registerRuntimeRoutes, createRuntimeHistory } = require('./lib/routes/runtime.cjs');
 const { registerInsightRoutes } = require('./lib/routes/insights.cjs');
+const {
+  registerMetricsRoutes,
+  registerOrganizationMetricsRoutes,
+} = require('./lib/routes/metrics.cjs');
 const { prepareProcess } = require('./lib/system-env.cjs');
 const { createAvitBatch } = require('./lib/avit-batch.cjs');
 const { createAvitRuns } = require('./lib/avit-runs.cjs');
@@ -389,11 +393,14 @@ function createWorkbench(options = {}) {
       : !management
         ? []
         : (await management.storeFor({})).state.connections;
-  registerInsightRoutes(app, {
+  registerInsightRoutes(app, { conversations });
+  registerOrganizationMetricsRoutes(app, {
+    organizationFor: () => shared?.openOrganization() ?? null,
+  });
+  registerMetricsRoutes(app, {
     store,
     history,
     dashboards,
-    conversations,
     trackerMetrics,
     avitAggregate,
     integrations: options.integrations,
