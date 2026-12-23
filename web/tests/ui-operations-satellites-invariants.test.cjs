@@ -422,8 +422,9 @@ describe('Feature: the *-Shell fleet scan', () => {
     { id: 'c-off', provider: 'gitlab', account: 'g', connected: false },
   ];
   const REPOSITORY = 'Acme Org/Api Service';
-  function fleetPage(start = response({ id: 'x-1' })) {
+  function fleetPage(start = response({ id: 'x-1' }), profile = undefined) {
     return twoShellPage({
+      profile,
       sources: async () => SAVED,
       route: router([
         ['/api/scm/connections', response(LIVE)],
@@ -504,6 +505,13 @@ describe('Feature: the *-Shell fleet scan', () => {
       });
     },
   );
+
+  it('Scenario: Given Acme open, when the scan starts, then the body names it', async () => {
+    const page = fleetPage(undefined, { startsFor: () => ({ organization: 'org_acme' }) });
+    await chooseAndStart(page);
+    const [start] = posts(page.requests, '/api/detect-xshell/scans');
+    assert.equal(start.body.organization, 'org_acme');
+  });
 
   it(
     "Scenario: Given the runner refuses the scan, when it starts, then the runner's error " +
@@ -1663,6 +1671,21 @@ describe('Feature: DefectDojo and SonarQube writes are confirmed, one request ea
       assert.deepEqual(writes(page.requests), [], 'a review posts nothing to the tool');
     },
   );
+
+  it('Scenario: Given Acme open, when a review is started from either form, then the message names it, and the form has the place that says so', async () => {
+    const page = scannersPage([], undefined, {
+      ready: Promise.resolve(),
+      startsFor: () => ({ organization: 'org_acme' }),
+    });
+    await settle(3);
+    for (const tool of ['dojo', 'sonar']) {
+      page.node(`${tool}review-references`).value = '123';
+      page.start(tool);
+      assert.equal(page.socket.sent.at(-1).organization, 'org_acme');
+      const form = page.node(`${tool}review-start`).closest('form');
+      assert.ok(form.querySelector('[data-organization-results]'), tool);
+    }
+  });
 
   it(
     'Scenario: Given a started set, when the review-sets list relays its runId, then the form is ' +

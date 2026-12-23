@@ -281,6 +281,17 @@
   profile.shared = false;
   profile.person = null;
   profile.organization = null;
+  /**
+   * What every request that starts work says: the organization whose name its start controls show, or
+   * 'none', so that the local server refuses it when another window has opened another one since. {}
+   * without organizations.
+   */
+  profile.startsFor = () => {
+    const status = window.ThreatlintSharedLibrary?.status() ?? profile.sharedLibrary;
+    return status?.schema === '0004'
+      ? { organization: status.organization?.active?.id ?? 'none' }
+      : {};
+  };
   /** `npm start` without the per-launch secret: nothing here can work, so the boot stops. */
   function launchBlocked() {
     const blocked = launch()?.blocked;

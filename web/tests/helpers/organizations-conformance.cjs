@@ -1,0 +1,1990 @@
+'use strict';
+
+/**
+ * The 0004 contract as the desktop's clients meet it over HTTP, as one list of cases that runs against
+ * two projects: the one in memory (helpers/supabase-orgs-fake.cjs with
+ * helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
+ * helpers/supabase-pg.cjs, when there is a database. The fakes are what the other organization tests
+ * trust; this list keeps them honest.
+ *
+ *   runOrganizationsConformance({ describe, it, sides })   sides: { name, skip, start }, two of them
+ *
+ * Each case runs once on each side with its own assertions. Every answer and, at its end, the whole
+ * audit trail and the number of rows of the organizations' tables go into a transcript, and a third
+ * test compares the two: same statuses, SQLSTATEs, codes, texts, keys, values and events. Ids,
+ * versions and times are replaced by their order of appearance, so only what the project decides is
+ * compared. A place where the sides are known to differ says so with side.unlike(why, { memory,
+ * postgres }, value): both answers are pinned there, and neither is compared.
+ *
+ * A side is a project with one interface:
+ *
+ *   signIn(person)            a new GitHub sign-in on some device: an access token
+ *   signInTwice(person)       the same for a user with a second, email identity
+ *   authorize(url, { user })  the browser at the authorize URL: { status, location }
+ *   as(person)                an actor: { rpc(name, args), upload(name, bytes, options),
+ *                             download(name), remove(names), publish(org, report, options) } with a
+ *                             token of their own; each answers { status, body } and is noted
+ *   snapshot()                { <table>: '<rows> <digest>' } of every table there is, files included
+ *   events()                  the audit trail, oldest first
+ *   settings(changes), suspend(org, on), quotas(org, { reports, bytes }), age(ms, name)
+ *                             what the project owner, or time, does
+ *   stored(person, names)     the files are in Storage, one byte each, as person's uploads
+ *   quietly(org, person, role)   sets a role without the rules of set_role
+ *   publishing(person, { outlasts }), busy(org)   another transaction holds the person's publish
+ *                             lock, or the organization's row, until end() is called. outlasts tells
+ *                             the project in memory to refuse at once what PostgreSQL refuses after 3 s
+ *   counts()                  { <table>: rows } of the organizations' tables, for the transcript
+ */
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const model = require('../../lib/data/library-model.cjs');
+const { agentIdsMatching } = require('../../lib/agents.cjs');
+const { createSupabaseClient } = require('../../lib/shared-library/client.cjs');
+const {
+  createOrganizationRepository,
+} = require('../../lib/shared-library/organization-repository.cjs');
+const { reportArgument, UPLOAD_TYPES } = require('../../lib/shared-library/repository-rows.cjs');
+const {
+  OCTOCAT,
+  ALICE_GITHUB,
+  githubIdentity,
+  emailIdentity,
+} = require('./supabase-auth-stub.cjs');
+const { BOB_GITHUB, CAROL_GITHUB } = require('./supabase-orgs-fake.cjs');
+const { startOrganizationsLibrary } = require('./supabase-orgs-library-fake.cjs');
+const { supabaseProject, addIdentity, SKIP, BUCKET } = require('./supabase-pg.cjs');
+const { publishedReport } = require('./library-conformance.cjs');
+
+/** In nobody's organization, unless a case says so. */
+const DAVE = Object.freeze({
+  githubId: '1000004',
+  login: 'Dave-Acme',
+  name: 'Dave (@dave)',
+  email: 'dave@example.com',
+  userId: '55555555-5555-4555-8555-555555555555',
+});
+const PEOPLE = Object.freeze([OCTOCAT, ALICE_GITHUB, BOB_GITHUB, CAROL_GITHUB, DAVE]);
+const HERE = '99999999-9999-4999-8999-999999999999';
+const NO_ORG = `org_${'0'.repeat(32)}`;
+const MD = Buffer.from('# Report\n\nÄ finding.\n');
+const PDF = Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 0xff, 0xfe, 0x80]);
+const DOCX = Buffer.from([0x50, 0x4b, 3, 4, 0, 0xc3, 0x28]);
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?\+00:00$/;
+
+const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const newVersion = () => crypto.randomBytes(12).toString('hex');
+const fileName = (org, report, format = 'md') =>
+  `${org.id}/${report.id}/${report.version}/report.${format}`;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** A report as the publisher sends it, in a new version. Its id is the case's, so lists have an order. */
+const report = (id, fields = {}) => publishedReport({ id, version: newVersion(), ...fields });
+
+/** The arguments of threatlint_publish_report for report with these files. */
+function publishArguments(org, published, files) {
+  const value = model.normalizePublishedReport(published);
+  return {
+    p_org: org.id,
+    p_report: {
+      ...reportArgument(value, files, HERE),
+      source_kind: published.sourceKind ?? value.sourceKind,
+      agents: agentIdsMatching(value.agentId),
+      artifacts: Object.fromEntries(
+        Object.entries(files).map(([format, bytes]) => [
+          format,
+          { sha256: sha256(bytes), size: bytes.length },
+        ]),
+      ),
+    },
+    p_findings: value.findings,
+  };
+}
+
+// ── Transcripts ──────────────────────────────────────────────────────────────
+
+const MOMENTS = new Set(['published_at', 'updated_at']);
+
+/** value with ids, versions and times named by their order of appearance, keys in one order. */
+function plainWith(names) {
+  const named = (kind, text) => {
+    const key = text.toLowerCase();
+    if (!names.has(key)) names.set(key, `<${kind} ${names.size + 1}>`);
+    return names.get(key);
+  };
+  const text = value =>
+    TIME.test(value)
+      ? '<time>'
+      : value
+          // The fake gives a quota's name, and not the sentence after it.
+          .replace(/^(library_quota_exceeded:\w+): .*$/s, '$1')
+          .replace(/org_[0-9a-f]{32}/g, id => (id === NO_ORG ? id : named('org', id)))
+          .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, id => named('id', id))
+          .replace(/\b[0-9a-f]{24}\b/g, id => named('version', id));
+  return function plain(value, key = '') {
+    if (typeof value === 'string') return text(value);
+    if (typeof value === 'number' && MOMENTS.has(key)) return '<ms>';
+    if (Array.isArray(value)) return value.map(item => plain(item));
+    if (!value || typeof value !== 'object') return value;
+    // Keys that are ids are named too, in the order of the names their values got.
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(name => [text(name), plain(value[name], name)]),
+    );
+  };
+}
+
+// ── The sides ────────────────────────────────────────────────────────────────
+
+/** What both sides share: actors over HTTP, and the transcript. */
+function withActors(side) {
+  const plain = plainWith(new Map());
+  side.transcript = [];
+  side.note = (what, value) => {
+    side.transcript.push([what, plain(structuredClone(value))]);
+    return value;
+  };
+  side.unlike = (_why, answers, value) => assert.deepEqual(value, answers[side.kind]);
+
+  async function send(target, { token, headers = {}, ...init }) {
+    const response = await side.fetchImpl(`${side.config.url}${target}`, {
+      ...init,
+      headers: { apikey: side.config.key, Authorization: `Bearer ${token}`, ...headers },
+    });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return { status: response.status, bytes };
+  }
+  /**
+   * { status, body }: body undefined when a 204 has none. The sides write SQL's null differently (its
+   * own case below pins that), and either is null here.
+   */
+  const parsed = ({ status, bytes }) => ({
+    status,
+    body: bytes.length ? JSON.parse(bytes.toString('utf8')) : status === 204 ? undefined : null,
+  });
+  /** A Storage answer: { status, code, statusCode }, or { status, body }. */
+  const stored = (answer, body) => {
+    // Never a policy's answer: PostgreSQL failed (a time limit on a slow server), so say what it said.
+    assert.ok(answer.status < 500, answer.bytes.toString('utf8'));
+    return answer.status === 200
+      ? { status: 200, body }
+      : {
+          status: answer.status,
+          code: parsed(answer).body.code,
+          statusCode: parsed(answer).body.statusCode,
+        };
+  };
+
+  side.actor = (person, token) => {
+    const who = person.login;
+    const rpc = async (name, args = {}, { note = true } = {}) => {
+      const answer = parsed(
+        await send(`/rest/v1/rpc/threatlint_${name}`, {
+          token,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(args),
+        }),
+      );
+      return note ? side.note(`${who}: ${name}`, answer) : answer;
+    };
+    const object = (name, prefix = '') =>
+      `/storage/v1/object/${prefix}${BUCKET}/${name.split('/').map(encodeURIComponent).join('/')}`;
+    const actor = {
+      person,
+      token,
+      rpc,
+      /** The answer's body; a refusal fails the case. */
+      async ask(name, args) {
+        const answer = await rpc(name, args);
+        assert.ok([200, 204].includes(answer.status), `${name}: ${JSON.stringify(answer.body)}`);
+        return answer.body;
+      },
+      async upload(name, bytes = MD, { type, upsert = true, metadata } = {}) {
+        const answer = await send(object(name), {
+          token,
+          method: 'POST',
+          headers: {
+            'Content-Type': type ?? UPLOAD_TYPES[name.split('.').pop()] ?? 'text/markdown',
+            'x-upsert': String(upsert),
+            ...(metadata
+              ? { 'x-metadata': Buffer.from(JSON.stringify(metadata)).toString('base64') }
+              : {}),
+          },
+          body: bytes,
+        });
+        return side.note(`${who}: upload`, stored(answer));
+      },
+      async download(name) {
+        const answer = await send(object(name, 'authenticated/'), { token, method: 'GET' });
+        return side.note(`${who}: download`, stored(answer, sha256(answer.bytes)));
+      },
+      /** body: the names that went, in order. */
+      async remove(names) {
+        const answer = await send(`/storage/v1/object/${BUCKET}`, {
+          token,
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prefixes: names }),
+        });
+        const gone =
+          answer.status === 200
+            ? parsed(answer)
+                .body.map(row => row.name)
+                .sort()
+            : null;
+        return side.note(`${who}: remove`, stored(answer, gone));
+      },
+      /** The uploads, then the publish; change(arguments) edits its arguments. */
+      async publish(org, published, { files = { md: MD }, change = args => args } = {}) {
+        for (const [format, bytes] of Object.entries(files))
+          assert.equal((await actor.upload(fileName(org, published, format), bytes)).status, 200);
+        return rpc('publish_report', change(publishArguments(org, published, files)));
+      },
+    };
+    return actor;
+  };
+  side.as = async person => side.actor(person, await side.signIn(person));
+  return side;
+}
+
+async function memorySide(t) {
+  const project = await startOrganizationsLibrary(t);
+  const { stub } = project;
+  let offset = 0;
+  stub.now = () => Date.now() + offset;
+  const rowsOf = map => [...map.values()];
+  return withActors({
+    kind: 'memory',
+    config: stub.config,
+    fetchImpl: (url, init) => stub.fetchImpl(url, init),
+    now: () => stub.now(),
+    advance: ms => {
+      offset += ms;
+    },
+    signIn: async person => project.signIn(person),
+    signInTwice: async person =>
+      project.signIn({ ...person, identities: [githubIdentity(person), emailIdentity(person)] }),
+    authorize: (url, outcome) => stub.authorize(url, outcome),
+    settings: async changes => void Object.assign(project.settings, changes),
+    suspend: async (org, on = true) => project.suspend(org, on),
+    quotas: async (org, quotas) => project.quotas(org, quotas),
+    age: async (ms, name) => project.age(ms, name),
+    stored: async (person, names) => {
+      for (const name of names)
+        project.objects.set(name, {
+          ...{ bytes: Buffer.from('x'), owner: person.userId, contentType: 'text/markdown' },
+          ...{ created_at: stub.now() * 1000, updated_at: stub.now() * 1000 },
+        });
+    },
+    quietly: async (org, person, role) => {
+      for (const row of rowsOf(project.memberships))
+        if (row.org_id === org.id && row.github_id === person.githubId && row.ended_at === null)
+          row.role = role;
+    },
+    publishing: async (person, options) => {
+      const held = project.publishing(person, options);
+      return { end: async () => held.end() };
+    },
+    busy: async org => {
+      project.busy(org);
+      return { end: async () => project.busy(org, false) };
+    },
+    events: async () => project.events.map(({ id: _id, at: _at, ...event }) => event),
+    snapshot: async () => {
+      const reports = rowsOf(project.reports);
+      const tables = {
+        people: rowsOf(project.people),
+        organizations: rowsOf(project.organizations),
+        memberships: rowsOf(project.memberships),
+        invitations: rowsOf(project.invitations),
+        events: project.events,
+        reports: reports.map(({ versions: _versions, ...row }) => row),
+        versions: reports.flatMap(row => [...row.versions]),
+        objects: [...project.objects].map(([name, { bytes, ...row }]) => [
+          name,
+          row,
+          sha256(bytes),
+        ]),
+      };
+      return Object.fromEntries(
+        Object.entries(tables).map(([name, rows]) => [
+          name,
+          `${rows.length} ${sha256(JSON.stringify(rows))}`,
+        ]),
+      );
+    },
+    counts: async () => ({
+      people: project.people.size,
+      organizations: project.organizations.size,
+      memberships: project.memberships.size,
+      invitations: project.invitations.size,
+      events: project.events.length,
+      reports: project.reports.size,
+      versions: rowsOf(project.reports).reduce((sum, row) => sum + row.versions.size, 0),
+      objects: project.objects.size,
+    }),
+  });
+}
+
+async function postgresSide(t) {
+  const project = await supabaseProject(t, {
+    migrations: ['0001', '0002', '0003', '0004'],
+    people: PEOPLE,
+  });
+  const { db } = project;
+  /** sql runs in a transaction that stays open, with its locks, until end(). */
+  async function held(sql, params) {
+    const client = await db.pool.connect();
+    await client.query('BEGIN');
+    await client.query(sql, params);
+    return {
+      end: async () => {
+        await client.query('ROLLBACK');
+        client.release();
+      },
+    };
+  }
+  const tables = async () =>
+    (
+      await db.query(
+        `SELECT n.nspname || '.' || quote_ident(c.relname) AS name
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.relkind IN ('r', 'p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+         ORDER BY 1`,
+      )
+    ).rows.map(row => row.name);
+  return withActors({
+    kind: 'postgres',
+    project,
+    config: project.config,
+    fetchImpl: project.fetchImpl,
+    now: project.now,
+    advance: project.advance,
+    signIn: project.signIn,
+    signInTwice: async person => {
+      const token = await project.signIn(person);
+      await addIdentity(db, person.userId, {
+        provider: 'email',
+        providerId: person.userId,
+        identityData: { sub: person.userId, email: person.email, email_verified: true },
+      });
+      return token;
+    },
+    authorize: project.authorize,
+    settings: changes =>
+      db.query(
+        `UPDATE threatlint_private.settings SET ${Object.keys(changes)
+          .map((name, n) => `${name} = $${n + 1}`)
+          .join(', ')}`,
+        Object.values(changes),
+      ),
+    suspend: (org, on = true) =>
+      db.query(
+        `UPDATE threatlint_private.organizations
+         SET suspended_at = CASE WHEN $2::boolean THEN now() END WHERE id = $1`,
+        [org.id, on],
+      ),
+    quotas: (org, { reports = null, bytes = null } = {}) =>
+      db.query(
+        'UPDATE threatlint_private.organizations SET report_quota = $2, byte_quota = $3 WHERE id = $1',
+        [org.id, reports, bytes],
+      ),
+    age: (ms, name) => project.ageObjects(ms, name === undefined ? null : [name]),
+    stored: (person, names) =>
+      db.query(
+        `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata, user_metadata)
+         SELECT $1, name, $2, '{"size": 1, "mimetype": "text/markdown"}', '{}'
+         FROM unnest($3::text[]) AS name`,
+        [BUCKET, person.userId, names],
+      ),
+    quietly: (org, person, role) =>
+      db.query(
+        `UPDATE threatlint_private.memberships SET role = $3
+         WHERE org_id = $1 AND github_id = $2 AND ended_at IS NULL`,
+        [org.id, person.githubId, role],
+      ),
+    publishing: person =>
+      held("SELECT pg_advisory_xact_lock(hashtext('threatlint_publish'), hashtext($1))", [
+        person.githubId,
+      ]),
+    busy: org =>
+      held('SELECT 1 FROM threatlint_private.organizations WHERE id = $1 FOR UPDATE', [org.id]),
+    events: async () =>
+      (
+        await db.query(
+          `SELECT to_jsonb(e) - 'id' - 'at' AS event FROM threatlint_private.events e ORDER BY e.id`,
+        )
+      ).rows.map(row => row.event),
+    snapshot: async () => {
+      const { rows } = await db.query(
+        (await tables())
+          .map(
+            name =>
+              `SELECT '${name}' AS name, count(*) || ' ' ||
+                 md5(coalesce(string_agg(x::text, E'\\n' ORDER BY x::text), '')) AS held
+               FROM ${name} x`,
+          )
+          .join(' UNION ALL '),
+      );
+      return Object.fromEntries(rows.map(row => [row.name, row.held]));
+    },
+    counts: async () =>
+      (
+        await db.query(`SELECT to_jsonb(c) AS counts FROM (SELECT
+          (SELECT count(*) FROM threatlint_private.people) AS people,
+          (SELECT count(*) FROM threatlint_private.organizations) AS organizations,
+          (SELECT count(*) FROM threatlint_private.memberships) AS memberships,
+          (SELECT count(*) FROM threatlint_private.invitations) AS invitations,
+          (SELECT count(*) FROM threatlint_private.events) AS events,
+          (SELECT count(*) FROM public.threatlint_reports) AS reports,
+          (SELECT count(*) FROM public.threatlint_report_versions) AS versions,
+          (SELECT count(*) FROM storage.objects) AS objects) c`)
+      ).rows[0].counts,
+  });
+}
+
+const MEMORY = Object.freeze({ name: 'in memory', skip: false, start: memorySide });
+const POSTGRES = Object.freeze({ name: 'on PostgreSQL', skip: SKIP, start: postgresSide });
+
+// ── What the cases share ─────────────────────────────────────────────────────
+
+const DENIED = new Set(['not_signed_in', 'not_member', 'not_accepted', 'forbidden']);
+
+/** An RPC's refusal, by the contract's code (§2) or a bare SQLSTATE with its status. */
+function refused(answer, code, status) {
+  const { body } = answer;
+  const said = JSON.stringify(answer);
+  if (status !== undefined) {
+    assert.deepEqual([answer.status, body.code], [status, code], said);
+    return;
+  }
+  const denied = DENIED.has(code);
+  assert.equal(answer.status, denied ? 403 : 400, said);
+  assert.equal(body.code, denied ? '42501' : 'P0001', said);
+  assert.ok(body.message.startsWith(`${code}: `), said);
+  assert.deepEqual(Object.keys(body).sort(), ['code', 'details', 'hint', 'message']);
+}
+const deniedByStorage = answer =>
+  assert.deepEqual(answer, { status: 400, code: 'AccessDenied', statusCode: '403' });
+
+/** person is added to org by the administrator, and accepts unless told otherwise: their actor. */
+async function join(side, administrator, org, person, role = 'analyst', { accept = true } = {}) {
+  const member = await side.as(person);
+  await administrator.ask('add_member', {
+    p_org: org.id,
+    p_github_id: Number(person.githubId),
+    p_login: person.login,
+    p_name: person.name,
+    p_role: role,
+  });
+  if (accept) {
+    await member.ask('sync_me');
+    await member.ask('accept_organization', { p_org: org.id });
+  }
+  return member;
+}
+
+const create = (actor, name = 'Acme') =>
+  actor.ask('create_organization', { p_name: name, p_request: crypto.randomUUID() });
+const removeMember = (administrator, org, person) =>
+  administrator.ask('remove_member', { p_org: org.id, p_github_id: Number(person.githubId) });
+
+/** Alice administers Acme; the octocat is an analyst there. */
+async function acmeWith(side) {
+  const alice = await side.as(ALICE_GITHUB);
+  await alice.ask('sync_me');
+  const acme = await create(alice);
+  const octocat = await join(side, alice, acme, OCTOCAT);
+  return { alice, acme, octocat };
+}
+
+/** The arguments each function takes beside p_org, valid ones. */
+const ORGANIZATION_CALLS = Object.freeze({
+  accept_organization: {},
+  decline_organization: {},
+  open_organization: {},
+  leave_organization: {},
+  delete_organization: {},
+  members: {},
+  add_member: { p_github_id: 1000003, p_login: 'carol-beta', p_name: 'Carol', p_role: 'viewer' },
+  invite: { p_login: 'carol-beta', p_role: 'viewer' },
+  revoke_invitation: { p_invitation: 'aaaaaaaa-0000-4000-8000-00000000000a' },
+  set_role: { p_github_id: 583231, p_role: 'viewer' },
+  remove_member: { p_github_id: 583231 },
+});
+const LIBRARY_CALLS = Object.freeze({
+  publish_report: { p_report: {}, p_findings: [] },
+  delete_report: { p_id: 'nobodys' },
+  my_versions: {},
+  id_taken: { p_id: 'nobodys' },
+  list_reports: {},
+  list_findings: {},
+  facets: {},
+  get_report: { p_id: 'nobodys' },
+  organization_state: {},
+  metric_reports: {},
+  metric_facts: { p_reports: [{ id: 'nobodys', version: 'a' }] },
+});
+const ADMINISTRATORS_ONLY = [
+  ...['delete_organization', 'add_member', 'invite', 'revoke_invitation', 'set_role'],
+  'remove_member',
+];
+// ── The cases: people, organizations, members and invitations ────────────────
+
+const CASES = [];
+/** One case: Given/when/then, and what it does on a side. */
+const given = (scenario, run) => CASES.push({ scenario, run });
+
+given(
+  'a person’s first sign-in, when they sync, create, open and sync again, then the answers have exactly the contract’s keys and types',
+  async side => {
+    const alice = await side.as(ALICE_GITHUB);
+    assert.deepEqual(await alice.ask('sync_me'), {
+      person: { githubId: 1000001, login: 'alice-acme', name: 'Alice' },
+      organizations: [],
+      canCreate: true,
+      lastOrgId: null,
+      minimumClient: null,
+      retrySoon: false,
+    });
+    const acme = await create(alice, '  Acme ');
+    assert.match(acme.id, /^org_[0-9a-f]{32}$/);
+    assert.match(acme.createdAt, TIME);
+    assert.match(acme.addedAt, TIME);
+    assert.deepEqual(
+      { ...acme, id: '', createdAt: '', addedAt: '' },
+      {
+        ...{ id: '', slug: 'acme', name: 'Acme', role: 'administrator', accepted: true },
+        ...{ opened: false, suspended: false, addedBy: null, addedAt: '', createdAt: '' },
+      },
+    );
+    assert.equal((await alice.ask('open_organization', { p_org: acme.id })).opened, true);
+    const octocat = await join(side, alice, acme, OCTOCAT, 'viewer', { accept: false });
+    await create(alice, 'beta');
+    const own = await alice.ask('sync_me');
+    assert.equal(own.lastOrgId, acme.id);
+    assert.deepEqual(
+      own.organizations.map(entry => entry.name),
+      ['Acme', 'beta'],
+    );
+    const [entry] = (await octocat.ask('sync_me')).organizations;
+    assert.deepEqual(entry.addedBy, { githubId: 1000001, login: 'alice-acme' });
+    assert.deepEqual([entry.role, entry.accepted, entry.opened], ['viewer', false, false]);
+    // A login is kept in lower case, and a name with an at sign not at all.
+    const dave = await side.as(DAVE);
+    assert.deepEqual((await dave.ask('sync_me')).person, {
+      githubId: 1000004,
+      login: 'dave-acme',
+      name: null,
+    });
+  },
+);
+
+given(
+  'a user with two identities, when each function is called, then none knows a GitHub person, and a token the project does not know is 401',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const twice = side.actor(BOB_GITHUB, await side.signInTwice(BOB_GITHUB));
+    const calls = { ...ORGANIZATION_CALLS, ...LIBRARY_CALLS, stale_objects: {} };
+    for (const [name, args] of Object.entries(calls))
+      refused(await twice.rpc(name, { p_org: acme.id, ...args }), 'not_signed_in');
+    refused(await twice.rpc('sync_me'), 'not_signed_in');
+    refused(
+      await twice.rpc('create_organization', { p_name: 'Beta', p_request: crypto.randomUUID() }),
+      'not_signed_in',
+    );
+    deniedByStorage(await twice.upload(fileName(acme, report('r-1'))));
+    const forged = side.actor(alice.person, 'forged');
+    const answer = await forged.rpc('sync_me', {}, { note: false });
+    refused(answer, 'PGRST301', 401);
+  },
+);
+
+given(
+  'an organization that never was, one of others, one the person was removed from and a deleted one, when each function names it, then all answer the same not_member',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    await side.settings({ orgs_per_creator_per_day: 10 });
+    const others = await create(alice, 'Beta');
+    const deleted = await create(alice, 'Gone');
+    await join(side, alice, deleted, OCTOCAT, 'administrator');
+    await alice.ask('delete_organization', { p_org: deleted.id });
+    await removeMember(alice, acme, OCTOCAT);
+    const said = new Set();
+    for (const org of [NO_ORG, others.id, acme.id, deleted.id])
+      for (const [name, args] of Object.entries({ ...ORGANIZATION_CALLS, ...LIBRARY_CALLS })) {
+        const answer = await octocat.rpc(name, { p_org: org, ...args });
+        refused(answer, 'not_member');
+        said.add(JSON.stringify(answer));
+      }
+    assert.equal(said.size, 1);
+    for (const org of [NO_ORG, others.id, acme.id, deleted.id])
+      assert.deepEqual(await octocat.ask('stale_objects', { p_org: org }), []);
+    assert.deepEqual((await octocat.ask('sync_me')).organizations, []);
+  },
+);
+
+given(
+  'an addition that is not accepted yet, when the functions are called, then only accept, decline and leave are open to it',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'administrator', { accept: false });
+    for (const [name, args] of Object.entries({ ...ORGANIZATION_CALLS, ...LIBRARY_CALLS }))
+      if (!['accept_organization', 'decline_organization', 'leave_organization'].includes(name))
+        refused(await bob.rpc(name, { p_org: acme.id, ...args }), 'not_accepted');
+    await bob.ask('leave_organization', { p_org: acme.id });
+    refused(await bob.rpc('accept_organization', { p_org: acme.id }), 'not_member');
+  },
+);
+
+given(
+  'an analyst and a viewer, when they call what administrators do, then it is forbidden, and the members list has no invitations for them',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    for (const actor of [octocat, carol]) {
+      for (const name of ADMINISTRATORS_ONLY)
+        refused(
+          await actor.rpc(name, { p_org: acme.id, ...ORGANIZATION_CALLS[name] }),
+          'forbidden',
+        );
+      const list = await actor.ask('members', { p_org: acme.id });
+      assert.deepEqual(Object.keys(list), ['members']);
+      assert.equal(list.members.length, 3);
+    }
+    refused(await carol.publish(acme, report('r-1'), { files: {} }), 'forbidden');
+  },
+);
+
+given(
+  'names and requests of every kind, when organizations are created, then the bad ones are invalid, a repeated request answers the same one, and slugs are the project’s',
+  async side => {
+    await side.settings({ orgs_per_creator: 100, orgs_per_creator_per_day: 100 });
+    const alice = await side.as(ALICE_GITHUB);
+    const bob = await side.as(BOB_GITHUB);
+    const asks = (actor, p_name, p_request = crypto.randomUUID()) =>
+      actor.rpc('create_organization', { p_name, p_request });
+    for (const name of [
+      '',
+      '   ',
+      null,
+      'a'.repeat(81),
+      'a\nb',
+      '\tAcme',
+      'a\u200bb',
+      '\u202eAcme',
+    ])
+      refused(await asks(alice, name), 'invalid');
+    refused(await asks(alice, 'Acme', null), 'invalid');
+    const request = crypto.randomUUID();
+    const first = await asks(alice, 'Acme', request);
+    assert.deepEqual(await asks(alice, 'Another name', request.toUpperCase()), first);
+    assert.notEqual((await asks(bob, 'Acme', request)).body.id, first.body.id);
+    const slugs = [];
+    for (const name of [
+      ...['Acme', 'Admin', 'Crème Brûlée & Co.', '日本', 'X', '--', 'İstanbul Straße', 'ﬁne'],
+      ...['a'.repeat(80), 'a'.repeat(79), '\u{1f600}'.repeat(80), 'www', 'Ångström №5', 'Łódź'],
+    ])
+      slugs.push((await asks(alice, name)).body.slug);
+    assert.deepEqual(slugs.slice(0, 7), [
+      ...['acme-3', 'admin-2', 'creme-brulee-co', 'org', 'org-x', 'org-2', slugs[6]],
+    ]);
+    // Who left an organization is not told about it by their old request.
+    await join(side, alice, first.body, OCTOCAT, 'administrator');
+    await alice.ask('leave_organization', { p_org: first.body.id });
+    refused(await asks(alice, 'Acme', request), 'not_member');
+  },
+);
+
+given(
+  'each limit on creating, when it is reached, then create refuses with limit and canCreate is false for the person’s own limits',
+  async side => {
+    const alice = await side.as(ALICE_GITHUB);
+    await alice.ask('sync_me');
+    const asks = () =>
+      alice.rpc('create_organization', { p_name: 'Acme', p_request: crypto.randomUUID() });
+    const canCreate = async () => (await alice.ask('sync_me')).canCreate;
+    const acme = await asks();
+    assert.equal(acme.status, 200);
+    for (const [limits, itself] of [
+      [{ organizations_enabled: false }, false],
+      [{ organizations_enabled: true, orgs_per_creator: 1 }, false],
+      [{ orgs_per_creator: 10, orgs_per_creator_per_day: 1 }, false],
+      [{ orgs_per_creator_per_day: 3, daily_new_orgs: 1 }, true],
+    ]) {
+      await side.settings(limits);
+      refused(await asks(), 'limit');
+      assert.equal(await canCreate(), itself, JSON.stringify(limits));
+    }
+    // One deleted counts for the day, and for the person's number only if it ever held a report.
+    await side.settings({ daily_new_orgs: 500, orgs_per_creator: 1 });
+    await alice.ask('delete_organization', { p_org: acme.body.id });
+    const next = await asks();
+    assert.equal(next.status, 200);
+    await alice.publish(next.body, report('r-1'));
+    await alice.ask('delete_report', { p_org: next.body.id, p_id: 'r-1' });
+    await alice.ask('delete_organization', { p_org: next.body.id });
+    refused(await asks(), 'limit');
+    assert.equal(await canCreate(), false);
+    await side.settings({ orgs_per_creator: 2 });
+    assert.equal((await asks()).status, 200);
+  },
+);
+
+given(
+  'the day’s budget of new people is spent, when people who are not recorded yet sync, create or accept, then each is refused with limit and nothing is kept',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'analyst', { accept: false });
+    await side.settings({ daily_new_people: 2 });
+    const before = await side.snapshot();
+    refused(await bob.rpc('sync_me'), 'limit');
+    refused(await bob.rpc('accept_organization', { p_org: acme.id }), 'limit');
+    refused(
+      await bob.rpc('create_organization', { p_name: 'Beta', p_request: crypto.randomUUID() }),
+      'limit',
+    );
+    assert.deepEqual(await side.snapshot(), before);
+    assert.equal((await alice.rpc('sync_me')).status, 200);
+    await side.settings({ daily_new_people: 3 });
+    assert.equal((await bob.ask('accept_organization', { p_org: acme.id })).accepted, true);
+  },
+);
+
+given(
+  'additions, when they are accepted, declined, opened or left, then each step holds, a repeated one changes nothing it should not, and the last administrator stays',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const events = (await side.events()).length;
+    await octocat.ask('accept_organization', place);
+    assert.equal((await side.events()).length, events);
+    refused(await octocat.rpc('decline_organization', place), 'conflict');
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'viewer', { accept: false });
+    assert.equal((await bob.rpc('decline_organization', place)).status, 204);
+    refused(await bob.rpc('decline_organization', place), 'not_member');
+    refused(await alice.rpc('leave_organization', place), 'last_admin');
+    // An administrator who has not accepted is no other administrator.
+    await join(side, alice, acme, CAROL_GITHUB, 'administrator', { accept: false });
+    refused(await alice.rpc('leave_organization', place), 'last_admin');
+    await octocat.ask('open_organization', place);
+    await octocat.ask('open_organization', place);
+    assert.equal((await octocat.ask('sync_me')).lastOrgId, acme.id);
+    assert.equal((await octocat.rpc('leave_organization', place)).status, 204);
+    const after = await octocat.ask('sync_me');
+    assert.deepEqual([after.organizations, after.lastOrgId], [[], null]);
+  },
+);
+
+given(
+  'an administrator who added people is demoted, when those people look, then what they had not accepted is gone, and an addition whose maker is no administrator is refused',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'administrator');
+    const carol = await join(side, bob, acme, CAROL_GITHUB, 'analyst', { accept: false });
+    // Not by set_role, which would have ended the addition.
+    await side.quietly(acme, BOB_GITHUB, 'analyst');
+    refused(await carol.rpc('accept_organization', { p_org: acme.id }), 'forbidden');
+    await side.quietly(acme, BOB_GITHUB, 'administrator');
+    await bob.ask('invite', { p_org: acme.id, p_login: 'dave-acme', p_role: 'viewer' });
+    await alice.ask('set_role', { p_org: acme.id, p_github_id: 1000002, p_role: 'analyst' });
+    refused(await carol.rpc('accept_organization', { p_org: acme.id }), 'not_member');
+    const dave = await side.as(DAVE);
+    assert.deepEqual((await dave.ask('sync_me')).organizations, []);
+    assert.deepEqual((await alice.ask('members', { p_org: acme.id })).invitations, []);
+  },
+);
+
+given(
+  'members of every kind, when an administrator and an analyst list them, then an addition that is not accepted shows what was typed and no account',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    await join(side, alice, acme, CAROL_GITHUB, 'viewer', { accept: false });
+    await alice.ask('invite', { p_org: acme.id, p_login: 'BOB-acme', p_role: 'analyst' });
+    await alice.ask('invite', { p_org: acme.id, p_login: 'mona-cat_octo', p_role: 'viewer' });
+    const bob = await side.as(BOB_GITHUB);
+    assert.equal((await bob.ask('sync_me')).organizations[0].accepted, false);
+    const list = await alice.ask('members', { p_org: acme.id });
+    assert.deepEqual(
+      list.members.map(member => [member.githubId, member.login, member.name, member.via]),
+      [
+        [1000001, 'alice-acme', 'Alice', 'creator'],
+        [583231, 'octocat', 'The Octocat', 'github_account'],
+        [null, 'carol-beta', null, 'github_account'],
+        [null, 'bob-acme', null, 'github_login'],
+      ],
+    );
+    const [, , , bound] = list.members;
+    assert.match(bound.invitation, /^[0-9a-f-]{36}$/);
+    assert.equal(bound.invitedAs, 'bob-acme');
+    assert.deepEqual(
+      list.invitations.map(open => Object.keys(open).sort()),
+      [['createdAt', 'expiresAt', 'id', 'invitedBy', 'login', 'role']],
+    );
+    const [open] = list.invitations;
+    assert.equal(Date.parse(open.expiresAt) - Date.parse(open.createdAt), 7 * 86_400_000);
+    const seen = (await octocat.ask('members', { p_org: acme.id })).members;
+    assert.equal(seen[3].invitation, null);
+    // A binding is reached by its invitation only, never by the account.
+    refused(
+      await alice.rpc('set_role', { p_org: acme.id, p_github_id: 1000002, p_role: 'viewer' }),
+      'not_found',
+    );
+    refused(
+      await alice.rpc('remove_member', { p_org: acme.id, p_github_id: 1000002 }),
+      'not_found',
+    );
+    const revoke = { p_org: acme.id, p_invitation: bound.invitation };
+    assert.equal((await alice.rpc('revoke_invitation', revoke)).status, 204);
+    refused(await alice.rpc('revoke_invitation', revoke), 'not_found');
+    assert.deepEqual((await bob.ask('sync_me')).organizations, []);
+  },
+);
+
+given(
+  'an addition by number, when its arguments are wrong, the person is there already or a limit is reached, then it is refused for that, limits first',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const valid = { p_org: acme.id, ...ORGANIZATION_CALLS.add_member };
+    const add = change => alice.rpc('add_member', { ...valid, ...change });
+    for (const change of [
+      ...[{ p_github_id: null }, { p_github_id: 0 }, { p_github_id: -1 }, { p_login: null }],
+      ...[
+        { p_login: '' },
+        { p_login: '-bob' },
+        { p_login: 'bob acme' },
+        { p_login: 'b'.repeat(40) },
+      ],
+      ...[{ p_role: null }, { p_role: 'owner' }, { p_role: 'Viewer' }],
+    ])
+      refused(await add(change), 'invalid');
+    const octocat = { p_github_id: 583231, p_login: 'octocat' };
+    refused(await add(octocat), 'conflict');
+    await side.settings({ members_per_org: 2 });
+    refused(await add(octocat), 'limit');
+    await side.settings({ members_per_org: 500, adds_per_org_per_hour: 1 });
+    refused(await add(octocat), 'limit');
+    refused(
+      await alice.rpc('invite', { p_org: acme.id, p_login: 'bob-acme', p_role: 'viewer' }),
+      'limit',
+    );
+    await side.settings({ adds_per_org_per_hour: 100 });
+    const added = (await add({ p_github_id: '1000003', p_login: ' Carol-Beta ' })).body;
+    assert.deepEqual([added.githubId, added.login, added.name], [1000003, 'carol-beta', 'Carol']);
+    assert.deepEqual([added.accepted, added.invitation], [false, null]);
+  },
+);
+
+given(
+  'an invitation by username, when the person signs in before and after it, then only the later sign-in binds it, a new one supersedes it, and an ended membership blocks older ones',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const invite = (p_login, p_role) => alice.rpc('invite', { ...place, p_login, p_role });
+    for (const [login, role] of [
+      ...[
+        ['', 'viewer'],
+        [null, 'viewer'],
+        ['a@b', 'viewer'],
+        ['bob-acme', 'reader'],
+      ],
+      ['bob-acme', null],
+    ])
+      refused(await invite(login, role), 'invalid');
+    let bob = await side.as(BOB_GITHUB);
+    await bob.ask('sync_me');
+    const old = (await invite('bob-acme', 'analyst')).body;
+    assert.deepEqual((await bob.ask('sync_me')).organizations, []);
+    await side.settings({ pending_per_org: 1 });
+    refused(await invite('carol-beta', 'viewer'), 'limit');
+    assert.equal((await invite('bob-acme', 'viewer')).status, 200);
+    refused(await alice.rpc('revoke_invitation', { ...place, p_invitation: old.id }), 'not_found');
+    bob = await side.as(BOB_GITHUB);
+    const [entry] = (await bob.ask('sync_me')).organizations;
+    assert.deepEqual([entry.role, entry.addedBy.login], ['viewer', 'alice-acme']);
+    await bob.ask('accept_organization', place);
+    await side.settings({ pending_per_org: 200 });
+    // Bob is a member: this one is used up at his next sign-in, and his role stays.
+    await invite('bob-acme', 'administrator');
+    bob = await side.as(BOB_GITHUB);
+    assert.equal((await bob.ask('sync_me')).organizations[0].role, 'viewer');
+    // Removing him revokes what is open for his username.
+    await invite('bob-acme', 'analyst');
+    await removeMember(alice, acme, BOB_GITHUB);
+    bob = await side.as(BOB_GITHUB);
+    assert.deepEqual((await bob.ask('sync_me')).organizations, []);
+    // Leaving does not, and what was made before he left never binds; a newer one does.
+    await invite('bob-acme', 'viewer');
+    bob = await side.as(BOB_GITHUB);
+    await bob.ask('sync_me');
+    await invite('bob-acme', 'analyst');
+    await bob.ask('decline_organization', place);
+    bob = await side.as(BOB_GITHUB);
+    assert.deepEqual((await bob.ask('sync_me')).organizations, []);
+    await invite('bob-acme', 'viewer');
+    bob = await side.as(BOB_GITHUB);
+    assert.equal((await bob.ask('sync_me')).organizations.length, 1);
+  },
+);
+
+given(
+  'a username that moves to another account, when both sign in, then the invitation goes to who holds it now, and an older sign-in takes nothing back',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const bob = await side.as(BOB_GITHUB);
+    await bob.ask('sync_me');
+    await alice.ask('invite', { p_org: acme.id, p_login: 'bob-acme', p_role: 'viewer' });
+    const heir = await side.as({ ...CAROL_GITHUB, login: 'bob-acme' });
+    assert.equal((await heir.ask('sync_me')).organizations.length, 1);
+    const old = await bob.ask('sync_me');
+    assert.deepEqual([old.person.login, old.organizations], [null, []]);
+    const renamed = await side.as({ ...BOB_GITHUB, login: 'bob-next' });
+    assert.equal((await renamed.ask('sync_me')).person.login, 'bob-next');
+  },
+);
+
+given(
+  'an organization that is full, when an invited person signs in, then nothing binds, the reason is on record, and it binds once there is room',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    await alice.ask('invite', { p_org: acme.id, p_login: 'bob-acme', p_role: 'viewer' });
+    await side.settings({ members_per_org: 2 });
+    const bob = await side.as(BOB_GITHUB);
+    const answer = await bob.ask('sync_me');
+    assert.deepEqual([answer.organizations, answer.retrySoon], [[], false]);
+    assert.equal((await side.events()).at(-2).reason, 'organization_full');
+    await side.settings({ members_per_org: 500 });
+    assert.equal((await bob.ask('sync_me')).organizations.length, 1);
+  },
+);
+
+given(
+  'the only administrator, when their role changes or they are removed, then it is refused, and a member can be promoted, demoted and removed',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const set = (person, p_role) =>
+      alice.rpc('set_role', { p_org: acme.id, p_github_id: Number(person.githubId), p_role });
+    const remove = person =>
+      alice.rpc('remove_member', { p_org: acme.id, p_github_id: Number(person.githubId) });
+    refused(await set(ALICE_GITHUB, 'viewer'), 'last_admin');
+    refused(await remove(ALICE_GITHUB), 'last_admin');
+    refused(await set(OCTOCAT, 'Analyst'), 'invalid');
+    refused(await set(DAVE, 'viewer'), 'not_found');
+    refused(await remove(DAVE), 'not_found');
+    assert.equal((await set(ALICE_GITHUB, 'administrator')).status, 204);
+    assert.equal((await set(OCTOCAT, 'administrator')).status, 204);
+    await octocat.ask('open_organization', { p_org: acme.id });
+    assert.equal((await set(ALICE_GITHUB, 'analyst')).status, 204);
+    refused(await set(OCTOCAT, 'viewer'), 'forbidden');
+    await octocat.ask('set_role', { p_org: acme.id, p_github_id: 1000001, p_role: 'viewer' });
+    assert.equal(
+      (await octocat.rpc('remove_member', { p_org: acme.id, p_github_id: 1000001 })).status,
+      204,
+    );
+    refused(await alice.rpc('members', { p_org: acme.id }), 'not_member');
+    assert.equal((await octocat.ask('members', { p_org: acme.id })).members.length, 1);
+  },
+);
+
+given(
+  'another transaction holds the organization, when members change it, publish or delete there, then each ends as busy, and a sign-in goes on and says to try again soon',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const kept = report('r-1');
+    assert.equal((await octocat.publish(acme, kept)).body.status, 'published');
+    await alice.ask('invite', { ...place, p_login: 'bob-acme', p_role: 'viewer' });
+    const bob = await side.as(BOB_GITHUB);
+    const before = await side.counts();
+    const held = await side.busy(acme);
+    const silent = { note: false };
+    const answers = await Promise.all([
+      alice.rpc('invite', { ...place, p_login: 'dave-acme', p_role: 'viewer' }, silent),
+      octocat.rpc('open_organization', place, silent),
+      octocat.rpc('leave_organization', place, silent),
+      octocat.rpc('delete_report', { ...place, p_id: 'r-1' }, silent),
+      octocat.rpc('publish_report', publishArguments(acme, report('r-2'), { md: MD }), silent),
+    ]);
+    for (const answer of answers) refused(side.note('busy', answer), '55P03', 500);
+    // Reads, and a stranger's refusal, do not wait.
+    assert.equal((await octocat.ask('list_reports', place)).total, 1);
+    refused(await bob.rpc('accept_organization', place), 'not_member');
+    assert.deepEqual(await side.counts(), before);
+    const deferred = await bob.ask('sync_me');
+    assert.deepEqual([deferred.organizations, deferred.retrySoon], [[], true]);
+    await held.end();
+    const later = await bob.ask('sync_me');
+    assert.deepEqual([later.organizations.length, later.retrySoon], [1, false]);
+  },
+);
+
+given(
+  'arguments that are missing, too many, misspelt or of another type, when a function is called, then PostgREST answers before the function runs',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const before = await side.snapshot();
+    for (const [name, args] of [
+      ['open_organization', {}],
+      ['open_organization', { ...place, p_extra: 1 }],
+      ['open_organization', { p_organization: acme.id }],
+      ['sync_me', place],
+      ['add_member', place],
+      ['get_report', place],
+      ['list_reports', { ...place, q: 'x' }],
+      ['publish_report', { ...place, p_report: {} }],
+      ['no_such_function', place],
+    ])
+      refused(await alice.rpc(name, args), 'PGRST202', 404);
+    const add = { ...place, ...ORGANIZATION_CALLS.add_member };
+    refused(await alice.rpc('add_member', { ...add, p_github_id: 'octocat' }), '22P02', 400);
+    refused(await alice.rpc('add_member', { ...add, p_github_id: 1.5 }), '22P02', 400);
+    refused(
+      await alice.rpc('add_member', { ...add, p_github_id: '9223372036854775808' }),
+      '22003',
+      400,
+    );
+    refused(
+      await alice.rpc('create_organization', { p_name: 'Beta', p_request: 'again' }),
+      '22P02',
+      400,
+    );
+    refused(await alice.rpc('open_organization', { p_org: null }), 'not_member');
+    assert.deepEqual(await side.snapshot(), before);
+  },
+);
+
+// ── The cases: signing in ────────────────────────────────────────────────────
+
+given(
+  'a browser that comes back from GitHub, when its code is exchanged, then a session with the one github identity is answered once, and a wrong, used or old code is refused',
+  async side => {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const authorize = async () => {
+      const url = new URL(`${side.config.url}/auth/v1/authorize`);
+      url.search = new URLSearchParams({
+        provider: 'github',
+        redirect_to: 'http://127.0.0.1:41234/auth/callback',
+        code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 's256',
+      });
+      const { status, location } = await side.authorize(url.href, { user: ALICE_GITHUB });
+      assert.equal(status, 302);
+      return new URL(location).searchParams.get('code');
+    };
+    const exchange = async (auth_code, code_verifier = verifier) => {
+      const answer = await side.fetchImpl(`${side.config.url}/auth/v1/token?grant_type=pkce`, {
+        method: 'POST',
+        headers: { apikey: side.config.key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auth_code, code_verifier }),
+      });
+      const body = await answer.json();
+      return { status: answer.status, code: body.error_code ?? body.code, body };
+    };
+    const refusedWith = (answer, status, code) =>
+      assert.deepEqual([answer.status, answer.code], [status, code], JSON.stringify(answer));
+    const code = await authorize();
+    refusedWith(await exchange(code, 'x'.repeat(43)), 400, 'bad_code_verifier');
+    const { status, body } = await exchange(code);
+    assert.equal(status, 200);
+    assert.equal(body.user.id, ALICE_GITHUB.userId);
+    assert.equal(body.user.app_metadata.provider, 'github');
+    const [identity, ...others] = body.user.identities;
+    assert.deepEqual(others, []);
+    assert.deepEqual(
+      [
+        identity.provider,
+        identity.id,
+        identity.identity_data.sub,
+        identity.identity_data.user_name,
+      ],
+      ['github', '1000001', '1000001', 'alice-acme'],
+    );
+    refusedWith(await exchange(code), 404, 'flow_state_not_found');
+    const old = await authorize();
+    side.advance(300_001);
+    refusedWith(await exchange(old), 422, 'flow_state_expired');
+    const alice = side.actor(ALICE_GITHUB, body.access_token);
+    assert.equal((await alice.ask('sync_me')).person.githubId, 1000001);
+  },
+);
+
+// ── The cases: reports ───────────────────────────────────────────────────────
+
+given(
+  'a report, when it is published, published again, changed and changed back, then each answer names the version, history stays, and an earlier version must say exactly what it said',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const files = { md: MD, pdf: PDF, docx: DOCX };
+    const first = report('r-1');
+    const second = { ...first, version: newVersion(), title: 'Changed' };
+    const said = (version, previous) => ({
+      ...{ status: 'published', id: 'r-1', version, previous_version: previous },
+    });
+    assert.deepEqual(
+      (await octocat.publish(acme, first, { files })).body,
+      said(first.version, null),
+    );
+    const { events, versions } = await side.counts();
+    // The published files are there: only the call is sent again.
+    const again = await octocat.rpc('publish_report', publishArguments(acme, first, files));
+    assert.deepEqual(again.body, { status: 'unchanged', id: 'r-1', version: first.version });
+    assert.equal((await side.counts()).events, events);
+    assert.deepEqual(
+      (await octocat.publish(acme, second)).body,
+      said(second.version, first.version),
+    );
+    const back = (change = args => args) =>
+      octocat.rpc('publish_report', change(publishArguments(acme, first, files)));
+    for (const change of [
+      args => ({ ...args, p_report: { ...args.p_report, title: 'Other' } }),
+      args => ({ ...args, p_findings: args.p_findings.slice(1) }),
+      args => ({
+        ...args,
+        p_report: {
+          ...args.p_report,
+          artifacts: {
+            ...args.p_report.artifacts,
+            md: { sha256: '1'.repeat(64), size: MD.length },
+          },
+        },
+      }),
+    ])
+      refused(await back(change), 'library_invalid_report');
+    const elsewhere = args => ({
+      ...args,
+      p_report: { ...args.p_report, origin: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' },
+    });
+    assert.deepEqual((await back(elsewhere)).body, said(first.version, second.version));
+    assert.equal((await side.counts()).versions, versions + 1);
+    const held = await alice.ask('get_report', { p_org: acme.id, p_id: 'r-1' });
+    assert.deepEqual([held.report.version, held.report.title], [first.version, first.title]);
+    assert.equal(held.report.origin, HERE);
+  },
+);
+
+given(
+  'the same report id in two organizations, when one of them is published to, changed or deleted, then the other keeps its own, and neither lists the other’s',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const beta = await create(alice, 'Beta');
+    const carol = await join(side, alice, beta, CAROL_GITHUB, 'viewer');
+    await join(side, alice, beta, OCTOCAT);
+    const inAcme = report('r-1', { title: 'For Acme' });
+    const listed = async (actor, org) =>
+      (await actor.ask('list_reports', { p_org: org.id })).items.map(item => item.title);
+    await octocat.publish(acme, inAcme);
+    assert.deepEqual(await listed(carol, beta), []);
+    assert.equal(await carol.ask('get_report', { p_org: beta.id, p_id: 'r-1' }), null);
+    assert.equal((await carol.download(fileName(acme, inAcme))).code, 'NoSuchKey');
+    refused(await carol.rpc('get_report', { p_org: acme.id, p_id: 'r-1' }), 'not_member');
+    // The files of one organization are no files of the other.
+    refused(
+      await octocat.rpc('publish_report', publishArguments(beta, inAcme, { md: MD })),
+      'library_artifact_missing',
+    );
+    await alice.publish(beta, report('r-1', { title: 'For Beta' }));
+    await octocat.ask('delete_report', { p_org: acme.id, p_id: 'r-1' });
+    assert.deepEqual(await listed(octocat, acme), []);
+    assert.deepEqual(await listed(octocat, beta), ['For Beta']);
+  },
+);
+
+given(
+  'a report that is not there, when it is asked for, then the function’s null is an answer the client reads as null on both sides',
+  async side => {
+    const { acme, octocat } = await acmeWith(side);
+    const args = { p_org: acme.id, p_id: 'nobodys' };
+    const raw = await side.fetchImpl(`${side.config.url}/rest/v1/rpc/threatlint_get_report`, {
+      method: 'POST',
+      headers: {
+        apikey: side.config.key,
+        Authorization: `Bearer ${octocat.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(args),
+    });
+    assert.equal(raw.status, 200);
+    side.unlike(
+      'the stub sends no body for a function that answers null; PostgREST sends the JSON null',
+      { memory: '', postgres: 'null' },
+      await raw.text(),
+    );
+    const client = createSupabaseClient({ ...side.config, fetchImpl: side.fetchImpl });
+    assert.equal(await client.rpc('threatlint_get_report', args, { token: octocat.token }), null);
+  },
+);
+
+given(
+  'reports that are malformed in one place each, when they are published, then each is library_invalid_report in the project’s words and nothing is kept',
+  async side => {
+    const { acme, octocat } = await acmeWith(side);
+    const good = report('r-1');
+    await octocat.upload(fileName(acme, good));
+    const before = await side.snapshot();
+    const args = publishArguments(acme, good, { md: MD });
+    const send = (p_report, p_findings = args.p_findings) =>
+      octocat.rpc('publish_report', { ...args, p_report, p_findings });
+    const { artifacts } = args.p_report;
+    for (const change of [
+      ...[{ id: null }, { id: '../x' }, { id: 7 }, { version: 'v1' }, { version: 'A'.repeat(24) }],
+      ...[{ origin: null }, { origin: 'here' }, { formats: [] }, { formats: { md: false } }],
+      ...[{ formats: { md: true, exe: true } }, { formats: { md: 'yes' } }, { agent_id: 'A b' }],
+      ...[{ title: '' }, { title: 5 }, { title: 'x'.repeat(501) }, { summary: 'x'.repeat(8001) }],
+      ...[{ source_kind: 'other-kind' }, { created_at: 'now' }, { created_at: -1 }],
+      ...[{ created_at: 1.5 }, { created_at: 99_999_999_999_999 }, { quality: [] }, { upload: 1 }],
+      ...[
+        { artifacts: null },
+        { artifacts: {} },
+        { artifacts: { ...artifacts, pdf: artifacts.md } },
+      ],
+      { artifacts: { md: { ...artifacts.md, sha256: 'ABC' } } },
+      { artifacts: { md: { ...artifacts.md, size: -1 } } },
+      { artifacts: { md: { ...artifacts.md, size: 32 * 1024 ** 2 + 1 } } },
+      { artifacts: { md: { ...artifacts.md, name: 'x' } } },
+    ])
+      refused(await send({ ...args.p_report, ...change }), 'library_invalid_report');
+    const [finding] = args.p_findings;
+    for (const change of [
+      ...[{ id: '' }, { id: 'x'.repeat(65) }, { severity: 'SEVERE' }, { confidence: 'SURE' }],
+      ...[{ unverified: 'yes' }, { located: 1 }, { evidence: 'here' }, { title: {} }],
+      { evidence: ['x'.repeat(140_000)] },
+    ])
+      refused(await send(args.p_report, [{ ...finding, ...change }]), 'library_invalid_report');
+    refused(await send('text'), 'library_invalid_report');
+    refused(await send(args.p_report, {}), 'library_invalid_report');
+    refused(await send(args.p_report, [null]), 'library_invalid_report');
+    refused(await send(args.p_report, Array(5001).fill({})), 'library_invalid_report');
+    refused(
+      await send({ ...args.p_report, artifacts: { md: { ...artifacts.md, size: 5 } } }),
+      'library_artifact_missing',
+    );
+    refused(await send({ ...args.p_report, version: newVersion() }), 'library_artifact_missing');
+    assert.deepEqual(await side.snapshot(), before);
+  },
+);
+
+given(
+  'a report of the octocat, when others publish to its id or delete it, then its id stays theirs, a viewer may not delete, an analyst may, and a deleted one never returns',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const bob = await join(side, alice, acme, BOB_GITHUB);
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    const [one, two, three] = ['r-1', 'r-2', 'r-3'].map(id => report(id));
+    for (const each of [one, two, three]) await octocat.publish(acme, each);
+    const place = { p_org: acme.id };
+    const remove = (actor, p_id) => actor.rpc('delete_report', { ...place, p_id });
+    assert.equal(await bob.ask('id_taken', { ...place, p_id: 'r-1' }), true);
+    assert.equal(await octocat.ask('id_taken', { ...place, p_id: 'r-1' }), false);
+    assert.equal(await bob.ask('id_taken', { ...place, p_id: 'nobodys' }), false);
+    refused(
+      await bob.rpc('publish_report', publishArguments(acme, report('r-1'), { md: MD })),
+      'library_owner_conflict',
+    );
+    for (const id of ['r-1', 'nobodys', '../x']) refused(await remove(carol, id), 'forbidden');
+    assert.deepEqual((await remove(octocat, 'r-1')).body, {
+      ...{ id: 'r-1', version: one.version, formats: { md: true, pdf: false, docx: false } },
+    });
+    assert.equal((await remove(bob, 'r-2')).body.id, 'r-2');
+    for (const id of ['r-1', 'nobodys']) assert.equal((await remove(alice, id)).body, null);
+    // The file is still there, and is no way back.
+    assert.deepEqual(
+      (await octocat.rpc('publish_report', publishArguments(acme, one, { md: MD }))).body,
+      { status: 'deleted', id: 'r-1' },
+    );
+    assert.equal(await bob.ask('id_taken', { ...place, p_id: 'r-1' }), true);
+    assert.equal(await alice.ask('get_report', { ...place, p_id: 'r-1' }), null);
+    // The reports are the organization's: an owner who was removed has no more say than anyone.
+    await bob.publish(acme, report('r-4'));
+    assert.deepEqual(await octocat.ask('my_versions', place), {
+      ...{ 'r-1': 'deleted', 'r-2': 'deleted', 'r-3': three.version },
+    });
+    await removeMember(alice, acme, OCTOCAT);
+    for (const [name, args] of Object.entries(LIBRARY_CALLS))
+      refused(
+        await octocat.rpc(name, { ...place, ...args, ...(args.p_id ? { p_id: 'r-3' } : {}) }),
+        'not_member',
+      );
+    assert.equal((await alice.ask('list_reports', place)).total, 2);
+    // Nor when they are added again, until they accept; a viewer deletes not even their own.
+    await join(side, alice, acme, OCTOCAT, 'viewer', { accept: false });
+    refused(await remove(octocat, 'r-3'), 'not_accepted');
+    refused(await octocat.rpc('my_versions', place), 'not_accepted');
+    await octocat.ask('accept_organization', place);
+    refused(await remove(octocat, 'r-3'), 'forbidden');
+    assert.equal((await octocat.ask('my_versions', place))['r-3'], three.version);
+  },
+);
+
+given(
+  'reports of two people, when a viewer lists, filters, counts and opens them, then every answer has the contract’s keys and only the live versions',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    const place = { p_org: acme.id };
+    const { findings } = report('x');
+    const old = report('r-1', { title: 'Old words' });
+    await octocat.publish(acme, old, { files: { md: MD, pdf: PDF, docx: DOCX } });
+    await octocat.publish(
+      acme,
+      { ...old, version: newVersion(), title: 'Checkout 100%_done' },
+      { files: { md: MD, pdf: PDF } },
+    );
+    await alice.publish(
+      acme,
+      report('r-2', {
+        ...{ title: 'Älter', sourceKind: 'scan-import', agentId: 'appsec-threat-modeler' },
+        ...{ createdAt: 1_800_000_000_000 - 200_000_000_000, sourceLabel: 'SARIF' },
+        findings: [
+          { ...findings[0], id: 'F-10', severity: 'CRITICAL', disposition: 'FALSE POSITIVE' },
+          { ...findings[0], id: 'F-9', severity: 'CRITICAL', location: 'src/a.js:3' },
+          { ...findings[0], id: 'F-9b', severity: '', confidence: '', rule: '' },
+        ],
+      }),
+    );
+    await alice.publish(acme, report('r-3', { title: 'Gone' }));
+    await alice.ask('delete_report', { ...place, p_id: 'r-3' });
+    const list = p => carol.ask('list_reports', { ...place, ...(p ? { p } : {}) });
+    const all = await list();
+    assert.equal(all.total, 2);
+    assert.equal(all.items.length, 2);
+    for (const [p, ids] of [
+      ...[
+        [{ q: '100%_D' }, ['r-1']],
+        [{ q: 'old words' }, []],
+        [{ q: 'äLTER' }, ['r-2']],
+      ],
+      ...[
+        [{ source: 'scan-import' }, ['r-2']],
+        [{ agent: 'appsec-threat-modeler' }, ['r-2']],
+      ],
+      ...[
+        [{ agents: ['nobody'] }, []],
+        [{ mine: true }, []],
+        [{ limit: 0 }, null],
+      ],
+      ...[
+        [{ limit: 1, offset: 1 }, null],
+        [{ offset: 50 }, []],
+        [{ limit: 1000 }, null],
+      ],
+    ]) {
+      const answer = await list(p);
+      if (ids)
+        assert.deepEqual(
+          answer.items.map(item => item.id),
+          ids,
+          JSON.stringify(p),
+        );
+    }
+    assert.equal(
+      (await octocat.ask('list_reports', { ...place, p: { mine: true } })).items[0].id,
+      'r-1',
+    );
+    const found = p => carol.ask('list_findings', { ...place, ...(p ? { p } : {}) });
+    assert.deepEqual(
+      (await found()).items.map(item => item.finding_id),
+      ['F-9', 'F-10', 'AR-001', 'AR-002', 'F-9b'],
+    );
+    for (const p of [
+      ...[{ severity: 'CRITICAL' }, { severity: 'UNSPECIFIED' }, { disposition: 'NONE' }],
+      ...[{ disposition: 'UNVERIFIED' }, { disposition: 'FALSE POSITIVE' }, { q: 'SRC/A.js' }],
+      ...[{ source: 'agent-review' }, { report: 'r-2', limit: 2 }, { report: 'r-3' }],
+      ...[{ mine: true }, { q: 'ar-00' }, { q: '%' }, { offset: 3, limit: 1 }],
+    ])
+      await found(p);
+    const facets = await carol.ask('facets', place);
+    assert.deepEqual(Object.keys(facets).sort(), ['findings', 'reports']);
+    await octocat.ask('facets', place);
+    const opened = await carol.ask('get_report', { ...place, p_id: 'r-1' });
+    assert.equal(opened.report.owner_github_id, 583231);
+    assert.equal(opened.report.owner_name, 'The Octocat');
+    assert.deepEqual(opened.report.formats, { md: true, pdf: true, docx: false });
+    assert.equal(opened.findings.length, 2);
+    await carol.ask('get_report', { ...place, p_id: 'r-2' });
+    assert.equal(await carol.ask('get_report', { ...place, p_id: 'r-3' }), null);
+    assert.deepEqual(await carol.ask('my_versions', place), {});
+  },
+);
+
+given(
+  'each quota at its edge, when a report is published, then the refusal names the quota, nothing is kept, and the same report is accepted once there is room',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    await octocat.publish(acme, report('r-1'));
+    const next = report('r-2');
+    await octocat.upload(fileName(acme, next));
+    const send = () => octocat.rpc('publish_report', publishArguments(acme, next, { md: MD }));
+    const defaults = {
+      ...{ person_report_quota: 2000, person_byte_quota: 2_147_483_648 },
+      person_history_rows: 1_000_000,
+    };
+    const before = await side.counts();
+    for (const [change, quota] of [
+      [() => side.settings({ person_report_quota: 1 }), 'ownerReports'],
+      [() => side.settings({ person_byte_quota: 500 }), 'ownerBytes'],
+      [() => side.settings({ person_history_rows: 5 }), 'ownerRows'],
+      [() => side.quotas(acme, { reports: 1 }), 'scopeReports'],
+      [() => side.quotas(acme, { bytes: 500 }), 'scopeBytes'],
+    ]) {
+      await change();
+      refused(await send(), `library_quota_exceeded:${quota}`);
+      await side.settings(defaults);
+      await side.quotas(acme, {});
+    }
+    assert.deepEqual(await side.counts(), before);
+    // A full organization still takes a new version of what is there, and another one's room is its own.
+    await side.quotas(acme, { reports: 1 });
+    assert.equal((await octocat.publish(acme, report('r-1'))).body.status, 'published');
+    const beta = await create(alice, 'Beta');
+    await join(side, alice, beta, OCTOCAT);
+    assert.equal((await octocat.publish(beta, next)).body.status, 'published');
+    await side.quotas(acme, {});
+    assert.equal((await send()).body.status, 'published');
+  },
+);
+
+given(
+  'a person at their own report quota, when they leave organizations and delete one, then what they left with others, or only view there now, counts no more, and what an organization of their own holds always does',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    await side.settings({ person_report_quota: 1 });
+    const over = async org =>
+      refused(await octocat.publish(org, report('r-9')), 'library_quota_exceeded:ownerReports');
+    await octocat.publish(acme, report('r-1'));
+    const mine = await create(octocat, 'Beta');
+    await over(mine);
+    // Their files there leave their upload cap too.
+    await side.settings({ person_byte_quota: MD.length });
+    deniedByStorage(await octocat.upload(fileName(mine, report('r-2'))));
+    // A viewer can delete nothing there either; as an analyst again, both count again.
+    const role = p_role =>
+      alice.ask('set_role', { p_org: acme.id, p_github_id: Number(OCTOCAT.githubId), p_role });
+    await role('viewer');
+    assert.equal((await octocat.upload(fileName(mine, report('r-2')))).status, 200);
+    await role('analyst');
+    await side.settings({ person_byte_quota: 2_147_483_648 });
+    await over(mine);
+    await octocat.ask('leave_organization', { p_org: acme.id });
+    assert.equal((await octocat.publish(mine, report('r-3'))).body.status, 'published');
+    await join(side, octocat, mine, ALICE_GITHUB, 'administrator');
+    const next = await create(octocat, 'Gamma');
+    await octocat.ask('leave_organization', { p_org: mine.id });
+    await over(next);
+    await alice.ask('delete_organization', { p_org: mine.id });
+    await over(next);
+    await side.settings({ person_report_quota: 2 });
+    assert.equal((await octocat.publish(next, report('r-4'))).body.status, 'published');
+  },
+);
+
+given(
+  'an organization that changes, when its members ask for its state, then it says their role, its name, whether it is suspended, the oldest version that may open it, and for its library and its members a number that grows with each change',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'viewer', { accept: false });
+    refused(await bob.rpc('organization_state', place), 'not_accepted');
+    await bob.ask('accept_organization', place);
+    const first = {
+      ...{ role: 'viewer', suspended: false, name: 'Acme', minimumClient: null },
+      changes: { library: 0, decisions: 0, trackers: 0, settings: 0, team: 0, work: 0 },
+    };
+    const { changes, ...others } = await bob.ask('organization_state', place);
+    first.changes.members = changes.members;
+    assert.deepEqual({ ...others, changes }, first);
+    const beta = await create(alice, 'Beta');
+    const one = report('r-1');
+    const library = async org =>
+      (await alice.ask('organization_state', { p_org: org.id })).changes.library;
+    for (const [act, number] of [
+      [() => octocat.publish(acme, one), 1],
+      [() => octocat.rpc('publish_report', publishArguments(acme, one, { md: MD })), 1],
+      [() => octocat.publish(acme, report('r-1')), 2],
+      [() => octocat.publish(acme, report('r-2'), { files: {} }), 2],
+      [() => alice.rpc('delete_report', { ...place, p_id: 'r-1' }), 3],
+      [() => alice.rpc('delete_report', { ...place, p_id: 'r-1' }), 3],
+    ]) {
+      await act();
+      assert.equal(await library(acme), number);
+    }
+    assert.equal(await library(beta), 0);
+    await side.suspend(acme);
+    await side.settings({ minimum_client: '1.4.0' });
+    assert.deepEqual(await bob.ask('organization_state', place), {
+      ...{ ...first, suspended: true, minimumClient: '1.4.0' },
+      changes: { ...first.changes, library: 3 },
+    });
+    const synced = await bob.ask('sync_me');
+    assert.equal(synced.minimumClient, '1.4.0');
+    assert.equal(synced.organizations[0].suspended, true);
+  },
+);
+
+given(
+  'an organization, when the list of its members and invitations changes in any way, then its number of members grows, and by nothing else',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const carol = await side.as(CAROL_GITHUB);
+    let bob;
+    const signIn = async () => {
+      bob = await side.as(BOB_GITHUB);
+      await bob.ask('sync_me');
+    };
+    const them = { ...place, p_github_id: Number(CAROL_GITHUB.githubId) };
+    const add = { ...them, p_login: CAROL_GITHUB.login, p_name: CAROL_GITHUB.name };
+    const invite = { ...place, p_login: BOB_GITHUB.login, p_role: 'analyst' };
+    const number = async () => (await alice.ask('organization_state', place)).changes.members;
+    let invitation;
+    let last = await number();
+    for (const [what, act, grows] of [
+      ['added', () => alice.ask('add_member', { ...add, p_role: 'viewer' }), true],
+      ['declined', () => carol.ask('decline_organization', place), true],
+      ['added again', () => alice.ask('add_member', { ...add, p_role: 'viewer' }), true],
+      ['accepted', () => carol.ask('accept_organization', place), true],
+      ['accepted twice', () => carol.ask('accept_organization', place), false],
+      ['opened', () => carol.ask('open_organization', place), false],
+      ['published', () => octocat.publish(acme, report('r-1')), false],
+      ['a role set', () => alice.ask('set_role', { ...them, p_role: 'analyst' }), true],
+      ['refused', () => carol.rpc('set_role', { ...them, p_role: 'administrator' }), false],
+      ['removed', () => alice.ask('remove_member', them), true],
+      ['invited', async () => void (invitation = await alice.ask('invite', invite)), true],
+      ['invited again', async () => void (invitation = await alice.ask('invite', invite)), true],
+      [
+        'revoked',
+        () => alice.ask('revoke_invitation', { ...place, p_invitation: invitation.id }),
+        true,
+      ],
+      ['invited anew', () => alice.ask('invite', invite), true],
+      ['bound by the sign-in', signIn, true],
+      ['signed in again', signIn, false],
+      ['left', () => octocat.ask('leave_organization', place), true],
+    ]) {
+      await act();
+      const now = await number();
+      assert.equal(now > last, grows, `${what}: ${last} then ${now}`);
+      last = now;
+    }
+  },
+);
+
+given(
+  'reports of several people, sources and versions, when a viewer asks what the metrics count, then every live report is there with its facts, and no text of a finding',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    assert.deepEqual(await carol.ask('metric_reports', place), {
+      ...{ change: 0, reports: [], next: null },
+    });
+    const old = report('r-1');
+    const [template] = old.findings;
+    const current = report('r-1', {
+      sourceKind: 'runtime-scan',
+      findings: [
+        { ...template, id: 'F-1', cwe: 'CWE-89', evidence: ['src/a.js:3'] },
+        { ...template, id: 'F-2', disposition: 'FALSE POSITIVE', evidence: [] },
+      ],
+    });
+    const other = report('r-2', { sourceKind: 'security-scan' });
+    const empty = report('R-3', { findings: [] });
+    const gone = report('r-4');
+    for (const each of [old, current]) await octocat.publish(acme, each);
+    for (const each of [other, empty, gone]) await alice.publish(acme, each);
+    await alice.ask('delete_report', { ...place, p_id: 'r-4' });
+    const list = await carol.ask('metric_reports', place);
+    assert.deepEqual(
+      [list.change, list.next, list.reports.map(row => [row.id, row.version, row.source_kind])],
+      [
+        6,
+        null,
+        [
+          ['R-3', empty.version, 'agent-review'],
+          ['r-1', current.version, 'runtime-scan'],
+          ['r-2', other.version, 'security-scan'],
+        ],
+      ],
+    );
+    const keys = ['agent_id', 'created_at', 'id', 'label', 'source_kind', 'version', 'workspace'];
+    assert.deepEqual(Object.keys(list.reports[0]).sort(), keys);
+    const after = await carol.ask('metric_reports', { ...place, p_after: 'r-1' });
+    assert.deepEqual(
+      after.reports.map(row => row.id),
+      ['r-2'],
+    );
+    const named = [other, old, gone, current, report('nobodys'), empty, other];
+    const facts = await carol.ask('metric_facts', {
+      ...place,
+      p_reports: named.map(({ id, version }) => ({ id, version })),
+    });
+    assert.deepEqual(facts.left, []);
+    assert.deepEqual(
+      facts.reports.map(({ id, version, findings }) => [id, version, findings.length]),
+      [
+        ['r-2', other.version, other.findings.length],
+        ['r-1', current.version, 2],
+        ['R-3', empty.version, 0],
+      ],
+    );
+    const [one, two] = facts.reports[1].findings;
+    assert.deepEqual(Object.keys(one).sort(), [
+      ...['confidence', 'cwe', 'disposition', 'finding_id', 'fingerprint', 'has_evidence'],
+      ...['rule', 'severity', 'title'],
+    ]);
+    assert.deepEqual(
+      [one.finding_id, one.has_evidence, two.finding_id, two.has_evidence, two.disposition],
+      ['F-1', true, 'F-2', false, 'FALSE POSITIVE'],
+    );
+    for (const p_reports of [
+      ...[[], {}, null, 7, ['r-1'], [null], [{ id: 'r-1' }], [{ id: 1, version: old.version }]],
+      Array(5001).fill({ id: 'r-1', version: old.version }),
+    ])
+      refused(await carol.rpc('metric_facts', { ...place, p_reports }), 'invalid');
+  },
+);
+
+given(
+  'files no live report uses, when their uploader asks for the stale ones, then only those written over an hour ago are named, to nobody else, also after the uploader was removed',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const [live, loose, fresh, gone] = ['r-1', 'r-2', 'r-3', 'r-4'].map(id => report(id));
+    await octocat.publish(acme, live);
+    await octocat.publish(acme, gone);
+    for (const each of [loose, fresh]) await octocat.upload(fileName(acme, each));
+    assert.deepEqual(await octocat.ask('stale_objects', place), []);
+    await side.age(3_590_000);
+    assert.deepEqual(await octocat.ask('stale_objects', place), []);
+    await side.age(20_000);
+    await octocat.upload(fileName(acme, fresh));
+    await octocat.ask('delete_report', { ...place, p_id: 'r-4' });
+    const stale = [fileName(acme, loose), fileName(acme, gone)];
+    assert.deepEqual(await octocat.ask('stale_objects', place), stale);
+    assert.deepEqual(await octocat.ask('stale_objects', { ...place, p_limit: 1 }), [stale[0]]);
+    assert.deepEqual(await octocat.ask('stale_objects', { ...place, p_limit: 0 }), [stale[0]]);
+    assert.deepEqual(await alice.ask('stale_objects', place), []);
+    await removeMember(alice, acme, OCTOCAT);
+    assert.deepEqual(await octocat.ask('stale_objects', place), stale);
+    // They may remove those, and never the published one.
+    const all = [...stale, fileName(acme, live)];
+    assert.deepEqual((await octocat.remove(all)).body, stale);
+    assert.equal((await alice.download(fileName(acme, live))).status, 200);
+  },
+);
+
+given(
+  'a publish of the same person that is still running, when they publish, then the call waits for it, and ends as busy when it takes too long, with nothing kept',
+  async side => {
+    const { acme, octocat } = await acmeWith(side);
+    const next = report('r-1');
+    await octocat.upload(fileName(acme, next));
+    const send = () => octocat.rpc('publish_report', publishArguments(acme, next, { md: MD }));
+    const before = await side.snapshot();
+    const long = await side.publishing(OCTOCAT, { outlasts: true });
+    refused(await send(), '55P03', 500);
+    await long.end();
+    assert.deepEqual(await side.snapshot(), before);
+    const short = await side.publishing(OCTOCAT);
+    let ended = false;
+    const waiting = send().then(answer => ({ answer, ended }));
+    await wait(200);
+    ended = true;
+    await short.end();
+    const { answer, ended: afterwards } = await waiting;
+    assert.deepEqual([answer.body.status, afterwards], ['published', true]);
+  },
+);
+
+// ── The cases: files ─────────────────────────────────────────────────────────
+
+given(
+  'people of every standing, when they upload to an organization, then only its accepted administrators and analysts may, under ids that are theirs or nobody’s, and a refusal gives no reason',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'analyst', { accept: false });
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    const dave = await side.as(DAVE);
+    const names = [report('r-1'), report('r-2')].map(each => fileName(acme, each));
+    const before = await side.snapshot();
+    for (const actor of [bob, carol, dave]) deniedByStorage(await actor.upload(names[0]));
+    const nowhere = { id: NO_ORG };
+    deniedByStorage(await octocat.upload(fileName(nowhere, report('r-1'))));
+    assert.deepEqual(await side.snapshot(), before);
+    assert.equal((await alice.upload(names[0])).status, 200);
+    // A report's id is its owner's, also once it is deleted.
+    const his = report('r-3');
+    await octocat.publish(acme, his);
+    deniedByStorage(await alice.upload(fileName(acme, { ...his, version: newVersion() })));
+    await octocat.ask('delete_report', { p_org: acme.id, p_id: 'r-3' });
+    deniedByStorage(await alice.upload(fileName(acme, { ...his, version: newVersion() })));
+    await side.suspend(acme);
+    deniedByStorage(await octocat.upload(names[1]));
+    await side.suspend(acme, false);
+    assert.equal((await octocat.upload(names[1])).status, 200);
+    await removeMember(alice, acme, OCTOCAT);
+    deniedByStorage(await octocat.upload(fileName(acme, report('r-4'))));
+    await alice.ask('delete_organization', { p_org: acme.id });
+    deniedByStorage(await alice.upload(fileName(acme, report('r-5'))));
+  },
+);
+
+given(
+  'names, types and sizes the bucket does not take, when a member uploads, then each is refused for that and nothing is stored',
+  async side => {
+    const { acme, octocat } = await acmeWith(side);
+    const good = report('r-1');
+    const version = `${acme.id}/r-1/${good.version}`;
+    const before = await side.snapshot();
+    for (const name of [
+      ...[`${version}/report.exe`, `${version}/notes.md`, `${version}/x/report.md`],
+      ...[`${acme.id}/r-1/v1/report.md`, `${acme.id}/r 1/${good.version}/report.md`],
+      ...[`${acme.id}/-r/${good.version}/report.md`, `r-1/${good.version}/report.md`],
+      ...[`${OCTOCAT.userId}/r-1/${good.version}/report.md`, `${version.toUpperCase()}/report.md`],
+      `${acme.id}/${'r'.repeat(129)}/${good.version}/report.md`,
+    ])
+      deniedByStorage(await octocat.upload(name, MD, { type: 'text/markdown' }));
+    const name = fileName(acme, good);
+    const type = await octocat.upload(name, MD, { type: 'text/html' });
+    assert.deepEqual([type.code, type.statusCode], ['InvalidMimeType', '415']);
+    const large = await octocat.upload(name, Buffer.alloc(32 * 1024 ** 2 + 1));
+    assert.deepEqual([large.code, large.statusCode], ['EntityTooLarge', '413']);
+    deniedByStorage(await octocat.upload(name, MD, { metadata: { note: 'x' } }));
+    assert.deepEqual(await side.snapshot(), before);
+    assert.equal((await octocat.upload(name)).status, 200);
+    const again = await octocat.upload(name, MD, { upsert: false });
+    assert.deepEqual([again.code, again.statusCode], ['Duplicate', '409']);
+    assert.equal((await octocat.upload(name, Buffer.from('# Other\n'))).status, 200);
+    assert.equal((await octocat.download(name)).body, sha256(Buffer.from('# Other\n')));
+  },
+);
+
+given(
+  'the caps on files, by person, organization and day, when one is reached, then uploads are refused until there is room',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const kib = Buffer.alloc(1024, 'x');
+    await octocat.upload(fileName(acme, report('r-1')), kib);
+    const more = actor => actor.upload(fileName(acme, report(`r-${actor.person.login}`)));
+    await side.settings({ person_byte_quota: 960 });
+    deniedByStorage(await more(octocat));
+    assert.equal((await more(alice)).status, 200, 'another person has their own room');
+    await side.settings({ person_byte_quota: 2_147_483_648 });
+    await side.quotas(acme, { bytes: 960 });
+    deniedByStorage(await more(octocat));
+    await side.quotas(acme, {});
+    // The last quarter of the day's bytes is kept for organizations whose quotas the owner raised.
+    await side.settings({ daily_upload_bytes: 1300 });
+    deniedByStorage(await more(octocat));
+    await side.quotas(acme, { reports: 201 });
+    assert.equal((await more(octocat)).status, 200);
+    await side.settings({ daily_upload_bytes: 1000 });
+    deniedByStorage(await more(alice));
+    // The day is counted in whole hours, so it is up to an hour longer.
+    await side.age(90_100_000);
+    assert.equal((await more(alice)).status, 200);
+    // By number: three files for each report of the quota, and 100 more.
+    await side.settings({ person_report_quota: 0, daily_upload_bytes: 21_474_836_480 });
+    const bob = await join(side, alice, acme, BOB_GITHUB);
+    const names = Array.from({ length: 99 }, (_, n) => fileName(acme, report(`b-${n}`)));
+    await side.stored(BOB_GITHUB, names);
+    assert.equal((await bob.upload(fileName(acme, report('b-99')))).status, 200, 'the hundredth');
+    deniedByStorage(await bob.upload(fileName(acme, report('b-100'))));
+    await side.settings({ person_report_quota: 2000 });
+    await side.quotas(acme, { reports: 0 });
+    deniedByStorage(await bob.upload(fileName(acme, report('b-101'))));
+  },
+);
+
+given(
+  'published and pending files, when people read, replace and remove them, then a published one is read by members and changed by nobody, and a pending one is its uploader’s alone',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    const dave = await side.as(DAVE);
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'analyst', { accept: false });
+    const [published, pending] = [report('r-1'), report('r-2')];
+    await octocat.publish(acme, published, { files: { md: MD, pdf: PDF } });
+    await octocat.upload(fileName(acme, pending));
+    const [live, loose] = [published, pending].map(each => fileName(acme, each));
+    for (const actor of [carol, alice, octocat])
+      assert.equal((await actor.download(fileName(acme, published, 'pdf'))).body, sha256(PDF));
+    for (const actor of [dave, bob]) assert.equal((await actor.download(live)).code, 'NoSuchKey');
+    assert.equal((await alice.download(loose)).code, 'NoSuchKey');
+    assert.equal((await octocat.download(loose)).status, 200);
+    for (const actor of [octocat, alice, carol, dave]) deniedByStorage(await actor.upload(live));
+    for (const actor of [alice, carol, dave])
+      assert.deepEqual((await actor.remove([live, loose])).body, []);
+    assert.deepEqual((await octocat.remove([live])).body, []);
+    // Another publish of the person runs: nothing of theirs is replaced or removed, new names are taken.
+    const running = await side.publishing(OCTOCAT, { outlasts: true });
+    deniedByStorage(await octocat.upload(loose));
+    assert.deepEqual((await octocat.remove([loose])).body, []);
+    assert.equal((await octocat.upload(fileName(acme, report('r-3')))).status, 200);
+    await running.end();
+    assert.deepEqual((await octocat.remove([loose, live])).body, [loose]);
+    await removeMember(alice, acme, OCTOCAT);
+    assert.equal((await octocat.download(live)).code, 'NoSuchKey');
+    // A deleted report's file is its uploader's again, and nobody else's.
+    await alice.ask('delete_report', { p_org: acme.id, p_id: 'r-1' });
+    assert.equal((await carol.download(live)).code, 'NoSuchKey');
+    assert.deepEqual((await octocat.remove([live])).body, [live]);
+  },
+);
+
+given(
+  'an organization with reports, when it is suspended and later deleted, then suspended it is read and not written, and deleted it is gone for everyone',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const held = report('r-1');
+    await octocat.publish(acme, held);
+    await side.suspend(acme);
+    refused(await octocat.publish(acme, report('r-2'), { files: {} }), 'suspended');
+    assert.equal((await octocat.ask('list_reports', place)).total, 1);
+    assert.equal((await alice.download(fileName(acme, held))).status, 200);
+    const opened = await alice.ask('open_organization', place);
+    assert.deepEqual([opened.name, opened.suspended], ['Acme', true]);
+    await side.suspend(acme, false);
+    assert.equal((await octocat.publish(acme, report('r-2'))).body.status, 'published');
+    assert.equal((await alice.rpc('delete_organization', place)).status, 204);
+    refused(await octocat.rpc('list_reports', place), 'not_member');
+    refused(await octocat.rpc('delete_report', { ...place, p_id: 'r-1' }), 'not_member');
+    assert.equal((await alice.download(fileName(acme, held))).code, 'NoSuchKey');
+    side.unlike(
+      'the event of a deletion counts the live reports it ended; the fake writes 0',
+      { memory: 0, postgres: 2 },
+      (await side.events()).find(event => event.kind === 'organization_deleted').count,
+    );
+    assert.deepEqual((await octocat.ask('sync_me')).organizations, []);
+  },
+);
+
+// ── The probe of organization-repository.cjs ─────────────────────────────────
+
+given(
+  'every standing a person and a report can have, when the real repository probes, then it says which, and no row, event or file is left in any table',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    await join(side, alice, acme, BOB_GITHUB, 'administrator');
+    const own = report('r-1');
+    const gone = report('r-2');
+    const theirs = report('r-3');
+    for (const each of [own, gone]) await octocat.publish(acme, each);
+    await alice.publish(acme, theirs);
+    await octocat.ask('delete_report', { p_org: acme.id, p_id: 'r-2' });
+    const lost = [];
+    const repository = createOrganizationRepository({
+      client: createSupabaseClient({
+        url: side.config.url,
+        key: side.config.key,
+        fetchImpl: side.fetchImpl,
+      }),
+      session: { withTokenFor: (_pin, work) => work(octocat.token) },
+      onNotMember: context => lost.push(context.org),
+      log: () => {},
+    });
+    const pin = { githubId: OCTOCAT.githubId, userId: OCTOCAT.userId };
+    const context = { pin, ...pin, org: acme.id, origin: HERE, mayPublish: () => true };
+    /** The probe's answer, or the code it threw; the project is as it was, whatever it said. */
+    const ask = async ({
+      id = 'r-new',
+      version = newVersion(),
+      createdAt = 1_700_000_000_000,
+    } = {}) => {
+      const before = await side.snapshot();
+      const said = await repository
+        .probe(context, { id, version, createdAt })
+        .catch(error => `thrown ${error.code}`);
+      assert.deepEqual(await side.snapshot(), before, `after ${said}`);
+      return side.note('probe', said);
+    };
+
+    assert.equal(await ask(), 'library_artifact_missing');
+    assert.equal(await ask({ id: 'r-1', version: own.version }), 'unchanged');
+    assert.equal(await ask({ id: 'r-1' }), 'library_artifact_missing');
+    assert.equal(await ask({ id: 'r-2' }), 'deleted');
+    assert.equal(await ask({ id: 'r-2', version: gone.version }), 'deleted');
+    assert.equal(await ask({ id: 'r-3' }), 'library_owner_conflict');
+    assert.equal(await ask({ createdAt: 99_999_999_999_999 }), 'library_invalid_report');
+
+    // An empty file of exactly that name: only the finding without an id stands in the way.
+    const empty = report('r-4');
+    assert.equal((await octocat.upload(fileName(acme, empty), Buffer.alloc(0))).status, 200);
+    assert.equal(await ask(empty), 'library_invalid_report');
+    const emptyOfOwn = report('r-1');
+    await octocat.upload(fileName(acme, emptyOfOwn), Buffer.alloc(0));
+    assert.equal(await ask(emptyOfOwn), 'library_invalid_report');
+
+    const running = await side.publishing(OCTOCAT, { outlasts: true });
+    assert.equal(await ask(), 'thrown 55P03');
+    await running.end();
+    const held = await side.busy(acme);
+    assert.equal(await ask(), 'thrown 55P03');
+    await held.end();
+
+    await side.suspend(acme);
+    assert.equal(await ask(), 'suspended');
+    assert.equal(await ask({ id: 'r-1', version: own.version }), 'suspended');
+    await alice.ask('set_role', { p_org: acme.id, p_github_id: 583231, p_role: 'viewer' });
+    assert.equal(await ask(), 'forbidden');
+    assert.deepEqual(lost, []);
+    await removeMember(alice, acme, OCTOCAT);
+    assert.equal(await ask(), 'not_member');
+    await join(side, alice, acme, OCTOCAT, 'analyst', { accept: false });
+    assert.equal(await ask(), 'not_accepted');
+    await alice.ask('delete_organization', { p_org: acme.id });
+    assert.equal(await ask({ id: 'r-1', version: own.version }), 'not_member');
+    assert.deepEqual(lost, [acme.id, acme.id, acme.id]);
+  },
+);
+
+// ── Running them ─────────────────────────────────────────────────────────────
+
+function runOrganizationsConformance({ describe, it, sides = [MEMORY, POSTGRES] }) {
+  const skip = sides.map(side => side.skip).find(Boolean) || false;
+  for (const { scenario, run } of CASES)
+    describe(`Scenario: Given ${scenario}`, () => {
+      const transcripts = [];
+      for (const { name, skip: skipSide, start } of sides)
+        it(name, { skip: skipSide }, async t => {
+          const side = await start(t);
+          await run(side);
+          // That count is pinned in the case of a deleted organization with reports.
+          side.note(
+            'events',
+            (await side.events()).map(event =>
+              event.kind === 'organization_deleted' ? { ...event, count: '-' } : event,
+            ),
+          );
+          side.note('rows', await side.counts());
+          transcripts.push(side.transcript);
+        });
+      it('every answer, event and number of rows is the same on both', { skip }, t => {
+        if (transcripts.length < sides.length) return t.skip('a side has failed');
+        const [one, other] = transcripts;
+        const differing = one.findIndex(
+          (entry, n) => JSON.stringify(entry) !== JSON.stringify(other[n]),
+        );
+        // The first difference alone: what follows it is often only its consequence.
+        if (differing >= 0)
+          assert.deepEqual(
+            { step: differing, said: one[differing] },
+            { step: differing, said: other[differing] },
+          );
+        assert.equal(one.length, other.length);
+      });
+    });
+}
+
+module.exports = {
+  runOrganizationsConformance,
+  MEMORY,
+  POSTGRES,
+  join,
+  create,
+  removeMember,
+  OCTOCAT,
+  ALICE_GITHUB,
+};

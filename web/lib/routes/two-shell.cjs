@@ -11,7 +11,7 @@ const paths = suffix => BASES.map(base => base + suffix);
 function registerTwoShellRoutes(app, { twoShellFleet }) {
   app.post(
     paths(''),
-    handle(req => twoShellFleet.start(req.body), {
+    handle(req => twoShellFleet.start(req.body, { named: req.body?.organization ?? null }), {
       status: 202,
       fallback: 'detect-xshell scan could not start',
     }),

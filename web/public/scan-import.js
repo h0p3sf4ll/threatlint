@@ -323,6 +323,7 @@
         content,
         source: $('scanimport-source').value,
         execution: window.ThreatlintPlatformControls.batchOptions('scanimport'),
+        ...window.ThreatlintProfile?.startsFor?.(),
       };
       if ($('scanimport-workspace').value) body.workspaceId = $('scanimport-workspace').value;
       if ($('scanimport-source-url').value.trim()) {

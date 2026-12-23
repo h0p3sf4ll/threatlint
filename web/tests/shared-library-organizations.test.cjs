@@ -41,7 +41,8 @@ const ACCEPT = 'threatlint_accept_organization';
 const DECLINE = 'threatlint_decline_organization';
 const OPEN = 'threatlint_open_organization';
 const LEAVE = 'threatlint_leave_organization';
-const CHECK = 'threatlint_id_taken';
+const DELETE = 'threatlint_delete_organization';
+const CHECK = 'threatlint_organization_state';
 const SYNC = 'threatlint_sync_me';
 
 /** Timers the test fires: fire(ms) runs every armed timer of at most ms, in the order armed. */
@@ -263,10 +264,6 @@ describe('Feature: what the Workbench says about the person’s organizations', 
       canCreate: true,
       notNow: false,
       lost: null,
-      sharing: null,
-      earlier: 0,
-      waiting: 0,
-      stranded: 0,
       syncedAt: context.clock(),
     });
   });
@@ -306,7 +303,11 @@ describe('Feature: what the Workbench says about the person’s organizations', 
       name: 'Acme',
       role: 'analyst',
     });
-    assert.equal(block.sharing, 'later');
+    assert.deepEqual(context.organizations.workContext(), {
+      project: context.organizations.project,
+      githubId: OCTOCAT.githubId,
+      org: acme.id,
+    });
     assert.equal(block.screen, null);
     assert.equal(callsOf(context, OPEN).length, 0, 'the project recorded that open already');
     context.project.call(OCTOCAT, OPEN, { p_org: beta.id });
@@ -554,6 +555,88 @@ describe('Feature: an organization the person left themselves is never told as l
   });
 });
 
+describe('Feature: an administrator deletes the open organization', () => {
+  /** octocat, administrator of Acme, which is open here; Beta was opened last on another device. */
+  async function administered(t) {
+    const context = await inAcme(t);
+    context.project.member(context.acme, OCTOCAT, 'administrator');
+    await context.session.syncMe();
+    context.project.call(OCTOCAT, OPEN, { p_org: context.beta.id });
+    const { acme, organizations } = context;
+    context.remove = (name = 'Acme', organization = acme.id) =>
+      organizations.deleteOrganization({ organization, name });
+    return context;
+  }
+  function assertDeleted({ organizations, ...context }, when) {
+    const block = organizations.block();
+    assert.deepEqual([block.active, block.lost, listed(block)], [null, null, ['Beta']], when);
+    const { left, leaving } = recordOf(context);
+    assert.deepEqual([left.map(item => item.id), leaving], [[context.acme.id], []], when);
+  }
+
+  it('Scenario: Given its name is typed, when it is deleted, then it is gone without a loss, nothing else is opened, and neither a later sync nor a restart changes that', async t => {
+    const context = await administered(t);
+    await context.remove(' Acme ');
+    assertDeleted(context, 'at once');
+    assert.equal(context.project.organizations.get(context.acme.id).deleted_by, OCTOCAT.githubId);
+    await context.session.syncMe();
+    assertDeleted(context, 'a later sync');
+    context.start();
+    await context.session.syncMe();
+    assertDeleted(context, 'a restart');
+  });
+
+  it('Scenario: Given another name, or an organization that is not open, when it is to be deleted, then it is refused and the project is not asked', async t => {
+    const context = await administered(t);
+    for (const name of ['acme', 'Acme 2', '', null, ['Acme']])
+      assert.equal(
+        await refused(context.remove(name), 400, 'name_differs'),
+        'Enter Acme to delete it.',
+      );
+    await refused(context.remove('Beta', context.beta.id), 409, 'organization_changed');
+    await refused(context.remove('Acme', 'acme'), 400, 'invalid_organization');
+    assert.equal(callsOf(context, DELETE).length, 0);
+    assert.deepEqual(recordOf(context).leaving, []);
+  });
+
+  it('Scenario: Given someone who is no administrator, when they delete it, then 403 forbidden, and a removal after that is a loss', async t => {
+    const context = await administered(t);
+    context.project.member(context.acme, OCTOCAT, 'analyst');
+    await refused(context.remove(), 403, 'forbidden');
+    assert.equal(context.organizations.active().role, 'analyst');
+    context.project.end(context.acme, OCTOCAT);
+    await context.session.syncMe();
+    assert.equal(context.organizations.block().lost.name, 'Acme');
+  });
+
+  it('Scenario: Given the answer was lost, when a sync shows it is gone, or nothing can be asked and it is learned later or tried again, then it is no loss', async t => {
+    const shown = await administered(t);
+    shown.project.loseAnswer(DELETE);
+    await shown.remove();
+    assertDeleted(shown, 'one sync');
+    for (const [how, next] of [
+      ['later', context => context.session.syncMe()],
+      ['again', context => context.remove()],
+    ]) {
+      const context = await administered(t);
+      context.project.loseAnswer(DELETE);
+      context.stub.failures.sync_me = () => DOWN;
+      await refused(context.remove(), 503, 'library_unavailable');
+      delete context.stub.failures.sync_me;
+      await next(context);
+      assertDeleted(context, how);
+    }
+  });
+
+  it('Scenario: Given the file cannot be saved, when it is deleted, then 500 not_saved and the project is not asked', async t => {
+    const context = await administered(t);
+    const repair = fullDisk(t, context);
+    await refused(context.remove(), 500, 'not_saved');
+    repair();
+    assert.equal(callsOf(context, DELETE).length, 0);
+  });
+});
+
 describe('Feature: a refusal of the project is said in the Workbench’s own words', () => {
   it('Scenario: Given a call from the page that names nothing valid, when it arrives, then it is refused before the project is asked', async t => {
     const context = await setup(t);
@@ -627,7 +710,7 @@ describe('Feature: a refusal of the project is said in the Workbench’s own wor
     project.end(gamma, OCTOCAT, 'revoked');
     assert.equal(
       await refused(organizations.accept(gamma.id), 403, 'not_member'),
-      'You no longer have access to Gamma. Reports saved on this computer are unchanged.',
+      'You no longer have access to Gamma. What you made for it stays there.',
     );
     assert.deepEqual(
       listed(organizations.block()).includes('Gamma'),
@@ -680,7 +763,7 @@ describe('Feature: a refusal of the project is said in the Workbench’s own wor
     assert.deepEqual(of(raised('refused', 'suspended'), acme), [
       409,
       'suspended',
-      'Acme is suspended by the library owner. You can read its reports; new reports stay on this computer.',
+      'Acme is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.',
     ]);
     assert.deepEqual(of(raised('forbidden', 'not_signed_in'), acme), [
       409,
@@ -1165,23 +1248,80 @@ describe('Feature: one queue for each sign-in, and nothing of one person for ano
     await assert.rejects(session.exclusive(old, assert.fail), signedOut);
     assert.throws(() => session.updateOrganizationRecord(old, assert.fail), signedOut);
     assert.equal(session.organizationRecord(old), null);
-    assert.equal(session.mayShareEarlier(old), false);
-    assert.equal(session.mayShareEarlier(session.pin()), true);
+    assert.equal(context.organizations.mayDeliver(context.acme.id, old), false);
+    assert.equal(context.organizations.mayDeliver(context.acme.id), true);
     assert.equal(await context.organizations.lostAccess(context.acme.id, old), 'unknown');
   });
 });
 
-describe('Feature: reports saved here before', () => {
-  it('Scenario: Given someone else has signed in on this computer, when either asks whether earlier reports may be shared, then they may not', async t => {
+describe('Feature: where the person may write', () => {
+  it('Scenario: Given each role, an invitation, a suspension and nothing, when work and deliveries are asked about, then only an administrator or analyst of an organization that is not suspended may, open or not', async t => {
     const context = await inAcme(t);
-    const { session } = context;
-    assert.equal(session.mayShareEarlier(session.pin()), true);
+    const { organizations, project, session, acme, beta } = context;
+    const invited = project.organization({ name: 'Gamma' });
+    project.member(invited, OCTOCAT, 'administrator', { accepted: false });
+    for (const [role, writes] of [
+      ['administrator', true],
+      ['analyst', true],
+      ['viewer', false],
+    ]) {
+      for (const org of [acme, beta]) project.member(org, OCTOCAT, role);
+      await session.syncMe();
+      for (const org of [acme, beta]) assert.equal(organizations.mayDeliver(org.id), writes, role);
+      if (writes) assert.equal(organizations.workContext().org, acme.id);
+      else
+        assert.throws(() => organizations.workContext(), {
+          status: 403,
+          code: 'viewer',
+          message: 'You are a viewer in Acme. Viewers see everything there, but do not start work.',
+        });
+    }
+    for (const id of [invited.id, 'org_unknown', undefined])
+      assert.equal(organizations.mayDeliver(id), false);
+    project.member(acme, OCTOCAT, 'analyst');
+    await session.syncMe();
+    const { list } = organizations.block();
+    session.updateOrganizationRecord(session.pin(), record => ({
+      ...record,
+      entries: list.map(({ addedBy: _by, ...entry }) => ({ ...entry, suspended: true })),
+    }));
+    assert.equal(organizations.mayDeliver(acme.id), false);
+    assert.equal(organizations.workContext().org, acme.id, 'work goes on; its results wait');
+    await organizations.notNow();
+    assert.equal(organizations.workContext(), null);
     await session.signOut();
-    await signIn(context, BOB_GITHUB);
-    assert.equal(session.status().restricted, true);
-    assert.equal(session.mayShareEarlier(session.pin()), false);
-    await signIn(context);
-    assert.equal(session.mayShareEarlier(session.pin()), false);
+    assert.equal(organizations.workContext(), null);
+    assert.equal(organizations.mayDeliver(acme.id), false);
+  });
+});
+
+describe('Feature: a page starts work only for the organization it shows', () => {
+  it('Scenario: Given what a page names when it starts work, when that is not what is open now, then the start is refused; MCP and the server itself, which name nothing, get what is open', async t => {
+    const context = await inAcme(t);
+    const { organizations, session, acme, beta } = context;
+    context.project.member(beta, OCTOCAT, 'analyst');
+    const CHANGED = {
+      status: 409,
+      code: 'organization_changed',
+      message: 'The open organization has changed. Nothing was started. Load the page again.',
+    };
+    const check = (open, right, wrong) => {
+      for (const named of [undefined, right])
+        assert.equal(organizations.workContext(named)?.org ?? null, open);
+      // null: a page that did not say.
+      for (const named of [...wrong, null, '', 'org_unknown', {}, [right]])
+        assert.throws(() => organizations.workContext(named), CHANGED, JSON.stringify(named));
+    };
+    check(acme.id, acme.id, [beta.id, 'none']);
+    await organizations.open(beta.id);
+    check(beta.id, beta.id, [acme.id, 'none']);
+    await organizations.notNow();
+    check(null, 'none', [acme.id, beta.id]);
+    // Signed out there is nothing to mistake: the page of a signed-out person names none.
+    await session.signOut();
+    for (const named of [undefined, null, 'none'])
+      assert.equal(organizations.workContext(named), null);
+    assert.throws(() => organizations.workContext(acme.id), CHANGED);
   });
 });
 
@@ -1195,7 +1335,7 @@ describe('Feature: an organization that is gone', () => {
       assert.equal(block.active, null, when);
       assert.deepEqual(block.lost, { id: context.acme.id, name: 'Acme' }, when);
       assert.equal(block.screen, null, when);
-      assert.equal(block.sharing, null, when);
+      assert.equal(context.organizations.workContext(), null, when);
     };
     await context.session.syncMe();
     check('one sync');
@@ -1264,6 +1404,46 @@ describe('Feature: reading again without filling the project’s event log', () 
     assert.equal(syncs(), before + 2, 'an answer from the future is an old one');
   });
 
+  it('Scenario: Given an answer of a moment ago, when the person asks now in three tabs, then one sync serves them; within 15 seconds no other is made and syncedAt says when the last was; after that, and for a new sign-in, one is', async t => {
+    const context = await inAcme(t);
+    const { organizations } = context;
+    const syncs = () => callsOf(context, SYNC).length;
+    const now = () => organizations.refresh({ now: true });
+    let before = syncs();
+    context.advance(MINUTE);
+    const asked = context.clock();
+    await Promise.all([now(), now(), organizations.refresh(), now()]);
+    assert.equal(syncs(), before + 1);
+    assert.equal(organizations.block().syncedAt, asked);
+    context.advance(ORGANIZATION_TIMINGS.forceMs);
+    await now();
+    assert.equal(syncs(), before + 1);
+    assert.equal(organizations.block().syncedAt, asked);
+    context.advance(1);
+    await now();
+    assert.equal(syncs(), before + 2);
+    // The page's own checks are as rare as before.
+    context.advance(MINUTE);
+    await organizations.refresh();
+    assert.equal(syncs(), before + 2);
+    await now();
+    await context.session.signOut();
+    await signIn(context);
+    before = syncs();
+    await now();
+    assert.equal(syncs(), before + 1, 'the limit belongs to one sign-in');
+  });
+
+  it('Scenario: Given the project is down, when the person asks now, then it does not fail and the state is offline; the next click asks again', async t => {
+    const context = await inAcme(t);
+    context.stub.failures.sync_me = () => DOWN;
+    await context.organizations.refresh({ now: true });
+    assert.equal(context.organizations.block().state, 'offline');
+    delete context.stub.failures.sync_me;
+    await context.organizations.refresh({ now: true });
+    assert.equal(context.organizations.block().state, 'ready');
+  });
+
   it('Scenario: Given Acme is open, when three tabs confirm it within 50 seconds, then one read is made and no event is written; after a removal the next one shows the loss', async t => {
     const context = await inAcme(t);
     const { organizations } = context;
@@ -1280,6 +1460,32 @@ describe('Feature: reading again without filling the project’s event log', () 
     assert.equal(organizations.block().lost.name, 'Acme');
     await organizations.confirmAccess();
     assert.equal(callsOf(context, CHECK).length, 2, 'nothing is open: nothing to confirm');
+  });
+
+  it('Scenario: Given the role changes, or Acme is suspended or released, when the open page confirms the membership, then one sync shows it, and the next check makes none', async t => {
+    const context = await inAcme(t);
+    const { organizations, project, acme } = context;
+    const shown = () => {
+      const { active, list } = organizations.block();
+      return [active.role, list.find(({ id }) => id === acme.id).suspended];
+    };
+    const syncs = () => callsOf(context, SYNC).length;
+    const confirm = () => {
+      context.advance(MINUTE);
+      return organizations.refresh({ check: true });
+    };
+    for (const [change, expected] of [
+      [() => project.member(acme, OCTOCAT, 'viewer'), ['viewer', false]],
+      [() => project.suspend(acme), ['viewer', true]],
+      [() => project.suspend(acme, false), ['viewer', false]],
+    ]) {
+      change();
+      const before = syncs();
+      await confirm();
+      assert.deepEqual(shown(), expected);
+      await confirm();
+      assert.equal(syncs(), before + 1);
+    }
   });
 
   it('Scenario: Given octocat was removed from Acme and invited again, when the open page confirms the membership, then the loss is shown', async t => {

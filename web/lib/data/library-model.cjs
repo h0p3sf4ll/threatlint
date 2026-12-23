@@ -29,8 +29,12 @@ const SOURCE_KINDS = Object.freeze([
   'scan-import',
   'scanner-review',
   'mcp-client-review',
+  'runtime-scan',
+  'security-scan',
   'other',
 ]);
+/** The kinds that only migration 0004 knows: facets name one once a report has it. */
+const SCAN_KINDS = Object.freeze(['runtime-scan', 'security-scan']);
 const FORMATS = Object.freeze(['md', 'pdf', 'docx']);
 /** The Content-Type each download format is served with: the library's own, never a worker's. */
 const CONTENT_TYPES = Object.freeze({
@@ -897,7 +901,10 @@ function page(items, { offset, limit }) {
   return { items: items.slice(offset, offset + limit), total: items.length, offset, limit };
 }
 
-/** Empty facet counts: every severity and source present, NONE and UNVERIFIED dispositions present. */
+/**
+ * Empty facet counts: every severity and source (but SCAN_KINDS) present, NONE and UNVERIFIED
+ * dispositions present.
+ */
 function emptyFacets() {
   return {
     reports: 0,
@@ -905,7 +912,9 @@ function emptyFacets() {
     mine: { reports: 0, findings: 0 },
     severity: Object.fromEntries(SEVERITIES.map(severity => [severity, 0])),
     disposition: { NONE: 0, UNVERIFIED: 0 },
-    source: Object.fromEntries(SOURCE_KINDS.map(kind => [kind, 0])),
+    source: Object.fromEntries(
+      SOURCE_KINDS.filter(kind => !SCAN_KINDS.includes(kind)).map(kind => [kind, 0]),
+    ),
   };
 }
 
@@ -924,7 +933,8 @@ function addFindingFacet(facets, { severity, disposition, unverified, mine }, co
 function addReportFacet(facets, { sourceKind, mine }, count = 1) {
   facets.reports += count;
   if (mine) facets.mine.reports += count;
-  facets.source[SOURCE_KINDS.includes(sourceKind) ? sourceKind : 'other'] += count;
+  const kind = SOURCE_KINDS.includes(sourceKind) ? sourceKind : 'other';
+  facets.source[kind] = (facets.source[kind] || 0) + count;
 }
 
 /**

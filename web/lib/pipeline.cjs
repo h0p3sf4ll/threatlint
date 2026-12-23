@@ -377,8 +377,24 @@ function createPipeline({
 }) {
   const active = new Map();
   const pending = new Set();
+  // What each run's reports are for (report-writer.cjs startWork()), by its controller. A page that
+  // reviews several repositories starts one run after the other with one controller: they are one
+  // piece of work, so all of them keep what the first took, also after a switch of organization.
+  const startedFor = new WeakMap();
   let closed = false;
   const semgrepVersion = integrations.semgrepVersion || servicenow.semgrepVersion;
+
+  /**
+   * Fixes what the reports of controller's runs are for, once, and answers it. A caller whose own
+   * work comes before run() (a *-Shell fleet review collects its inputs first), or who has a page's
+   * word on the organization (report-writer.cjs named), calls it when that work starts.
+   */
+  function startWork(controller, named) {
+    if (startedFor.has(controller)) return startedFor.get(controller);
+    const organization = reports?.startWork?.(named) ?? null;
+    if (controller) startedFor.set(controller, organization);
+    return organization;
+  }
 
   function isSessionBusy(sessionId) {
     if (active.has(sessionId)) return true;
@@ -470,6 +486,7 @@ function createPipeline({
     ensemble,
     scopes,
     admitRun,
+    organization,
   }) {
     const agent = AGENTS[agentId];
     send({
@@ -580,6 +597,7 @@ function createPipeline({
             ? { id: design.id, files: design.summary.map(file => ({ ...file })) }
             : null,
         },
+        context: organization,
       });
       const metadata = reports.metadata(report);
       send({ type: 'agent_complete', ...metadata, report: metadata });
@@ -598,6 +616,8 @@ function createPipeline({
 
   /** Runs independent reviews together and waits for evidence dependencies; drains before releasing the session. */
   async function executePipeline(message, send, controller) {
+    // Before anything that can wait: every report of this run is for the organization open now.
+    const organization = startWork(controller);
     const {
       session,
       attachment: attached,
@@ -726,6 +746,7 @@ function createPipeline({
             ensemble,
             scopes,
             admitRun,
+            organization,
           }),
         {
           signal: controller.signal,
@@ -763,7 +784,7 @@ function createPipeline({
     abortAll();
     await Promise.allSettled([...pending]);
   }
-  return { run, isSessionBusy, abortAll, close };
+  return { run, startWork, isSessionBusy, abortAll, close };
 }
 
 module.exports = {

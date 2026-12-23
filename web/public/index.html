@@ -284,12 +284,11 @@
             Stop the review and load now
           </button>
         </div>
-        <div class="aws-banner" id="organization-share-banner" role="status" hidden>
-          <span id="organization-share-banner-text"></span>
-          <button class="button primary" id="organization-share-banner-choose" type="button">
-            Choose…</button
-          ><button class="button secondary" id="organization-share-banner-dismiss" type="button">
-            Not now
+        <div class="aws-banner" id="organization-joined" role="status" hidden>
+          <span id="organization-joined-text"></span>
+          <button class="button primary" id="organization-joined-close" type="button">OK</button
+          ><button class="button secondary" id="organization-joined-without" type="button">
+            Work without an organization
           </button>
         </div>
         <section
@@ -731,6 +730,7 @@
                     <span>▶</span> Run pipeline
                   </button>
                 </div>
+                <p class="results-line" data-organization-results hidden></p>
                 <p class="micro subtle">
                   Analysis only. Proposed fixes are never applied automatically.
                 </p>
@@ -747,6 +747,7 @@
                   ><span class="status-dot"></span>Standing by</span
                 >
               </div>
+              <p class="results-line" id="organization-running" hidden></p>
               <div class="activity-empty" id="activity-empty">
                 <div class="orbit"><span>⌁</span><i></i><i></i></div>
                 <h3>A quieter way to work securely.</h3>
@@ -1095,6 +1096,7 @@
                 <p class="small subtle" id="twoshell-model" aria-live="polite">
                   Checking your model settings…
                 </p>
+                <p class="results-line" data-organization-results hidden></p>
                 <button
                   class="button primary operations-full-button"
                   id="twoshell-start"
@@ -1413,23 +1415,6 @@
           <section class="library-section" id="report-library" aria-labelledby="library-heading">
             <div class="library-section-heading">
               <h2 id="library-heading" tabindex="-1">Report library</h2>
-              <div
-                class="segmented library-place"
-                id="library-place"
-                role="group"
-                aria-label="Whose reports to show"
-                hidden
-              >
-                <button
-                  type="button"
-                  class="active"
-                  id="library-place-organization"
-                  aria-pressed="true"
-                ></button
-                ><button type="button" id="library-place-computer" aria-pressed="false">
-                  This computer
-                </button>
-              </div>
               <div class="library-section-status">
                 <p class="small subtle" id="library-status" role="status" aria-live="polite"></p>
                 <button class="text-button" id="library-refresh" type="button" hidden>
@@ -3401,6 +3386,7 @@
                 finishes; any other post to a tracker requires confirmation.
               </p>
             </div>
+            <p class="results-line" data-organization-results hidden></p>
             <div class="settings-actions">
               <span class="small subtle" id="scanimport-model"
                 >Choose a model in Settings to review the findings.</span
@@ -4245,22 +4231,13 @@
                   <div id="shared-library-organization" hidden>
                     <p class="form-error" id="shared-library-lost" role="alert"></p>
                     <p class="field-note small" id="shared-library-waiting" hidden></p>
-                    <p class="field-note small" id="shared-library-stranded" hidden></p>
                     <div class="settings-actions" id="shared-library-organization-actions" hidden>
                       <button
                         class="button secondary"
                         id="shared-library-choose-organization"
                         type="button"
-                        hidden
                       >
-                        Choose an organization…</button
-                      ><button
-                        class="button secondary"
-                        id="shared-library-choose-sharing"
-                        type="button"
-                        hidden
-                      >
-                        Choose…
+                        Choose an organization…
                       </button>
                     </div>
                   </div>
@@ -5385,7 +5362,7 @@
             Sign in with GitHub
           </button>
           <p class="field-note small subtle" id="welcome-sign-in-note">
-            Use your organization’s shared reports.
+            Work with your team and see the same findings and reports.
           </p>
         </div>
         <div class="welcome-choice">
@@ -5541,9 +5518,8 @@
       <div id="organization-choose" hidden>
         <div class="organization-list" id="organization-list"></div>
         <p class="field-note small subtle">
-          You can switch at any time. Whether this computer shares its reports with an organization
-          is a separate choice. A review that is still running when you switch goes on, and its
-          report stays on this computer.
+          You can switch at any time. A review that is still running when you switch goes on, and
+          its results go to the organization that was open when it started.
         </p>
       </div>
       <form id="organization-create" hidden>
@@ -5567,22 +5543,6 @@
           </button>
         </p>
       </form>
-      <div id="organization-share" hidden>
-        <p class="organization-text" id="organization-share-text"></p>
-        <p class="field-note small subtle" id="organization-share-restricted" hidden>
-          Reports saved here before stay on this computer, because someone else has used Threatlint
-          here.
-        </p>
-        <div class="organization-choices">
-          <button class="button primary" id="organization-share-new" type="button">
-            Share new reports</button
-          ><button class="button secondary" id="organization-share-earlier" type="button" hidden>
-            Share new reports and the earlier ones</button
-          ><button class="button secondary" id="organization-share-none" type="button">
-            Do not share from this computer
-          </button>
-        </div>
-      </div>
       <p class="field-note" id="organization-message" role="status" aria-live="polite"></p>
       <p class="form-error" id="organization-error" role="alert"></p>
       <div class="dialog-footer" id="organization-footer">

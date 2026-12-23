@@ -63,6 +63,12 @@ function pipelineTargets(message) {
   return ids;
 }
 
+/**
+ * A start names the organization its page shows, so that work never goes to another one that was
+ * opened since (report-writer.cjs startWork()). null: the page did not say.
+ */
+const organizationOf = message => message.organization ?? null;
+
 /** The page's own id for a start, echoed so it can match the reply; anything else is not echoed. */
 function requestIdOf(message) {
   const { requestId } = message;
@@ -108,11 +114,16 @@ const SCANNER_MESSAGES = Object.freeze({
 
 /**
  * One connection's actions for one kind of review set. `follow` receives the sets' events while the page is open;
- * the sets never depend on it. `about(message)` adds the kind's own fields to a start's reply. `legacy` lets attach
+ * the sets never depend on it. `about(message)` adds the kind's own fields to a start's reply, and `named(message)`
+ * to the start itself, where the kind's reports go to an organization. `legacy` lets attach
  * and cancel without a runId mean the most recent set and the only active set, as pages from before review sets
  * expect; otherwise they match no set.
  */
-function reviewSetActions(runs, names, { send, follow, about = () => ({}), legacy = false }) {
+function reviewSetActions(
+  runs,
+  names,
+  { send, follow, about = () => ({}), named = () => ({}), legacy = false },
+) {
   let watching = false;
   const unnamed = runId => runId === undefined && !legacy;
   return {
@@ -126,7 +137,8 @@ function reviewSetActions(runs, names, { send, follow, about = () => ({}), legac
       const requestId = requestIdOf(message);
       try {
         // A watching page already receives every set's events; an older page follows the set it started.
-        const runId = runs.start(message, watching ? undefined : follow);
+        const start = { ...message, ...named(message) };
+        const runId = runs.start(start, watching ? undefined : follow);
         send({ type: names.created, requestId, ...about(message), runId });
       } catch (error) {
         send({
@@ -192,14 +204,15 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, 
         send({ type: 'error', message: 'A pipeline is already running on this connection' });
         return;
       }
+      const controller = new AbortController();
       let targets;
       try {
         targets = pipelineTargets(message);
+        pipeline.startWork?.(controller, organizationOf(message));
       } catch (error) {
-        send({ type: 'error', message: error.message });
+        send({ type: 'error', code: error.code, message: error.message });
         return;
       }
-      const controller = new AbortController();
       jobs.pipeline = controller;
       try {
         if (targets.length === 1) {
@@ -334,6 +347,7 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, 
         send,
         follow,
         about: message => ({ tool: scannerTool(message.tool) }),
+        named: message => ({ organization: organizationOf(message) }),
       }),
     };
 

@@ -2519,6 +2519,7 @@
           }
         : {}),
       ...(tickets ? { tickets } : {}),
+      ...profile?.startsFor?.(),
     };
     try {
       state.ws.send(JSON.stringify(payload));

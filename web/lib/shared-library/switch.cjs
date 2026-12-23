@@ -34,10 +34,40 @@
  * viewer(), repository, refresh({ urgent }), holds(id), unpublished(), released(), and optionally
  * unshared() (a count) and notice() (why the project signed the member out, or ''). local is the
  * local library (report-library.cjs); its optional holds(id) says whether this computer holds a report.
+ *
+ * Organizations (a 0004 project). shared.organization(), when it is there, answers undefined while the
+ * above applies (0001, the email code, signed out), null while no organization is open, or the open
+ * one's target (publish-target.cjs). shared then also has waitingFor(org), lostAccess(target) and
+ * exclusive(target, work), which runs work while nothing is delivered to that organization.
+ * - Every answer carries organization: { id, name } of the library it is for, or null for a local one.
+ *   With none open the local library answers, without a notice: the person's own work, never a report
+ *   that was made for an organization.
+ * - A read keeps the target it started with. When another organization or person is open once it
+ *   ends, it is 409 organization_changed, never what was read. Signed out by then, the local library
+ *   answers, with organization null.
+ * - not_member is no outage: one sync confirms it. Access lost: the local library answers with a notice
+ *   that says so, and a report it does not list is 403 not_member. Not confirmed: 503. Any other
+ *   refusal of the person's role is 403. A 403 that the project's functions did not raise (a proxy's,
+ *   say) is an outage.
+ * - This computer adds only the person's own reports for this organization that its library does not
+ *   have yet, each marked waiting: true. All of them when the project cannot be reached, with a notice
+ *   that this is not the whole library; one of them when the library does not have the report asked for.
+ *   list() and findings() say in a notice when some wait because the library does not take them now.
+ *   While the project is not reached, any other report is 503.
+ * - remove() follows the role (any report for an administrator or analyst), and removes this computer's
+ *   copy only when it is stamped for this person and organization, also when the library answers that
+ *   it does not have the report: one that still waits, or one whose deletion was not answered. It waits for
+ *   a delivery that runs, and the next one starts after it: a report on its way when it is deleted would
+ *   otherwise arrive afterwards and stay.
+ * - DELETE has to name the library the page means: organization=<id>, or organization=none for a page
+ *   that was loaded with none open. When that is not so (any more), or nothing is named, it is 409
+ *   organization_changed, and nothing is deleted. Only where no organization can be open (0001, the
+ *   email code, signed out) may it be left out.
  */
 const model = require('../data/library-model.cjs');
 const { HttpError } = require('../http.cjs');
 const { SupabaseError } = require('./client.cjs');
+const { organizationFailure, isNamed } = require('./organizations.cjs');
 
 const UNAVAILABLE =
   'The report library is unavailable right now. Try again shortly; if it keeps failing, ask the administrator to check the library database.';
@@ -48,6 +78,17 @@ const SIGNED_OUT =
   'You were signed out of the team library; showing reports saved on this computer. Sign in again in Settings → General → Team library.';
 const NOT_FOUND = 'Report not found in the library';
 const LOCAL_READER = /^\/api\/report\//;
+/** The refusals that one sync has to confirm: the membership or the sign-in may be over. */
+const ACCESS_OVER = new Set(['not_member', 'not_accepted', 'not_signed_in']);
+/**
+ * Why reports wait (publisher.cjs waiting()) when more than the next pass is needed. A refused report
+ * is not among them: list() names it, with its own reason, as unpublished.
+ */
+const REASONS = Object.freeze({
+  viewer: () => 'you are a viewer there now',
+  suspended: name => `${name} is suspended`,
+  full: name => `the library of ${name} is full, or your own limit is reached`,
+});
 /** SupabaseError kinds that are answers about the request, not about reaching the project. */
 const ANSWERED = new Set(['refused', 'not_found']);
 
@@ -61,6 +102,16 @@ const elsewhere = () =>
 function unsharedNotice(count) {
   const one = count === 1;
   return `${one ? '1 report' : `${count} reports`} saved on this computer before you signed in ${one ? 'is' : 'are'} not shared, so ${one ? 'it is' : 'they are'} not listed here. Sign out to see ${one ? 'it' : 'them'}, or share ${one ? 'it' : 'them'} in Settings → General → Team library.`;
+}
+
+const offlineNotice = name =>
+  `${name} cannot be reached. Showing only your reports that wait on this computer to be delivered to it.`;
+
+/** The notice of an organization's answer while reports for it wait here for a reason, or ''. */
+function waitingNotice(name, waiting) {
+  if (!waiting || !Object.hasOwn(REASONS, waiting.reason)) return '';
+  const some = waiting.count === 1 ? '1 report waits' : `${waiting.count} reports wait`;
+  return `${some} on this computer to be delivered to ${name}: ${REASONS[waiting.reason](name)}.`;
 }
 
 /** Whether a shared call failed because the project could not be reached or used right now. */
@@ -114,14 +165,24 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     return said ? { notice: SIGNED_OUT } : {};
   }
 
-  /** A local answer for a member who is not (or no longer) signed in: with SIGNED_OUT when due. */
-  const localAnswer = answer => ({ ...answer, ...signedOutNotice() });
+  /** The open organization's target, null with none open, undefined where none can be. */
+  const organization = () =>
+    typeof shared.organization === 'function' ? shared.organization() : undefined;
+
+  /**
+   * A local answer for a member who is not (or no longer) signed in: with SIGNED_OUT when due. For a
+   * person who is signed in and has no organization open, it says that instead.
+   */
+  const localAnswer = answer =>
+    organization() === null
+      ? { ...answer, organization: null }
+      : { ...answer, ...signedOutNotice() };
 
   /** Whether this computer holds report id (a local library without holds() is trusted). */
-  function here(id) {
+  function here(id, which) {
     if (typeof local.holds !== 'function') return true;
     try {
-      return local.holds(id) === true;
+      return local.holds(id, which) === true;
     } catch {
       return false;
     }
@@ -129,14 +190,15 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
 
   /**
    * The member's own report as the team library has it, unlinked from this computer when it no
-   * longer holds the report (deleted here, still shared): it opens from the team library.
+   * longer holds the report (deleted here, still shared): it opens from the team library. open is the
+   * organization whose library has it, if any.
    */
-  function detach(item) {
+  function detach(item, open) {
     if (!item || item.mine !== true) return item;
     const linked =
       Boolean(item.sessionId) ||
       (typeof item.previewUrl === 'string' && LOCAL_READER.test(item.previewUrl));
-    if (!linked || here(item.id)) return item;
+    if (!linked || here(item.id, open && { stamp: open.stamp })) return item;
     return {
       ...item,
       previewUrl: `/api/library/reports/${encodeURIComponent(item.id)}`,
@@ -192,7 +254,259 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     report: { ...finding.report, owner: owner(user), mine: true },
   });
 
+  // ── An organization's library ───────────────────────────────────────────────
+
+  const refused = (message, status, code) =>
+    Object.assign(new HttpError(message, status), { code });
+
+  const named = open => ({ organization: { id: open.org, name: open.name } });
+
+  /** The answer of a refusal that is about the person's place in the organization (organizations.cjs). */
+  const refusalOf = (error, open) => organizationFailure(error, { name: open.name });
+
+  /** The same once a sync has confirmed that they lost it, whichever refusal told. */
+  const goneFrom = open => refusalOf({ kind: 'forbidden', code: 'not_member' }, open);
+
+  /** The person's reports for open that wait here, as the local library is asked for them. */
+  const waitingFor = open => ({ stamp: open.stamp, waiting: true });
+
+  const waitingReport = (open, report) => ({ ...ownReport(report, open.reader), waiting: true });
+  const waitingFinding = (open, finding) => ({
+    ...finding,
+    report: waitingReport(open, finding.report),
+  });
+
+  /** read(which), about the waiting report id; none() is thrown when it is not one. */
+  function ofWaiting(open, id, read, none) {
+    if (!local.holds(id, waitingFor(open))) throw none();
+    return read(waitingFor(open));
+  }
+
+  const offlineElsewhere = open => () =>
+    refused(
+      `${open.name} cannot be reached, so this report cannot be opened. Try again when you are back online.`,
+      503,
+      'library_unavailable',
+    );
+
+  /** The notice key of a list for open while reports wait for a reason. */
+  function waitingNoticeOf(open) {
+    const notice = waitingNotice(open.name, shared.waitingFor(open.org));
+    return notice ? { notice } : {};
+  }
+
+  /**
+   * A read of open's library, as the header says. ended() is the local library's own answer, for when
+   * the organization is not open any more, and dress adds what is said beside it (a file has no place
+   * for that).
+   */
+  async function organizationRead(
+    open,
+    { work, offline, ended, dress = (answer, said) => ({ ...answer, ...said }) },
+  ) {
+    const closedMeanwhile = () => {
+      // Another organization, "Not now" or another person: what was read is not for this page.
+      if (organization() !== undefined)
+        throw refused(
+          'Another organization was opened meanwhile. Load the page again.',
+          409,
+          'organization_changed',
+        );
+      log('Shared library: signed out during a request; answering from this computer.');
+      return dress(ended(), { ...signedOutNotice(), organization: null });
+    };
+    let answer;
+    try {
+      answer = await work();
+    } catch (error) {
+      if (!open.isOpen()) return closedMeanwhile();
+      if (error instanceof HttpError) throw error;
+      if (ACCESS_OVER.has(error?.code)) return withoutAccess(error);
+      if (error?.kind === 'forbidden') {
+        const refusal = refusalOf(error, open);
+        // Any other 403 is not the project's word on the person: a web filter's, for example.
+        if (refusal.code !== 'library_unavailable') throw refusal;
+      }
+      if (!unreachable(error)) throw failure(error);
+      log(`Shared library: answering from this computer (${reasonOf(error)}).`);
+      return offline();
+    }
+    return open.isOpen() ? answer : closedMeanwhile();
+
+    async function withoutAccess(error) {
+      const said = await shared.lostAccess(open);
+      if (said !== 'lost') {
+        if (!open.isOpen()) return closedMeanwhile();
+        // The project could not say, or still lists the person: neither "removed" nor "offline".
+        throw failure(error);
+      }
+      // Something else may have been opened since.
+      if (organization()) return closedMeanwhile();
+      const gone = goneFrom(open);
+      try {
+        return dress(ended(), { notice: gone.message, organization: null });
+      } catch (missing) {
+        throw missing?.status === 404 ? gone : missing;
+      }
+    }
+  }
+
+  function organizationList(open, query) {
+    const filters = model.parseReportFilters(query);
+    return organizationRead(open, {
+      work: async () => {
+        await shared.refresh();
+        const answer = await open.repository.list(open.context, filters);
+        return {
+          ...answer,
+          reports: answer.reports.map(report => detach(report, open)),
+          unpublished: shared.unpublished(),
+          ...waitingNoticeOf(open),
+          ...named(open),
+        };
+      },
+      offline: () => {
+        const answer = local.list(query, waitingFor(open));
+        return {
+          ...answer,
+          reports: answer.reports.map(report => waitingReport(open, report)),
+          unpublished: shared.unpublished(),
+          notice: offlineNotice(open.name),
+          ...named(open),
+        };
+      },
+      ended: () => local.list(query),
+    });
+  }
+
+  function organizationFindings(open, query) {
+    const filters = model.parseFindingFilters(query);
+    const { report: id } = filters;
+    const holds = () => open.repository.exists(open.context, id);
+    const fromHere = which => {
+      const answer = local.findings(query, which);
+      return {
+        ...answer,
+        findings: answer.findings.map(finding => waitingFinding(open, finding)),
+        ...named(open),
+      };
+    };
+    return organizationRead(open, {
+      work: async () => {
+        // A report just saved here, for example by a scan import, is published before the answer.
+        const held = !id || (await holds());
+        await shared.refresh({ urgent: !held });
+        if (!held && !(await holds())) return ofWaiting(open, id, fromHere, notFound);
+        const answer = await open.repository.findings(open.context, filters);
+        return {
+          ...answer,
+          findings: answer.findings.map(finding => ({
+            ...finding,
+            report: detach(finding.report, open),
+          })),
+          ...waitingNoticeOf(open),
+          ...named(open),
+        };
+      },
+      offline: () => ({
+        ...(id
+          ? ofWaiting(open, id, fromHere, offlineElsewhere(open))
+          : fromHere(waitingFor(open))),
+        notice: offlineNotice(open.name),
+      }),
+      ended: () => local.findings(query),
+    });
+  }
+
+  function organizationFacets(open) {
+    return organizationRead(open, {
+      work: async () => {
+        await shared.refresh();
+        return { ...(await open.repository.facets(open.context)), ...named(open) };
+      },
+      offline: () => ({
+        ...local.facets(waitingFor(open)),
+        notice: offlineNotice(open.name),
+        ...named(open),
+      }),
+      ended: () => local.facets(),
+    });
+  }
+
+  function organizationGet(open, id) {
+    const fromHere = which => ({ ...waitingReport(open, local.get(id, which)), ...named(open) });
+    return organizationRead(open, {
+      work: async () => {
+        let report = await open.repository.get(open.context, id);
+        if (!report && local.holds(id, waitingFor(open))) {
+          // Just saved on this computer and not published yet.
+          await shared.refresh({ urgent: true });
+          report = await open.repository.get(open.context, id);
+        }
+        return report
+          ? { ...detach(report, open), ...named(open) }
+          : ofWaiting(open, id, fromHere, notFound);
+      },
+      offline: () => ofWaiting(open, id, fromHere, offlineElsewhere(open)),
+      ended: () => local.get(id),
+    });
+  }
+
+  function organizationFile(open, id, format) {
+    const fromHere = which => local.file(id, format, which);
+    return organizationRead(open, {
+      work: async () => {
+        const found = await open.repository.artifact(open.context, id, format);
+        if (found) return found;
+        if (!(await open.repository.exists(open.context, id)))
+          return ofWaiting(open, id, fromHere, notFound);
+        throw new HttpError(`This report has no ${model.FORMAT_NAMES[format]} version`, 404);
+      },
+      offline: () => ofWaiting(open, id, fromHere, offlineElsewhere(open)),
+      ended: () => local.file(id, format),
+      dress: file => file,
+    });
+  }
+
+  async function organizationRemove(open, id) {
+    let removed;
+    try {
+      removed = await open.repository.remove(open.context, id);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      log(`Shared library: a report could not be deleted (${reasonOf(error)}).`);
+      if (!ACCESS_OVER.has(error?.code)) throw refusalOf(error, open);
+      if ((await shared.lostAccess(open)) === 'lost') throw goneFrom(open);
+      // Not confirmed. A sign-in that ended with it is said as one.
+      throw organization() === undefined
+        ? refusalOf(new SupabaseError('unavailable', 'signed_out', 'Not signed in'), open)
+        : unavailable();
+    }
+    // Not in the library (any more): the person's own copy for it is all there is, else 404.
+    if (!removed) local.remove(id, { stamp: open.stamp });
+    else removeCopy(id, { stamp: open.stamp });
+    // Members over a quota of the library may publish again.
+    shared.released(open.scope);
+    return { ok: true, ...named(open) };
+  }
+
+  /** Deletes this computer's copy of a report that was deleted from the library; best effort. */
+  function removeCopy(id, which) {
+    try {
+      local.remove(id, which);
+    } catch (error) {
+      if (error?.status !== 404)
+        log(
+          `Shared library: this computer's copy of report ${id} could not be deleted (${reasonOf(error)}).`,
+        );
+    }
+  }
+
+  // ── The library routes' methods ─────────────────────────────────────────────
+
   async function list(query) {
+    const open = organization();
+    if (open) return organizationList(open, query);
     const user = member();
     if (!user) return localAnswer(local.list(query));
     const filters = model.parseReportFilters(query);
@@ -202,7 +516,9 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
         const answer = await shared.repository.list(shared.viewer(), filters);
         return {
           ...answer,
-          ...(Array.isArray(answer?.reports) ? { reports: answer.reports.map(detach) } : {}),
+          ...(Array.isArray(answer?.reports)
+            ? { reports: answer.reports.map(report => detach(report)) }
+            : {}),
           unpublished: shared.unpublished(),
           ...unsharedOf(),
         };
@@ -221,6 +537,8 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
   }
 
   async function findings(query) {
+    const open = organization();
+    if (open) return organizationFindings(open, query);
     const user = member();
     if (!user) return localAnswer(local.findings(query));
     const filters = model.parseFindingFilters(query);
@@ -255,6 +573,8 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
   }
 
   async function facets() {
+    const open = organization();
+    if (open) return organizationFacets(open);
     if (!member()) return localAnswer(local.facets());
     return sharedRead(
       async () => {
@@ -267,6 +587,8 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
   }
 
   async function get(id) {
+    const open = organization();
+    if (open) return organizationGet(open, model.reportIdOf(id));
     const user = member();
     if (!user) return localAnswer(local.get(id));
     const reportId = model.reportIdOf(id);
@@ -288,6 +610,8 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
 
   /** { content, contentType, filename } of a shared file, or the local { path, contentType, filename }. */
   async function file(id, format) {
+    const open = organization();
+    if (open) return organizationFile(open, model.reportIdOf(id), model.formatOf(format));
     if (!member()) return local.file(id, format);
     const wanted = model.formatOf(format);
     const reportId = model.reportIdOf(id);
@@ -307,7 +631,22 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
    * Deletes the member's own shared report (a tombstone; its files go best effort), then this
    * installation's copy when it holds one. Another member's report: 403 library_delete_forbidden.
    */
-  async function remove(id) {
+  async function remove(id, query) {
+    const open = organization();
+    if (!isNamed(query?.organization, open && open.org))
+      throw refused(
+        'The open organization has changed. Nothing was deleted. Load the page again.',
+        409,
+        'organization_changed',
+      );
+    if (open) {
+      const reportId = model.reportIdOf(id);
+      const answer = await shared.exclusive(open, () => organizationRemove(open, reportId));
+      // Nothing runs any more once the app closes.
+      if (answer.skipped) throw unavailable();
+      return answer;
+    }
+    if (open === null) return { ...local.remove(id), organization: null };
     if (!member()) return local.remove(id);
     const reportId = model.reportIdOf(id);
     let removed;
@@ -317,14 +656,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       throw failure(error);
     }
     if (!removed) throw notFound();
-    try {
-      local.remove(reportId);
-    } catch (error) {
-      if (error?.status !== 404)
-        log(
-          `Shared library: this computer's copy of report ${reportId} could not be deleted (${reasonOf(error)}).`,
-        );
-    }
+    removeCopy(reportId);
     // Members over a quota of the library may publish again.
     shared.released();
     return { ok: true };
@@ -340,4 +672,6 @@ module.exports = {
   SIGNED_OUT_NOTICE: SIGNED_OUT,
   UNAVAILABLE,
   unsharedNotice,
+  waitingNotice,
+  offlineNotice,
 };

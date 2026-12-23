@@ -105,7 +105,9 @@ function registerScanImportRoutes(app, { scanImports }) {
                   415,
                 );
               })();
-        const { accepted } = await scanImports.create(upload);
+        // What the page names (report-writer.cjs startWork()), before the first wait.
+        const context = scanImports.startWork?.(upload.fields.organization ?? null);
+        const { accepted } = await scanImports.create({ ...upload, context });
         return accepted;
       },
       { status: 201 },

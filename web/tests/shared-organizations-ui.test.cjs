@@ -1,8 +1,8 @@
 'use strict';
 
 // The organizations of a team library on the page (web/public/shared-organizations.js): the
-// header's menu, the one dialog with its four parts, the notices in the page and in Settings, and
-// the checks the page makes by itself. Every scenario runs the real kernel, shared-library.js and
+// header's menu, the one dialog with its three parts, the line that says where results go, the notices
+// in the page and in Settings, and the checks the page makes by itself. Every scenario runs the real kernel, shared-library.js and
 // shared-organizations.js against the fake DOM, with the statuses GET /api/shared-library answers
 // (lib/shared-library/organizations.cjs block()) and the local server answered from a table.
 
@@ -64,10 +64,7 @@ function status(organization = {}, overrides = {}) {
       canCreate: true,
       notNow: false,
       lost: null,
-      sharing: open ? 'later' : null,
-      earlier: 0,
-      waiting: 0,
-      stranded: 0,
+      waiting: [],
       syncedAt: NOW,
       ...organization,
       active: open ? activeOf(open) : null,
@@ -80,8 +77,8 @@ const OPEN = (organization = {}) => status({ active: ACME, list: [ACME, BETA], .
 /**
  * The page loaded with `first` as its status. `table` answers "METHOD url" (a reply, or a function
  * of the request). Unless the table says otherwise a refresh answers as the local server does: it
- * asks the project (state.status) for { check: true } or when its last answer is over 5 minutes old,
- * else it gives that answer again. store is the window's sessionStorage; other the id of another
+ * asks the project (state.status) for { check: true }, when its last answer is over 5 minutes old, or
+ * for { now: true } when that was not asked in the last 15 seconds, else it gives that answer again. store is the window's sessionStorage; other the id of another
  * dialog that is open; early runs shared-organizations.js before shared-library.js; unread is a
  * page whose own first read of the status (web-profile.js) failed.
  */
@@ -102,6 +99,15 @@ async function page(
     node('organization-dialog').append(node(id));
   for (const id of ['organization-menu', 'organization-header', 'organization-lost'])
     node(id).hidden = true;
+  // Two start controls of the page: each has a place for the line that says where results go.
+  const places = [0, 1].map(() => {
+    const place = document.createElement('p');
+    place.className = 'results-line';
+    place.setAttribute('data-organization-results', '');
+    place.hidden = true;
+    document.body.append(place);
+    return place;
+  });
   document.querySelector = selector =>
     selector === 'dialog[open]'
       ? node('organization-dialog').open
@@ -112,10 +118,13 @@ async function page(
       : null;
   const state = { status: first, now: NOW };
   let served = first;
+  let forced = -Infinity;
   const refreshed = body => {
+    const force = body?.now === true && state.now - forced > 15_000;
+    if (force) forced = state.now;
     const at = served?.organization?.syncedAt;
     if (body?.check === true) served = state.status;
-    else if (!at || state.now - at > 5 * MINUTE)
+    else if (force || !at || state.now - at > 5 * MINUTE)
       served = {
         ...state.status,
         organization: state.status.organization && {
@@ -206,6 +215,7 @@ async function page(
     confirmations,
     toasts,
     store,
+    places,
     reloads: () => reloads,
     names: () => requests.map(request => request.name),
     sent: name => requests.filter(request => request.name === name).map(request => request.body),
@@ -213,7 +223,7 @@ async function page(
     shown: id => node(id).hidden === false,
     open: () => node('organization-dialog').open === true,
     parts: () =>
-      ['invitation', 'choose', 'create', 'share'].filter(
+      ['invitation', 'choose', 'create'].filter(
         name => node(`organization-${name}`).hidden === false,
       ),
     click: async id => {
@@ -338,9 +348,7 @@ describe('Feature: the header names the open organization and holds its menu', (
 
   it('Scenario: Given Acme open and an invitation, when the menu opens, then it lists the organizations with the open one checked, and what can be done', async () => {
     const gamma = entry('Gamma', { accepted: false });
-    const p = await page(OPEN({ list: [ACME, BETA, gamma], sharing: 'ask' }), {
-      store: new Map([['threatlint.organization-share-asked', ACME.id]]),
-    });
+    const p = await page(OPEN({ list: [ACME, BETA, gamma] }));
     await p.click('organization-menu-button');
     assert.deepEqual(
       p.items().map(item => item.textContent),
@@ -350,7 +358,7 @@ describe('Feature: the header names the open organization and holds its menu', (
         'GammaInvitation',
         'Create organization…',
         'Check for invitations…',
-        'Share reports from this computer…',
+        'Work without an organization',
         'Leave Acme…',
         'Sign out',
       ],
@@ -366,22 +374,13 @@ describe('Feature: the header names the open organization and holds its menu', (
     assert.equal(p.node('organization-menu-button').getAttribute('aria-expanded'), 'true');
   });
 
-  it('Scenario: Given no organization to create, open or share with, when the menu opens, then those lines are not there', async () => {
+  it('Scenario: Given no organization to create, open or leave, when the menu opens, then those lines are not there', async () => {
     const none = await page(status({ canCreate: false }));
     await none.click('organization-menu-button');
     assert.deepEqual(
       none.items().map(item => item.textContent),
       ['Check for invitations…', 'Sign out'],
     );
-    for (const sharing of ['later', 'viewer', 'suspended']) {
-      const p = await page(OPEN({ sharing }));
-      await p.click('organization-menu-button');
-      assert.equal(
-        p.items().some(item => item.textContent.startsWith('Share')),
-        false,
-        sharing,
-      );
-    }
   });
 
   it('Scenario: Given the keyboard, when the menu is used, then the arrows move and wrap, Home and End jump, and Escape and Tab close it', async () => {
@@ -444,7 +443,7 @@ describe('Feature: the header names the open organization and holds its menu', (
     await settle(5);
     assert.equal(
       p.confirmations[0],
-      'Leave Acme? Reports you shared stay there, and count towards your limit. Delete those you do not want there first. Reports saved on this computer stay here.',
+      'Leave Acme? Everything made for it stays there, and you can no longer see or delete it. Reports that still wait on this computer are not delivered.',
     );
     assert.deepEqual(p.sent(ROUTE('leave')), []);
     p.state.confirm = true;
@@ -786,142 +785,181 @@ describe('Feature: an organization is created once, however often it is tried', 
   });
 });
 
-describe('Feature: the share question', () => {
-  const ask = (more = {}, overrides = {}) => ({
-    ...OPEN({ sharing: 'ask', ...more }),
-    ...overrides,
-  });
+describe('Feature: the page says where results go, and asks nothing', () => {
+  const LINE = 'Results go to Acme. Everyone in Acme sees them.';
+  const WITHOUT = 'Work without an organization';
+  const lines = p => p.places.map(place => (place.hidden ? null : place.textContent));
 
-  it('Scenario: Given an organization just opened, when the page loads, then the question shows once in this window, and later in a banner', async () => {
-    const p = await page(ask({ earlier: 3 }));
-    assert.deepEqual(p.parts(), ['share']);
-    assert.equal(p.text('organization-title'), 'Share reports with Acme?');
-    assert.equal(
-      p.text('organization-share-text'),
-      `Reports of the work you start on this computer from now on can be shared with everyone in Acme. They are stored in the Supabase project ${PROJECT}.`,
-    );
-    assert.equal(p.text('organization-share-earlier'), 'Share new reports and the 3 earlier ones');
-    const again = await page(ask(), { store: p.store });
-    assert.equal(again.open(), false);
-    assert.equal(again.shown('organization-share-banner'), true);
-    assert.equal(
-      again.text('organization-share-banner-text'),
-      'Choose whether to share the reports you save on this computer with Acme.',
-    );
-    await again.click('organization-share-banner-choose');
-    assert.deepEqual(again.parts(), ['share']);
-    again.node('organization-dialog').close();
-    await again.click('organization-share-banner-dismiss');
-    assert.equal(again.shown('organization-share-banner'), false);
-    assert.deepEqual(again.sent(ROUTE('share')), [], 'closing it is no answer');
-  });
-
-  for (const [id, share, earlier] of [
-    ['organization-share-new', true, false],
-    ['organization-share-earlier', true, true],
-    ['organization-share-none', false, false],
-  ])
-    it(`Scenario: Given the question, when ${id} is chosen, then that answer is sent for Acme and the page loads again`, async () => {
-      const p = await page(ask({ earlier: 1 }), {
-        table: { [ROUTE('share')]: response(OPEN({ sharing: share ? 'on' : 'off' })) },
-      });
-      assert.equal(p.text('organization-share-earlier'), 'Share new reports and the earlier one');
-      await p.click(id);
-      assert.deepEqual(p.sent(ROUTE('share')), [{ organization: ACME.id, share, earlier }]);
-      assert.equal(p.reloads(), 1);
-    });
-
-  it('Scenario: Given an answer already given, when it is changed, then the dialog says the one in force and offers only what differs', async () => {
-    const said = async more => {
-      const p = await page(OPEN(more));
-      await p.click('shared-library-choose-sharing');
-      assert.equal(p.document.activeElement?.id, 'organization-title');
-      assert.equal(
-        p.node('organization-dialog').getAttribute('aria-describedby'),
-        'organization-share-text',
+  it('Scenario: Given the markup, when its start controls are listed, then each one that starts work of an organization has the place for the line in its form, and the rest are the known ones', () => {
+    const markup = publicSource('index.html');
+    // Their results are kept outside the Report library until a later slice (S2, S11a, S11b).
+    const LATER = [
+      'fpreview-start',
+      'runtime-browser-start',
+      'runtime-start',
+      'security-scan-start',
+    ];
+    const OTHER = ['management-pull-start', 'shared-library-github-start'];
+    const starts = [...markup.matchAll(/<button\b[^>]*\bid="([^"]*\bstart\b[^"]*)"/gu)];
+    const places = [];
+    for (const { 1: id, index } of starts) {
+      if (LATER.includes(id) || OTHER.includes(id)) continue;
+      const from = Math.max(
+        markup.lastIndexOf('<form', index),
+        markup.lastIndexOf('<section', index),
       );
-      return {
-        title: p.text('organization-title'),
-        text: p.text('organization-share-text'),
-        choices: ['new', 'earlier', 'none']
-          .filter(name => p.shown(`organization-share-${name}`))
-          .map(name => p.text(`organization-share-${name}`)),
-      };
-    };
-    const on = await said({ sharing: 'on', earlier: 3 });
-    assert.equal(on.title, 'Sharing reports with Acme');
-    assert.equal(
-      on.text,
-      `New reports from this computer are shared now with everyone in Acme. They are stored in the Supabase project ${PROJECT}. If you stop, reports shared before stay there.`,
+      const to = Math.min(
+        ...['</form>', '</section>'].map(end => markup.indexOf(end, index)).filter(at => at > 0),
+      );
+      assert.match(
+        markup.slice(from, to),
+        /<p class="results-line" data-organization-results hidden><\/p>/u,
+        id,
+      );
+      places.push(id);
+    }
+    assert.deepEqual(places.toSorted(), ['scanimport-start', 'start-run', 'twoshell-start']);
+    assert.deepEqual(
+      starts.map(match => match[1]).toSorted(),
+      [...places, ...LATER, ...OTHER].toSorted(),
+      'a new start control: give it the line and startsFor(), or list it',
     );
-    assert.deepEqual(on.choices, [
-      'Also share the 3 earlier ones',
-      'Stop sharing from this computer',
-    ]);
-    const off = await said({ sharing: 'off', earlier: 1 });
-    assert.equal(off.title, 'Share reports with Acme?');
-    assert.match(off.text, /^Reports from this computer are not shared now\. Reports of the work/);
-    assert.equal(off.choices.length, 2);
-    assert.equal(off.choices.at(-1), 'Share new reports and the earlier one');
+    assert.match(
+      markup.slice(markup.indexOf('id="activity-title"'), markup.indexOf('id="activity-empty"')),
+      /<p class="results-line" id="organization-running" hidden><\/p>/u,
+    );
   });
 
-  it('Scenario: Given the question open, when it can no longer be answered, then the dialog closes', async () => {
-    const p = await page(ask());
-    assert.equal(p.open(), true);
-    p.state.status = OPEN({ sharing: 'viewer' });
-    await p.minute();
+  it('Scenario: Given Acme open, when the page loads, then every start control says it with the way out, and nothing opens by itself', async () => {
+    const p = await page(OPEN(), {
+      table: { [ROUTE('not-now')]: response(status({ notNow: true })) },
+    });
+    assert.deepEqual(lines(p), Array(2).fill(`${LINE} ${WITHOUT}`));
     assert.equal(p.open(), false);
-    assert.equal(p.reloads(), 0);
+    assert.equal(p.shown('organization-joined'), false);
+    assert.equal(p.shown('organization-running'), false);
+    p.state.confirm = false;
+    p.places[1].querySelector('button').click();
+    await settle(8);
+    assert.deepEqual(p.sent(ROUTE('not-now')), [], 'what is entered in the form is kept');
+    p.state.confirm = true;
+    p.places[1].querySelector('button').click();
+    await settle(8);
+    assert.deepEqual(
+      p.confirmations,
+      Array(2).fill(`${WITHOUT}? The page loads again, and what you entered in it is lost.`),
+    );
+    assert.deepEqual(p.sent(ROUTE('not-now')), [{}]);
+    assert.equal(p.reloads(), 1);
   });
 
-  it('Scenario: Given no earlier report, or a computer someone else has used, when the question shows, then earlier reports are not offered', async () => {
-    const none = await page(ask());
-    assert.equal(none.shown('organization-share-earlier'), false);
-    assert.equal(none.shown('organization-share-restricted'), false);
-    const restricted = await page(ask({ earlier: 3 }, { restricted: true }));
-    assert.equal(restricted.shown('organization-share-earlier'), false);
-    assert.equal(restricted.shown('organization-share-restricted'), true);
+  it('Scenario: Given no organization open, a viewer, and a name with markup, a suspended organization, when the page loads, then there is no line, each one’s own, and text', async () => {
+    assert.deepEqual(lines(await page(status({ notNow: true, list: [ACME] }))), [null, null]);
+    const viewer = await page(OPEN({ active: { ...ACME, role: 'viewer' } }));
+    assert.equal(
+      lines(viewer)[0],
+      `You are a viewer in Acme. Viewers see everything there, but do not start work. ${WITHOUT}`,
+    );
+    const suspended = await page(OPEN({ list: [{ ...ACME, suspended: true }, BETA] }));
+    assert.equal(
+      lines(suspended)[0],
+      `Acme is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends. ${WITHOUT}`,
+    );
+    const markup = await page(OPEN({ active: { ...ACME, name: '<img onerror>' } }));
+    assert.match(lines(markup)[0], /^Results go to <img onerror>\. Everyone in <img onerror> sees/);
+    assert.equal(descendants(markup.places[0], item => item.localName === 'img').length, 0);
   });
 
-  it('Scenario: Given each answer, when the page loads, then Settings offers to choose, or to change it, only where it can be answered', async () => {
-    for (const [sharing, label] of [
-      ['ask', 'Choose…'],
-      ['on', 'Change…'],
-      ['off', 'Change…'],
-      ['later', ''],
-      ['viewer', ''],
-      ['suspended', ''],
+  it('Scenario: Given a review that runs, when another organization or none is opened meanwhile, then the running view still names the one it started in, and the start controls the open one', async () => {
+    const p = await page(OPEN(), {
+      table: { [ROUTE('not-now')]: response(status({ notNow: true })) },
+    });
+    await p.review(true);
+    const running = () => p.text('organization-running');
+    assert.equal(running(), LINE, 'closing the organization changes nothing for it');
+    p.state.status = OPEN({ active: BETA });
+    await p.minute();
+    assert.match(running(), /^Results go to Acme\./);
+    assert.match(lines(p)[0], /^Results go to Beta\./);
+    await p.choose(WITHOUT);
+    assert.equal(running(), LINE);
+    assert.deepEqual(lines(p), [null, null]);
+    await p.review(false);
+    assert.equal(p.shown('organization-running'), false);
+    const none = await page(status({ notNow: true, list: [ACME] }));
+    await none.review(true);
+    assert.equal(none.shown('organization-running'), false, 'the person’s own work');
+  });
+
+  it('Scenario: Given an accepted invitation, when the page has loaded for it, then it says once where results go, until it is closed', async () => {
+    const store = new Map();
+    const p = await page(status({ screen: 'invitation', list: [INVITED] }), {
+      store,
+      table: { [ROUTE('accept')]: response(OPEN()) },
+    });
+    await p.click('organization-accept');
+    assert.equal(p.reloads(), 1);
+    const next = await page(OPEN(), { store });
+    assert.equal(next.shown('organization-joined'), true);
+    assert.equal(next.text('organization-joined-text'), LINE);
+    await next.click('organization-joined-close');
+    assert.equal(next.shown('organization-joined'), false);
+    assert.equal((await page(OPEN(), { store })).shown('organization-joined'), false, 'only once');
+  });
+});
+
+describe('Feature: reports that wait to be delivered', () => {
+  const waiting = [
+    { id: ACME.id, name: 'Acme', count: 1, reason: 'suspended' },
+    { id: BETA.id, name: 'Beta', count: 3, reason: 'offline' },
+    { id: 'org_gone', name: null, count: 1, reason: 'not_member' },
+  ];
+  const SAID =
+    '1 report for Acme waits on this computer: Acme is suspended by the library owner. ' +
+    '3 reports for Beta wait on this computer: Beta cannot be reached. ' +
+    '1 report for an organization you are not in waits on this computer: you no longer have access there.';
+
+  it('Scenario: Given reports for three organizations, when the page loads, then the menu counts them, and its line and Settings say for which and why', async () => {
+    const p = await page(OPEN({ waiting }));
+    assert.equal(p.text('shared-library-waiting'), SAID);
+    await p.choose('5 reports are waiting to be delivered');
+    assert.equal(p.open(), true);
+    assert.equal(p.text('organization-title'), '5 reports are waiting to be delivered');
+    assert.equal(p.text('organization-message'), SAID);
+    assert.equal(p.text('organization-not-now'), 'Close');
+  });
+
+  it('Scenario: Given each reason, when one report waits, then it is said in words; an unknown one counts as on its way', async () => {
+    for (const [reason, why] of [
+      ['viewer', 'you are a viewer in Acme now'],
+      ['full', 'the library of Acme is full, or your own limit is reached'],
+      ['refused', 'refused by the library of Acme. The Report library says why'],
+      ['sending', 'the next delivery is due soon'],
+      ['constructor', 'the next delivery is due soon'],
     ]) {
-      const p = await page(OPEN({ sharing }));
-      assert.equal(p.shown('shared-library-choose-sharing'), Boolean(label), sharing);
-      if (label) assert.equal(p.text('shared-library-choose-sharing'), label);
-      assert.equal(p.shown('organization-share-banner'), sharing === 'ask', sharing);
+      const p = await page(OPEN({ waiting: [{ id: ACME.id, name: 'Acme', count: 1, reason }] }));
+      assert.equal(
+        p.text('shared-library-waiting'),
+        `1 report for Acme waits on this computer: ${why}.`,
+      );
     }
   });
 
-  it('Scenario: Given reports made for other organizations, when the page loads, then Settings counts those that wait and those that cannot be shared', async () => {
-    const many = await page(OPEN({ waiting: 4, stranded: 2 }));
+  it('Scenario: Given nothing waits, when the menu opens, then neither it nor Settings says anything', async () => {
+    const p = await page(OPEN());
+    assert.equal(p.shown('shared-library-waiting'), false);
+    await p.click('organization-menu-button');
     assert.equal(
-      many.text('shared-library-waiting'),
-      '4 reports made for your other organizations wait until you switch back to them.',
+      p.items().some(item => item.textContent.includes('waiting')),
+      false,
     );
-    assert.equal(
-      many.text('shared-library-stranded'),
-      '2 reports made for an organization you are no longer in, or for another project, stay on this computer and cannot be shared.',
-    );
-    const one = await page(OPEN({ waiting: 1, stranded: 1 }));
-    assert.match(one.text('shared-library-waiting'), /^1 report .* waits until/);
-    assert.match(one.text('shared-library-stranded'), /^1 report .* stays on this computer/);
-    const none = await page(OPEN());
-    assert.equal(none.shown('shared-library-waiting'), false);
-    assert.equal(none.shown('shared-library-stranded'), false);
   });
 });
 
 describe('Feature: lost access is said, and nothing opens by itself', () => {
   it('Scenario: Given a lost organization, when the page loads, then the page and Settings say so and offer the others', async () => {
     const p = await page(status({ lost: { id: ACME.id, name: 'Acme' }, list: [BETA] }));
-    const said = 'You no longer have access to Acme. Reports saved on this computer are unchanged.';
+    const said = 'You no longer have access to Acme. What you made for it stays there.';
     assert.equal(p.shown('organization-lost'), true);
     assert.equal(p.text('organization-lost-text'), said);
     assert.equal(p.text('shared-library-lost'), said);
@@ -954,10 +992,10 @@ describe('Feature: Check for invitations', () => {
     const p = await page(OPEN(), {
       table: { 'POST /api/shared-library/sign-in': response(started) },
     });
-    p.state.now += 6 * MINUTE;
+    p.state.now += MINUTE;
     await p.choose('Check for invitations…');
     assert.equal(p.text('organization-title'), 'Check for invitations');
-    assert.deepEqual(p.sent(ROUTE('refresh')), [{}]);
+    assert.deepEqual(p.sent(ROUTE('refresh')), [{ now: true }]);
     assert.equal(
       p.text('organization-message'),
       'Nothing new yet. If someone invited your GitHub username, sign in with GitHub again to pick it up.',
@@ -969,25 +1007,26 @@ describe('Feature: Check for invitations', () => {
     assert.equal(p.reloads(), 0);
   });
 
-  it('Scenario: Given an answer under 5 minutes old, when it is checked, then the page does not claim that it asked: it says when the list was read', async () => {
+  it('Scenario: Given a check a moment ago, when it is checked again, then the page does not claim that it asked: it says when the list was read; after 15 seconds it asks', async () => {
     const p = await page(OPEN());
+    await p.choose('Check for invitations…');
+    assert.match(p.text('organization-message'), /^Nothing new yet\./);
     p.state.status = OPEN({ list: [ACME, entry('Gamma', { accepted: false })] });
-    p.state.now += 2 * MINUTE;
+    p.state.now += 10_000;
     await p.choose('Check for invitations…');
     const at = new Date(NOW).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     assert.equal(
       p.text('organization-message'),
-      `Your invitations were last read at ${at}, and they are read at most every 5 minutes. Try again in a few minutes, or sign in with GitHub again to check now.`,
+      `Your invitations were last read at ${at}, and they are read at most every 15 seconds. Try again in a moment, or sign in with GitHub again to check now.`,
     );
     assert.equal(p.shown('organization-sign-in-again'), true);
-    p.state.now += 4 * MINUTE;
+    p.state.now += 6_000;
     await p.choose('Check for invitations…');
     assert.equal(p.text('organization-title'), 'Join Gamma?');
   });
 
   it('Scenario: Given an invitation, when it is checked from the create screen, then it shows', async () => {
     const p = await page(status({ screen: 'create' }));
-    p.state.now += 6 * MINUTE;
     p.state.status = status({ screen: 'invitation', list: [INVITED] });
     await p.click('organization-create-check');
     assert.deepEqual(p.parts(), ['invitation']);
@@ -997,7 +1036,6 @@ describe('Feature: Check for invitations', () => {
   it('Scenario: Given a project that cannot be reached, when it is checked, then it says so', async () => {
     const p = await page(status({ screen: 'create' }));
     p.state.status = status({ state: 'offline' });
-    p.state.now += 6 * MINUTE;
     await p.click('organization-create-check');
     assert.match(p.text('organization-message'), /cannot be reached right now/);
     assert.equal(p.shown('organization-sign-in-again'), false);
@@ -1033,9 +1071,27 @@ describe('Feature: the page checks by itself, and loads again only for another o
     assert.equal(await p.minute(), 1);
   });
 
-  it('Scenario: Given no organization open, when minutes pass, then nothing is checked', async () => {
-    const p = await page(status({ notNow: true, list: [ACME] }));
-    assert.equal(await p.minute(), 0);
+  it('Scenario: Given no organization open, when another window opens one, then the page finds out at its next check or focus from the local server alone, and loads again', async () => {
+    for (const ask of ['minute', 'focus']) {
+      const p = await page(status({ notNow: true, list: [ACME] }));
+      const asked = p.requests.length;
+      await p[ask]();
+      assert.equal(p.reloads(), 0);
+      p.state.status = OPEN();
+      await p[ask]();
+      assert.deepEqual(p.names().slice(asked), [STATUS, STATUS], ask);
+      assert.equal(p.reloads(), 1, ask);
+    }
+  });
+
+  it('Scenario: Given Acme open, when another window opens Beta or none, then the page finds out as it takes the focus, without asking the project', async () => {
+    for (const other of [OPEN({ active: BETA }), status({ notNow: true, list: [ACME] })]) {
+      const p = await page(OPEN());
+      p.state.status = other;
+      await p.focus();
+      assert.deepEqual(p.names(), [STATUS]);
+      assert.equal(p.reloads(), 1);
+    }
   });
 
   it('Scenario: Given two tabs, when Beta is opened in one, then the other loads again at its next check, and the page it becomes does not', async () => {
@@ -1065,7 +1121,7 @@ describe('Feature: the page checks by itself, and loads again only for another o
     const p = await page(OPEN());
     for (const change of [
       { state: 'offline' },
-      { sharing: 'on', earlier: 2 },
+      { waiting: [{ id: ACME.id, name: 'Acme', count: 2, reason: 'offline' }] },
       { active: { ...ACME, role: 'viewer', name: 'Acme Ltd' } },
       { list: [ACME] },
     ]) {
@@ -1148,7 +1204,7 @@ describe('Feature: a page that loads again never stops a review that runs in it'
   it('Scenario: Given a review running, when another window opens Beta, then the page says so and loads again once the review ends', async () => {
     const p = await page(OPEN());
     await p.review(true);
-    p.state.status = OPEN({ active: BETA, sharing: 'ask' });
+    p.state.status = OPEN({ active: BETA });
     await p.minute();
     await p.minute();
     assert.equal(p.reloads(), 0);
@@ -1183,13 +1239,13 @@ describe('Feature: a page that loads again never stops a review that runs in it'
   });
 
   it('Scenario: Given an answer in the dialog while a review runs, when it is saved, then the dialog closes; and the page can be loaded at once', async () => {
-    const p = await page(OPEN({ sharing: 'ask' }), {
-      table: { [ROUTE('share')]: response(OPEN({ sharing: 'on' })) },
+    const p = await page(status({ screen: 'invitation', list: [INVITED] }), {
+      table: { [ROUTE('accept')]: response(OPEN()) },
     });
     await p.review(true);
-    await p.click('organization-share-new');
+    await p.click('organization-accept');
     assert.equal(p.open(), false);
-    assert.equal(p.text('organization-held-text'), HELD);
+    assert.equal(p.text('organization-held-text'), `Acme is open now. ${HELD}`);
     await p.choose('Create organization…');
     assert.equal(p.open(), true, 'the page works on');
     p.node('organization-dialog').close();

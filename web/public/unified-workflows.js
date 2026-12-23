@@ -128,7 +128,12 @@
     start.type = 'submit';
     const error = node('p');
     error.setAttribute('role', 'alert');
-    form.append(start, error);
+    // Where the results go: shared-organizations.js writes it while an organization is open.
+    const results = node('p');
+    results.className = 'results-line';
+    results.dataset.organizationResults = '';
+    results.hidden = true;
+    form.append(results, start, error);
     root.append(form);
     const upload = node('button', 'Upload a scan report →');
     upload.type = 'button';
@@ -173,6 +178,7 @@
           ...(source.value.trim()
             ? { sourceUrl: source.value.trim(), sourceBranch: branch.value.trim() }
             : {}),
+          ...window.ThreatlintProfile?.startsFor?.(),
         });
         navigate('scanimport');
         document.dispatchEvent(new CustomEvent('threatlint:triage-accepted', { detail: result }));

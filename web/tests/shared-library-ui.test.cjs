@@ -1395,7 +1395,7 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
       assert.equal(p.document.activeElement, p.node('welcome-sign-in'));
       assert.equal(
         p.node('welcome-footnote').textContent,
-        `Signing in opens GitHub in your browser. Shared reports are stored in the Supabase project ${PROJECT}.`,
+        `Signing in opens GitHub in your browser. Your team’s reports are stored in the Supabase project ${PROJECT}.`,
       );
       assert.equal(p.shown('web-signin'), true);
       assert.equal(p.shown('web-profile'), false);
@@ -1403,13 +1403,13 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
       assert.equal(p.shown('shared-library-sign-in'), false, 'no email form');
       assert.equal(
         p.node('shared-library-lead').textContent,
-        'Sign in with GitHub to share your findings and reports with every member of your team’s library, and to see theirs. Without signing in, everything stays on this computer.',
+        'Sign in with GitHub to work with your team: everyone in it sees the same findings and reports. Without signing in, everything stays on this computer.',
       );
       assert.equal(p.shown('shared-library-banner'), false, 'the welcome replaces the banner');
       const markup = publicSource('index.html');
       for (const words of [
         'Welcome to Threatlint',
-        'Use your organization’s shared reports.',
+        'Work with your team and see the same findings and reports.',
         'Continue without signing in',
         'Your reports stay on this computer.',
       ])
@@ -2606,7 +2606,6 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
                 canCreate: true,
                 notNow: false,
                 lost: null,
-                sharing: null,
                 ...organization,
               },
             }
@@ -2642,45 +2641,26 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         'You are not using an organization, so your reports stay on this computer.',
       ],
       ['no answer of the project yet', { state: 'checking' }, 'Checking your organizations…'],
-      [
-        'Acme open before sharing exists',
-        { active: ACME, sharing: 'later' },
-        'Acme is open. Sharing reports with Acme arrives in a later update. Your reports stay on this computer.',
-      ],
-      [
-        'Acme open and no answer about sharing',
-        { active: ACME, sharing: 'ask' },
-        'Choose whether to share the reports you save on this computer with Acme.',
-      ],
-      [
-        'sharing on',
-        { active: ACME, sharing: 'on' },
-        'New reports from this computer are shared with everyone in Acme.',
-      ],
-      [
-        'sharing off',
-        { active: ACME, sharing: 'off' },
-        'Reports from this computer are not shared with Acme. You can read what others share. Reports shared before stay there.',
-      ],
+      ['Acme open', { active: ACME }, 'Results go to Acme. Everyone in Acme sees them.'],
       [
         'a viewer',
-        { active: { ...ACME, role: 'viewer' }, sharing: 'viewer' },
-        'You are a viewer in Acme: you can read its reports. Your own reports stay on this computer.',
+        { active: { ...ACME, role: 'viewer' } },
+        'You are a viewer in Acme. Viewers see everything there, but do not start work.',
       ],
       [
         'a suspended organization',
-        { active: ACME, sharing: 'suspended' },
-        'Acme is suspended by the library owner. You can read its reports; new reports stay on this computer.',
+        { active: ACME, list: [{ ...ACME, accepted: true, suspended: true }] },
+        'Acme is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.',
       ],
       [
         'an organization that cannot be reached',
-        { active: ACME, sharing: 'on', state: 'offline' },
-        'New reports from this computer are shared with everyone in Acme. Acme cannot be reached right now.',
+        { active: ACME, state: 'offline' },
+        'Results go to Acme. Everyone in Acme sees them. Acme cannot be reached right now.',
       ],
       [
         'a name with markup',
-        { active: { ...ACME, name: '<img onerror>' }, sharing: 'on' },
-        'New reports from this computer are shared with everyone in <img onerror>.',
+        { active: { ...ACME, name: '<img onerror>' } },
+        'Results go to <img onerror>. Everyone in <img onerror> sees them.',
       ],
     ])
       it(`Scenario: Given ${what}, when the page loads, then Settings says what it means for this computer's reports, as text`, async () => {
@@ -2690,17 +2670,15 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         assert.equal(line.children.length, 0);
       });
 
-    it('Scenario: Given an open organization, when the page loads, then Sync now, the last sync and the unpublished count show only while sharing is on', async () => {
-      for (const [sharing, publishes] of [
-        ['on', true],
-        ['ask', false],
-        ['off', false],
-        ['viewer', false],
-        ['suspended', false],
+    it('Scenario: Given an open organization, when the page loads, then Sync now, the last sync and the unpublished count show only where the person may publish', async () => {
+      for (const [what, organization, publishes] of [
+        ['an analyst', {}, true],
+        ['a viewer', { active: { ...ACME, role: 'viewer' } }, false],
+        ['suspended', { list: [{ ...ACME, accepted: true, suspended: true }] }, false],
       ]) {
         const p = await page({
           first: onOrganizations(
-            { active: ACME, sharing },
+            { active: ACME, ...organization },
             {
               active: true,
               user: { id: '583231', name: 'The Octocat', email: '' },
@@ -2714,9 +2692,9 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
             }),
           },
         });
-        assert.equal(p.shown('shared-library-sync'), publishes, sharing);
-        assert.equal(p.node('shared-library-last-sync').textContent !== '', publishes, sharing);
-        assert.equal(p.shown('shared-library-unpublished'), publishes, sharing);
+        assert.equal(p.shown('shared-library-sync'), publishes, what);
+        assert.equal(p.node('shared-library-last-sync').textContent !== '', publishes, what);
+        assert.equal(p.shown('shared-library-unpublished'), publishes, what);
         if (publishes)
           assert.equal(
             p.node('shared-library-unpublished').textContent,
@@ -2725,8 +2703,35 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
       }
     });
 
+    it('Scenario: Given an open organization, when its deliveries are looked at, then they are said to be done only while nothing waits for it, and Sync now speaks of deliveries, not of sharing', async () => {
+      const member = { active: true, user: { id: '583231', name: 'The Octocat', email: '' } };
+      const waits = id => [{ id, name: 'X', count: 1, reason: 'offline' }];
+      const DONE = 'Everything made here for Acme is delivered.';
+      for (const [waiting, said] of [
+        [[], DONE],
+        [waits('org_beta'), DONE],
+        [waits(ACME.id), ''],
+      ]) {
+        const first = onOrganizations({ active: ACME, waiting }, member);
+        const p = await page({
+          first,
+          table: { 'POST /api/shared-library/sync': response(first) },
+        });
+        assert.equal(p.node('shared-library-last-sync').textContent, said);
+        assert.match(
+          p.node('shared-library-privacy').textContent,
+          /^Your team’s reports are stored/,
+        );
+        await p.click('shared-library-sync');
+        assert.equal(
+          p.node('shared-library-status').textContent,
+          'Sync started. Reports that wait are delivered in the background.',
+        );
+      }
+    });
+
     it('Scenario: Given the GitHub method, when the page loads, then the seam for shared-organizations.js is there and announced once, and with the email code it is not', async () => {
-      const first = onOrganizations({ active: ACME, sharing: 'on' });
+      const first = onOrganizations({ active: ACME });
       const later = onOrganizations({ active: null, notNow: true });
       const p = await page({
         first,
@@ -2746,15 +2751,18 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         'onStatus',
         'openDialog',
         'reload',
+        'resultsLine',
         'signIn',
         'status',
       ]);
       assert.deepEqual(plain(seam.status()), plain(first));
+      assert.equal(seam.resultsLine(), 'Results go to Acme. Everyone in Acme sees them.');
       assert.deepEqual(p.announced, ['threatlint:shared-library-ready']);
       const told = [];
       const stop = seam.onStatus(value => told.push(value.organization.notNow));
       await seam.api('/api/shared-library/organizations/not-now', {});
       assert.equal(seam.status().organization.notNow, true, 'an answered status is shown');
+      assert.equal(seam.resultsLine(), '');
       assert.match(p.node('shared-library-identity').textContent, /not using an organization/);
       assert.deepEqual(told, [true]);
       await assert.rejects(

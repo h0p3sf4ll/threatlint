@@ -79,7 +79,8 @@
  * The role in the URL must be a superuser, as a throwaway container's default user is: each database
  * threatlint_supabase_<hex> is created for one scenario and dropped afterwards, and the cluster roles
  * anon, authenticated and service_role (NOLOGIN; service_role BYPASSRLS, as Supabase has it) are
- * created once when missing and left in place.
+ * created once when missing and left in place. A scenario's database is a copy of one that this process
+ * made and migrated for the first scenario that needed those migrations; it is dropped at the end.
  *
  * Organizations (migration 0004, deploy/supabase/organizations-contract.md): supabaseDatabase(t,
  * { migrations: ['0001', '0002', '0003', '0004'] }) applies the listed migrations in order and the
@@ -90,10 +91,29 @@
  * twice. The helpers below act as a person (asPerson: SET LOCAL ROLE authenticated with the claims
  * PostgREST sets) or as the gateway (asGateway: SET LOCAL ROLE threatlint_gateway), record a GitHub
  * sign-in (addGithubPerson, signInAgain) and upload through the storage policies (uploadAs).
+ *
+ * supabaseProject(t, { migrations, people }) serves such a database as a project whose people sign in
+ * with GitHub (without migrations it is the project above, unchanged). people are GitHub accounts
+ * ({ githubId, login, name, email, userId }); userId is the Supabase user their first sign-in makes.
+ * The project has, besides:
+ *
+ *   project.config, project.env   the project with the GitHub sign-in method
+ *   project.authorize(url, { user })   the browser at the authorize URL, GitHub having answered as
+ *                     user: { status: 302, location: <redirect_to>?code=<code> }. Supabase Auth
+ *                     records the sign-in then: the first makes the auth.users row and its github
+ *                     identity, each later one rewrites the identity and moves its updated_at
+ *   project.signIn(person)   the same sign-in on another device: an access token
+ *   GET /auth/v1/settings (GitHub is offered) and POST /auth/v1/token?grant_type=pkce { auth_code,
+ *                     code_verifier }: a session once per code, else 404 flow_state_not_found, 422
+ *                     flow_state_expired (300 s), 400 bad_code_verifier. Its user has the identities
+ *
+ * Its token claims say app_metadata.provider github. Times in answers are UTC, as on Supabase; the
+ * database's clock is the server's, which project.advance does not move (ageObjects ages files).
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { after } = require('node:test');
 
 const DATABASE_URL = process.env.THREATLINT_TEST_DATABASE_URL || '';
 
@@ -271,6 +291,59 @@ GRANT ALL ON storage.objects, storage.buckets TO service_role;
 CREATE PUBLICATION supabase_realtime;
 `;
 
+/** The server's address with database name for the path. */
+const urlOf = name => Object.assign(new URL(DATABASE_URL), { pathname: `/${name}` }).href;
+const newName = () => `threatlint_supabase_${crypto.randomBytes(6).toString('hex')}`;
+
+/** One statement of the server's own (a database made or dropped), on a connection that ends. */
+async function onServer(...queries) {
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: DATABASE_URL });
+  await client.connect();
+  try {
+    for (const sql of queries) await client.query(sql);
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * The migrated databases the scenarios of this process are copies of, by their migrations: applying
+ * them takes a second or more, a copy a tenth of that. Nothing connects to one once it is made. They
+ * are dropped when the process' tests have ended.
+ */
+const prepared = new Map();
+after(async () => {
+  for (const name of await Promise.allSettled(prepared.values()))
+    if (name.value) await onServer(`DROP DATABASE IF EXISTS ${name.value} WITH (FORCE)`);
+});
+
+async function prepare(migrations) {
+  const { Client } = require('pg');
+  const name = newName();
+  await onServer(
+    ROLES,
+    ...(migrations ? ORGANIZATION_ROLES : []),
+    `CREATE DATABASE ${name} TEMPLATE template0 ENCODING 'UTF8'`,
+  );
+  const client = new Client({ connectionString: urlOf(name), options: '-c timezone=UTC' });
+  try {
+    await client.connect();
+    await client.query(SUPABASE_STUB);
+    if (migrations) await client.query(ORGANIZATIONS_STUB);
+    const applied = migrations
+      ? [...migrations, ...migrations.slice(-1)]
+      : [...DEFAULT_MIGRATIONS, ...DEFAULT_MIGRATIONS];
+    for (const version of applied) await client.query(migrationSql(version));
+  } catch (error) {
+    await client.end();
+    await onServer(`DROP DATABASE ${name} WITH (FORCE)`);
+    throw error;
+  }
+  await client.end();
+  return name;
+}
+
 /**
  * A new database with the Supabase stub and the default migrations (0001 to 0003) applied twice;
  * dropped after the scenario (t.after). db.query runs as the connecting superuser; db.pool is for
@@ -283,16 +356,15 @@ CREATE PUBLICATION supabase_realtime;
  */
 async function supabaseDatabase(t, options = {}) {
   const { Pool } = require('pg');
-  const organizations = options.migrations !== undefined;
-  const migrations = organizations ? [...options.migrations] : [...DEFAULT_MIGRATIONS];
-  const name = `threatlint_supabase_${crypto.randomBytes(6).toString('hex')}`;
+  const { migrations } = options;
+  const key = JSON.stringify(migrations ?? null);
+  if (!prepared.has(key)) prepared.set(key, prepare(migrations));
+  const template = await prepared.get(key);
+  const name = newName();
   const admin = new Pool({ connectionString: DATABASE_URL, max: 1 });
-  await admin.query(ROLES);
-  if (organizations) for (const roles of ORGANIZATION_ROLES) await admin.query(roles);
-  await admin.query(`CREATE DATABASE ${name} TEMPLATE template0 ENCODING 'UTF8'`);
-  const url = new URL(DATABASE_URL);
-  url.pathname = `/${name}`;
-  const pool = new Pool({ connectionString: url.href, max: 8 });
+  await admin.query(`CREATE DATABASE ${name} TEMPLATE ${template}`);
+  // Supabase's databases run in UTC, whatever this server's own setting is.
+  const pool = new Pool({ connectionString: urlOf(name), max: 8, options: '-c timezone=UTC' });
   // An idle connection that ends (the drop below, a server restart) must not crash the test process;
   // a query on a broken connection still fails where it was made.
   const idleErrors = [];
@@ -327,15 +399,6 @@ async function supabaseDatabase(t, options = {}) {
     },
   };
   t.after(() => db.drop());
-  await pool.query(SUPABASE_STUB);
-  if (organizations) {
-    await pool.query(ORGANIZATIONS_STUB);
-    for (const version of migrations) await db.migrate(version);
-    if (migrations.length) await db.migrate(migrations.at(-1));
-  } else {
-    await db.migrate();
-    await db.migrate();
-  }
   return db;
 }
 
@@ -542,6 +605,8 @@ const PROJECT_ENV = Object.freeze({
   THREATLINT_SUPABASE_URL: PROJECT_URL,
   THREATLINT_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY,
 });
+/** GoTrue forgets a PKCE flow this long after /authorize. */
+const FLOW_MS = 300_000;
 const BUCKET = 'threatlint-reports';
 /** Storage's own upload ceiling (FILE_SIZE_LIMIT), under any bucket's file_size_limit. */
 const GLOBAL_FILE_SIZE_LIMIT = 50 * 1024 * 1024;
@@ -585,6 +650,7 @@ function postgrestStatus(code, role) {
  * users: [{ id, email, confirmed = true, anonymous = false }] in auth.users; members: [{ id, name,
  * email }] (each also a user) in threatlint_members. Settings: otpLength (6), otpExpirySeconds
  * (3600), emailFrequencySeconds (60), accessTokenSeconds (3600), reuseIntervalSeconds (10).
+ * migrations and people make a project with organizations (see the header).
  */
 async function supabaseProject(
   t,
@@ -596,9 +662,12 @@ async function supabaseProject(
     emailFrequencySeconds = 60,
     accessTokenSeconds = 3600,
     reuseIntervalSeconds = 10,
+    migrations,
+    people = [],
   } = {},
 ) {
-  const db = await supabaseDatabase(t);
+  const github = migrations !== undefined;
+  const db = await supabaseDatabase(t, github ? { migrations } : {});
   let offset = 0;
   const now = () => Date.now() + offset;
   const project = {
@@ -618,6 +687,8 @@ async function supabaseProject(
   const sessions = new Map();
   const refreshTokens = new Map();
   const accessTokens = new Map();
+  /** PKCE flows GitHub has answered: code -> { challenge, userId, at }. */
+  const flows = new Map();
 
   for (const user of [...users, ...members.filter(m => !users.some(u => u.id === m.id))])
     await addUser(user);
@@ -665,8 +736,22 @@ async function supabaseProject(
        FROM auth.users WHERE id = $1`,
       [id],
     );
+    if (rows[0] && github) rows[0].identities = await identitiesOf(id);
     return rows[0] || null;
   }
+
+  /** A user's identities as GoTrue answers them: id is the provider's account number. */
+  async function identitiesOf(userId) {
+    const { rows } = await db.query(
+      `SELECT id::text AS identity_id, provider_id AS id, user_id::text, identity_data, provider,
+         last_sign_in_at, created_at, updated_at, email
+       FROM auth.identities WHERE user_id = $1 ORDER BY created_at, id`,
+      [userId],
+    );
+    return rows;
+  }
+
+  const appMetadata = provider => ({ provider, providers: [provider] });
 
   /** A new access token of session for user, and the answer GoTrue gives with refreshToken. */
   function sessionAnswer(user, session, refreshToken) {
@@ -676,6 +761,7 @@ async function supabaseProject(
       userId: user.id,
       sessionId: session.id,
       email: user.email,
+      provider: github ? 'github' : 'email',
       issuedAt,
       expiresAt: (issuedAt + accessTokenSeconds) * 1000,
     });
@@ -691,8 +777,9 @@ async function supabaseProject(
         role: 'authenticated',
         email: user.email,
         email_confirmed_at: new Date(now()).toISOString(),
-        app_metadata: { provider: 'email', providers: ['email'] },
+        app_metadata: appMetadata(github ? 'github' : 'email'),
         user_metadata: {},
+        ...(user.identities ? { identities: user.identities } : {}),
         is_anonymous: false,
       },
     };
@@ -771,12 +858,58 @@ async function supabaseProject(
       return expired();
     // A code is used once.
     otps.set(user.id, { code: null, sentAt: sent.sentAt });
+    return json(200, newSession(user));
+  }
+
+  // ── GitHub sign-ins (a project with migrations and people) ──
+
+  /** What Supabase Auth records once GitHub has answered as person. */
+  async function githubSignIn(person) {
+    if (!people.some(({ githubId }) => String(githubId) === String(person.githubId)))
+      throw new TypeError(`@${person.login} is not one of the project's people`);
+    const { login, name, email } = person;
+    if (await userById(person.userId)) await signInAgain(db, person, { login, name, email });
+    else await addGithubPerson(db, person);
+  }
+
+  function newSession(user) {
     const session = { id: crypto.randomUUID(), userId: user.id, active: null };
     sessions.set(session.id, session);
-    return json(200, sessionAnswer(user, session, grantRefreshToken(session)));
+    return sessionAnswer(user, session, grantRefreshToken(session));
+  }
+
+  async function exchange(headers, body) {
+    if (!body.auth_code || !body.code_verifier)
+      return authError(headers, 400, 'validation_failed', 'invalid request');
+    const flow = flows.get(body.auth_code);
+    if (!flow)
+      return authError(
+        headers,
+        404,
+        'flow_state_not_found',
+        'invalid flow state, no valid flow state found',
+      );
+    if (now() - flow.at > FLOW_MS)
+      return authError(
+        headers,
+        422,
+        'flow_state_expired',
+        'invalid flow state, flow state has expired',
+      );
+    const challenge = crypto.createHash('sha256').update(body.code_verifier).digest('base64url');
+    if (challenge !== flow.challenge)
+      return authError(
+        headers,
+        400,
+        'bad_code_verifier',
+        'code challenge does not match previously saved code verifier',
+      );
+    flows.delete(body.auth_code);
+    return json(200, newSession(await userById(flow.userId)));
   }
 
   async function token(headers, url, body) {
+    if (github && url.searchParams.get('grant_type') === 'pkce') return exchange(headers, body);
     if (url.searchParams.get('grant_type') !== 'refresh_token')
       return authError(headers, 400, 'validation_failed', 'unsupported_grant_type');
     const presented = typeof body.refresh_token === 'string' ? body.refresh_token : '';
@@ -862,6 +995,8 @@ async function supabaseProject(
     if (method === 'POST' && route === '/verify') return verify(headers, body);
     if (method === 'POST' && route === '/token') return token(headers, url, body);
     if (method === 'POST' && route === '/logout') return logout(headers, url);
+    if (github && method === 'GET' && route === '/settings')
+      return json(200, { external: { github: true, email: false }, disable_signup: false });
     return authError(headers, 404, 'not_found', 'Not found');
   }
 
@@ -887,11 +1022,11 @@ async function supabaseProject(
         iat: entry.issuedAt,
         email: entry.email,
         phone: '',
-        app_metadata: { provider: 'email', providers: ['email'] },
+        app_metadata: appMetadata(entry.provider),
         user_metadata: {},
         role: 'authenticated',
         aal: 'aal1',
-        amr: [{ method: 'otp', timestamp: entry.issuedAt }],
+        amr: [{ method: github ? 'oauth' : 'otp', timestamp: entry.issuedAt }],
         session_id: entry.sessionId,
         is_anonymous: false,
       },
@@ -974,17 +1109,26 @@ async function supabaseProject(
     );
   }
 
+  /** PostgREST's answer when no function has this name and these argument names. */
+  function noFunction(name, keys) {
+    const listed = keys.join(', ');
+    return restError(404, {
+      code: 'PGRST202',
+      message: `Could not find the function public.${name}${listed ? `(${listed})` : ' without parameters'} in the schema cache`,
+      details: `Searched for the function public.${name}${
+        listed ? ` with parameter${keys.length > 1 ? 's' : ''} ${listed}` : ' without parameters'
+      } or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.`,
+    });
+  }
+
   async function rpc(name, body, who) {
-    if (!IDENTIFIER.test(name))
-      return restError(404, {
-        code: 'PGRST202',
-        message: `Could not find the function public.${name}`,
-      });
     const args = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
     const keys = Object.keys(args).sort();
+    if (!IDENTIFIER.test(name)) return noFunction(name, keys);
     const { rows: overloads } = await db.query(
       `SELECT coalesce(p.proargnames, '{}') AS names, p.pronargs AS count,
          p.pronargdefaults AS defaults, coalesce(p.proconfig, '{}') AS config,
+         p.provolatile <> 'v' AS readonly, p.prorettype = 'void'::regtype AS void,
          array(SELECT format_type(a.type, NULL) FROM unnest(p.proargtypes) WITH ORDINALITY AS a(type, n)
                ORDER BY a.n) AS types
        FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1`,
@@ -995,12 +1139,7 @@ async function supabaseProject(
       const required = names.slice(0, overload.count - overload.defaults);
       return keys.every(key => names.includes(key)) && required.every(key => keys.includes(key));
     });
-    if (!chosen)
-      return restError(404, {
-        code: 'PGRST202',
-        message: `Could not find the function public.${name}(${keys.join(', ')}) in the schema cache`,
-        hint: null,
-      });
+    if (!chosen) return noFunction(name, keys);
     const names = chosen.names.slice(0, chosen.count);
     const used = names.filter(key => keys.includes(key));
     for (const key of used)
@@ -1019,8 +1158,14 @@ async function supabaseProject(
       const result = await asRole(
         who,
         client => client.query(sql, used.length ? [JSON.stringify(args)] : []),
-        { target: `/rpc/${name}`, statementTimeout: hoisted || null },
+        {
+          // PostgREST runs a stable or immutable function in a read-only transaction, POST or not.
+          readOnly: chosen.readonly,
+          target: `/rpc/${name}`,
+          statementTimeout: hoisted || null,
+        },
       );
+      if (chosen.void) return new Response(null, { status: 204 });
       const text = result.rows[0]?.result;
       return new Response(text ?? 'null', {
         status: 200,
@@ -1206,6 +1351,9 @@ async function supabaseProject(
       httpStatusCode: 200,
     };
     const owner = who.claims.sub || null;
+    // Custom metadata comes base64-encoded; an upload without any writes {}.
+    const custom = headers.get('x-metadata');
+    const userMetadata = custom ? Buffer.from(custom, 'base64').toString('utf8') : '{}';
     let row;
     try {
       row = await asRole(
@@ -1214,10 +1362,10 @@ async function supabaseProject(
           (
             await client.query(
               `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata, user_metadata)
-               VALUES ($1, $2, $3, $4, '{}'::jsonb)
+               VALUES ($1, $2, $3, $4, $5)
                ${upsert ? 'ON CONFLICT (bucket_id, name) DO UPDATE SET owner_id = excluded.owner_id, metadata = excluded.metadata, user_metadata = excluded.user_metadata, updated_at = now()' : ''}
                RETURNING id`,
-              [bucketId, name, owner, JSON.stringify(metadata)],
+              [bucketId, name, owner, JSON.stringify(metadata), userMetadata],
             )
           ).rows[0],
         { target: `/object/${bucketId}/${name}` },
@@ -1412,6 +1560,40 @@ async function supabaseProject(
   /** The threatlint_reports row of id (as the project owner sees it), or null. */
   project.reportRow = async id =>
     (await db.query('SELECT * FROM public.threatlint_reports WHERE id = $1', [id])).rows[0] || null;
+  if (github) {
+    project.env = Object.freeze({ ...PROJECT_ENV, THREATLINT_SUPABASE_SIGN_IN: 'github' });
+    project.config = Object.freeze({
+      url: PROJECT_URL,
+      key: PUBLISHABLE_KEY,
+      host: new URL(PROJECT_URL).host,
+      signIn: 'github',
+    });
+    project.authorize = async (target, { user }) => {
+      const url = new URL(target);
+      const query = url.searchParams;
+      if (url.origin !== PROJECT_URL || url.pathname !== '/auth/v1/authorize')
+        throw new TypeError(`not the project's authorize URL: ${url.origin}${url.pathname}`);
+      const challenge = query.get('code_challenge');
+      if (
+        query.get('provider') !== 'github' ||
+        !challenge ||
+        String(query.get('code_challenge_method')).toLowerCase() !== 's256'
+      )
+        return { status: 400, location: null };
+      // GoTrue accepts an IP-literal loopback redirect without an allow-list entry.
+      const back = query.get('redirect_to') || '';
+      if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(back))
+        return { status: 302, location: 'https://threatlint.example/' };
+      await githubSignIn(user);
+      const code = crypto.randomUUID();
+      flows.set(code, { challenge, userId: user.userId, at: now() });
+      return { status: 302, location: `${back}?${new URLSearchParams({ code })}` };
+    };
+    project.signIn = async person => {
+      await githubSignIn(person);
+      return newSession(await userById(person.userId)).access_token;
+    };
+  }
   project.addUser = addUser;
   project.addMember = addMember;
   project.removeMember = id =>

@@ -1404,18 +1404,6 @@ function createSharedSession({
     return organizationRecord(who);
   }
 
-  /**
-   * Whether this person may choose to share reports saved here earlier: the sharing rule, applied
-   * now. false on a restricted store, and for a sign-in that is not the current one.
-   */
-  function mayShareEarlier(who) {
-    if (!isCurrent(who)) return false;
-    const wasRestricted = restrictedNow();
-    const restricted = applyRule(storedPerson(), { record: false });
-    if (restricted && !wasRestricted) emit();
-    return !restricted;
-  }
-
   /** Which library the project runs, as the stored sign-in knows it: '0001', '0004' or null. */
   function schema() {
     return pin() ? active().schema : null;
@@ -2336,7 +2324,6 @@ function createSharedSession({
     schema,
     organizationRecord,
     updateOrganizationRecord,
-    mayShareEarlier,
     onSynced,
     onPerson,
     checkMembership,

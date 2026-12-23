@@ -1,6 +1,21 @@
 'use strict';
 
-/** Persists agent output as Markdown and a readable PDF inside the workbench store. */
+/**
+ * Persists agent output as Markdown and a readable PDF inside the workbench store.
+ *
+ * Organizations (lib/shared-library, a 0004 project only). Work belongs to the organization that is
+ * open when it starts, and so does its report. Whoever starts work (a review run, a scanner batch, an
+ * import, an MCP save) calls startWork() before it waits for anything, keeps the answer, and passes it
+ * to save() as context. save() writes it into the report as its stamp, report.organization =
+ * { project, githubId, org, at }: the project's host, the person's GitHub number, the organization and
+ * when it was written. A switch, a sign-out or another person signing in meanwhile changes nothing.
+ * Work that a page starts names the organization the page shows, and is refused (409
+ * organization_changed) when another one is open: the page told the person where the results go.
+ *
+ * A report without a stamp is the person's own work and is never delivered to an organization. That
+ * is also what a save without a context makes: it never falls back to the organization open at that
+ * moment. Nothing here changes or removes a stamp, and metadata() leaves it out, so no page sees it.
+ */
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -34,8 +49,39 @@ async function convertMarkdownToPdf(mdPath, pdfPath) {
   );
 }
 
-function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {}) {
+/** A project's host, a GitHub number and an organization id, as lib/shared-library checks them. */
+const PROJECT = /^[a-z0-9._:[\]-]{1,260}$/;
+const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
+const ORG_ID = /^org_[A-Za-z0-9]{1,128}$/;
+const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
+
+/** value as a stamp of its own four fields, or null when any of them is not valid. */
+function stampFrom(value) {
+  if (!value || typeof value !== 'object') return null;
+  const { project, githubId, org, at } = value;
+  if (!matches(PROJECT, project) || !matches(GITHUB_ID, githubId) || !matches(ORG_ID, org))
+    return null;
+  return Number.isSafeInteger(at) && at >= 0 ? { project, githubId, org, at } : null;
+}
+
+/**
+ * workContext(named) -> { project, githubId, org } or null: the organization that is open now, with
+ * the person (lib/shared-library/organizations.cjs). It throws for a viewer, who starts no work, and
+ * for a page that names another organization.
+ */
+function createReportWriter(
+  store,
+  { convertToPdf = convertMarkdownToPdf, workContext = () => null } = {},
+) {
   const reservedTimestamps = new Map();
+
+  /**
+   * What the work that starts now is for: pass it to save(). Null for the person's own work. named is
+   * the organization the page shows that starts it: its id, 'none', or null when it did not say.
+   * Work that no page starts (MCP) leaves it out.
+   */
+  const startWork = named => workContext(named) ?? null;
+
   function directoryFor(sessionId) {
     return store.directory
       ? path.join(store.directory, 'reports', sessionId)
@@ -53,8 +99,18 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
     }
   }
 
-  /** options.title: a descriptive report title (e.g. for an imported scan); options.source: where the findings came from. */
-  async function save(requestedAgentId, markdown, sessionId, { title = null, source = null } = {}) {
+  /**
+   * options.title: a descriptive report title (e.g. for an imported scan); options.source: where the
+   * findings came from; options.context: what startWork() answered when the work started.
+   */
+  async function save(
+    requestedAgentId,
+    markdown,
+    sessionId,
+    { title = null, source = null, context: started = null } = {},
+  ) {
+    const organization = started ? stampFrom({ ...started, at: Date.now() }) : null;
+    if (started && !organization) throw new TypeError('The context of this work is not valid');
     if (!markdown.trim()) throw new Error('The model returned no final report');
     // New reports are saved under the current id, never a retired one.
     const agentId = canonicalAgentId(requestedAgentId);
@@ -89,6 +145,7 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
       conversionNote: hasPdf ? null : PDF_UNAVAILABLE,
       ...(title ? { title: String(title).slice(0, 300) } : {}),
       ...(source ? { source } : {}),
+      ...(organization ? { organization } : {}),
     };
     session.reports.push(report);
     session.reports.sort((a, b) => a.timestamp - b.timestamp);
@@ -206,7 +263,7 @@ function createReportWriter(store, { convertToPdf = convertMarkdownToPdf } = {})
     return true;
   }
 
-  return { save, metadata, find, read, remove };
+  return { startWork, save, metadata, find, read, remove };
 }
 
-module.exports = { createReportWriter };
+module.exports = { createReportWriter, stampFrom };

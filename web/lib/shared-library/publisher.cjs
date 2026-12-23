@@ -5,6 +5,9 @@
  * sync (gateway/library-sync.cjs), unchanged: the member is its only "worker", and the worker calls
  * are in-process calls to this Workbench's local library (lib/report-library.cjs).
  *
+ * Where to is a target (publish-target.cjs): the members' library of migration 0001, which the next
+ * part describes, or the organizations of a 0004 project, which the last part does.
+ *
  *   library     the Supabase repository (repository.cjs): upsert, versions
  *   workers     one member: leaseIfReady(uid) leases this Workbench only while the member is active
  *               (signed in, a member, consent answered); runningIds() is [uid] then, else []
@@ -14,7 +17,7 @@
  *               that they did share keeps being published in its later versions;
  *               /internal/library/report/:id is localLibrary.published(id)
  *   fetchBinary /internal/library/report/:id/:format reads localLibrary.bytes(id, format).path
- *   canPublish  active()
+ *   canPublish  publishing(): signed in, a member, consent answered
  *   user        { id: uid, name, email, company: { organizationId: 'org_shared' } }, so libraryScope
  *               is org:org_shared and libraryOwner the member
  *
@@ -34,7 +37,7 @@
  *   pass of theirs;
  * - when the member becomes active (signed in and consent answered), when the consent is widened to
  *   reports saved earlier, and on syncNow().
- * The outcome of the last complete pass is lastSync() ({ at, published, unchanged, refused, failed }).
+ * The outcome of the last complete pass to the team library is lastSync() ({ at, published, unchanged, refused, failed }).
  * unshared() counts the reports saved here before "share only new reports" was answered, or before
  * the member's latest sign-in, that the team library does not hold for them: they are never
  * published, so the switch says why the team library does not list them. A report the member
@@ -47,6 +50,29 @@
  * other time): a new sign-in narrows what is shared next, never what was shared. A pass reads the
  * member's versions before its manifest when no pass has read them yet for this member and reports
  * saved before shareFrom are here, so the first pass after a launch or a sign-in already lists them.
+ * On a 0004 project (organizations given, and the stored sign-in's schema):
+ * - Reading and publishing are apart. reading() is that an organization is open. Reports go to every
+ *   organization the person may write to (organizations.cjs mayDeliver()), open or not, one pass after
+ *   the other, each only when a report stamped for that person and organization is not there yet, or
+ *   has changed since.
+ * - A pass keeps the target it was leased with. Its manifest lists only the reports with that stamp,
+ *   and the stamp of each is read again right before its upload. A switch changes nothing for it; a
+ *   new sign-in, a lost membership, a viewer's role or a suspension ends it with worker_aborted, and
+ *   nothing is held against a report.
+ * - What a library holds, as each pass reads and publishes it, is kept in the reports
+ *   (report-library.cjs markDelivered()), so what waits here is known without asking the project.
+ *   waiting() answers it for the page: [{ id, name|null, count, reason }], one for each organization
+ *   the signed-in person has undelivered reports for. reason: 'not_member' (removed, left, or invited
+ *   again), 'viewer', 'suspended', 'full' (a quota refused one), 'refused' (its library takes none of
+ *   them), 'offline', or 'sending': they go with one of the next passes.
+ * - Passes start whenever anything about the organizations changes (organizations.onChange), beside
+ *   changed(), syncNow() and the interval.
+ * - A publish refused as suspended or forbidden makes organizations.deliveryRefused read what is true
+ *   now. not_member goes to organizations.lostAccess through the repository's onNotMember.
+ * - The sweep does not need publishing, nor an organization that is open: files left behind count
+ *   toward the person's limit for good. Each run cleans the open organization and one more, the one
+ *   that waited longest, of those they are in and those they left (PersonRecord.left), each at most
+ *   every sweepMs. One they left goes from that list once it has no stale file LEFT_MS later.
  * Nothing runs before start(); close() stops the timers and waits (each bounded by closeWaitMs) for
  * start()'s work, a membership check, a catch-up with its sweep, and the passes in flight.
  */
@@ -54,11 +80,9 @@ const fs = require('node:fs');
 const { HttpError } = require('../http.cjs');
 const { createLibrarySync, SYNC_DEFAULTS } = require('../gateway/library-sync.cjs');
 const { SCOPE } = require('./repository.cjs');
+const { createPublishTargets, passId, ORGANIZATION } = require('./publish-target.cjs');
 const { SupabaseError } = require('./client.cjs');
 
-const ORGANIZATION = 'org_shared';
-/** The member's "worker": this Workbench. library-sync.cjs only hands it back to fetchJson/fetchBinary. */
-const LOCAL = Object.freeze({ local: true });
 const DEFAULTS = Object.freeze({
   debounceMs: 2000,
   intervalMs: 60_000,
@@ -69,6 +93,8 @@ const DEFAULTS = Object.freeze({
 });
 /** Passes after a change: the first, and at most this many more when one joined an older pass. */
 const CATCH_UP_PASSES = 3;
+/** Nothing is uploaded after a loss, and the project lists a stale file an hour after it was written. */
+const LEFT_MS = 65 * 60_000;
 const MANIFEST = '/internal/library/manifest';
 const REPORT = /^\/internal\/library\/report\/([^/]+)(?:\/([^/]+))?$/;
 
@@ -126,6 +152,8 @@ function createSharedPublisher({
   session,
   repository,
   localLibrary,
+  organizations = null,
+  organizationRepository = null,
   now = Date.now,
   log = message => console.error(message),
   timings = {},
@@ -138,16 +166,25 @@ function createSharedPublisher({
   if (typeof localLibrary?.manifest !== 'function')
     throw new TypeError('The shared library publisher needs the local report library');
   const settings = { ...DEFAULTS, ...timings };
-  /** Changes seen (changed()), and how many of them the last manifest read already included. */
-  let changes = 0,
-    included = 0;
-  let lastSync = null,
-    lastSweep = -Infinity,
+  const targets = createPublishTargets({
+    session,
+    repository,
+    localLibrary,
+    organizations,
+    organizationRepository,
+  });
+  /** Changes seen (changed()), and how many of them the last manifest of each place included. */
+  let changes = 0;
+  const included = new Map();
+  /** The outcome of the last complete pass to the team library. */
+  let lastSync = null;
+  let lastSweep = -Infinity,
     lastMembership = -Infinity,
     wasActive = false;
   let debounce = null,
     interval = null,
     unsubscribe = null,
+    unsubscribeOrganizations = null,
     started = false,
     closed = false;
   /** The catch-up in flight (changed(), syncNow(), an interval or becoming active), joined by the rest. */
@@ -160,7 +197,8 @@ function createSharedPublisher({
   /**
    * The ids of the reports the team library held for a member at the last read of their versions
    * (a pass's), and those published since: { memberId, ids }. Kept over a sign-out, so a member who
-   * signs in again is not told that reports they shared are not shared.
+   * signs in again is not told that reports they shared are not shared. An organization's are kept in
+   * the reports.
    */
   let held = null;
   /**
@@ -169,23 +207,25 @@ function createSharedPublisher({
    * a pass asks the team library for them once, as it always did.
    */
   let prefetched = null;
+  /** Why an organization's library refused reports, by id: 'full' (a quota) or 'refused'. */
+  const refusals = new Map();
+  /** While a delivery is written into the reports: that is no change to publish. */
+  let noting = false;
+  /** When each organization is next swept, by the sign-in and its id. */
+  const swept = new Map();
+  /** Work beside the passes that runs now (a sweep, a question), each at most once, by its name. */
+  const beside = new Map();
 
-  /** The signed-in member as library-sync.cjs's session user, or null. */
-  function user() {
-    const member = session.member();
-    if (!member) return null;
-    return {
-      id: member.id,
-      name: member.name,
-      displayName: member.name,
-      email: member.email,
-      company: { organizationId: ORGANIZATION },
-    };
-  }
+  /** Who reads the library the page shows, as library-sync.cjs's session user, or null. */
+  const user = () => targets.reading()?.user ?? null;
 
-  /** Signed in as a member, with the consent question answered. */
-  function active() {
-    return !closed && session.status().active === true && Boolean(session.member());
+  /** Whether reports may be published now, to the team library or to any organization. */
+  const publishing = () => !closed && targets.publishing().length > 0;
+
+  /** The library is the team's: a 0001 member who publishes, or an organization that is open. */
+  function reading() {
+    const target = closed ? null : targets.reading();
+    return target?.kind === 'organization' || target?.canPublish() === true;
   }
 
   /**
@@ -200,27 +240,35 @@ function createSharedPublisher({
     return { id: member.id, origin: session.origin() };
   }
 
+  /** The target passes with this user.id may publish to now, or null. */
+  const find = id => (closed ? null : targets.find(id));
+
   const workers = {
     leaseIfReady(id) {
-      const current = user();
-      if (!current || current.id !== id || !active()) return null;
-      return { worker: LOCAL, user: current, release() {} };
+      const target = find(id);
+      // The "worker" is this Workbench: library-sync.cjs only hands it back to fetchJson/fetchBinary.
+      return target && { worker: target, user: target.user, release() {} };
     },
-    runningIds() {
-      const current = user();
-      return current && active() ? [current.id] : [];
-    },
+    runningIds: () => (closed ? [] : targets.publishing().map(target => target.user.id)),
   };
+
+  /** The library of the pass that publishes or reads versions as this owner in scope. */
+  function passTarget(scope, ownerId) {
+    const target = scope === SCOPE ? targets.members(ownerId) : find(ownerId);
+    if (!target) throw stopped();
+    return target;
+  }
 
   /**
    * The ids the team library holds for the signed-in member, when the manifest starts after the
    * first report could have been saved (since > 0): the reports saved before since among them were
    * shared by an earlier answer, so they stay listed. Read from the library first when no pass has
    * read it yet for this member and this computer holds reports saved before since (the pass then
-   * takes that read as its own, so it still asks the library once); else null.
+   * takes that read as its own, so it still asks the library once); else null. An organization's
+   * stamps say what was made for it, so nothing is asked for one.
    */
-  async function heldEarlier(since) {
-    if (!Number.isFinite(since) || since <= 0) return null;
+  async function heldEarlier(target, since) {
+    if (target.kind !== 'member' || !Number.isFinite(since) || since <= 0) return null;
     const member = session.member();
     if (!member) return null;
     if (held?.memberId !== member.id) {
@@ -233,26 +281,22 @@ function createSharedPublisher({
     return held?.memberId === member.id && held.ids.size ? held.ids : null;
   }
 
-  async function fetchJson(_worker, pathname, { maxBytes = Infinity, signal } = {}) {
+  async function fetchJson(target, pathname, { maxBytes = Infinity, signal } = {}) {
     if (signal?.aborted) throw stopped();
     // Only the pass that read them may take them: an earlier pass that ended before its own read
     // leaves nothing for this one.
     if (pathname === MANIFEST) prefetched = null;
-    const also = pathname === MANIFEST ? await heldEarlier(session.shareFrom()) : null;
+    const also = pathname === MANIFEST ? await heldEarlier(target, session.shareFrom()) : null;
     if (signal?.aborted) throw stopped();
     let value;
     try {
       if (pathname === MANIFEST) {
-        const since = session.shareFrom();
-        included = changes;
-        // Unanswered consent shares nothing (canPublish refuses first; this is the second lock).
-        value = !Number.isFinite(since)
-          ? { reports: [] }
-          : localLibrary.manifest({ since, ...(also && since > 0 ? { also } : {}) });
+        included.set(target.place, changes);
+        value = target.manifest(also);
       } else {
-        const target = reportPath(pathname);
-        if (!target || target.format !== null) throw notFound();
-        value = localLibrary.published(target.id);
+        const wanted = reportPath(pathname);
+        if (!wanted || wanted.format !== null) throw notFound();
+        value = localLibrary.published(wanted.id);
       }
     } catch (error) {
       throw workerFailure(error);
@@ -295,12 +339,75 @@ function createSharedPublisher({
     return { status: 200, contentType, body };
   }
 
+  /** What a refused publish to target's organization says about the organization or the report. */
+  function noteRefusal(target, id, error) {
+    if (target.kind !== 'organization') return;
+    const { pin, org } = target.context;
+    if (error.rejected)
+      refusals.set(id, error.code === 'library_quota_exceeded' ? 'full' : 'refused');
+    else if (!(error instanceof SupabaseError)) return;
+    else if (error.code === 'suspended' || error.code === 'forbidden')
+      void once('reading why a publish was refused', target.place, () =>
+        organizations.deliveryRefused(org, pin, error.code),
+      );
+    else if (error.code === 'not_signed_in')
+      void once('a sync after a refusal', target.place, () => session.syncMe());
+  }
+
+  /** Keeps in the reports what target's organization holds: known maps an id to its version there. */
+  function noteDelivered(target, known) {
+    noting = true;
+    try {
+      localLibrary.markDelivered(target.stamp, known);
+    } catch (error) {
+      // Kept in memory; after a restart the next pass finds out again.
+      log(`Shared library: what was delivered could not be saved (${reasonOf(error)}).`);
+    } finally {
+      noting = false;
+    }
+  }
+
+  /**
+   * Runs work called what for place beside the passes, or joins the one that runs for it. A failure is
+   * logged; never rejects. close() waits for it.
+   */
+  function once(what, place, work) {
+    if (closed) return Promise.resolve();
+    const key = `${what}|${place}`;
+    if (!beside.has(key))
+      beside.set(
+        key,
+        Promise.resolve()
+          .then(work)
+          .catch(error => log(`Shared library: ${what} failed (${reasonOf(error)}).`))
+          .finally(() => beside.delete(key)),
+      );
+    return beside.get(key);
+  }
+
   /** The repository as library-sync.cjs uses it, noting what each read of the versions says. */
   const library = {
     async upsert(scope, owner, report, artifacts) {
-      const result = await repository.upsert(scope, owner, report, artifacts);
+      const target = passTarget(scope, owner?.id);
+      // The last lock: whatever listed it, a report goes only where its own stamp says.
+      if (!target.allows(report.id)) {
+        log(`Shared library: report ${report.id} is not for this organization: not published.`);
+        throw notFound();
+      }
+      let result;
+      try {
+        result = await target.upsert(scope, owner, report, artifacts);
+      } catch (error) {
+        noteRefusal(target, report.id, error);
+        throw error;
+      }
+      if (target.kind === 'organization') {
+        refusals.delete(report.id);
+        const version = result.status === 'deleted' ? 'deleted' : report.version;
+        noteDelivered(target, new Map([[report.id, version]]));
+      }
       // The pass read the versions before it published: the library holds this one now too.
-      if (held && held.memberId === owner?.id) held.ids.add(report.id);
+      else if (held && held.memberId === owner?.id) held.ids.add(report.id);
       return result;
     },
     async versions(scope, ownerId) {
@@ -308,8 +415,10 @@ function createSharedPublisher({
       prefetched = null;
       // Read for this pass's manifest a moment ago: nothing was published since.
       if (early && early.scope === scope && early.ownerId === ownerId) return early.known;
-      const known = await repository.versions(scope, ownerId);
-      held = { memberId: ownerId, ids: new Set(known.keys()) };
+      const target = passTarget(scope, ownerId);
+      const known = await target.versions();
+      if (target.kind === 'organization') noteDelivered(target, known);
+      else held = { memberId: ownerId, ids: new Set(known.keys()) };
       return known;
     },
   };
@@ -319,7 +428,7 @@ function createSharedPublisher({
     workers,
     fetchJson,
     fetchBinary,
-    canPublish: () => active(),
+    canPublish: ({ id }) => find(id) !== null,
     now,
     log,
     closeWaitMs: settings.closeWaitMs,
@@ -331,10 +440,10 @@ function createSharedPublisher({
    * "share only new reports", or before their latest sign-in, and not held by the team library for
    * them (AVIT batch reviews are never listed). 0 unless active, and 0 on a store someone else has
    * used (status restricted, sharing-rule.cjs): those reports can never be shared from it, so
-   * nothing offers to share them.
+   * nothing offers to share them. Always 0 on a 0004 project: waiting() counts there.
    */
   function unshared() {
-    if (!active() || session.status().restricted === true) return 0;
+    if (!publishing() || targets.person() || session.status().restricted === true) return 0;
     const since = session.shareFrom();
     if (!Number.isFinite(since) || since <= 0) return 0;
     const member = session.member();
@@ -352,9 +461,37 @@ function createSharedPublisher({
     }
   }
 
-  /** Keeps the outcome of a complete pass for the status answer. */
-  function record(outcome) {
-    if (!outcome || typeof outcome.published !== 'number') return;
+  /** The reports of the signed-in person that wait here, by organization (see the header). */
+  function waiting() {
+    const who = closed ? null : targets.person();
+    if (!who) return [];
+    const here = localLibrary.waiting({ project: organizations.project, githubId: who.githubId });
+    const { entries = [], lost = null } = organizations.record() || {};
+    return [...here].map(([org, ids]) => ({
+      id: org,
+      name: [...entries, lost].find(entry => entry?.id === org)?.name ?? null,
+      count: ids.length,
+      reason: reasonToWait(org, ids),
+    }));
+  }
+
+  function reasonToWait(org, ids) {
+    const entry = organizations.memberships().find(({ id }) => id === org);
+    // Before the project has ever answered, one that is not listed is not a lost one.
+    if (!entry) return organizations.record()?.syncedAt ? 'not_member' : 'offline';
+    if (entry.role === 'viewer') return 'viewer';
+    if (entry.suspended) return 'suspended';
+    if (ids.some(id => refusals.get(id) === 'full')) return 'full';
+    if (ids.every(id => refusals.has(id))) return 'refused';
+    return organizations.block()?.state === 'offline' ? 'offline' : 'sending';
+  }
+
+  /**
+   * Keeps the outcome of a complete pass to the team library for the status answer. What an
+   * organization has not got yet is waiting().
+   */
+  function record(outcome, target) {
+    if (target.kind === 'organization' || typeof outcome?.published !== 'number') return;
     lastSync = {
       at: now(),
       published: outcome.published,
@@ -389,13 +526,13 @@ function createSharedPublisher({
    * version whose earlier files the sweep has listed as unused would otherwise lose them to it.
    */
   async function sweepIfDue() {
-    if (closed || !active() || now() - lastSweep < settings.sweepMs) return;
-    const current = user();
-    if (!current) return;
+    if (targets.person()) return sweepOrganizations();
+    if (closed || !publishing() || now() - lastSweep < settings.sweepMs) return;
+    const { id } = user();
     lastSweep = now();
     try {
-      const removed = await sync.exclusive(current.id, () =>
-        active() ? repository.sweep() : { skipped: 'inactive' },
+      const removed = await sync.exclusive(id, () =>
+        publishing() ? repository.sweep() : { skipped: 'inactive' },
       );
       if (typeof removed === 'number' && removed)
         log(`Shared library: ${removed} stale file(s) were removed.`);
@@ -405,18 +542,74 @@ function createSharedPublisher({
   }
 
   /**
-   * Passes until one has read the manifest after the last change (at most CATCH_UP_PASSES): a pass
-   * already in flight, which this joins, may have read it before. Never rejects.
+   * One run of the sweep of a person on a 0004 project, whatever is open (see the header): the open
+   * organization, and the one other that waited longest, each when it is due.
+   */
+  function sweepOrganizations() {
+    return once('a clean-up', '', async () => {
+      const pin = session.pin();
+      const kept = pin && organizations.record();
+      if (!kept) return;
+      const open = organizations.active()?.id ?? null;
+      const placeOf = org => `${pin.epoch}|${org}`;
+      const next = org => swept.get(placeOf(org)) ?? -Infinity;
+      const isDue = org => now() >= next(org);
+      const left = new Map(kept.left.map(item => [item.id, item.at]));
+      const joined = kept.entries.filter(entry => entry.accepted).map(entry => entry.id);
+      const others = [...new Set([...joined, ...left.keys()])]
+        .filter(org => org !== open && isDue(org))
+        .sort((a, b) => (next(a) < next(b) ? -1 : next(a) > next(b) ? 1 : 0));
+      const chosen = [...(open && isDue(open) ? [open] : []), ...others.slice(0, 1)];
+      for (const org of chosen) {
+        swept.set(placeOf(org), now() + settings.sweepMs);
+        try {
+          await sync.exclusive(passId(pin.userId, org), () => sweepOne(pin, org, left.get(org)));
+        } catch (error) {
+          if (closed || !session.isCurrent(pin)) return;
+          log(`Shared library: stale files could not be removed yet (${reasonOf(error)}).`);
+        }
+      }
+    });
+  }
+
+  /**
+   * Removes the person's stale files in org. leftAt is when they left it, or undefined: long enough
+   * after that, with no stale file listed, the organization goes from their list.
+   */
+  async function sweepOne(pin, org, leftAt) {
+    const { listed, removed } = await organizationRepository.sweep(pin, org);
+    if (removed) log(`Shared library: ${removed} stale file(s) were removed.`);
+    if (leftAt === undefined || listed || now() - leftAt <= LEFT_MS) return;
+    session.updateOrganizationRecord(pin, kept => ({
+      ...kept,
+      // Left again meanwhile, it has another time and stays.
+      left: kept.left.filter(item => item.id !== org || item.at !== leftAt),
+    }));
+  }
+
+  /**
+   * Passes to every target with something to publish, one after the other, until each has read its
+   * manifest after the last change (at most CATCH_UP_PASSES): a pass already in flight, which this
+   * joins, may have read it before. Never rejects.
    */
   async function passes() {
     let outcome = null;
-    for (let pass = 0; pass < CATCH_UP_PASSES && active(); pass++) {
-      const current = user();
-      outcome = await sync.syncMember(current.id, current, { force: true });
-      record(outcome);
-      // Against the changes as they are now: one made during the pass (whose debounce joined this
-      // catch-up) needs a pass that read the manifest after it.
-      if (included >= changes || outcome?.skipped || outcome?.failed) break;
+    /** The places whose pass did not run or failed: the next interval tries them again. */
+    const ended = new Set();
+    // Against the changes as they are now: one made during a pass (whose debounce joined this
+    // catch-up) needs a pass that read the manifest after it.
+    const isBehind = ({ place }) => !ended.has(place) && (included.get(place) ?? -1) < changes;
+    for (let pass = 0; pass < CATCH_UP_PASSES && !closed; pass++) {
+      const due = targets
+        .publishing()
+        .filter(target => (pass === 0 || isBehind(target)) && target.hasNews());
+      for (const target of due) {
+        const { user: member, place } = target;
+        outcome = await sync.syncMember(member.id, member, { force: true });
+        record(outcome, target);
+        if (outcome?.skipped || outcome?.failed) ended.add(place);
+      }
+      if (!due.length) break;
     }
     return outcome;
   }
@@ -432,7 +625,7 @@ function createSharedPublisher({
       let outcome = await passes();
       const seen = changes;
       await sweepIfDue();
-      if (changes !== seen && active()) outcome = await passes();
+      if (changes !== seen && publishing()) outcome = await passes();
       return outcome;
     })()
       .catch(error => {
@@ -447,8 +640,9 @@ function createSharedPublisher({
 
   /** A report was saved or changed: a pass after debounceMs of quiet. */
   function changed() {
+    if (noting) return;
     changes++;
-    if (!started || closed || !active()) return;
+    if (!started || closed || !publishing()) return;
     if (debounce) clearTimeout(debounce);
     debounce = setTimeout(() => {
       debounce = null;
@@ -460,14 +654,15 @@ function createSharedPublisher({
   /** POST /api/shared-library/sync: a pass now (not awaited by the route). */
   function syncNow() {
     changes++;
-    if (!started || closed || !active()) return Promise.resolve(null);
+    if (!started || closed || !publishing()) return Promise.resolve(null);
     return catchUp();
   }
 
   async function tick() {
     if (closed) return;
     await checkMembership();
-    if (active()) await catchUp();
+    if (publishing()) await catchUp();
+    else await sweepIfDue();
   }
 
   /**
@@ -498,7 +693,11 @@ function createSharedPublisher({
         log(`Shared library: the saved sign-in could not be read (${reasonOf(error)}).`);
       }
       await checkMembership(true);
-      wasActive = active();
+      if (closed) return;
+      // Only now: the first pass waits for the project's word on the organizations.
+      unsubscribeOrganizations = organizations?.onChange(changed);
+      if (targets.person()) changed();
+      wasActive = session.status().active === true && publishing();
       sharedFrom = wasActive && Number.isFinite(session.shareFrom()) ? session.shareFrom() : null;
       if (wasActive) changed();
     })();
@@ -516,26 +715,36 @@ function createSharedPublisher({
     if (interval) clearInterval(interval);
     debounce = interval = null;
     unsubscribe?.();
-    const inFlight = [starting, membershipCheck, catchingUp].filter(Boolean);
+    unsubscribeOrganizations?.();
+    const inFlight = [starting, membershipCheck, catchingUp, ...beside.values()].filter(Boolean);
     await Promise.all([atMost(Promise.allSettled(inFlight), settings.closeWaitMs), sync.close()]);
   }
 
   return {
-    active,
+    reading,
+    publishing,
     user,
     viewer,
     repository,
+    /** The open organization's target (publish-target.cjs), null, or undefined on 0001. */
+    organization: () => (closed ? undefined : targets.organization()),
+    waiting,
     /** Before a library answer: a bounded pass (gateway refreshFor); urgent for an id not held yet. */
     refresh: ({ urgent = false } = {}) => {
-      const current = user();
-      return current && active() ? sync.refresh(current, { urgent }) : Promise.resolve();
+      const target = closed ? null : targets.reading();
+      return target?.canPublish() && target.hasNews()
+        ? sync.refresh(target.user, { urgent })
+        : Promise.resolve();
     },
     /** Whether the shared library holds a live report with this id. */
     holds: id => repository.exists(SCOPE, id),
+    /** Runs work on target's queue: after a pass to it that runs, and before the next one. */
+    exclusive: (target, work) => sync.exclusive(target.user.id, work),
     unshared,
     unpublished: () => sync.unpublished(user()),
-    released: () => sync.released(SCOPE),
-    lastSync: () => (lastSync ? { ...lastSync } : null),
+    released: (scope = SCOPE) => sync.released(scope),
+    /** The last complete pass to the team library (0001). */
+    lastSync: () => lastSync,
     changed,
     syncNow,
     start,

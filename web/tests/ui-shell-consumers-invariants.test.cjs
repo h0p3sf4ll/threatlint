@@ -38,7 +38,9 @@ function profileFetch(route) {
     requests.push(request);
     return route(request) || response({});
   };
-  return { requests, profile: { ready: Promise.resolve(), fetch } };
+  // As with Acme open: every start names the organization its page shows.
+  const startsFor = () => ({ organization: 'org_acme' });
+  return { requests, profile: { ready: Promise.resolve(), fetch, startsFor } };
 }
 
 const carrying = requests =>
@@ -84,13 +86,18 @@ describe('Feature: ticket triage sends the session key only through the profile 
       'relative POST through the profile fetch carries the key with the references',
     async () => {
       const page = await triagePage();
-      await page.triage({ ready: true, settings: SETTINGS, session: { id: 's1' } });
+      const form = await page.triage({ ready: true, settings: SETTINGS, session: { id: 's1' } });
+      assert.ok(form.querySelector('[data-organization-results]'), 'where the results go');
       const sent = carrying(page.requests);
       assert.deepEqual(
         sent.map(item => [item.method, item.url]),
         [['POST', '/api/issue-trackers/jira/triage']],
       );
-      assert.deepEqual(plain(sent[0].body), { ...SETTINGS, references: 'SEC-1, SEC-2' });
+      assert.deepEqual(plain(sent[0].body), {
+        ...SETTINGS,
+        references: 'SEC-1, SEC-2',
+        organization: 'org_acme',
+      });
     },
   );
 
@@ -173,10 +180,10 @@ describe('Feature: scan report upload sends the session key only through the pro
         sent.map(item => [item.method, item.url]),
         [['POST', '/api/scan-import']],
       );
-      const { provider, model, openaiApiKey, filename } = sent[0].body;
+      const { provider, model, openaiApiKey, filename, organization } = sent[0].body;
       assert.deepEqual(
-        { provider, model, openaiApiKey, filename },
-        { ...SETTINGS, filename: 'scan.sarif' },
+        { provider, model, openaiApiKey, filename, organization },
+        { ...SETTINGS, filename: 'scan.sarif', organization: 'org_acme' },
       );
     },
   );

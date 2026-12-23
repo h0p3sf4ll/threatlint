@@ -3,21 +3,28 @@
 /**
  * The signed-in person's organizations on a 0004 project (deploy/supabase/organizations-contract.md
  * §6): what the Workbench knows of them, and the steps the person takes: create, accept, decline,
- * open, leave and "Not now". The rules by which a step or a sync changes what this computer keeps are
+ * open, leave, delete and "Not now". The rules by which a step or a sync changes what this computer keeps are
  * organization-state.cjs; the sign-in, the file and the queue are session.cjs. Everything here is off
  * (block() is null, a step answers 409) with the email code and on a 0001 project.
  *
  *   block()     the status's `organization`, from memory, or null:
  *               { state, screen, active: { id, slug, name, role } | null, list: [entry], canCreate,
- *                 notNow, lost: { id, name|null } | null, sharing, earlier, waiting, stranded,
- *                 syncedAt: ms | null }
+ *                 notNow, lost: { id, name|null } | null, syncedAt: ms | null }
  *               state is 'checking' (the project has not answered yet and nothing is cached), 'ready',
  *               or 'offline' (the last sync or check did not get an answer; the rest is what was known
  *               before). screen is what the page opens by itself, only once the project has answered
- *               in this launch. An entry's addedBy is null until then. sharing is 'later' while an
- *               organization is open, and the three counts are 0: reports come with a later version
+ *               in this launch. An entry's addedBy is null until then. A role is the one that counts
+ *               now: 'viewer' after deliveryRefused() while the new one cannot be saved
  *   active()    the open organization { id, slug, name, role }, or null
+ *   memberships()  the accepted entries, each with the role that counts now
  *   record()    the person's record (organization-state.cjs PersonRecord), a frozen copy, or null
+ *
+ * Work and its reports belong to the organization that is open when the work starts. workContext() is
+ * what that work keeps (report-writer.cjs): { project, githubId, org }, or null with none open. It
+ * refuses a viewer, and a page that names another organization than the one open now, or none at all
+ * (isNamed() below): what it told the person about where the results go is not true any more. mayDeliver(org, pin) says whether that person may publish to org now, open or
+ * not: accepted there, as an administrator or analyst, and org is not suspended. Both only read what
+ * this computer knows: the project decides again at each publish.
  *
  * Steps. Each checks the sign-in, waits for its turn in the session's queue, calls the project, saves
  * the record, then syncs once so the status shows what the project has now. When that last sync fails
@@ -30,6 +37,8 @@
  *   the others sync and compare: the step succeeded when the project shows what was wanted.
  * - create() and accept() also open the organization. When only that call fails, a created one is open
  *   here all the same (another device starts elsewhere), and an accepted one waits in the chooser.
+ * - deleteOrganization() ends the organization for everyone. For this computer it is a leave(), and it
+ *   shares its code: the person chose it, so it is no loss.
  * - leave() saves the wish before it asks the project (PersonRecord.leaving), so leaving is never told
  *   as a loss, also when its outcome is learned later: at another sync, a second leave(), the next
  *   sign-in or the next start. When the wish cannot be saved the project is not asked.
@@ -37,10 +46,12 @@
  *   answered, so the status read after it is right. Only a sync decides that access was lost:
  *   lostAccess(org, pin) does that for a refusal met anywhere else, and says what came out of it.
  * - A sync writes an event at the project that stays for good, so the page does not cause many:
- *   refresh() syncs when the last answer is over 5 minutes old, and refresh({ check: true }) only
+ *   refresh() syncs when the last answer is over 5 minutes old, refresh({ now: true }), for the
+ *   person's own click, also when it is not, at most every 15 seconds, and refresh({ check: true }) only
  *   confirms the open organization (confirmAccess) by a read that writes no event, at most every 50
- *   seconds however many tabs ask. While the project answers but what it says cannot be kept (the
- *   sign-in file cannot be saved), the page's checks and refused calls sync every 5 minutes at most.
+ *   seconds however many tabs ask, and syncs only when that says something new. While the project
+ *   answers but what it says cannot be kept (the sign-in file cannot be saved), the page's checks and
+ *   refused calls sync every 5 minutes at most.
  * - retrySoon (an invitation the project could not bind yet) syncs again after 3, 8, 20 and 60
  *   seconds, then stops until the project says it is done or the person signs in again.
  *
@@ -59,15 +70,17 @@ const TIMINGS = Object.freeze({
   retryMs: Object.freeze([3000, 8000, 20_000, 60_000]),
   /** refresh() syncs when the last answer is older than this. */
   staleMs: 5 * 60_000,
+  /** refresh({ now: true }) syncs whatever the age of the last answer, at most once in this long. */
+  forceMs: 15_000,
   /** confirmAccess() asks at most once in this long. */
   checkMs: 50_000,
 });
-/** A report id nobody has: threatlint_id_taken only has to say whether the caller is a member. */
-const CHECK_ID = 'membership-check';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Control, separator and invisible format characters: the project refuses a name with one. */
 const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 const MAX_LIMIT_TEXT = 200;
+/** The roles that start work, whose reports are the organization's. */
+const WRITERS = new Set(['administrator', 'analyst']);
 /** Refusals after which the list here may be old, or the sign-in over: a sync says. */
 const OLD_LIST = new Set([
   'not_signed_in',
@@ -77,7 +90,12 @@ const OLD_LIST = new Set([
   'not_found',
   'conflict',
 ]);
+/** Refusals of a leave or a delete that say that no earlier try has ended the organization either. */
+const STILL_THERE = new Set(['last_admin', 'forbidden']);
 const NOT_A_MEMBER = new Set(['not_member', 'not_accepted']);
+
+const acceptedIn = (kept, org) =>
+  kept?.entries.find(entry => entry.id === org && entry.accepted) || null;
 
 function refusal(message, status, code) {
   return Object.assign(new HttpError(message, status), { code });
@@ -132,7 +150,7 @@ function organizationFailure(error, { step = '', name = null, login = null } = {
       return refusal('Signed out: sign in again.', 409, 'not_signed_in');
     case 'not_member':
       return refusal(
-        `You no longer have access to ${org}. Reports saved on this computer are unchanged.`,
+        `You no longer have access to ${org}. What you made for it stays there.`,
         403,
         'not_member',
       );
@@ -175,7 +193,7 @@ function organizationFailure(error, { step = '', name = null, login = null } = {
       );
     case 'suspended':
       return refusal(
-        `${Org} is suspended by the library owner. You can read its reports; new reports stay on this computer.`,
+        `${Org} is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.`,
         409,
         'suspended',
       );
@@ -200,6 +218,8 @@ function createOrganizations({
   if (typeof client?.rpc !== 'function')
     throw new TypeError('The organizations need a Supabase client');
   const settings = { ...TIMINGS, ...timings };
+  /** The project's host, as a report's stamp names it. */
+  const { project } = session.status();
   const listeners = new Set();
   /** Steps, checks and refreshes that run now, for settle(). */
   const running = new Set();
@@ -233,8 +253,12 @@ function createOrganizations({
       /** The last confirmAccess(): { org, at, work }, work while it runs. */
       check: null,
       refreshing: null,
+      /** When the person last had the project asked at once (refresh({ now: true })), or null. */
+      forcedAt: null,
       /** lostAccess() in flight, by organization. */
       losing: new Map(),
+      /** The organizations that refused the person's role, while the new role cannot be saved here. */
+      roleRefused: new Set(),
     };
     return view;
   }
@@ -260,15 +284,47 @@ function createOrganizations({
     return who ? session.organizationRecord(who) : null;
   }
 
-  const acceptedIn = (kept, org) =>
-    kept?.entries.find(entry => entry.id === org && entry.accepted) || null;
-
-  function activeOf(kept) {
-    const entry = kept?.active ? acceptedIn(kept, kept.active) : null;
-    return entry && { id: entry.id, slug: entry.slug, name: entry.name, role: entry.role };
+  /** The accepted entries of who's record. */
+  function memberships(who = person()) {
+    const kept = who && session.organizationRecord(who);
+    if (!kept) return [];
+    const { roleRefused } = viewOf(who);
+    return kept.entries
+      .filter(entry => entry.accepted)
+      .map(entry => (roleRefused.has(entry.id) ? { ...entry, role: 'viewer' } : entry));
   }
 
-  const active = () => activeOf(record());
+  function active() {
+    const who = person();
+    const org = who && session.organizationRecord(who)?.active;
+    const entry = org ? memberships(who).find(({ id }) => id === org) : null;
+    return entry ? { id: entry.id, slug: entry.slug, name: entry.name, role: entry.role } : null;
+  }
+
+  function mayDeliver(org, who = person()) {
+    if (closed || !who) return false;
+    const entry = memberships(who).find(({ id }) => id === org);
+    return Boolean(entry) && WRITERS.has(entry.role) && !entry.suspended;
+  }
+
+  /** named is what the page that starts the work names, null when it names nothing; undefined without a page. */
+  function workContext(named) {
+    const open = active();
+    if (named !== undefined && !isNamed(named, person() ? (open?.id ?? null) : undefined))
+      throw refusal(
+        'The open organization has changed. Nothing was started. Load the page again.',
+        409,
+        'organization_changed',
+      );
+    if (!open) return null;
+    if (!WRITERS.has(open.role))
+      throw refusal(
+        `You are a viewer in ${open.name}. Viewers see everything there, but do not start work.`,
+        403,
+        'viewer',
+      );
+    return Object.freeze({ project, githubId: person().githubId, org: open.id });
+  }
 
   function block() {
     const who = person();
@@ -277,24 +333,21 @@ function createOrganizations({
     const known = viewOf(who);
     let current = known.answered || kept?.syncedAt ? 'ready' : 'checking';
     if (known.offline) current = 'offline';
-    const open = activeOf(kept);
+    const roles = new Map(memberships(who).map(({ id, role }) => [id, role]));
     return {
       state: current,
       screen: known.answered
         ? state.screenOf({ state: current, record: kept, canCreate: known.canCreate })
         : null,
-      active: open,
+      active: active(),
       list: (kept?.entries || []).map(entry => ({
         ...entry,
+        role: roles.get(entry.id) ?? entry.role,
         addedBy: known.addedBy.get(entry.id) || null,
       })),
       canCreate: known.canCreate,
       notNow: kept?.notNow === true,
       lost: kept?.lost || null,
-      sharing: open ? 'later' : null,
-      earlier: 0,
-      waiting: 0,
-      stranded: 0,
       syncedAt: kept?.syncedAt || null,
     };
   }
@@ -313,6 +366,20 @@ function createOrganizations({
         log(`Shared library: an organization listener failed (${error?.name || 'error'}).`);
       }
     }
+  }
+
+  /**
+   * The project refused who's publish to org with code ('forbidden' or 'suspended'): one sync reads
+   * the new role or the suspension. While its answers cannot be kept here, this asks for no further
+   * one, and a refused role counts as 'viewer' until an answer is saved.
+   */
+  async function deliveryRefused(org, who, code) {
+    if (closed || !session.isCurrent(who)) return;
+    const known = viewOf(who);
+    if (!isUnkept(known)) await track(session.syncMe());
+    if (code !== 'forbidden' || !session.isCurrent(who) || known.unkeptAt === null) return;
+    known.roleRefused.add(org);
+    changed();
   }
 
   // ── After a sync ──────────────────────────────────────────────────────────────────────────────
@@ -359,6 +426,7 @@ function createOrganizations({
       return;
     }
     known.answered = true;
+    known.roleRefused.clear();
     known.canCreate = answer.canCreate === true;
     known.addedBy = new Map(state.entriesFrom(listed).map(entry => [entry.id, entry.addedBy]));
     known.retrySoon = answer.retrySoon === true;
@@ -566,26 +634,53 @@ function createOrganizations({
     });
   }
 
-  /**
-   * The person ends their membership themselves: no loss is shown and nothing else is opened. When an
-   * earlier try had an outcome nobody learned, not_member means that it worked.
-   */
   async function leave(org) {
     const who = await requirePerson();
     requireOrganization(org);
-    return run(who, { step: 'leave', org }, async turn => {
+    return end(who, org, { step: 'leave', method: 'threatlint_leave_organization' });
+  }
+
+  /**
+   * Deletes the open organization for everyone; the project refuses anyone but an administrator. name
+   * is what the person typed to confirm it: the organization's own name.
+   */
+  async function deleteOrganization({ organization, name } = {}) {
+    const who = await requirePerson();
+    const org = requireOrganization(organization);
+    const confirm = () => {
+      const open = active();
+      if (open?.id !== org)
+        throw refusal(
+          'Another organization is open now. Load the page again.',
+          409,
+          'organization_changed',
+        );
+      if (typeof name !== 'string' || name.trim().normalize() !== open.name.normalize())
+        throw refusal(`Enter ${open.name} to delete it.`, 400, 'name_differs');
+    };
+    return end(who, org, {
+      step: 'delete',
+      method: 'threatlint_delete_organization',
+      confirm,
+    });
+  }
+
+  /**
+   * The person ends org for themselves with this function of the project: no loss is shown and nothing
+   * else is opened. When an earlier try had an outcome nobody learned, not_member means that it
+   * worked. confirm() may refuse in the step's own turn, before anything is saved or asked.
+   */
+  function end(who, org, { step, method, confirm = () => {} }) {
+    return run(who, { step, org }, async turn => {
+      confirm();
       const kept = session.organizationRecord(who);
       const tried = Boolean(kept?.leaving.some(item => item.id === org));
       update(who, record => state.leaving(record, org, { now: now() }));
       try {
-        await answered(
-          turn,
-          () => turn.call('threatlint_leave_organization', { p_org: org }),
-          goneFrom(org),
-        );
+        await answered(turn, () => turn.call(method, { p_org: org }), goneFrom(org));
       } catch (error) {
         if (unclear(error) || !session.isCurrent(who)) throw error;
-        if (!tried || error.code === 'last_admin') stays(who, org);
+        if (!tried || STILL_THERE.has(error.code)) stays(who, org);
         if (!tried || error.code !== 'not_member') throw error;
       }
       update(who, record => state.endedHere(record, org, { now: now() }));
@@ -615,10 +710,10 @@ function createOrganizations({
 
   // ── Reading again ─────────────────────────────────────────────────────────────────────────────
 
-  /** Whether at is too long ago. A time from the future: the clock was set back. */
-  function isOld(at) {
+  /** Whether at is longer ago than ms. A time from the future: the clock was set back. */
+  function isOld(at, ms = settings.staleMs) {
     const age = now() - at;
-    return age < 0 || age > settings.staleMs;
+    return age < 0 || age > ms;
   }
 
   /** Whether the project answered a short while ago and it could not be kept: asking again waits. */
@@ -633,18 +728,22 @@ function createOrganizations({
   }
 
   /**
-   * For the page's focus (and, with check, its minute): see the header. A sync or check that fails
-   * is not a failure of refresh(): the status says 'offline'.
+   * For the page's focus (with check, its minute; with now, the person's own click): see the header. A
+   * sync or check that fails is not a failure of refresh(): the status says 'offline'. One that is not
+   * its turn yet waits for a refresh that runs, and leaves the status's syncedAt to say how old it is.
    */
-  async function refresh({ check = false } = {}) {
+  async function refresh({ check = false, now: atOnce = false } = {}) {
     const who = await requirePerson();
     if (check === true) return confirmAccess();
-    if (!isStale(who)) return;
     const known = viewOf(who);
+    const forced =
+      atOnce === true && (known.forcedAt === null || isOld(known.forcedAt, settings.forceMs));
+    if (forced) known.forcedAt = now();
+    if (!forced && !known.refreshing && !isStale(who)) return;
     known.refreshing ||= track(
       session
         // Asked again in its turn: a sync queued before it may just have answered.
-        .exclusive(who, turn => (isStale(who) ? turn.sync() : null))
+        .exclusive(who, turn => (forced || isStale(who) ? turn.sync() : null))
         .catch(error => sayFailed('a refresh', error))
         .finally(() => {
           known.refreshing = null;
@@ -655,8 +754,9 @@ function createOrganizations({
 
   /**
    * Confirms the membership of the open organization by a read that writes no event, at most once
-   * every checkMs. A refusal goes to lostAccess(); no answer makes the state 'offline', and the first
-   * answer after that syncs. Never fails.
+   * every checkMs. A refusal goes to lostAccess(); no answer makes the state 'offline'. The first
+   * answer after that syncs, and so does one with another role or suspension than is known here.
+   * Never fails.
    */
   async function confirmAccess() {
     const who = person();
@@ -681,8 +781,9 @@ function createOrganizations({
 
   async function askAccess(who, known, org) {
     const before = known.outcomes;
+    let answer;
     try {
-      await call(who, 'threatlint_id_taken', { p_org: org, p_id: CHECK_ID });
+      answer = await call(who, 'threatlint_organization_state', { p_org: org });
     } catch (error) {
       if (!session.isCurrent(who)) return;
       if (NOT_A_MEMBER.has(error?.code)) await lostAccess(org, who);
@@ -696,7 +797,12 @@ function createOrganizations({
       }
       return;
     }
-    if (session.isCurrent(who) && known.offline && !isUnkept(known)) await session.syncMe();
+    if (!session.isCurrent(who) || isUnkept(known)) return;
+    const { role, suspended } = acceptedIn(session.organizationRecord(who), org) || {};
+    const isNews =
+      state.ROLES.includes(answer?.role) &&
+      (answer.role !== role || (answer.suspended === true) !== suspended);
+    if (known.offline || isNews) await session.syncMe();
   }
 
   /**
@@ -765,6 +871,11 @@ function createOrganizations({
     block,
     active,
     record,
+    project,
+    memberships,
+    mayDeliver,
+    workContext,
+    deliveryRefused,
     refresh,
     confirmAccess,
     create,
@@ -772,6 +883,7 @@ function createOrganizations({
     decline,
     open,
     leave,
+    deleteOrganization,
     notNow,
     lostAccess,
     onChange,
@@ -780,4 +892,17 @@ function createOrganizations({
   };
 }
 
-module.exports = { createOrganizations, organizationFailure, ORGANIZATION_TIMINGS: TIMINGS };
+/**
+ * Whether what a page names (an organization's id, or 'none' when it shows none) is what is open now:
+ * an id, null with none open, or undefined where none can be open (0001, the email code, signed out).
+ * Only there a page may name nothing.
+ */
+const isNamed = (named, open) =>
+  (named ?? (open === undefined ? 'none' : null)) === (open ?? 'none');
+
+module.exports = {
+  createOrganizations,
+  organizationFailure,
+  isNamed,
+  ORGANIZATION_TIMINGS: TIMINGS,
+};

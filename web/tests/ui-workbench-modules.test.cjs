@@ -166,8 +166,6 @@ const MODULES = [
       ['library-mine', 'change'],
       ['library-more', 'click'],
       ['library-refresh', 'click'],
-      ['library-place-organization', 'click'],
-      ['library-place-computer', 'click'],
     ],
   },
   {

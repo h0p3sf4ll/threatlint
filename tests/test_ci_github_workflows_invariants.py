@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -711,8 +712,15 @@ def test_given_the_postgres_job_when_read_then_a_pinned_loopback_server_runs_wit
 
 
 def test_given_the_postgres_job_when_it_runs_then_every_postgres_test_file_runs_under_the_guards():
+    job = jobs(read("tests.yml"))["postgres"]
     step = step_named(read("tests.yml"), "postgres", "PostgreSQL tests")
-    command = flat(value(step, "run", 8)).split()
+    command = flat(value(step, "run", 8))
+    # What each part of the matrix runs: every file is in exactly one of them.
+    strategy = value(job, "strategy", 4)
+    parts = [
+        re.findall(r"tests/\S+\.test\.cjs", part)
+        for part in re.split(r"(?m)^ *- part: ", strategy)[1:]
+    ]
     needs = sorted(
         f"tests/{path.name}"
         for path in (WEB / "tests").glob("*.test.cjs")
@@ -725,6 +733,32 @@ def test_given_the_postgres_job_when_it_runs_then_every_postgres_test_file_runs_
     assert mapping(value(step, "env", 8)) == {
         "THREATLINT_TEST_DATABASE_URL": "postgres://postgres@127.0.0.1:5432/postgres"
     }
-    assert command[: len(guards) + 1] == [*guards, "--test"]
-    assert sorted(command[len(guards) + 1 :]) == needs
+    assert command == " ".join([*guards, "--test", "${{ matrix.files }}"])
+    assert len(parts) > 1 and all(parts)
+    assert sorted(file for part in parts for file in part) == needs
+    assert mapping(strategy)["fail-fast"] == "false"
     assert "tests/shared-library-rls.test.cjs" in needs
+
+
+@POSIX_SHELL
+def test_given_the_postgres_parts_when_they_end_then_one_check_passes_only_if_every_part_did():
+    text = read("tests.yml")
+    names = {name: value(job, "name", 4) for name, job in jobs(text).items()}
+    job = jobs(text)["postgres-result"]
+    step = step_named(text, "postgres-result", "Every part passed")
+
+    # The name the single job had, on one job only: no part may answer for the others.
+    assert [name for name, title in names.items() if title == "PostgreSQL tests"] == [
+        "postgres-result"
+    ]
+    assert names["postgres"] == "PostgreSQL tests (${{ matrix.part }})"
+    assert value(job, "needs", 4) == "postgres"
+    # Without it a failed part would skip this job, and a skipped check counts as passed.
+    assert value(job, "if", 4) == "${{ always() }}"
+    assert mapping(value(step, "env", 8)) == {"RESULT": "${{ needs.postgres.result }}"}
+    for result in ("success", "failure", "cancelled", "skipped", ""):
+        done = subprocess.run(
+            [BASH, "-c", value(step, "run", 8)],
+            env={"PATH": os.environ["PATH"], "RESULT": result},
+        )
+        assert (done.returncode == 0) is (result == "success"), result

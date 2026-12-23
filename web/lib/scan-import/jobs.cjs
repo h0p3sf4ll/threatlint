@@ -321,7 +321,15 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     );
   }
 
-  async function runJob(job, detected, settings, workspace, supportingEvidence, signal) {
+  async function runJob(
+    job,
+    detected,
+    settings,
+    workspace,
+    supportingEvidence,
+    signal,
+    organization,
+  ) {
     const uploadedAt = new Date(job.createdAt);
     try {
       checkAbort(signal);
@@ -389,6 +397,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
           importId: job.id,
           execution: job.execution,
         },
+        context: organization,
       });
       update(job, {
         status: 'done',
@@ -467,8 +476,16 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     }
   }
 
-  /** Validates and structurally parses the upload now (bad input is a 400); extraction and triage run in the background. */
-  async function create({ filename, content, fields = {} }) {
+  /** What an import that starts now is for (report-writer.cjs startWork(named)), or null. */
+  const startWork = named => reports.startWork?.(named) ?? null;
+
+  /**
+   * Validates and structurally parses the upload now (bad input is a 400); extraction and triage run in the background.
+   *
+   * context is what the report is for, kept only in the job's closure. An upload takes it here, before the first await.
+   * A caller that fetches first (tracker tickets) takes startWork() before the fetch and passes it.
+   */
+  async function create({ filename, content, fields = {}, context = startWork() }) {
     if (closed) fail('The import runner is shutting down', 503);
     let execution;
     try {
@@ -563,7 +580,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     // Independent uploads may overlap. Supporting evidence and session keys remain only in this closure; admission is bounded.
     const controller = new AbortController();
     const done = startImport(job, controller, () =>
-      runJob(job, detected, settings, workspace, supportingEvidence, controller.signal),
+      runJob(job, detected, settings, workspace, supportingEvidence, controller.signal, context),
     );
     return { job, accepted, done };
   }
@@ -655,6 +672,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
   };
   return {
     create,
+    startWork,
     cancel,
     post: async (id, body) => loadPosting().post(id, body),
     postScanner: async (id, body) => loadPosting().postScanner(id, body),

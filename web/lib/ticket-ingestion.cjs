@@ -601,6 +601,9 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, conne
           throw new HttpError('Choose a saved connection');
         if (!String(req.body?.references || '').trim())
           throw new HttpError('Enter the ticket IDs to triage');
+        // Before the fetch: the report is for the organization open now, which is the one the page
+        // names (report-writer.cjs startWork()).
+        const context = scanImports.startWork?.(req.body.organization ?? null);
         const items = await fetchItems(id, {
           refs: req.body.references,
           connections,
@@ -613,6 +616,7 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, conne
             JSON.stringify({ threatlintFindings: items, target: LABELS[id], tracker: id }),
           ),
           fields: { ...(req.body || {}), source: 'tickets' },
+          context,
         });
         return accepted;
       },

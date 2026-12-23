@@ -13,7 +13,7 @@
  *   2. The desktop window (the preload's bridge, and no opener here, so the page shows the start
  *      link to copy): the header's Sign in; Continue; the header names @octocat; the offer to create
  *      an organization, closed with Escape; the header, the organization menu, the chooser and the
- *      share notice with short and long names, from 320 to 1600 pixels wide; Sign out.
+ *      results line with short and long names, from 320 to 1600 pixels wide; Sign out.
  *   3. The desktop window where the browser opened: "Continue as @octocat?" replaces the waiting
  *      dialog when the page next reads the status. A click aimed at Cancel just as that happens
  *      lands on Not me, and Continue takes no click in its first second, so neither stores the
@@ -94,20 +94,21 @@ async function organizationLayout(page, origin, name) {
       canCreate: true,
       notNow: false,
       lost: null,
-      sharing: 'ask',
-      earlier: 0,
-      waiting: 0,
-      stranded: 0,
+      waiting: [],
       syncedAt: Date.now(),
     };
     return route.fulfill({ response, json: status });
   };
   for (const url of routes) await page.route(url, answer);
   await page.setViewportSize({ width: 1360, height: 800 });
+  // As after an accepted invitation, so that the notice of it is laid out too.
+  await page.evaluate(() => sessionStorage.setItem('threatlint.organization-joined', 'org_1'));
   await page.reload();
-  await dialog(page, 'organization-dialog');
-  await page.keyboard.press('Escape');
-  await page.locator('#organization-share-banner').waitFor({ state: 'visible' });
+  await page.locator('#organization-joined').waitFor({ state: 'visible' });
+  assert.equal(
+    await textOf(page, '#organization-joined-text'),
+    `Results go to ${name}. Everyone in ${name} sees them.`,
+  );
   for (const width of [
     1600, 1501, 1360, 1280, 1200, 1101, 1100, 1024, 960, 800, 741, 740, 640, 400, 320,
   ]) {
@@ -132,7 +133,7 @@ async function organizationLayout(page, origin, name) {
       const menu = node('organization-menu');
       if (box(menu).left < 0 || box(menu).right > innerWidth) found.push('menu off screen');
       if (menu.scrollWidth > menu.clientWidth) found.push('menu wider than its box');
-      const banner = node('organization-share-banner');
+      const banner = node('organization-joined');
       if (banner.scrollWidth > banner.clientWidth) found.push('notice wider than its box');
       return found;
     });
@@ -191,7 +192,7 @@ async function organizationLayout(page, origin, name) {
       await dialog(page, 'welcome-dialog');
       assert.equal(
         await textOf(page, '#welcome-footnote'),
-        `Signing in opens GitHub in your browser. Shared reports are stored in the Supabase project ${HOST}.`,
+        `Signing in opens GitHub in your browser. Your team’s reports are stored in the Supabase project ${HOST}.`,
       );
       assert.equal(await page.locator('#shared-library-banner').isVisible(), false);
       await page.locator('#welcome-sign-in').click();
@@ -286,7 +287,6 @@ async function organizationLayout(page, origin, name) {
         'Acme Research and Development Platform Security Engineering Group of the North',
         'Acme'.repeat(20),
       ]) {
-        await page.evaluate(() => sessionStorage.removeItem('threatlint.organization-share-asked'));
         await organizationLayout(page, origin, name);
       }
       await page.setViewportSize({ width: 1280, height: 720 });

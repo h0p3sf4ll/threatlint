@@ -53,6 +53,8 @@ function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts =
   for (const session of sessions.values()) {
     const workspace = session.repoPath.split(/[\\/]/).filter(Boolean).at(-1) || session.repoPath;
     for (const report of session.reports) {
+      // Made for an organization (report-writer.cjs): never among the person's own numbers.
+      if (report.organization) continue;
       // A stored report may name a retired agent id; facts carry the current one.
       const agentId = canonicalAgentId(report.agentId);
       const agent = agents[agentId];

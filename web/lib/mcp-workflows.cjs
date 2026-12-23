@@ -474,6 +474,8 @@ function registerWorkflowTools({
         if (sessionId) workspace(sessionId);
         // The review pipeline's own validation and fetch (pipeline.cjs), so both read tickets alike.
         const { TICKET_TRACKERS, ticketReferences, fetchTickets } = require('./pipeline.cjs');
+        // Before the fetch: the report is for the organization open now (scan-import/jobs.cjs create).
+        const context = scanImports.startWork?.();
         const items = await fetchTickets(tracker, ticketReferences(tracker, references), {
           connections: trackerConnections,
           fetchImpl: integrations.fetchImpl || fetch,
@@ -494,6 +496,7 @@ function registerWorkflowTools({
               source: 'tickets',
               ...(sessionId ? { workspaceId: sessionId } : {}),
             },
+            context,
           })
         ).accepted;
       },

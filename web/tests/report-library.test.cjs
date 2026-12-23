@@ -444,7 +444,23 @@ describe('Feature: library facets count reports and findings for the filters and
         other: 1,
       },
     });
-    assert.deepEqual(Object.keys(library.facets().source), SOURCE_KINDS);
+  });
+
+  it('Scenario: Given a report of a runtime and of a security scan, when they are listed, counted and filtered, then each has its own source', async t => {
+    const { library, reports, store } = await fixture(t);
+    const [payments] = store.sessions.keys();
+    for (const kind of ['runtime-scan', 'security-scan']) {
+      const { id } = await reports.save('appsec-code-reviewer', NO_FINDINGS, payments, {
+        source: { kind },
+      });
+      const listed = library.list({ source: kind }).reports;
+      assert.deepEqual(
+        listed.map(report => [report.id, report.sourceKind]),
+        [[id, kind]],
+      );
+      assert.equal(library.facets().source[kind], 1);
+    }
+    assert.deepEqual(Object.keys(library.facets().source).sort(), [...SOURCE_KINDS].sort());
   });
 });
 
@@ -755,6 +771,147 @@ describe('Feature: the worker manifest versions each publishable report', () => 
       library.manifest().reports.find(item => item.id === ids.legacy).version,
     );
     assert.equal(entry.title, 'Renamed since it was shared');
+  });
+});
+
+describe('Feature: reports stamped for an organization are kept apart', () => {
+  const PROJECT = 'abcdefghijklmnopqrst.supabase.co';
+  const OTHER_PROJECT = 'zyxwvutsrqponmlkjihg.supabase.co';
+  const ACME = `org_${'a'.repeat(32)}`;
+  const BETA = `org_${'b'.repeat(32)}`;
+  const ALICE = '583231';
+  const BOB = '1024025';
+  const alice = (org, project = PROJECT) => ({ project, githubId: ALICE, org });
+  const mark = (report, stamp) => (report.organization = { ...stamp, at: BASE });
+  const idsOf = answer => answer.reports.map(report => report.id).sort();
+
+  it('Scenario: Given one report stamped for Acme and one by another person, when the manifest and countBefore are read without a stamp, then neither offers them, also when the library is said to hold them', async t => {
+    const { library, ids, saved } = await fixture(t);
+    const until = BASE + 10_000;
+    assert.equal(library.countBefore(until), 5);
+    mark(saved.threat, alice(ACME));
+    mark(saved.scan, { ...alice(ACME), githubId: BOB });
+    const rest = [ids.legacy, ids.review, ids.mcp].sort();
+    assert.deepEqual(idsOf(library.manifest()), rest);
+    assert.deepEqual(idsOf(library.manifest({ since: 0 })), rest);
+    const also = new Set([ids.threat, ids.scan]);
+    assert.deepEqual(idsOf(library.manifest({ since: until, also })), []);
+    assert.equal(library.countBefore(until), 3);
+    // Nor is it the person's own work: no answer without a stamp has it.
+    assert.deepEqual(idsOf(library.list({})), rest);
+    assert.equal(library.facets().reports, 3);
+    for (const id of [ids.threat, ids.scan]) {
+      assert.equal(
+        library.findings({}).findings.some(finding => finding.reportId === id),
+        false,
+      );
+      assert.throws(() => library.get(id), { status: 404 });
+      assert.throws(() => library.file(id, 'md'), { status: 404 });
+      assert.throws(() => library.remove(id), { status: 404 });
+      assert.equal(library.holds(id), false);
+      assert.equal(library.published(id).report.id, id, 'what the publisher reads by id');
+      assert.ok(library.bytes(id, 'md').path);
+    }
+  });
+
+  it('Scenario: Given stamps that differ in one part each, when the library is asked for one stamp, then only the exact match is listed, counted and offered', async t => {
+    const { library, ids, saved } = await fixture(t);
+    mark(saved.threat, alice(ACME));
+    mark(saved.scan, alice(BETA));
+    mark(saved.review, { ...alice(ACME), githubId: BOB });
+    mark(saved.mcp, alice(ACME, OTHER_PROJECT));
+    const stamp = alice(ACME);
+    assert.deepEqual(idsOf(library.manifest({ stamp })), [ids.threat]);
+    assert.deepEqual(
+      idsOf(library.manifest({ stamp, since: BASE + 9000, also: new Set([ids.scan]) })),
+      [],
+    );
+    assert.deepEqual(idsOf(library.list({}, { stamp })), [ids.threat]);
+    assert.equal(library.list({ q: 'mobsf' }, { stamp }).total, 0);
+    const { findings } = library.findings({}, { stamp });
+    assert.deepEqual([...new Set(findings.map(finding => finding.reportId))], [ids.threat]);
+    assert.equal(library.facets({ stamp }).reports, 1);
+    assert.deepEqual(library.stampOf(ids.threat), { ...stamp, at: BASE });
+    for (const id of [ids.legacy, ids.avit, 'not-saved-here', null])
+      assert.equal(library.stampOf(id), null);
+  });
+
+  it('Scenario: Given a stamp to filter by that is not whole, when any answer is asked for it, then it is an error and never every report', async t => {
+    const { library, ids, saved } = await fixture(t);
+    for (const stamp of [null, {}, ACME, { ...alice(ACME), org: null }]) {
+      assert.throws(() => library.manifest({ stamp }), TypeError);
+      assert.throws(() => library.list({}, { stamp }), TypeError);
+      assert.throws(() => library.findings({}, { stamp }), TypeError);
+      assert.throws(() => library.facets({ stamp }), TypeError);
+      assert.throws(() => library.get(ids.threat, { stamp }), TypeError);
+      assert.throws(() => library.hasUndelivered(stamp), TypeError);
+      assert.throws(() => library.markDelivered(stamp, new Map()), TypeError);
+    }
+    assert.ok(Object.values(saved).every(report => !Object.hasOwn(report, 'organization')));
+  });
+
+  it('Scenario: Given a stamp this build cannot read, when the reports are offered, counted or filtered, then it belongs to nobody', async t => {
+    const { library, ids, saved } = await fixture(t);
+    saved.threat.organization = { project: PROJECT, org: ACME };
+    assert.equal(idsOf(library.manifest()).includes(ids.threat), false);
+    assert.deepEqual(idsOf(library.manifest({ stamp: alice(ACME) })), []);
+    assert.equal(library.countBefore(BASE + 10_000), 4);
+    assert.equal(library.list({}).total, 4);
+    assert.equal(library.stampOf(ids.threat), null);
+    assert.equal(library.waiting(alice(ACME)).size, 0);
+  });
+
+  it('Scenario: Given reports for two organizations, another project and another person, when what waits is read, then it is the person\u2019s in this project, by organization, until it is delivered', async t => {
+    const { library, ids, saved, store } = await fixture(t);
+    mark(saved.legacy, alice(ACME));
+    mark(saved.threat, alice(ACME));
+    mark(saved.scan, alice(BETA));
+    mark(saved.mcp, alice(BETA, OTHER_PROJECT));
+    mark(saved.review, { ...alice(BETA), githubId: BOB });
+    const waiting = () =>
+      Object.fromEntries([...library.waiting(alice())].map(([org, list]) => [org, list.sort()]));
+    assert.deepEqual(waiting(), { [ACME]: [ids.legacy, ids.threat].sort(), [BETA]: [ids.scan] });
+    const stamp = alice(ACME);
+    const { version } = library.published(ids.threat).report;
+    const saves = t.mock.method(store, 'save');
+    // The scan is Beta's: Acme's library says nothing about it.
+    const known = new Map([
+      [ids.threat, version],
+      [ids.scan, version],
+      ['not-saved-here', version],
+    ]);
+    library.markDelivered(stamp, known);
+    library.markDelivered(stamp, known);
+    assert.equal(saves.mock.callCount(), 1, 'saved only when it is news');
+    assert.deepEqual(waiting(), { [ACME]: [ids.legacy], [BETA]: [ids.scan] });
+    assert.deepEqual(idsOf(library.list({}, { stamp, waiting: true })), [ids.legacy]);
+    assert.deepEqual(idsOf(library.list({}, { stamp })), [ids.legacy, ids.threat].sort());
+    assert.equal(library.holds(ids.threat, { stamp, waiting: true }), false);
+    assert.equal(library.holds(ids.threat, { stamp }), true);
+    assert.equal('delivered' in library.get(ids.threat, { stamp }), false, 'never shown');
+    assert.equal(library.published(ids.threat).report.version, version, 'nor part of the version');
+    fs.rmSync(saved.legacy.mdPath);
+    assert.deepEqual(waiting(), { [BETA]: [ids.scan] });
+  });
+
+  it('Scenario: Given a delivered report, when it changes or is deleted in its library, then only the change has to be delivered', async t => {
+    const { library, ids, saved } = await fixture(t);
+    const stamp = alice(ACME);
+    assert.equal(library.hasUndelivered(stamp), false);
+    mark(saved.threat, stamp);
+    assert.equal(library.hasUndelivered(stamp), true);
+    library.markDelivered(
+      stamp,
+      new Map([[ids.threat, library.published(ids.threat).report.version]]),
+    );
+    assert.equal(library.hasUndelivered(stamp), false);
+    assert.equal(library.hasUndelivered(alice(BETA)), false);
+    saved.threat.title = 'Another title';
+    assert.equal(library.hasUndelivered(stamp), true);
+    assert.equal(library.waiting(alice()).size, 0, 'an earlier version is there');
+    library.markDelivered(stamp, new Map([[ids.threat, 'deleted']]));
+    assert.equal(library.hasUndelivered(stamp), false);
+    assert.equal(library.waiting(alice()).size, 0);
   });
 });
 

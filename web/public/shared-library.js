@@ -63,13 +63,10 @@
   const SIGNED_OUT = 'Signed out of the team library: sign in again.';
   // GitHub mode (lib/shared-library/session.cjs and github-sign-in.cjs say the rest).
   const GITHUB_LEAD =
-    'Sign in with GitHub to share your findings and reports with every member of your team’s library, and to see theirs. Without signing in, everything stays on this computer.';
+    'Sign in with GitHub to work with your team: everyone in it sees the same findings and reports. Without signing in, everything stays on this computer.';
   const RESTRICTED =
     'Reports already on this computer were saved before you signed in here and stay on this computer.';
   const CHECKING_ACCOUNT = 'Checking your account…';
-  // The same once the project is known to have organizations.
-  const ORGANIZATION_LEAD =
-    'Sign in with GitHub to share your findings and reports with everyone in your organization, and to see theirs. Without signing in, everything stays on this computer.';
   const WAITING = 'Finish signing in with GitHub in your browser…';
   const FINISHING = 'Finishing your sign-in…';
   const COPIED = 'Sign-in link copied.';
@@ -214,6 +211,9 @@
     stateOf(value) === 'signed_in' &&
     !member(value) &&
     !(viaGitHub(value) && value.schema === '0004');
+  /** Only the library of 0001 is shared into; before a GitHub sign-in the project may not have said which it is. */
+  const storedReports = value =>
+    !viaGitHub(value) || value.schema === '0001' ? 'Shared reports are' : 'Your team’s reports are';
   /** The line said while a sign-in is checked again: the account, or the membership. */
   const checkingLine = value =>
     viaGitHub(value) && value.schema !== '0001' ? CHECKING_ACCOUNT : CHECKING;
@@ -234,6 +234,12 @@
     return new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   }
   function lastSyncLine(value) {
+    const open = value?.schema === '0004' ? value.organization?.active : null;
+    if (open) {
+      // What waits, and why, is a line of its own (shared-organizations.js).
+      const waiting = (value.organization.waiting || []).some(entry => entry?.id === open.id);
+      return waiting ? '' : `Everything made here for ${text(open.name)} is delivered.`;
+    }
     const last = value?.lastSync;
     const at = when(last?.at);
     if (!last || typeof last !== 'object' || !at) return 'Not synced yet.';
@@ -262,9 +268,7 @@
     // Signed in on a project with organizations, the identity line says what is shared.
     $('shared-library-lead').hidden =
       state === 'off' || (github && signedIn && status.schema === '0004');
-    if (github)
-      $('shared-library-lead').textContent =
-        status.schema === '0004' ? ORGANIZATION_LEAD : GITHUB_LEAD;
+    if (github) $('shared-library-lead').textContent = GITHUB_LEAD;
     $('shared-library-setup').hidden = state !== 'off';
     $('shared-library-config-error').textContent = text(status?.configError);
     $('shared-library-sign-in').hidden = !signIn;
@@ -302,7 +306,7 @@
         $('shared-library-identity').textContent = user
           ? `Signed in as ${user.name}${user.email && user.email !== user.name ? ` (${user.email})` : ''}`
           : `Signed in. ${CHECKING}`;
-      // Nothing syncs before the membership is confirmed, nor in an organization without sharing.
+      // Nothing syncs before the membership is confirmed, nor to an organization that takes nothing.
       $('shared-library-last-sync').textContent =
         checking || (github && !user) || !publishing(status) ? '' : lastSyncLine(status);
     }
@@ -323,7 +327,7 @@
     $('shared-library-privacy').hidden = state === 'off' || !project;
     if (project)
       $('shared-library-privacy').textContent =
-        `Shared reports are stored in the Supabase project ${project}. Deleting one removes it from the library for every member, but copies may remain in that project’s backups.`;
+        `${storedReports(status)} stored in the Supabase project ${project}. Deleting one removes it from the library for every member, but copies may remain in that project’s backups.`;
     // A GitHub sign-in stored here can be ended even while another one is in progress.
     $('shared-library-account').hidden = !(state === 'signed_in' || remedy || person);
     $('shared-library-sync').hidden = !publishing(status);
@@ -371,23 +375,33 @@
         ? 'You are not in an organization yet. Ask an administrator to add you. Your reports stay on this computer.'
         : 'You are not using an organization, so your reports stay on this computer.';
     }
-    const lines = {
-      later: `${name} is open. Sharing reports with ${name} arrives in a later update. Your reports stay on this computer.`,
-      ask: `Choose whether to share the reports you save on this computer with ${name}.`,
-      on: `New reports from this computer are shared with everyone in ${name}.`,
-      off: `Reports from this computer are not shared with ${name}. You can read what others share. Reports shared before stay there.`,
-      viewer: `You are a viewer in ${name}: you can read its reports. Your own reports stay on this computer.`,
-      suspended: `${name} is suspended by the library owner. You can read its reports; new reports stay on this computer.`,
-    };
-    const line = Object.hasOwn(lines, organization.sharing)
-      ? lines[organization.sharing]
-      : `${name} is open.`;
+    const line = resultsLine(organization);
     return organization.state === 'offline' ? `${line} ${name} cannot be reached right now.` : line;
   }
 
-  /** Whether this computer publishes reports: a member, and in an organization, with sharing on. */
+  /** Where the results of work started now go, or '' with no organization open: it decides that at the start. */
+  function resultsLine(organization) {
+    const active = organization?.active;
+    const name = text(active?.name) || 'this organization';
+    if (!text(active?.id)) return '';
+    if (active.role === 'viewer')
+      return `You are a viewer in ${name}. Viewers see everything there, but do not start work.`;
+    return isSuspended(organization)
+      ? `${name} is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.`
+      : `Results go to ${name}. Everyone in ${name} sees them.`;
+  }
+
+  const isSuspended = ({ active, list }) =>
+    Array.isArray(list) &&
+    list.some(entry => entry?.id === active?.id && entry?.suspended === true);
+
+  /** Whether this computer publishes to the library shown: a member's, or the open organization's. */
   const publishing = value =>
-    value?.active === true && (value.schema !== '0004' || value.organization?.sharing === 'on');
+    value?.active === true &&
+    (value.schema !== '0004' ||
+      (Boolean(value.organization?.active) &&
+        value.organization.active.role !== 'viewer' &&
+        !isSuspended(value.organization)));
 
   /** Whether a GitHub status notice only repeats what the identity line says. */
   const saidAbove = (notice, person) =>
@@ -396,7 +410,8 @@
   /**
    * The seam for shared-organizations.js, only in the GitHub method: api(url, body) as here, but an
    * answer that is a status is shown first (and told to onStatus's listeners); status() is the one
-   * shown now, and signIn starts a GitHub sign-in. A script that loads later finds the object; one
+   * shown now, resultsLine() what it says about the results of work, and signIn starts a GitHub
+   * sign-in. A script that loads later finds the object; one
    * that is already there hears the event.
    */
   function publish() {
@@ -410,6 +425,7 @@
         return data;
       },
       status: () => status,
+      resultsLine: () => resultsLine(status?.organization),
       onStatus: listener => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -717,7 +733,11 @@
     await act(
       async () => {
         await apply(await api('/api/shared-library/sync', {}));
-        say('Sync started. New and changed reports are shared in the background.');
+        say(
+          status?.schema === '0004'
+            ? 'Sync started. Reports that wait are delivered in the background.'
+            : 'Sync started. New and changed reports are shared in the background.',
+        );
         clearTimeout(recheck);
         recheck = setTimeout(() => void refresh(), SYNC_RECHECK_MS);
       },
@@ -885,7 +905,7 @@
     }
     const project = text(status.project);
     $('welcome-footnote').textContent = project
-      ? `Signing in opens GitHub in your browser. Shared reports are stored in the Supabase project ${project}.`
+      ? `Signing in opens GitHub in your browser. ${storedReports(status)} stored in the Supabase project ${project}.`
       : 'Signing in opens GitHub in your browser.';
     if (dialog.open) return;
     openDialog(dialog);

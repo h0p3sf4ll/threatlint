@@ -19,8 +19,8 @@
  *                numbers are JSON numbers; times are PostgreSQL's (2026-12-02T09:00:00.123456+00:00)
  *
  * It answers threatlint_sync_me, create_, accept_, decline_, open_, leave_ and delete_organization,
- * members, add_member, invite, revoke_invitation, set_role, remove_member and id_taken (false: the
- * fake keeps no reports). A well-formed call of another library function is left to the next
+ * members, add_member, invite, revoke_invitation, set_role, remove_member, organization_state and
+ * id_taken (false: the fake keeps no reports). A well-formed call of another library function is left to the next
  * stub.extend handler, or to the stub's 404. 0001's threatlint_members table is archived: 404 PGRST205.
  *
  * stub.syncMe keeps its meaning. '0004' (the default) is this project; 'missing' is the project
@@ -59,7 +59,27 @@ const SETTINGS = Object.freeze({
   daily_new_orgs: 500,
   daily_new_people: 5000,
   organizations_enabled: true,
+  minimum_client: null,
 });
+/** The groups of organization_changes. */
+const CHANGE_GROUPS = ['library', 'members', 'decisions', 'trackers', 'settings', 'team', 'work'];
+/** The events that also add one to the number of 'members'. */
+const MEMBER_EVENTS = new Set([
+  'membership_bound',
+  'invitation_used',
+  'membership_accepted',
+  'membership_declined',
+  'member_left',
+  'member_added',
+  'invitation_created',
+  'invitation_superseded',
+  'invitation_revoked',
+  'membership_revoked',
+  'role_set',
+  'member_removed',
+  'invitation_dropped',
+  'membership_dropped',
+]);
 
 /** The desktop functions this fake answers: their named arguments (all required) and types. */
 const FUNCTIONS = Object.freeze({
@@ -83,6 +103,7 @@ const FUNCTIONS = Object.freeze({
   threatlint_set_role: { p_org: 'text', p_github_id: 'bigint', p_role: 'text' },
   threatlint_remove_member: { p_org: 'text', p_github_id: 'bigint' },
   threatlint_id_taken: { p_org: 'text', p_id: 'text' },
+  threatlint_organization_state: { p_org: 'text' },
 });
 
 /** 0004's other library functions: only their argument names are checked here. */
@@ -95,6 +116,8 @@ const LIBRARY_FUNCTIONS = Object.freeze({
   threatlint_facets: { required: ['p_org'], optional: [] },
   threatlint_get_report: { required: ['p_org', 'p_id'], optional: [] },
   threatlint_stale_objects: { required: ['p_org'], optional: ['p_limit'] },
+  threatlint_metric_reports: { required: ['p_org'], optional: ['p_after'] },
+  threatlint_metric_facts: { required: ['p_org', 'p_reports'], optional: [] },
 });
 
 /** More GitHub accounts, beside the stub's OCTOCAT and ALICE_GITHUB. */
@@ -227,6 +250,11 @@ const callName = name => (name === 'threatlint_sync_me' ? 'sync_me' : `POST ${RP
  *   project.events                  the audit trail: rows with the columns of the events table, written
  *                                   by calls only, never by the helpers below
  *   project.people, .organizations, .memberships, .invitations   the rows (Maps by id)
+ *   project.changes                 organization_changes: a Map of an organization's id to its numbers
+ *                                   ({ library: 3 }); recordChange(id, group) adds one, as a function
+ *                                   of 0004 does when it changes something
+ *   project.heldReports(id)         whether the organization ever held a report (false here; the
+ *                                   library fake answers it)
  *
  *   project.signIn(person)          a new GitHub sign-in on another device: moves the person's fresh_at,
  *                                   as stub.browse does, and answers an access token
@@ -256,6 +284,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   const memberships = new Map();
   const invitations = new Map();
   const events = [];
+  const changes = new Map();
   const held = new Set();
   const freshAt = new Map();
   const lost = new Map();
@@ -267,6 +296,12 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     memberships,
     invitations,
     events,
+    changes,
+    recordChange(orgId, group) {
+      const numbers = changes.get(orgId) ?? {};
+      changes.set(orgId, { ...numbers, [group]: (numbers[group] ?? 0) + 1 });
+    },
+    heldReports: () => false,
   };
 
   let last = 0;
@@ -327,6 +362,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       count: null,
       ...columns,
     });
+    if (MEMBER_EVENTS.has(kind)) project.recordChange(orgId, 'members');
   }
 
   /** member_role: lock is true where the SQL waits for the organization's row. */
@@ -362,6 +398,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       role: row.role,
       accepted: row.accepted_at !== null,
       opened: row.opened_at !== null,
+      suspended: organization.suspended_at !== null,
       addedBy: personRef(grantedBy(row)),
       addedAt: timestamp(row.added_at),
       createdAt: timestamp(organization.created_at),
@@ -409,10 +446,14 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   const createdBy = (actor, test) =>
     rowsOf(organizations, row => row.created_by === actor && test(row)).length;
 
+  /** created_orgs */
+  const createdOrgs = actor =>
+    createdBy(actor, row => row.deleted_at === null || project.heldReports(row.id));
+
   /** can_create */
   const canCreate = (actor, now) =>
     project.settings.organizations_enabled &&
-    createdBy(actor, row => row.deleted_at === null) < project.settings.orgs_per_creator &&
+    createdOrgs(actor) < project.settings.orgs_per_creator &&
     createdBy(actor, row => row.created_at > now - DAY) < project.settings.orgs_per_creator_per_day;
 
   /** new_slug */
@@ -690,6 +731,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
         .map(row => orgEntry(actor, row.id)),
       canCreate: canCreate(actor, now),
       lastOrgId: keepsLast ? lastOrg : null,
+      minimumClient: project.settings.minimum_client,
       retrySoon: deferred.length > 0,
     };
   }
@@ -712,10 +754,10 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       );
     if (!limits.organizations_enabled)
       refuse('limit', 'new organizations cannot be created at the moment');
-    if (createdBy(actor, row => row.deleted_at === null) >= limits.orgs_per_creator)
+    if (createdOrgs(actor) >= limits.orgs_per_creator)
       refuse(
         'limit',
-        `you already created ${limits.orgs_per_creator} organizations, the most one person may have`,
+        `you already created ${limits.orgs_per_creator} organizations, the most one person may have (deleted ones that held reports count)`,
       );
     if (createdBy(actor, row => row.created_at > now - DAY) >= limits.orgs_per_creator_per_day)
       refuse(
@@ -1017,6 +1059,21 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     return false;
   }
 
+  /** op_organization_state */
+  function organizationState({ actor }, { p_org: orgId }) {
+    const role = memberRole(actor, orgId);
+    const { name, suspended_at: suspendedAt } = organizations.get(orgId);
+    return {
+      role,
+      suspended: suspendedAt !== null,
+      name,
+      minimumClient: project.settings.minimum_client,
+      changes: Object.fromEntries(
+        CHANGE_GROUPS.map(group => [group, changes.get(orgId)?.[group] ?? 0]),
+      ),
+    };
+  }
+
   const OPERATIONS = {
     threatlint_sync_me: syncPerson,
     threatlint_create_organization: createOrganization,
@@ -1032,6 +1089,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     threatlint_set_role: setRole,
     threatlint_remove_member: removeMember,
     threatlint_id_taken: idTaken,
+    threatlint_organization_state: organizationState,
   };
 
   // ── PostgREST ──

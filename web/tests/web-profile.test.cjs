@@ -79,6 +79,7 @@ function start(
   bootstrap.runInContext(context);
   return {
     profile: context.window.ThreatlintProfile,
+    window: context.window,
     local,
     session,
     events,
@@ -606,6 +607,25 @@ describe('Feature: a local Workbench learns at start whether it is signed in to 
       assert.equal(client.profile.shared, true);
       assert.deepEqual({ ...client.profile.user }, user);
       assert.deepEqual({ ...client.profile.organization }, active);
+    });
+
+    it('Scenario: Given each kind of library, when work is started, then the request names the open organization or none only where there are organizations, by the status shown now', async () => {
+      const acme = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
+      const none = github({ schema: '0004', organization: { active: null } });
+      for (const [status, named] of [
+        [github({ schema: '0004', organization: { active: acme } }), { organization: 'org_acme' }],
+        [none, { organization: 'none' }],
+        [github({ schema: '0001' }), {}],
+        [github({}), {}],
+        [{ configured: false, state: 'off' }, {}],
+      ]) {
+        const { client } = local(response(200, status), { desktop: true });
+        await client.profile.ready;
+        assert.deepEqual({ ...client.profile.startsFor() }, named);
+        // shared-library.js holds the newest one.
+        client.window.ThreatlintSharedLibrary = { status: () => none };
+        assert.deepEqual({ ...client.profile.startsFor() }, { organization: 'none' });
+      }
     });
 
     it('Scenario: Given an organization that is open before its library is there, when the profile is ready, then it names the organization and is not shared', async () => {

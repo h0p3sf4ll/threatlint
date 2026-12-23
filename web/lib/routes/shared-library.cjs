@@ -59,6 +59,9 @@
  *     error?: { code, message }, user, consent?, restricted, active, bannerDismissed, lastSync?,
  *     notice?, unshared?, protection, organizations?, organization? }
  *
+ * lastSync is the last complete pass to a library without organizations; with one open,
+ * organization.waiting says what it has not got yet.
+ *
  * organizations is how many organizations the last sync of a 0004 project listed. organization is
  * there on a 0004 project only: the person's organizations and the open one, from memory
  * (lib/shared-library/organizations.cjs block()). Its steps are lib/routes/shared-organizations.cjs.

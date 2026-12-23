@@ -86,6 +86,17 @@ describe('Metrics aggregation', () => {
       1,
     );
   });
+  it('Scenario: Given a report made for an organization, when facts are collected, then the person’s own numbers leave it out', () => {
+    const session = structuredClone([...sessions.values()][0]);
+    session.reports[0].organization = {
+      project: 'abcdefghijklmnopqrst.supabase.co',
+      githubId: '583231',
+      org: 'org_acme',
+      at: 1,
+    };
+    const own = collectFacts({ sessions: new Map([['s1', session]]), agents: {} });
+    assert.equal(aggregate(own, { metric: 'reports', groupBy: null }).total, 1);
+  });
   it('rejects unknown metrics, dimensions, and chart types', () => {
     assert.throws(() => aggregate(facts, { metric: 'nope' }));
     assert.throws(() => aggregate(facts, { metric: 'findings', groupBy: '__proto__' }));

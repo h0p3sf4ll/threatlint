@@ -14,6 +14,16 @@
  * lib/data/library-model.cjs: each saved report becomes the same library record the gateway stores
  * (shapePublishedReport, then libraryRecord with no owner: the local user's own), so the desktop
  * Workbench and the web portal answer alike.
+ *
+ * Organizations (report-writer.cjs says what a stamp is; a store without stamps, and every web
+ * profile worker, answers as if there were none):
+ * - A stamp is never part of an answer, a published report or its version.
+ * - Every answer leaves stamped reports out, unless it is asked for one stamp: { stamp: { project,
+ *   githubId, org } } keeps only the reports with exactly that one, and with waiting true only those
+ *   not delivered yet. A stamp to ask for that is not valid is an error, never "every report", and a
+ *   report whose own stamp this build cannot read is in no answer.
+ * - report.delivered is the version of a stamped report that its organization's library holds, or
+ *   'deleted' when it was deleted there (markDelivered()). Without it the report waits here.
  */
 
 const crypto = require('node:crypto');
@@ -23,6 +33,7 @@ const { UNAVAILABLE: PDF_UNAVAILABLE } = require('./report-document.cjs');
 const { TOOLS: SCANNER_TOOLS } = require('./scanners.cjs');
 const model = require('./data/library-model.cjs');
 const { canonicalAgentId, fingerprintAgentId } = require('./agents.cjs');
+const { stampFrom } = require('./report-writer.cjs');
 
 /** Bump to make every worker publish its reports again (for example after a DTO change). */
 const VERSION_SCHEMA = 1;
@@ -196,6 +207,34 @@ function fileInfo(file) {
 
 const notFound = () => new HttpError(model.NOT_FOUND, 404);
 
+// ── Organization stamps ──────────────────────────────────────────────────────
+
+const hasStamp = report => report.organization !== undefined && report.organization !== null;
+
+/** The { project, githubId, org } a caller asks for. A wrong one is the caller's mistake: it throws. */
+function wantedStamp(value) {
+  const wanted = stampFrom(value && { ...value, at: 0 });
+  if (!wanted)
+    throw new TypeError('The stamp must name a project, a GitHub number and an organization');
+  return wanted;
+}
+
+const sameStamp = (stamp, other) =>
+  stamp.githubId === other.githubId && stamp.project === other.project && stamp.org === other.org;
+
+/** Which reports an answer is about (see the header). */
+function keeps({ stamp, waiting = false } = {}) {
+  if (stamp === undefined) return report => !hasStamp(report);
+  const wanted = wantedStamp(stamp);
+  return report => {
+    const own = stampFrom(report.organization);
+    return own !== null && sameStamp(own, wanted) && !(waiting && report.delivered);
+  };
+}
+
+/** A report whose Markdown is gone cannot be published. */
+const hasMarkdown = report => typeof report.mdPath === 'string' && fs.existsSync(report.mdPath);
+
 /**
  * The library over this Workbench's store. store and reports are the Workbench's session store and
  * report writer; scanImports (optional) supplies each scan-import report's ServiceNow upload through
@@ -215,40 +254,46 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     return byReport;
   }
 
-  /** Every listed report as { session, report, record }, AVIT batch reviews excluded. */
-  function entries() {
-    const uploadByReport = uploads();
+  /** Every listed report as { session, report }, AVIT batch reviews excluded. */
+  function saved() {
     const listed = [];
     for (const session of store.sessions.values()) {
       if (isAvit(session)) continue;
-      for (const report of session.reports || []) {
-        if (!report?.id || isAvit(session, report)) continue;
-        listed.push({
-          session,
-          report,
-          record: recordOf(session, report, uploadByReport.get(report.id) || null),
-        });
-      }
+      for (const report of session.reports || [])
+        if (report?.id && !isAvit(session, report)) listed.push({ session, report });
     }
     return listed;
   }
 
-  function locate(id) {
+  /** The listed reports that keep answers true for, as { session, report, record }. */
+  function entries(keep = () => true) {
+    const uploadByReport = uploads();
+    return saved()
+      .filter(({ report }) => keep(report))
+      .map(({ session, report }) => ({
+        session,
+        report,
+        record: recordOf(session, report, uploadByReport.get(report.id) || null),
+      }));
+  }
+
+  /** The saved report id, when keep answers true for it, else 404. */
+  function locate(id, keep = () => true) {
     if (typeof id !== 'string' || !model.REPORT_ID.test(id)) throw notFound();
     const found = reports.find(id);
-    if (!found || isAvit(found.session, found.report)) throw notFound();
+    if (!found || isAvit(found.session, found.report) || !keep(found.report)) throw notFound();
     return found;
   }
 
-  function located(id) {
-    const { session, report } = locate(id);
+  function located(id, keep) {
+    const { session, report } = locate(id, keep);
     return { session, report, record: recordOf(session, report, uploads().get(report.id) || null) };
   }
 
   /** The file behind one download format, or an HttpError that says why it is unavailable. */
-  function artifact(id, format) {
+  function artifact(id, format, keep) {
     model.formatOf(format);
-    const { report, record } = located(id);
+    const { report, record } = located(id, keep);
     const file = { md: report.mdPath, pdf: report.pdfPath, docx: report.docxPath }[format];
     if (format === 'md' && (typeof file !== 'string' || !fs.existsSync(file)))
       throw new HttpError(NO_MARKDOWN, 404);
@@ -273,10 +318,11 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     /**
      * GET /api/library/reports: { reports: LibraryReport[], total, offset, limit, unpublished }.
      * unpublished is always empty here: every saved report is in the local library.
+     * which, here and below, is { stamp, waiting } as the header says.
      */
-    list(query) {
+    list(query, which) {
       const filters = model.parseReportFilters(query);
-      const matching = entries()
+      const matching = entries(keeps(which))
         .map(entry => entry.record)
         .filter(record => model.reportMatches(record, filters, null))
         .sort(model.compareReports);
@@ -289,10 +335,10 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     },
 
     /** GET /api/library/findings: { findings: LibraryFinding[], total, offset, limit }. */
-    findings(query) {
+    findings(query, which) {
       const filters = model.parseFindingFilters(query);
       const matching = [];
-      for (const { record } of entries())
+      for (const { record } of entries(keeps(which)))
         for (const finding of record.findings)
           if (model.findingMatches(finding, record, filters, null))
             matching.push({ finding, record });
@@ -304,10 +350,10 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
       };
     },
 
-    /** GET /api/library/facets. */
-    facets() {
+    /** GET /api/library/facets. It takes no filters. */
+    facets(which) {
       return model.facetsOf(
-        entries().map(entry => entry.record),
+        entries(keeps(which)).map(entry => entry.record),
         null,
       );
     },
@@ -317,8 +363,8 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
      * from GET /api/report/:sid/:agent/:ts/json (markdown, summary, findings with bodies, noMaterial,
      * quality issues, source, timestamp, hasPdf, hasDocx, conversionNote) plus the LibraryReport fields.
      */
-    get(id) {
-      const { report, record } = located(id);
+    get(id, which) {
+      const { report, record } = located(id, keeps(which));
       let parsed;
       try {
         parsed = reports.read(report);
@@ -346,11 +392,11 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     },
 
     /** The file for GET /api/library/reports/:id/:format: { path, contentType, filename }. */
-    file: artifact,
+    file: (id, format, which) => artifact(id, format, keeps(which)),
 
     /** DELETE /api/library/reports/:id: removes the report and its files from this Workbench. */
-    remove(id) {
-      const { report } = locate(id);
+    remove(id, which) {
+      const { report } = locate(id, keeps(which));
       let removed;
       try {
         removed = reports.remove(report);
@@ -369,12 +415,14 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
      * reports created at or after it; without it every report is listed. also (a Set of ids) keeps
      * those reports too, whenever they were created: the ones created earlier that the team library
      * already holds for the member, so that their later versions are published as well.
+     * stamp lists that organization's reports only, whatever also says; without it no stamped report
+     * is listed.
      */
-    manifest({ since = null, also = null } = {}) {
+    manifest({ since = null, also = null, stamp } = {}) {
       const from = Number.isFinite(since) ? since : null;
+      const kept = keeps({ stamp });
       return {
-        reports: entries()
-          .filter(({ report }) => typeof report.mdPath === 'string' && fs.existsSync(report.mdPath))
+        reports: entries(report => kept(report) && hasMarkdown(report))
           .filter(
             ({ record }) =>
               from === null || record.createdAt >= from || Boolean(also?.has(record.id)),
@@ -391,16 +439,66 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
      * How many reports manifest() lists that were created before until (epoch ms), counted without
      * their versions: the reports a team library member saved before choosing to share only new ones.
      * except (a Set of ids) leaves out the reports the team library already holds for the member.
+     * Reports made for an organization are never counted, as manifest() without a stamp never lists
+     * them.
      */
     countBefore(until, { except = null } = {}) {
       if (!Number.isFinite(until)) return 0;
-      return entries().filter(
-        ({ report, record }) =>
-          record.createdAt < until &&
-          !except?.has(record.id) &&
-          typeof report.mdPath === 'string' &&
-          fs.existsSync(report.mdPath),
+      return entries(report => !hasStamp(report) && hasMarkdown(report)).filter(
+        ({ record }) => record.createdAt < until && !except?.has(record.id),
       ).length;
+    },
+
+    /**
+     * The stamp { project, githubId, org, at } of report id, or null: no such report here, an AVIT
+     * batch review, no stamp, or one this build cannot read.
+     */
+    stampOf(id) {
+      try {
+        return stampFrom(locate(id).report.organization);
+      } catch {
+        return null;
+      }
+    },
+
+    /**
+     * A person's reports that wait here, by organization: Map<org, [id]>, those with a stamp of this
+     * project and GitHub number that no library is known to hold.
+     */
+    waiting({ project, githubId }) {
+      const found = new Map();
+      for (const { report } of saved()) {
+        const stamp = stampFrom(report.organization);
+        if (!stamp || stamp.project !== project || stamp.githubId !== githubId) continue;
+        if (report.delivered || !hasMarkdown(report)) continue;
+        if (!found.has(stamp.org)) found.set(stamp.org, []);
+        found.get(stamp.org).push(report.id);
+      }
+      return found;
+    },
+
+    /** Whether a report for stamp waits here, or has changed since it was delivered. */
+    hasUndelivered(stamp) {
+      const kept = keeps({ stamp });
+      return entries(
+        report => kept(report) && report.delivered !== 'deleted' && hasMarkdown(report),
+      ).some(({ report, record }) => !report.delivered || report.delivered !== versionOf(record));
+    },
+
+    /**
+     * Keeps what the library of stamp's organization holds: known maps a report's id to its version
+     * there, or to 'deleted'. The store is saved when that is news.
+     */
+    markDelivered(stamp, known) {
+      const kept = keeps({ stamp });
+      let news = false;
+      for (const { report } of saved()) {
+        const version = kept(report) ? known.get(report.id) : undefined;
+        if (!version || report.delivered === version) continue;
+        report.delivered = version;
+        news = true;
+      }
+      if (news) store.save();
     },
 
     /**
@@ -435,16 +533,16 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
       };
     },
 
-    /** The file behind GET /internal/library/report/:id/:format (the same lookup as file()). */
-    bytes: artifact,
+    /** The file behind GET /internal/library/report/:id/:format: as file(), whatever the stamp. */
+    bytes: (id, format) => artifact(id, format),
 
     /**
      * Whether this Workbench still holds report id (an AVIT batch review is not held), without
      * reading its Markdown: the team library's switch asks before it links a report to this computer.
      */
-    holds(id) {
+    holds(id, which) {
       try {
-        locate(id);
+        locate(id, keeps(which));
         return true;
       } catch {
         return false;

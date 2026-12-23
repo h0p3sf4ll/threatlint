@@ -153,6 +153,9 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
       confirm: z.literal(true),
     },
     async ({ sessionId, agentId, markdown, title }) => {
+      // The client's own work before this call is not known here: the report is for the organization
+      // open now (report-writer.cjs).
+      const context = reports.startWork?.();
       workspace(sessionId);
       const report = await reports.save(agentId, markdown, sessionId, {
         title,
@@ -160,6 +163,7 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
           kind: 'mcp-client-review',
           execution: 'client-supplied; not independently validated by the server',
         },
+        context,
       });
       const { findings, ...metadata } = reports.metadata(report);
       return { ...metadata, findingCount: findings?.length || 0 };

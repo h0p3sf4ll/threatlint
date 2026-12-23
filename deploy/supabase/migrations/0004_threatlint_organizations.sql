@@ -13,7 +13,9 @@
 -- psql --single-transaction -v ON_ERROR_STOP=1 -f <file>.
 -- It can be applied again: tables and indexes are created only when missing, functions are
 -- replaced, every trigger and policy is dropped and created again, the grants are applied again,
--- and the storage bucket is set back to private with its limits.
+-- and the storage bucket is set back to private with its limits. A project that took an earlier text
+-- of this migration gets what that one lacks (columns, checks, tables), so it ends as a fresh one.
+-- Once migration 0005 is recorded, this one refuses to run: it would take away what 0005 granted.
 --
 -- The first application replaces 0001's library and keeps its rows: it moves 0001's three tables
 -- into threatlint_private as archive_0001_members, archive_0001_reports and archive_0001_findings
@@ -45,7 +47,11 @@
 -- threatlint_report_versions. A report's first publish time is its earliest version's, and its
 -- formats, finding count, severity counts and bytes are computed when read, from the texts, files
 -- (threatlint_report_files) and findings of its current version; a finding's severity rank and sort
--- key are immutable functions, indexed as expressions.
+-- key are immutable functions, indexed as expressions. One exception, on purpose: upload_totals and
+-- upload_hours count the bucket's objects, which storage.objects determines too. That table belongs to
+-- Supabase, which allows policies and triggers on it and no index, and without an index every upload
+-- would read every file of the project. Triggers keep the counts in the transaction that changes the
+-- objects, and threatlint_private.recount_uploads() sets them right again.
 --
 -- No email address is stored. Administrators add people by GitHub account or invite them by GitHub
 -- login. Invitations by email address are the web gateway's (0002 keeps them encrypted); when the
@@ -55,8 +61,10 @@
 --
 -- What it creates:
 --
--- * threatlint_private: organizations, people, memberships, invitations, events, settings and
---   schema_version. No API role has USAGE on the schema; every table has row level security on and
+-- * threatlint_private: organizations, people, memberships, invitations, events, settings,
+--   schema_version, organization_changes (a number for each group of an organization's data, which
+--   grows with every change, so a client asks again only for what changed), upload_totals and
+--   upload_hours (what the bucket holds and took, for the upload caps). No API role has USAGE on the schema; every table has row level security on and
 --   no grants.
 -- * public.threatlint_reports, public.threatlint_report_versions, public.threatlint_report_files
 --   and public.threatlint_findings: every organization's library, its reports keyed by (org_id, id)
@@ -80,6 +88,12 @@ do $$
 declare
   v_schemas text;
 begin
+  -- 0005 builds on this migration and grants functions of its own, which the grants below revoke.
+  if to_regclass('threatlint_private.schema_version') is not null then
+    if exists (select 1 from threatlint_private.schema_version v where v.version = '0005') then
+      raise exception 'This project has migration 0005, which builds on 0004: 0004 is not applied again after it. Nothing was changed';
+    end if;
+  end if;
   if to_regclass('storage.objects') is null or to_regclass('storage.buckets') is null
       or to_regprocedure('auth.uid()') is null or to_regprocedure('auth.jwt()') is null then
     raise exception 'This migration needs a Supabase project: the auth and storage schemas are missing';
@@ -501,8 +515,18 @@ create table if not exists threatlint_private.settings (
   daily_new_orgs integer not null default 500 check (daily_new_orgs >= 0),
   daily_new_people integer not null default 5000 check (daily_new_people >= 0),
   daily_upload_bytes bigint not null default 21474836480 check (daily_upload_bytes >= 0),
-  organizations_enabled boolean not null default true
+  organizations_enabled boolean not null default true,
+  -- The oldest desktop version (such as 1.4.0) that may open organizations; null: any. Clients read
+  -- it (minimumClient) and ask the person to update; the database refuses nothing by it.
+  minimum_client text constraint settings_minimum_client_check check (
+    minimum_client ~ '^[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}$'
+  )
 );
+-- For a project that took this migration before it had the column.
+alter table threatlint_private.settings add column if not exists minimum_client text
+  constraint settings_minimum_client_check check (
+    minimum_client ~ '^[0-9]{1,5}[.][0-9]{1,5}[.][0-9]{1,5}$'
+  );
 insert into threatlint_private.settings (id) values (true) on conflict (id) do nothing;
 
 create table if not exists threatlint_private.organizations (
@@ -704,6 +728,43 @@ create table if not exists threatlint_private.events (
 create index if not exists events_org_at_idx on threatlint_private.events (org_id, at);
 create index if not exists events_kind_at_idx on threatlint_private.events (kind, at);
 
+-- A number for each group of an organization's data. Every function that changes such data adds one,
+-- as the last step of its transaction (record_change), and op_organization_state answers them, so a
+-- client reads again only what changed. An event's id would not do: it is given when the event is
+-- written and not when it is committed, so a client could miss a change that commits late. No row:
+-- nothing of that group changed yet (0). This migration writes 'library' and 'members' (log_event);
+-- 0005 writes the others.
+create table if not exists threatlint_private.organization_changes (
+  org_id text not null references threatlint_private.organizations (id),
+  change_group text not null check (
+    change_group in ('library', 'members', 'decisions', 'trackers', 'settings', 'team', 'work')
+  ),
+  number bigint not null check (number > 0),
+  primary key (org_id, change_group)
+);
+
+-- What the bucket threatlint-reports holds, by uploader (storage.objects.owner_id) and organization,
+-- and the bytes it took by hour, for the caps of may_upload_object. count_uploads (a trigger on
+-- storage.objects, below) keeps both. Only well-formed names count (object_parts). upload_totals has
+-- no row for files without an uploader (the web gateway's); upload_hours counts those too, by the
+-- hour an object was created or last replaced in, and takes an object that is replaced or removed out
+-- of its hour. An hour is 16 rows (shard, from the uploader), so uploads of different people seldom
+-- wait for each other. Neither has a check on its counts: a row that only takes away is proposed
+-- with a negative count before it is added to the one that is there.
+create table if not exists threatlint_private.upload_totals (
+  owner_id text not null,
+  org_id text not null,
+  objects bigint not null,
+  bytes numeric not null,
+  primary key (owner_id, org_id)
+);
+create table if not exists threatlint_private.upload_hours (
+  hour timestamptz not null,
+  shard smallint not null check (shard between 0 and 15),
+  bytes numeric not null,
+  primary key (hour, shard)
+);
+
 -- ── Library tables (public) ──────────────────────────────────────────────────
 
 -- One row per report: whose it is (owner_github_id, a GitHub number), which version is current, when
@@ -750,7 +811,10 @@ create table if not exists public.threatlint_report_versions (
   label text not null default '' check (char_length(label) <= 200),
   title text not null check (char_length(title) between 1 and 500),
   source_kind text not null default 'other' check (
-    source_kind in ('agent-review', 'scan-import', 'scanner-review', 'mcp-client-review', 'other')
+    source_kind in (
+      'agent-review', 'scan-import', 'scanner-review', 'mcp-client-review', 'runtime-scan',
+      'security-scan', 'other'
+    )
   ),
   source_label text not null default '' check (char_length(source_label) <= 200),
   workspace text not null default '' check (char_length(workspace) <= 200),
@@ -779,6 +843,27 @@ create table if not exists public.threatlint_report_versions (
   constraint threatlint_report_versions_report_fkey foreign key (org_id, report_id)
     references public.threatlint_reports (org_id, id)
 );
+-- A project that took this migration before results of runtime and security scans were reports keeps
+-- its old check: replace one that does not name them.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint c
+    where c.conrelid = 'public.threatlint_report_versions'::regclass
+      and c.conname = 'threatlint_report_versions_source_kind_check'
+      and strpos(pg_get_constraintdef(c.oid), 'runtime-scan') = 0
+  ) then
+    alter table public.threatlint_report_versions
+      drop constraint threatlint_report_versions_source_kind_check,
+      add constraint threatlint_report_versions_source_kind_check check (
+        source_kind in (
+          'agent-review', 'scan-import', 'scanner-review', 'mcp-client-review', 'runtime-scan',
+          'security-scan', 'other'
+        )
+      );
+  end if;
+end
+$$;
 create index if not exists threatlint_report_versions_created_idx
   on public.threatlint_report_versions (org_id, created_at desc, report_id);
 create index if not exists threatlint_report_versions_uploader_idx
@@ -880,7 +965,9 @@ begin
     'threatlint_private.schema_version', 'threatlint_private.settings',
     'threatlint_private.organizations', 'threatlint_private.people',
     'threatlint_private.invitations', 'threatlint_private.memberships',
-    'threatlint_private.events', 'public.threatlint_reports', 'public.threatlint_report_versions',
+    'threatlint_private.events', 'threatlint_private.organization_changes',
+    'threatlint_private.upload_totals', 'threatlint_private.upload_hours',
+    'public.threatlint_reports', 'public.threatlint_report_versions',
     'public.threatlint_report_files', 'public.threatlint_findings',
     'threatlint_private.archive_0001_members', 'threatlint_private.archive_0001_reports',
     'threatlint_private.archive_0001_findings'
@@ -940,8 +1027,24 @@ begin
 end
 $$;
 
+-- Adds one to the number of a group of p_org's data (organization_changes). The last step of a
+-- function that changes such data: the row stays locked to the end of its transaction.
+create or replace function threatlint_private.record_change(p_org text, p_group text)
+returns void
+language sql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  insert into threatlint_private.organization_changes as c (org_id, change_group, number)
+  values (p_org, p_group, 1)
+  on conflict (org_id, change_group) do update set number = c.number + 1
+$$;
+
 -- Writes one event of the audit trail: what happened (p_kind) and the typed columns of what it is
--- about.
+-- about. An event that changes the list of p_org's members and invitations also adds one to its
+-- number of 'members': whoever changes that list holds the organization's row (FOR UPDATE), so no
+-- two ever wait for each other's number.
 create or replace function threatlint_private.log_event(
   p_actor bigint,
   p_org text,
@@ -967,6 +1070,13 @@ as $$
   values (
     p_actor, p_org, p_kind, p_subject, p_membership, p_invitation, p_report, p_role, p_reason,
     p_count
+  );
+  select threatlint_private.record_change(p_org, 'members')
+  where p_kind in (
+    'membership_bound', 'invitation_used', 'membership_accepted', 'membership_declined',
+    'member_left', 'member_added', 'invitation_created', 'invitation_superseded',
+    'invitation_revoked', 'membership_revoked', 'role_set', 'member_removed', 'invitation_dropped',
+    'membership_dropped'
   )
 $$;
 
@@ -1077,6 +1187,28 @@ $$;
 -- ── Membership helpers ───────────────────────────────────────────────────────
 --
 -- A member is a current membership (ended_at null) throughout.
+
+-- Whether p_org is an organization that someone else created and in which the actor may not delete
+-- reports: they left it, were removed or are a viewer now. What a person published there is that
+-- organization's, so it does not count toward their own quotas (op_publish_report) and upload cap
+-- (may_upload_object). What they published in an organization they created always counts: else a
+-- person could fill one, leave it to a second account and begin again.
+create or replace function threatlint_private.cannot_delete_in(p_actor bigint, p_org text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select not exists (
+    select 1 from threatlint_private.organizations o
+    where o.id = p_org and o.created_by = p_actor
+  ) and not exists (
+    select 1 from threatlint_private.memberships m
+    where m.org_id = p_org and m.github_id = p_actor and m.ended_at is null
+      and m.accepted_at is not null and m.role in ('administrator', 'analyst')
+  )
+$$;
 
 -- The actor's role in organization p_org. p_lock 'update' or 'share' locks the organization row (a
 -- wait ends after 3 s with 55P03, retried later) and reads the membership again under the lock.
@@ -1196,8 +1328,8 @@ as $$
 $$;
 
 -- The organization entry of the actor's current membership in p_org (not deleted), or null:
--- {id, slug, name, role, accepted, opened, addedBy, addedAt, createdAt}. addedBy is whoever added
--- the membership: a pin's added_by, or the inviter of the invitation a binding came from.
+-- {id, slug, name, role, accepted, opened, suspended, addedBy, addedAt, createdAt}. addedBy is
+-- whoever added the membership: a pin's added_by, or the inviter of the invitation a binding came from.
 create or replace function threatlint_private.org_entry(p_actor bigint, p_org text)
 returns jsonb
 language sql
@@ -1212,6 +1344,7 @@ as $$
     'role', m.role,
     'accepted', m.accepted_at is not null,
     'opened', m.opened_at is not null,
+    'suspended', o.suspended_at is not null,
     'addedBy', threatlint_private.person_ref(coalesce(m.added_by, i.invited_by)),
     'addedAt', m.added_at,
     'createdAt', o.created_at
@@ -1286,8 +1419,26 @@ as $$
     and e.at > now() - interval '1 hour'
 $$;
 
+-- The organizations of the actor that count toward orgs_per_creator: those they created that are live
+-- or that ever held a report. A deleted one keeps its reports' rows, so without it one person could
+-- fill an organization, delete it and begin again without end.
+create or replace function threatlint_private.created_orgs(p_actor bigint)
+returns bigint
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select count(*)
+  from threatlint_private.organizations o
+  where o.created_by = p_actor and (
+    o.deleted_at is null
+    or exists (select 1 from public.threatlint_reports r where r.org_id = o.id)
+  )
+$$;
+
 -- Whether the actor may create an organization now: organizations are enabled and the creator limits
--- (live organizations, and new ones in the last day) are not reached.
+-- (created_orgs, and new ones in the last day) are not reached.
 create or replace function threatlint_private.can_create(p_actor bigint)
 returns boolean
 language sql
@@ -1297,8 +1448,7 @@ set search_path = pg_catalog, pg_temp
 as $$
   select coalesce((
     select s.organizations_enabled
-      and (select count(*) from threatlint_private.organizations o
-        where o.created_by = p_actor and o.deleted_at is null) < s.orgs_per_creator
+      and threatlint_private.created_orgs(p_actor) < s.orgs_per_creator
       and (select count(*) from threatlint_private.organizations o
         where o.created_by = p_actor and o.created_at > now() - interval '1 day')
         < s.orgs_per_creator_per_day
@@ -1308,8 +1458,8 @@ as $$
 $$;
 
 -- The sync answer without retrySoon, which op_sync_person adds: {person: {githubId, login, name},
--- organizations: [entry], canCreate, lastOrgId}. lastOrgId is kept only while it is a current
--- accepted membership of a live organization.
+-- organizations: [entry], canCreate, lastOrgId, minimumClient}. lastOrgId is kept only while it is a
+-- current accepted membership of a live organization.
 create or replace function threatlint_private.sync_answer(p_actor bigint)
 returns jsonb
 language sql
@@ -1331,7 +1481,8 @@ as $$
         join threatlint_private.organizations o on o.id = m.org_id
       where m.org_id = p.last_org_id and m.github_id = p_actor and m.ended_at is null
         and m.accepted_at is not null and o.deleted_at is null
-    ) then p.last_org_id end
+    ) then p.last_org_id end,
+    'minimumClient', (select s.minimum_client from threatlint_private.settings s where s.id)
   )
   from (select 1) one
     left join threatlint_private.people p on p.github_id = p_actor
@@ -1545,9 +1696,8 @@ $$;
 -- left in the bucket count for nothing):
 -- * the caller's own objects in the bucket (by owner_id): fewer than 3 per report of
 --   person_report_quota plus 100, and smaller than person_byte_quota and a sixteenth (the publish's
---   minor-update headroom). The published files of organizations the caller left or was removed
---   from count too: the caller deletes the report there (op_delete_report needs no membership for
---   its owner) and then its files;
+--   minor-update headroom). The published files of organizations that someone else created and in
+--   which the caller may not delete reports (cannot_delete_in) do not count;
 -- * the organization: the live reports of other people (the files of their current versions, in
 --   threatlint_report_files: their count and sizes) and the caller's own objects under its prefix,
 --   likewise under the organization's quotas. Other people's pending or replaced files do not
@@ -1560,10 +1710,12 @@ $$;
 --   throttle an organization, keeps it in the three quarters whatever the other one is). It compares
 --   with the defaults as they are now: lowering a default below a quota the owner set makes that
 --   quota a raised one. This measures stored bytes, not traffic: a file uploaded and deleted again
---   counts no more.
--- The caps count replaced and refused versions too until the stale-object sweep removes them, and are
--- approximate: concurrent uploads are each checked against the same snapshot. (Storage's tables get
--- no lock or trigger of ours.) The policies also refuse custom metadata.
+--   counts no more. The day is counted in whole hours, the one that began it included, so it is up
+--   to an hour longer.
+-- What the caller holds and what the bucket took are read from upload_totals and upload_hours, so an
+-- upload costs the same however many files the project or the caller has. The caps count replaced and
+-- refused versions too until the stale-object sweep removes them, and are approximate: concurrent
+-- uploads are each checked against the same snapshot. The policies also refuse custom metadata.
 create or replace function threatlint_private.may_upload_object(p_name text)
 returns boolean
 language plpgsql
@@ -1581,6 +1733,10 @@ declare
   v_quota numeric;
   v_objects bigint;
   v_bytes numeric;
+  v_most bigint;
+  v_most_bytes numeric;
+  v_here bigint;
+  v_here_bytes numeric;
   v_files bigint;
   v_published numeric;
   v_daily numeric;
@@ -1611,14 +1767,29 @@ begin
     return false;
   end if;
 
-  select count(*), coalesce(sum(threatlint_private.object_size(o.metadata)), 0)
-    into v_objects, v_bytes
-    from storage.objects o
-    where o.bucket_id = 'threatlint-reports' and o.owner_id = v_uid::text
-      and threatlint_private.object_parts(o.name) is not null;
-  if v_objects >= 3 * v_settings.person_report_quota::bigint + 100
-      or v_bytes >= v_settings.person_byte_quota + floor(v_settings.person_byte_quota / 16.0) then
-    return false;
+  select coalesce(sum(t.objects), 0), coalesce(sum(t.bytes), 0),
+      coalesce(sum(t.objects) filter (where t.org_id = v_parts[1]), 0),
+      coalesce(sum(t.bytes) filter (where t.org_id = v_parts[1]), 0)
+    into v_objects, v_bytes, v_here, v_here_bytes
+    from threatlint_private.upload_totals t
+    where t.owner_id = v_uid::text;
+  v_most := 3 * v_settings.person_report_quota::bigint + 100;
+  v_most_bytes := v_settings.person_byte_quota + floor(v_settings.person_byte_quota / 16.0);
+  if v_objects >= v_most or v_bytes >= v_most_bytes then
+    -- Only now, as few people come this far: without what they published where they may not delete it.
+    select v_objects - count(*), v_bytes - coalesce(sum(threatlint_private.object_size(o.metadata)), 0)
+      into v_objects, v_bytes
+      from public.threatlint_reports r
+        join public.threatlint_report_files f
+          on f.org_id = r.org_id and f.report_id = r.id and f.version = r.version
+        join storage.objects o
+          on o.bucket_id = 'threatlint-reports'
+            and o.name = f.org_id || '/' || f.report_id || '/' || f.version || '/report.' || f.format
+      where r.owner_github_id = v_actor and r.deleted_at is null and o.owner_id = v_uid::text
+        and threatlint_private.cannot_delete_in(v_actor, r.org_id);
+    if v_objects >= v_most or v_bytes >= v_most_bytes then
+      return false;
+    end if;
   end if;
 
   v_reports := coalesce(v_org.report_quota, v_settings.org_report_quota);
@@ -1629,14 +1800,8 @@ begin
       join public.threatlint_report_files f
         on f.org_id = r.org_id and f.report_id = r.id and f.version = r.version
     where r.org_id = v_parts[1] and r.deleted_at is null and r.owner_github_id <> v_actor;
-  select count(*), coalesce(sum(threatlint_private.object_size(o.metadata)), 0)
-    into v_objects, v_bytes
-    from storage.objects o
-    where o.bucket_id = 'threatlint-reports' and o.owner_id = v_uid::text
-      and starts_with(o.name, v_parts[1] || '/')
-      and threatlint_private.object_parts(o.name) is not null;
-  if v_files + v_objects >= 3 * v_reports + 100
-      or v_published + v_bytes >= v_quota + floor(v_quota / 16) then
+  if v_files + v_here >= 3 * v_reports + 100
+      or v_published + v_here_bytes >= v_quota + floor(v_quota / 16) then
     return false;
   end if;
 
@@ -1645,13 +1810,96 @@ begin
       and v_quota >= v_settings.org_byte_quota and v_reports >= v_settings.org_report_quota
     then v_settings.daily_upload_bytes
     else v_settings.daily_upload_bytes - floor(v_settings.daily_upload_bytes / 4.0) end;
-  select coalesce(sum(threatlint_private.object_size(o.metadata)), 0)
-    into v_bytes
-    from storage.objects o
-    where o.bucket_id = 'threatlint-reports'
-      and greatest(o.created_at, o.updated_at) > now() - interval '1 day'
-      and threatlint_private.object_parts(o.name) is not null;
+  select coalesce(sum(h.bytes), 0) into v_bytes
+    from threatlint_private.upload_hours h
+    where h.hour >= date_trunc('hour', now() - interval '1 day', 'UTC');
   return v_bytes < v_daily;
+end
+$$;
+
+-- Keeps upload_totals and upload_hours: what a statement on storage.objects added to the bucket and
+-- took from it (a replacement does both), in that statement's transaction, whoever runs it. The
+-- counts of hours further back than the caps look are left alone. The rows are written in one order,
+-- so two statements never wait for each other. The caps of may_upload_object need no trigger to
+-- refuse anything: this one never refuses.
+create or replace function threatlint_private.count_uploads()
+returns trigger
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_changed text := '(select threatlint_private.object_parts(x.name) as parts, x.owner_id, x.sign,
+      x.sign * threatlint_private.object_size(x.metadata) as bytes,
+      date_trunc(''hour'', greatest(x.created_at, x.updated_at), ''UTC'') as hour
+    from (' || case tg_op
+      when 'INSERT' then 'select n.*, 1 as sign from new_rows n'
+      when 'DELETE' then 'select o.*, -1 as sign from old_rows o'
+      else 'select n.*, 1 as sign from new_rows n union all select o.*, -1 from old_rows o'
+    end || ') x where x.bucket_id = ''threatlint-reports'') c where c.parts is not null';
+begin
+  execute 'insert into threatlint_private.upload_totals as t (owner_id, org_id, objects, bytes)
+    select c.owner_id, c.parts[1], sum(c.sign), sum(c.bytes) from ' || v_changed || '
+      and c.owner_id is not null
+    group by 1, 2 having sum(c.sign) <> 0 or sum(c.bytes) <> 0 order by 1, 2
+    on conflict (owner_id, org_id) do update
+      set objects = t.objects + excluded.objects, bytes = t.bytes + excluded.bytes';
+  execute 'insert into threatlint_private.upload_hours as h (hour, shard, bytes)
+    select c.hour, hashtext(coalesce(c.owner_id, '''')) & 15, sum(c.bytes) from ' || v_changed || '
+      and c.hour > now() - interval ''2 days''
+    group by 1, 2 having sum(c.bytes) <> 0 order by 1, 2
+    on conflict (hour, shard) do update set bytes = h.bytes + excluded.bytes';
+  return null;
+end
+$$;
+
+-- Counts the bucket again and corrects upload_totals and upload_hours where they differ. Uploads wait
+-- meanwhile. The migration runs it, for the objects that are there before its triggers. The project
+-- owner runs it (select threatlint_private.recount_uploads()) after changing storage.objects with the
+-- triggers off, such as a restore with session_replication_role = replica: a table of Supabase's
+-- cannot have a trigger that fires then too.
+create or replace function threatlint_private.recount_uploads()
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_since timestamptz := date_trunc('hour', now() - interval '2 days', 'UTC');
+begin
+  lock table storage.objects in share row exclusive mode;
+  insert into threatlint_private.upload_totals as t (owner_id, org_id, objects, bytes)
+    select owner_id, org_id, coalesce(c.objects, 0), coalesce(c.bytes, 0)
+    from (
+      select o.owner_id, (threatlint_private.object_parts(o.name))[1] as org_id,
+        count(*) as objects, sum(threatlint_private.object_size(o.metadata)) as bytes
+      from storage.objects o
+      where o.bucket_id = 'threatlint-reports' and o.owner_id is not null
+        and threatlint_private.object_parts(o.name) is not null
+      group by 1, 2
+    ) c
+      full join threatlint_private.upload_totals k using (owner_id, org_id)
+    where (k.objects, k.bytes) is distinct from (coalesce(c.objects, 0), coalesce(c.bytes, 0))
+    on conflict (owner_id, org_id) do update
+      set objects = excluded.objects, bytes = excluded.bytes;
+  insert into threatlint_private.upload_hours as h (hour, shard, bytes)
+    select hour, shard, coalesce(c.bytes, 0)
+    from (
+      select date_trunc('hour', greatest(o.created_at, o.updated_at), 'UTC') as hour,
+        (hashtext(coalesce(o.owner_id, '')) & 15)::smallint as shard,
+        sum(threatlint_private.object_size(o.metadata)) as bytes
+      from storage.objects o
+      where o.bucket_id = 'threatlint-reports' and threatlint_private.object_parts(o.name) is not null
+        and greatest(o.created_at, o.updated_at) >= v_since
+      group by 1, 2
+    ) c
+      full join (
+        select * from threatlint_private.upload_hours u where u.hour >= v_since
+      ) k using (hour, shard)
+    where k.bytes is distinct from coalesce(c.bytes, 0)
+    on conflict (hour, shard) do update set bytes = excluded.bytes;
 end
 $$;
 
@@ -2102,11 +2350,10 @@ begin
   if not v_settings.organizations_enabled then
     perform threatlint_private.refuse('limit', 'new organizations cannot be created at the moment');
   end if;
-  if (select count(*) from threatlint_private.organizations o
-      where o.created_by = p_actor and o.deleted_at is null) >= v_settings.orgs_per_creator then
+  if threatlint_private.created_orgs(p_actor) >= v_settings.orgs_per_creator then
     perform threatlint_private.refuse('limit',
       'you already created ' || v_settings.orgs_per_creator
-        || ' organizations, the most one person may have');
+        || ' organizations, the most one person may have (deleted ones that held reports count)');
   end if;
   if (select count(*) from threatlint_private.organizations o
       where o.created_by = p_actor and o.created_at > now() - interval '1 day')
@@ -2738,8 +2985,7 @@ $$;
 -- ── The library (op_*) ───────────────────────────────────────────────────────
 --
 -- 0001's RPCs, per organization. Each first requires a current accepted membership in a live
--- organization, except op_stale_objects, which lists only the caller's own files, and
--- op_delete_report and op_my_versions for a report's owner.
+-- organization, except op_stale_objects, which lists only the caller's own files.
 -- The wrappers set statement_timeout = '25s': PostgREST 12 and later (as Supabase runs it) apply a
 -- function's statement_timeout to the request's transaction before calling it. Waits for a lock are
 -- bounded separately (lock_timeout 3 s), so a cancelled statement (57014) is the function's own work
@@ -2952,6 +3198,8 @@ as $$
 declare
   -- The findings one person may keep across their organizations, and one organization may keep.
   c_owner_findings constant bigint := 100000;
+  c_owner_remedy constant text := 'Delete reports you no longer need from the Report library. '
+    || 'Those of organizations you created and deleted keep counting.';
   c_scope_findings constant bigint := 500000;
   v_settings threatlint_private.settings;
   v_org threatlint_private.organizations%rowtype;
@@ -3166,7 +3414,10 @@ begin
   v_source_kind := coalesce(nullif(threatlint_private.text_field(
     coalesce(p_report -> 'source_kind', p_report -> 'sourceKind'), 40, 'source_kind'
   ), ''), 'other');
-  if v_source_kind not in ('agent-review', 'scan-import', 'scanner-review', 'mcp-client-review', 'other') then
+  if v_source_kind not in (
+    'agent-review', 'scan-import', 'scanner-review', 'mcp-client-review', 'runtime-scan',
+    'security-scan', 'other'
+  ) then
     perform threatlint_private.refuse('library_invalid_report', 'source_kind is unknown');
   end if;
   v_source_label := threatlint_private.text_field(
@@ -3447,17 +3698,23 @@ begin
   -- library-model.cjs quotaRefusal: a count quota applies only to a report the library does not
   -- hold yet, the byte and finding quotas only to growth, and a minor update (no new findings, at
   -- most 64 KiB more) may use a sixteenth of a byte quota as headroom. The quotas count current
-  -- versions. The person's quotas count their live reports in every organization ("owner"), also one
-  -- they left or were removed from: a report left there still counts until they delete it, which its
-  -- owner may do without a membership (op_delete_report), so leaving never frees a person's quota.
-  -- The organization's quotas count its live reports ("scope").
+  -- versions. The person's quotas count their live reports ("owner") in every organization but those
+  -- someone else created in which they may not delete reports (cannot_delete_in), and their reports
+  -- that went with an organization they created when it was deleted: they were live then, so deleting
+  -- it frees nothing. (op_delete_organization gives them its own time.) The organization's quotas count its
+  -- live reports ("scope").
   select t.bytes into v_bytes from threatlint_private.report_totals(p_org, v_id) t;
   select count(*), coalesce(sum(t.bytes), 0), coalesce(sum(t.finding_count), 0)
     into v_owner_reports, v_owner_bytes, v_owner_findings
     from public.threatlint_reports r
+      join threatlint_private.organizations o on o.id = r.org_id
       cross join lateral threatlint_private.report_totals(r.org_id, r.id) t
-    where r.owner_github_id = p_actor and r.deleted_at is null
-      and not (r.org_id = p_org and r.id = v_id);
+    where r.owner_github_id = p_actor and not (r.org_id = p_org and r.id = v_id)
+      and case when r.deleted_at is null
+        then not threatlint_private.cannot_delete_in(p_actor, r.org_id)
+        else o.created_by = p_actor
+          and r.deleted_at = (extract(epoch from o.deleted_at) * 1000)::bigint
+      end;
   select count(*), coalesce(sum(t.bytes), 0), coalesce(sum(t.finding_count), 0)
     into v_scope_reports, v_scope_bytes, v_scope_findings
     from public.threatlint_reports r
@@ -3474,15 +3731,14 @@ begin
     perform threatlint_private.refuse('library_quota_exceeded:ownerReports',
       'Not published: you already keep ' || v_owner_reports
         || ' reports across your organizations, the most one person may keep. '
-        || 'Delete reports you no longer need from the Report library.');
+        || c_owner_remedy);
   end if;
   -- The bound on the rows the person owns, live and deleted, of every version.
   if not v_held and v_owner_rows + 1 > v_owner_rows_quota then
     perform threatlint_private.refuse('library_quota_exceeded:ownerRows',
       'Not published: the library already keeps ' || v_owner_rows || ' reports of yours, '
-        || 'counting the ' || (v_owner_rows - v_owner_reports) || ' you deleted, the most one '
-        || 'person may have. Deleted reports count because the library keeps them so they are '
-        || 'never published again.');
+        || 'counting deleted ones, the most one person may have. Deleted reports count because the '
+        || 'library keeps them so they are never published again.');
   end if;
   if not v_held and v_scope_reports + 1 > v_scope_quota then
     perform threatlint_private.refuse('library_quota_exceeded:scopeReports',
@@ -3493,7 +3749,7 @@ begin
     perform threatlint_private.refuse('library_quota_exceeded:ownerBytes',
       'Not published: its files and findings (' || threatlint_private.size_text(v_bytes)
         || ') would take your reports past the ' || threatlint_private.size_text(v_owner_bytes_quota)
-        || ' one person may keep. Delete reports you no longer need from the Report library.');
+        || ' one person may keep. ' || c_owner_remedy);
   end if;
   if v_grows and v_scope_bytes + v_bytes > v_scope_bytes_quota + v_slack_scope then
     perform threatlint_private.refuse('library_quota_exceeded:scopeBytes',
@@ -3506,7 +3762,7 @@ begin
     perform threatlint_private.refuse('library_quota_exceeded:ownerFindings',
       'Not published: its ' || v_count || ' findings would take your reports past the '
         || c_owner_findings || ' findings one person may keep. '
-        || 'Delete reports you no longer need from the Report library.');
+        || c_owner_remedy);
   end if;
   if v_adds and v_scope_findings + v_count > c_scope_findings then
     perform threatlint_private.refuse('library_quota_exceeded:scopeFindings',
@@ -3613,6 +3869,7 @@ begin
   perform threatlint_private.log_event(
     p_actor, p_org, 'report_published', p_report => v_id, p_count => v_count
   );
+  perform threatlint_private.record_change(p_org, 'library');
   return jsonb_build_object(
     'status', 'published',
     'id', v_id,
@@ -3627,14 +3884,9 @@ $$;
 -- rows stay as they were published, and so does the time of its last publish (updated_at), as nothing
 -- is deleted. (0001 cleared the label, source label, workspace and agent, and removed the findings,
 -- summary and other texts.) A deleted report is answered only as a deleted id. The project owner may
--- redact a deleted report's texts (deploy/supabase/README.md, section 8). Its
--- owner, or any administrator or analyst, may delete it (forbidden for a viewer's delete of another's
--- report). The owner of a report also deletes it without a current accepted membership (once they
--- left, were removed, or are pinned again and have not accepted), in an organization that is not
--- deleted, so a report they leave behind holds their own quotas only until they delete it; anyone
--- else without one is refused not_member, as for any organization they are not in. Who may is
--- decided once the organization's row is held: a removal, a leave or a pin the call waited for is
--- then committed, and an owner it took the accepted membership from still deletes their report.
+-- redact a deleted report's texts (deploy/supabase/README.md, section 8). A report belongs to its
+-- organization, so any administrator or analyst there deletes it, whoever published it, and a viewer
+-- deletes none, their own included (forbidden); so does nobody who left or was removed (not_member).
 -- Answers {id, version, formats} (the files to remove from the bucket), or null for a report that is
 -- missing or already deleted.
 create or replace function threatlint_private.op_delete_report(p_actor bigint, p_org text, p_id text)
@@ -3645,83 +3897,30 @@ security definer
 set search_path = pg_catalog, pg_temp
 as $$
 declare
-  v_role text;
-  v_accepted boolean;
-  v_member boolean;
   v_now bigint := (extract(epoch from now()) * 1000)::bigint;
   v_row public.threatlint_reports%rowtype;
-  v_name text;
 begin
   perform threatlint_private.check_actor(p_actor);
-  -- A wait for the organization's row or the report's (the owner's publish of it in progress) ends
-  -- after 3 s with 55P03, retried.
-  perform set_config('lock_timeout', '3s', true);
-  -- First without a lock: a caller with no current membership of the organization who owns no report
-  -- p_id there is refused at once, so only members and owners wait for its row (as member_role).
-  if not exists (
-    select 1 from threatlint_private.memberships m
-      join threatlint_private.organizations o on o.id = m.org_id
-    where m.org_id = p_org and m.github_id = p_actor and m.ended_at is null
-      and o.deleted_at is null
-  ) and not exists (
-    select 1 from public.threatlint_reports r
-      join threatlint_private.organizations o on o.id = r.org_id
-    where r.org_id = p_org and r.id = p_id and r.owner_github_id = p_actor
-      and o.deleted_at is null
-  ) then
-    perform threatlint_private.deny('not_member', 'you are not a member of this organization');
-  end if;
-  -- The organization is held (FOR SHARE) as membership changes hold it, and the caller's membership
-  -- read again under it. The owner of report p_id deletes it with an accepted membership or without
-  -- one; anyone else needs one: not_member without a current membership, not_accepted with one not
-  -- accepted yet.
-  perform 1 from threatlint_private.organizations o
-    where o.id = p_org and o.deleted_at is null for share;
-  if not found then
-    perform threatlint_private.deny('not_member', 'you are not a member of this organization');
-  end if;
-  select m.role, m.accepted_at is not null into v_role, v_accepted
-    from threatlint_private.memberships m
-    where m.org_id = p_org and m.github_id = p_actor and m.ended_at is null;
-  v_member := found;
-  if not coalesce(v_accepted, false) then
-    v_role := null;
-    if not exists (
-      select 1 from public.threatlint_reports r
-      where r.org_id = p_org and r.id = p_id and r.owner_github_id = p_actor
-    ) then
-      if v_member then
-        perform threatlint_private.deny(
-          'not_accepted', 'accept the invitation to this organization first'
-        );
-      end if;
-      perform threatlint_private.deny('not_member', 'you are not a member of this organization');
-    end if;
+  if threatlint_private.member_role(p_actor, p_org, 'share') not in ('administrator', 'analyst') then
+    perform threatlint_private.deny(
+      'forbidden', 'only an administrator or an analyst of this organization can delete a report'
+    );
   end if;
   if p_id is null or p_id !~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$' then
     return null;
   end if;
+  -- The owner's publish of it in progress is waited for, 3 s at most (member_role set lock_timeout).
   select * into v_row from public.threatlint_reports r
     where r.org_id = p_org and r.id = p_id for update;
   if not found or v_row.deleted_at is not null then
     return null;
-  end if;
-  if v_role is null and v_row.owner_github_id <> p_actor then
-    perform threatlint_private.deny('not_member', 'you are not a member of this organization');
-  end if;
-  if v_row.owner_github_id <> p_actor and v_role not in ('administrator', 'analyst') then
-    select coalesce(p.display_name, '@' || p.login) into v_name
-      from threatlint_private.people p where p.github_id = v_row.owner_github_id;
-    perform threatlint_private.deny(
-      'forbidden',
-      'Only ' || coalesce(v_name, 'its owner') || ', an administrator or an analyst can delete this report'
-    );
   end if;
   update public.threatlint_reports r set deleted_at = v_now, deleted_by = p_actor
     where r.org_id = p_org and r.id = p_id;
   perform threatlint_private.log_event(
     p_actor, p_org, 'report_deleted', p_subject => v_row.owner_github_id, p_report => p_id
   );
+  perform threatlint_private.record_change(p_org, 'library');
   return jsonb_build_object(
     'id', p_id,
     'version', v_row.version,
@@ -3730,11 +3929,7 @@ begin
 end
 $$;
 
--- {"<report id>": "<version>" | "deleted"} for every report of the actor in p_org. A current
--- accepted member may ask; so may a report's owner without one (once they left, were removed, or
--- are pinned again and have not accepted) while the organization is not deleted, so they can find
--- and delete what they left there. Anyone else is refused as member_role refuses (not_member,
--- not_accepted).
+-- {"<report id>": "<version>" | "deleted"} for every report of the actor in p_org.
 create or replace function threatlint_private.op_my_versions(p_actor bigint, p_org text)
 returns jsonb
 language plpgsql
@@ -3744,13 +3939,7 @@ set search_path = pg_catalog, pg_temp
 as $$
 begin
   perform threatlint_private.check_actor(p_actor);
-  if not exists (
-    select 1 from public.threatlint_reports r
-      join threatlint_private.organizations o on o.id = r.org_id
-    where r.org_id = p_org and r.owner_github_id = p_actor and o.deleted_at is null
-  ) then
-    perform threatlint_private.member_role(p_actor, p_org);
-  end if;
+  perform threatlint_private.member_role(p_actor, p_org);
   return (
     select coalesce(
       jsonb_object_agg(r.id, case when r.deleted_at is null then r.version else 'deleted' end),
@@ -4139,6 +4328,174 @@ begin
 end
 $$;
 
+-- What a client asks every minute, and before it sends work it kept: {role, suspended, name,
+-- minimumClient, changes: {library, members, decisions, trackers, settings, team, work}} for a
+-- current accepted member. A number that grew says that group changed (organization_changes). Writes nothing.
+create or replace function threatlint_private.op_organization_state(p_actor bigint, p_org text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_role text;
+begin
+  perform threatlint_private.check_actor(p_actor);
+  v_role := threatlint_private.member_role(p_actor, p_org);
+  return (
+    select jsonb_build_object(
+      'role', v_role,
+      'suspended', o.suspended_at is not null,
+      'name', o.name,
+      'minimumClient', (select s.minimum_client from threatlint_private.settings s where s.id),
+      'changes', (
+        select jsonb_object_agg(g.name, coalesce(c.number, 0))
+        from unnest(array[
+            'library', 'members', 'decisions', 'trackers', 'settings', 'team', 'work'
+          ]) as g(name)
+          left join threatlint_private.organization_changes c
+            on c.org_id = p_org and c.change_group = g.name
+      )
+    )
+    from threatlint_private.organizations o
+    where o.id = p_org
+  );
+end
+$$;
+
+-- What the metrics count reports by: {change, reports: [{id, version, agent_id, label, source_kind,
+-- workspace, created_at}], next}, the live reports of p_org by id, 5000 a page. next is the id to
+-- pass as p_after for the next page, null on the last one. change is the organization's 'library'
+-- number: a client that reads several pages starts again when it differs between them.
+create or replace function threatlint_private.op_metric_reports(
+  p_actor bigint,
+  p_org text,
+  p_after text
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  c_page constant integer := 5000;
+begin
+  perform threatlint_private.check_actor(p_actor);
+  perform threatlint_private.member_role(p_actor, p_org);
+  return (
+    select jsonb_build_object(
+      'change', coalesce((
+        select c.number from threatlint_private.organization_changes c
+        where c.org_id = p_org and c.change_group = 'library'
+      ), 0),
+      'reports', coalesce(jsonb_agg(jsonb_build_object(
+        'id', x.id, 'version', x.version, 'agent_id', x.agent_id, 'label', x.label,
+        'source_kind', x.source_kind, 'workspace', x.workspace, 'created_at', x.created_at
+      ) order by x.n) filter (where x.n <= c_page), '[]'::jsonb),
+      'next', case when count(*) > c_page then max(x.id) filter (where x.n = c_page) end
+    )
+    from (
+      select r.id, r.version, v.agent_id, v.label, v.source_kind, v.workspace, v.created_at,
+        row_number() over (order by r.id collate "C") as n
+      from public.threatlint_reports r
+        join public.threatlint_report_versions v
+          on v.org_id = r.org_id and v.report_id = r.id and v.version = r.version
+      where r.org_id = p_org and r.deleted_at is null
+        and (p_after is null or r.id collate "C" > p_after)
+      order by r.id collate "C"
+      limit c_page + 1
+    ) x
+  );
+end
+$$;
+
+-- What the metrics count of the findings of versions p_reports = [{id, version}] (1 to 5000 of them,
+-- as op_metric_reports names them): {reports: [{id, version, findings: [{finding_id, title, severity,
+-- confidence, disposition, rule, cwe, fingerprint, has_evidence}]}], left: [id]}. Whole reports, in
+-- the order asked for, until the next one would take the answer past 5000 findings; left names that
+-- one and the rest, to ask for again. A version that is no longer the current one of a live report
+-- is in neither. No finding's text, and no evidence: has_evidence tests the stored size of the list
+-- (an empty one takes 8 bytes at most), which reads no evidence.
+create or replace function threatlint_private.op_metric_facts(
+  p_actor bigint,
+  p_org text,
+  p_reports jsonb
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  c_findings constant bigint := 5000;
+  v_total bigint := 0;
+  v_count bigint;
+  v_full boolean := false;
+  v_taken text[] := array[]::text[];
+  v_left text[] := array[]::text[];
+  v_row record;
+begin
+  perform threatlint_private.check_actor(p_actor);
+  perform threatlint_private.member_role(p_actor, p_org);
+  if jsonb_typeof(p_reports) is distinct from 'array'
+      or jsonb_array_length(p_reports) not between 1 and 5000
+      or exists (
+        select 1 from jsonb_array_elements(p_reports) e
+        where jsonb_typeof(e) <> 'object' or jsonb_typeof(e -> 'id') is distinct from 'string'
+          or jsonb_typeof(e -> 'version') is distinct from 'string'
+      ) then
+    perform threatlint_private.refuse(
+      'invalid', 'name the reports as a list of 1 to 5000 {id, version}'
+    );
+  end if;
+  for v_row in
+    select r.id, r.version
+      from (
+        select e ->> 'id' as id, e ->> 'version' as version, min(x.n) as n
+        from jsonb_array_elements(p_reports) with ordinality as x(e, n)
+        group by 1, 2
+      ) a
+        join public.threatlint_reports r
+          on r.org_id = p_org and r.id = a.id and r.version = a.version and r.deleted_at is null
+      order by a.n
+  loop
+    if not v_full then
+      select count(*) into v_count from public.threatlint_findings f
+        where f.org_id = p_org and f.report_id = v_row.id and f.version = v_row.version;
+      v_full := v_total + v_count > c_findings;
+    end if;
+    if v_full then
+      v_left := v_left || v_row.id;
+    else
+      v_total := v_total + v_count;
+      v_taken := v_taken || v_row.id;
+    end if;
+  end loop;
+  return jsonb_build_object(
+    'reports', (
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id', r.id, 'version', r.version, 'findings', f.findings
+      ) order by t.n), '[]'::jsonb)
+      from unnest(v_taken) with ordinality as t(id, n)
+        join public.threatlint_reports r on r.org_id = p_org and r.id = t.id
+        cross join lateral (
+          select coalesce(jsonb_agg(jsonb_build_object(
+            'finding_id', x.finding_id, 'title', x.title, 'severity', x.severity,
+            'confidence', x.confidence, 'disposition', x.disposition, 'rule', x.rule, 'cwe', x.cwe,
+            'fingerprint', x.fingerprint, 'has_evidence', pg_column_size(x.evidence) > 8
+          ) order by x.position), '[]'::jsonb) as findings
+          from public.threatlint_findings x
+          where x.org_id = p_org and x.report_id = r.id and x.version = r.version
+        ) f
+    ),
+    'left', to_jsonb(v_left)
+  );
+end
+$$;
+
 -- ── Desktop RPCs (public.threatlint_*, EXECUTE for authenticated) ────────────
 --
 -- The actor is the caller's GitHub number (threatlint_private.desktop_actor: not_signed_in without
@@ -4420,6 +4777,39 @@ as $$
   )
 $$;
 
+create or replace function public.threatlint_organization_state(p_org text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+set statement_timeout = '25s'
+as $$
+  select threatlint_private.op_organization_state(threatlint_private.desktop_actor(), p_org)
+$$;
+
+create or replace function public.threatlint_metric_reports(p_org text, p_after text default null)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+set statement_timeout = '25s'
+as $$
+  select threatlint_private.op_metric_reports(threatlint_private.desktop_actor(), p_org, p_after)
+$$;
+
+create or replace function public.threatlint_metric_facts(p_org text, p_reports jsonb)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+set statement_timeout = '25s'
+as $$
+  select threatlint_private.op_metric_facts(threatlint_private.desktop_actor(), p_org, p_reports)
+$$;
+
 -- ── Gateway RPCs (public.threatlint_gw_*, EXECUTE for threatlint_gateway) ────
 --
 -- The actor is the verified GitHub number the gateway passes (threatlint_private.gw_actor:
@@ -4639,6 +5029,44 @@ begin
 end
 $$;
 
+create or replace function public.threatlint_gw_organization_state(p_actor bigint, p_org text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select threatlint_private.op_organization_state(threatlint_private.gw_actor(p_actor), p_org)
+$$;
+
+create or replace function public.threatlint_gw_metric_reports(
+  p_actor bigint,
+  p_org text,
+  p_after text default null
+)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select threatlint_private.op_metric_reports(threatlint_private.gw_actor(p_actor), p_org, p_after)
+$$;
+
+create or replace function public.threatlint_gw_metric_facts(
+  p_actor bigint,
+  p_org text,
+  p_reports jsonb
+)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select threatlint_private.op_metric_facts(threatlint_private.gw_actor(p_actor), p_org, p_reports)
+$$;
+
 -- ── Row level security of the library tables ─────────────────────────────────
 
 alter table public.threatlint_reports enable row level security;
@@ -4783,7 +5211,10 @@ grant execute on function public.threatlint_sync_me(),
   public.threatlint_list_findings(text, jsonb),
   public.threatlint_facets(text),
   public.threatlint_get_report(text, text),
-  public.threatlint_stale_objects(text, integer)
+  public.threatlint_stale_objects(text, integer),
+  public.threatlint_organization_state(text),
+  public.threatlint_metric_reports(text, text),
+  public.threatlint_metric_facts(text, jsonb)
   to authenticated;
 
 grant execute on function public.threatlint_gw_sync_person(bigint, text, text, timestamptz),
@@ -4800,7 +5231,10 @@ grant execute on function public.threatlint_gw_sync_person(bigint, text, text, t
   public.threatlint_gw_set_role(bigint, text, bigint, text),
   public.threatlint_gw_remove_member(bigint, text, bigint),
   public.threatlint_gw_membership(bigint, text),
-  public.threatlint_gw_organization(text, text)
+  public.threatlint_gw_organization(text, text),
+  public.threatlint_gw_organization_state(bigint, text),
+  public.threatlint_gw_metric_reports(bigint, text, text),
+  public.threatlint_gw_metric_facts(bigint, text, jsonb)
   to threatlint_gateway;
 
 -- ── Storage ──────────────────────────────────────────────────────────────────
@@ -4903,6 +5337,20 @@ begin
 end
 $$;
 
+-- What keeps the counts of the upload caps (count_uploads). A trigger here is Supabase's to allow and
+-- an index is not. Creating them holds back other writes of the table until this migration ends, so
+-- the count that follows misses nothing.
+create or replace trigger threatlint_uploads_added after insert on storage.objects
+  referencing new table as new_rows
+  for each statement execute function threatlint_private.count_uploads();
+create or replace trigger threatlint_uploads_changed after update on storage.objects
+  referencing old table as old_rows new table as new_rows
+  for each statement execute function threatlint_private.count_uploads();
+create or replace trigger threatlint_uploads_removed after delete on storage.objects
+  referencing old table as old_rows
+  for each statement execute function threatlint_private.count_uploads();
+select threatlint_private.recount_uploads();
+
 insert into threatlint_private.schema_version (version) values ('0004')
 on conflict (version) do nothing;
 
@@ -4926,7 +5374,9 @@ declare
     'threatlint_private.schema_version', 'threatlint_private.settings',
     'threatlint_private.organizations', 'threatlint_private.people',
     'threatlint_private.invitations', 'threatlint_private.memberships',
-    'threatlint_private.events', 'public.threatlint_reports', 'public.threatlint_report_versions',
+    'threatlint_private.events', 'threatlint_private.organization_changes',
+    'threatlint_private.upload_totals', 'threatlint_private.upload_hours',
+    'public.threatlint_reports', 'public.threatlint_report_versions',
     'public.threatlint_report_files', 'public.threatlint_findings'
   ]::regclass[];
   v_authenticated oid[] := array[
@@ -4952,6 +5402,9 @@ declare
     'public.threatlint_facets(text)'::regprocedure,
     'public.threatlint_get_report(text, text)'::regprocedure,
     'public.threatlint_stale_objects(text, integer)'::regprocedure,
+    'public.threatlint_organization_state(text)'::regprocedure,
+    'public.threatlint_metric_reports(text, text)'::regprocedure,
+    'public.threatlint_metric_facts(text, jsonb)'::regprocedure,
     'threatlint_private.caller_github_id()'::regprocedure,
     'threatlint_private.my_org_ids()'::regprocedure,
     'threatlint_private.may_read_object(text)'::regprocedure,
@@ -4974,7 +5427,10 @@ declare
     'public.threatlint_gw_set_role(bigint, text, bigint, text)'::regprocedure,
     'public.threatlint_gw_remove_member(bigint, text, bigint)'::regprocedure,
     'public.threatlint_gw_membership(bigint, text)'::regprocedure,
-    'public.threatlint_gw_organization(text, text)'::regprocedure
+    'public.threatlint_gw_organization(text, text)'::regprocedure,
+    'public.threatlint_gw_organization_state(bigint, text)'::regprocedure,
+    'public.threatlint_gw_metric_reports(bigint, text, text)'::regprocedure,
+    'public.threatlint_gw_metric_facts(bigint, text, jsonb)'::regprocedure
   ]::oid[];
 begin
   -- The archives are there once 0001's tables were moved (always, as 0002 needs 0001).
@@ -5133,6 +5589,13 @@ begin
       and g.tgenabled = 'A'
   ) then
     raise exception 'Verification failed: threatlint_private.memberships lacks its last-administrator trigger that fires always';
+  end if;
+
+  -- The counts of the upload caps are kept by three triggers on storage.objects.
+  if (select count(*) from pg_trigger g
+      where g.tgrelid = 'storage.objects'::regclass and g.tgenabled <> 'D'
+        and g.tgfoid = 'threatlint_private.count_uploads()'::regprocedure) <> 3 then
+    raise exception 'Verification failed: storage.objects lacks a trigger that counts uploads';
   end if;
 
   -- No foreign key of these tables cascades (a delete or an update of the row it names).

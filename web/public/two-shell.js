@@ -504,7 +504,10 @@
     if ($('twoshell-start').disabled) return;
     try {
       status('Starting the scan…', 'busy');
-      const { id } = await request('/api/detect-xshell/scans', selection());
+      const { id } = await request('/api/detect-xshell/scans', {
+        ...selection(),
+        ...window.ThreatlintProfile?.startsFor?.(),
+      });
       state.scanId = id;
       jobPoller.start(0);
       controls();

@@ -2,13 +2,12 @@
 
 // The Findings page of a desktop with an organization open (web/public/workbench-reports.js): the
 // organization's name in its texts, who may delete, an answer for another organization than the page
-// was loaded with, the This computer view, and what the page says about reports the organization's
-// library does not have (notHere, onlyHere). Every scenario boots the real shell against the fake
+// was loaded with, and the person's reports that wait here to be delivered (waiting). Every scenario boots the real shell against the fake
 // DOM; the library answers in the shapes GET /api/library/* gives with an organization open.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { descendants } = require('./helpers/dom.cjs');
+const { descendants, publicSource } = require('./helpers/dom.cjs');
 const { bootShell, buttonIn, reply } = require('./helpers/shell-fixture.cjs');
 
 const ACME = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
@@ -67,7 +66,6 @@ const finding = (from, overrides = {}) => ({
 async function open({
   organization = ACME,
   active = true,
-  sharing = 'on',
   web = false,
   reports = [report(), THEIRS],
   findings = [finding(report()), finding(THEIRS, { id: 'CR-1' })],
@@ -75,6 +73,12 @@ async function open({
   status = { state: 'signed_in', organization: { active: ACME } },
   route,
   confirm = true,
+  sharedLibrary = {
+    configured: true,
+    method: 'github',
+    schema: '0004',
+    organization: organization && { active: organization },
+  },
 } = {}) {
   const live = { answer, status, route };
   const page = await bootShell({
@@ -90,12 +94,8 @@ async function open({
         shared: active,
         user: active ? USER : null,
         organization,
-        sharedLibrary: {
-          configured: true,
-          method: 'github',
-          schema: '0004',
-          organization: organization && { active: organization, sharing },
-        },
+        sharedLibrary,
+        startsFor: () => ({ organization: organization?.id ?? 'none' }),
       });
     },
     route: request => {
@@ -104,9 +104,7 @@ async function open({
       if (request.url === '/api/shared-library') return reply(live.status);
       const url = new URL(request.url, 'http://workbench.test');
       if (request.method !== 'GET' || !url.pathname.startsWith('/api/library/')) return undefined;
-      const computer = url.searchParams.get('on') === 'computer';
-      const more =
-        typeof live.answer === 'function' ? live.answer(url) : computer ? {} : live.answer;
+      const more = typeof live.answer === 'function' ? live.answer(url) : live.answer;
       if (url.pathname === '/api/library/facets')
         return reply({ reports: reports.length, findings: findings.length, ...more });
       const [key, rows] = url.pathname.endsWith('/findings')
@@ -133,9 +131,9 @@ async function press(page, id) {
 }
 
 describe('Feature: the Findings page names the open organization', () => {
-  it('Scenario: Given an analyst in Acme, when the page opens, then it says who the reports are shared with, shows owners, and any report can be deleted', async () => {
+  it('Scenario: Given an analyst in Acme, when the page opens, then it says who sees the reports, shows owners, and any report can be deleted', async () => {
     const page = await open();
-    assert.equal(summary(page), '2 findings in 2 reports shared with everyone in Acme.');
+    assert.equal(summary(page), '2 findings in 2 reports that everyone in Acme sees.');
     assert.equal(shown(page, 'findings-owner-heading'), true);
     assert.deepEqual(
       page.node('findings-rows').children.map(row => row.children[6].textContent),
@@ -154,16 +152,16 @@ describe('Feature: the Findings page names the open organization', () => {
         .after(since)
         .filter(request => request.method === 'DELETE')
         .map(request => request.url),
-      ['/api/library/reports/r2'],
+      ['/api/library/reports/r2?organization=org_acme'],
     );
   });
 
-  it('Scenario: Given each role, when the page opens, then a viewer deletes only their own reports, and an administrator any', async () => {
+  it('Scenario: Given each role, when the page opens, then a viewer deletes none, also not their own, and an analyst or administrator any', async () => {
     for (const [role, count] of [
-      ['viewer', 1],
+      ['viewer', 0],
       ['analyst', 2],
       ['administrator', 2],
-      ['owner', 1],
+      ['owner', 0],
     ]) {
       const page = await open({ organization: { ...ACME, role } });
       assert.equal(deletes(page), count, role);
@@ -181,26 +179,24 @@ describe('Feature: the Findings page names the open organization', () => {
       summary(page),
       '0 findings in 1 report saved on this computer, from every workspace.',
     );
-    assert.equal(shown(page, 'library-place'), false);
     assert.equal(shown(page, 'findings-owner-heading'), false);
     buttonIn(page.node('report-list'), 'Delete…').click();
     await page.flush();
-    assert.doesNotMatch(page.confirmations.at(-1), /Acme|sign in/);
-    assert.match(
-      page.confirmations.at(-1),
-      /until you open that organization and delete it in the Report library\.$/,
-    );
     assert.equal(
-      asked(page, '/api/library/reports').every(item => !/on=/.test(item.url)),
-      true,
+      page.confirmations.at(-1),
+      'Delete "Payments threat model" from the report library? Downloaded copies and tracker attachments will remain.',
+    );
+    // The page showed this computer's library, so that is what it asks to delete from.
+    assert.equal(
+      page.requests.find(request => request.method === 'DELETE').url,
+      '/api/library/reports/r1?organization=none',
     );
   });
 
   it('Scenario: Given an organization whose name holds markup, when the page opens, then it is text', async () => {
     const page = await open({ organization: { ...ACME, name: '<img onerror>' } });
-    assert.match(summary(page), /everyone in <img onerror>\.$/);
-    assert.equal(page.node('library-place-organization').textContent, '<img onerror>');
-    assert.equal(page.node('library-place-organization').children.length, 0);
+    assert.match(summary(page), /everyone in <img onerror> sees\.$/);
+    assert.equal(page.node('reports-workspace').children.length, 0);
   });
 });
 
@@ -266,22 +262,73 @@ describe('Feature: an answer for another organization is never shown as the open
     assert.equal(page.reloads(), 1);
   });
 
-  it('Scenario: Given a page left open after a switch or a sign-out in another window, when a report is deleted, then nothing is deleted and the page loads again', async () => {
-    for (const status of [
-      { state: 'signed_in', organization: { active: BETA } },
-      { state: 'signed_out' },
+  /** The server's answer to a DELETE from a page whose organization is not the open one. */
+  const CHANGED = request =>
+    request.method === 'DELETE'
+      ? reply(
+          { error: 'The open organization has changed.', code: 'organization_changed' },
+          { status: 409 },
+        )
+      : undefined;
+  const deletedFrom = async page => {
+    const since = page.requests.length;
+    buttonIn(page.node('report-list').children[0], 'Delete…').click();
+    await page.flush();
+    return page.after(since).filter(request => request.method === 'DELETE');
+  };
+
+  it('Scenario: Given a page left open after a switch, a sign-out or an opened organization in another window, when a report is deleted, then the request names what the page was loaded with, is refused, and the page loads again', async () => {
+    for (const [organization, active, status, named, said] of [
+      [ACME, true, { organization: { active: BETA } }, 'org_acme', /Acme is no longer open/],
+      [ACME, true, { state: 'signed_out' }, 'org_acme', /Acme is no longer open/],
+      [null, false, { organization: { active: ACME } }, 'none', /An organization was opened/],
     ]) {
-      const page = await open();
+      const page = await open({ organization, active, answer: {}, route: CHANGED });
       page.live.status = status;
-      buttonIn(page.node('report-list').children[0], 'Delete…').click();
-      await page.flush();
-      assert.match(page.confirmations.at(-1), /Everyone in Acme loses access to it\./);
-      assert.equal(
-        page.requests.some(request => request.method === 'DELETE'),
-        false,
-        status.state,
+      const deletes = await deletedFrom(page);
+      assert.deepEqual(
+        deletes.map(request => request.url),
+        [`/api/library/reports/r1?organization=${named}`],
       );
       assert.equal(page.reloads(), 1);
+      assert.match(page.toast(), said);
+      assert.equal(page.node('report-list').children.length, 2, 'nothing is shown as deleted');
+    }
+  });
+
+  it('Scenario: Given a refused delete, when the status still names Acme, then the reason shows, nothing loads again and the button works', async () => {
+    const page = await open({ route: CHANGED });
+    assert.equal((await deletedFrom(page)).length, 1);
+    assert.equal(page.reloads(), 0);
+    assert.match(page.toast(), /The open organization has changed\./);
+    page.live.route = undefined;
+    assert.equal((await deletedFrom(page)).length, 1);
+    assert.match(page.toast(), /Report deleted from the library/);
+  });
+
+  it('Scenario: Given a review that runs in this window, when a delete is refused after a switch, then the page waits for the review', async () => {
+    const page = await open({ route: CHANGED });
+    page.sockets[0].open();
+    await page.flush();
+    page.node('start-run').click();
+    await page.flush();
+    page.live.status = { state: 'signed_in', organization: { active: BETA } };
+    await deletedFrom(page);
+    assert.equal(page.reloads(), 0);
+    assert.match(page.toast(), /loads again when the review that is running here ends/);
+  });
+
+  it('Scenario: Given a library without organizations (0001, the email code) or the web portal, when a report is deleted, then the request is as before', async () => {
+    for (const [web, sharedLibrary] of [
+      [false, { configured: true, method: 'github', schema: '0001' }],
+      [false, { configured: true, method: 'email' }],
+      [true, null],
+    ]) {
+      const page = await open({ organization: null, answer: {}, web, sharedLibrary });
+      assert.deepEqual(
+        (await deletedFrom(page)).map(request => request.url),
+        ['/api/library/reports/r1'],
+      );
     }
   });
 
@@ -293,8 +340,9 @@ describe('Feature: an answer for another organization is never shown as the open
     const contexts = page.events('threatlint:context');
     page.node('start-run').click();
     await page.flush();
-    assert.equal(contexts.at(-1).running, true);
-    assert.equal(page.sockets[0].sent.at(-1).action, 'run_pipeline');
+    assert.equal(contexts.at(-1)?.running, true, `the review did not start: ${page.toast()}`);
+    const sent = page.sockets[0].sent.at(-1);
+    assert.deepEqual([sent.action, sent.organization], ['run_pipeline', ACME.id]);
     page.live.answer = { organization: HERE(BETA) };
     page.live.status = { state: 'signed_in', organization: { active: BETA } };
     await press(page, 'refresh-reports');
@@ -320,179 +368,116 @@ describe('Feature: an answer for another organization is never shown as the open
   });
 });
 
-describe('Feature: This computer shows the reports saved here', () => {
-  it('Scenario: Given Acme open, when This computer is chosen, then the count, both lists and their files are asked for with on=computer and shown as a local library, until Acme is chosen', async () => {
-    const page = await open({ organization: { ...ACME, role: 'viewer' } });
-    assert.equal(shown(page, 'library-place'), true);
-    assert.equal(page.node('library-place-organization').textContent, 'Acme');
-    assert.equal(page.node('library-place-organization').getAttribute('aria-pressed'), 'true');
-    page.node('library-mine').checked = true;
-    let since = page.requests.length;
-    await press(page, 'library-place-computer');
-    const urls = asked(page, '/api/library/', since).map(request => request.url);
-    assert.deepEqual(urls, [
-      '/api/library/facets?on=computer',
-      '/api/library/findings?on=computer&offset=0&limit=50',
-      '/api/library/reports?on=computer&offset=0&limit=50',
-    ]);
-    assert.equal(page.node('library-place-computer').getAttribute('aria-pressed'), 'true');
-    assert.equal(page.node('library-place-organization').getAttribute('aria-pressed'), 'false');
-    assert.match(summary(page), /saved on this computer, from every workspace\.$/);
-    assert.equal(shown(page, 'findings-owner-heading'), false);
-    assert.equal(shown(page, 'library-mine-filter'), false);
-    assert.equal(asked(page, '/api/shared-library').length, 0);
-
-    since = page.requests.length;
-    await press(page, 'library-place-organization');
-    assert.equal(
-      asked(page, '/api/library/', since).some(request => /on=/.test(request.url)),
-      false,
-    );
-    assert.match(summary(page), /shared with everyone in Acme\.$/);
-  });
-
-  it('Scenario: Given This computer, when a report is deleted, then only the copy here is, and the question says so', async () => {
-    const page = await open();
-    await press(page, 'library-place-computer');
-    const since = page.requests.length;
-    buttonIn(page.node('report-list').children[0], 'Delete…').click();
-    await page.flush();
-    assert.equal(
-      page.confirmations.at(-1),
-      'Delete "Payments threat model"? This deletes the copy on this computer. If it was shared, Acme keeps its copy. Downloaded copies and tracker attachments will remain.',
-    );
-    assert.equal(
-      page.after(since).find(request => request.method === 'DELETE').url,
-      '/api/library/reports/r1?on=computer',
-    );
-  });
-
-  it('Scenario: Given Acme’s rows, when This computer is chosen and has not answered yet, then none of them is left under its name', async () => {
-    const page = await open();
-    assert.equal(page.node('report-list').children.length, 2);
-    page.live.route = request =>
-      request.url.includes('on=computer') ? new Promise(() => {}) : undefined;
-    await press(page, 'library-place-computer');
-    assert.equal(page.node('findings-rows').children.length, 0);
-    assert.doesNotMatch(page.node('report-list').textContent, /Checkout code review/);
-  });
-
-  it('Scenario: Given the web portal, when its profile names an organization, then it is not one of a team library: no This computer, no on=computer', async () => {
-    const page = await open({ web: true, answer: {} });
-    assert.equal(shown(page, 'library-place'), false);
-    assert.doesNotMatch(summary(page), /Acme/);
-    await press(page, 'library-place-computer');
-    assert.equal(
-      asked(page, '/api/library/').some(request => /on=/.test(request.url)),
-      false,
-    );
-  });
-
-  it('Scenario: Given an empty library, when this computer does not share, then the page does not promise that a review appears there; when it shares, it says so as before', async () => {
-    for (const [sharing, promised] of [
-      ['on', true],
+describe('Feature: the library is the organization’s alone', () => {
+  it('Scenario: Given an empty library, when the page opens, then an analyst is told how to start and a viewer who does', async () => {
+    for (const [role, starts] of [
+      ['analyst', true],
       ['viewer', false],
-      ['ask', false],
-      ['off', false],
-      ['suspended', false],
     ]) {
-      const page = await open({ sharing, reports: [], findings: [] });
+      const page = await open({ organization: { ...ACME, role }, reports: [], findings: [] });
       for (const id of ['findings-empty', 'report-list']) {
         const said = page.node(id).textContent;
-        assert.equal(/Run a specialist from Review code/.test(said), promised, `${id} ${sharing}`);
+        assert.equal(/Run a specialist from Review code/.test(said), starts, `${id} ${role}`);
         assert.equal(
           said.includes(
-            'There are no reports from Acme to show. Your own reports are under This computer.',
+            'There are no reports from Acme yet. Its analysts and administrators start the reviews.',
           ),
-          !promised,
-          `${id} ${sharing}`,
+          !starts,
+          `${id} ${role}`,
         );
       }
-      await press(page, 'library-place-computer');
-      assert.match(page.node('report-list').textContent, /Every report saved on this computer/);
     }
   });
 
-  it('Scenario: Given the email code library, or no open organization, when the page opens, then there is no This computer', async () => {
-    const page = await open({ organization: null, answer: {} });
-    assert.equal(shown(page, 'library-place'), false);
-    assert.match(summary(page), /shared with every member of your team’s library\.$/);
-    await press(page, 'library-place-computer');
-    assert.equal(
-      asked(page, '/api/library/').some(request => /on=/.test(request.url)),
-      false,
+  it('Scenario: Given reports that the library refused, when the page opens, then the lines and their list name Acme’s library; without an organization it is the shared one', async () => {
+    const unpublished = [
+      { id: 'r7', title: 'One', reason: 'Too large.' },
+      { id: 'r8', title: 'Two', reason: 'Not updated: It is full.' },
+    ];
+    const acme = await open({ answer: { organization: HERE(ACME), unpublished } });
+    const list = acme.node('library-unpublished');
+    assert.match(list.textContent, /Not in Acme’s library: One — Too large\./);
+    assert.match(list.textContent, /Not updated in Acme’s library: Two — It is full\./);
+    assert.match(list.getAttribute('aria-label'), /Acme’s library/);
+    const email = await open({ organization: null, answer: { unpublished } });
+    assert.match(
+      email.node('library-unpublished').textContent,
+      /Not in the shared library: One — Too large\./,
     );
   });
 
-  for (const [reason, why] of [
-    ['viewer', 'you are a viewer there'],
-    ['ask', 'you have not chosen yet whether to share'],
-    ['off', 'sharing from this computer is off'],
-    ['suspended', 'Acme is suspended'],
-    ['on', 'they were made before you shared with Acme, or for another organization'],
-  ])
-    it(`Scenario: Given reports here that Acme does not have (${reason}), when the notice shows, then its button opens This computer`, async () => {
-      const notice = `3 reports on this computer are not in Acme's library: ${why}. Choose This computer to see them.`;
-      const page = await open({
-        answer: { organization: HERE(ACME), notice, notHere: { count: 3, reason } },
-      });
-      for (const id of ['library-notice', 'findings-notice']) {
-        assert.equal(shown(page, id), true);
-        assert.equal(page.node(id).textContent, `${notice} Show this computer’s reports`);
-      }
-      buttonIn(page.node('library-notice'), 'Show this computer’s reports').click();
-      await page.flush();
-      assert.equal(page.node('library-place-computer').getAttribute('aria-pressed'), 'true');
-      assert.equal(page.document.activeElement, page.node('library-place-computer'));
-      assert.equal(shown(page, 'library-notice'), false);
-    });
+  it('Scenario: Given the source filters, when they are read, then they name no source that nothing saves yet', () => {
+    for (const id of ['findings-source', 'library-source']) {
+      const from = publicSource('index.html').indexOf(`id="${id}"`);
+      assert.ok(from > 0, id);
+      const markup = publicSource('index.html').slice(from);
+      assert.doesNotMatch(
+        markup.slice(0, markup.indexOf('</select')),
+        /runtime-scan|security-scan/,
+      );
+    }
+  });
 
-  it('Scenario: Given a notice about something else, when it shows, then it offers nothing', async () => {
-    const notice = 'Acme cannot be reached. Showing your reports for Acme that are saved here.';
+  it('Scenario: Given the web portal, when its profile names an organization, then it is not one of a team library', async () => {
+    const page = await open({ web: true, answer: {} });
+    assert.doesNotMatch(summary(page), /Acme/);
+  });
+
+  it('Scenario: Given the email code library, when the page opens, then its texts are as before', async () => {
+    const page = await open({ organization: null, answer: {} });
+    assert.match(summary(page), /shared with every member of your team’s library\.$/);
+  });
+
+  it('Scenario: Given a notice of the answer, when it shows, then it is text in both lists, and goes with the next answer', async () => {
+    const notice =
+      '2 reports wait on this computer to be delivered to Acme: <b>Acme</b> is suspended.';
     const page = await open({ answer: { organization: HERE(ACME), notice } });
-    assert.equal(page.node('library-notice').textContent, notice);
-    assert.equal(page.node('library-notice').children.length, 0);
+    for (const id of ['library-notice', 'findings-notice']) {
+      assert.equal(shown(page, id), true);
+      assert.equal(page.node(id).textContent, notice);
+      assert.equal(page.node(id).children.length, 0);
+    }
+    page.live.answer = { organization: HERE(ACME) };
+    await press(page, 'refresh-reports');
+    for (const id of ['library-notice', 'findings-notice']) assert.equal(shown(page, id), false);
   });
 });
 
-describe('Feature: a copy that is only on this computer is shown as that', () => {
-  const NOTICE = 'This report is on this computer only.';
-  const LOCAL = report({
+describe('Feature: a report that waits to be delivered is shown as that', () => {
+  const WAITING = report({
     id: 'r9',
     title: 'MobSF import',
-    owner: null,
-    mine: undefined,
+    waiting: true,
     sessionId: 's1',
     previewUrl: '/api/library/reports/r9',
   });
 
-  it('Scenario: Given a scan import’s Show findings for a report Acme does not have, when the table shows it, then the notice is there and nobody is named as its owner', async () => {
+  it('Scenario: Given Acme cannot be reached, when the lists show what waits here, then each row says that it is not delivered yet', async () => {
     const page = await open({
-      findings: [finding(LOCAL)],
-      answer: url => ({
-        organization: HERE(ACME),
-        ...(url.searchParams.get('report') === 'r9' ? { onlyHere: true, notice: NOTICE } : {}),
-      }),
+      reports: [WAITING],
+      findings: [finding(WAITING)],
+      answer: { organization: HERE(ACME), notice: 'Acme cannot be reached.' },
     });
-    page.emit('threatlint:show-findings', { reportId: 'r9', section: 'findings' });
-    await page.flush();
-    assert.equal(page.node('findings-notice').textContent, NOTICE);
     const [row] = page.node('findings-rows').children;
-    assert.equal(row.children[6].textContent, 'On this computer only');
-    assert.equal(page.reloads(), 0);
+    assert.equal(row.children[6].textContent, 'The OctocatYoursNot delivered yet');
+    assert.match(page.node('report-list').textContent, /Not delivered yet/);
+    buttonIn(page.node('report-list'), 'Delete…').click();
+    await page.flush();
+    assert.equal(
+      page.confirmations.at(-1),
+      'Delete "MobSF import" from the report library? Downloaded copies and tracker attachments will remain.',
+    );
   });
 
-  it('Scenario: Given the reader opens such a copy, when it shows, then the notice, no owner, the actions of a saved copy and a delete of this copy are there', async () => {
+  it('Scenario: Given the reader opens such a report, when it shows, then it says so and has the actions of a saved copy', async () => {
     const page = await open({
       route: request =>
         request.method === 'GET' && request.url === '/api/library/reports/r9'
           ? reply({
-              ...LOCAL,
+              ...WAITING,
               markdown: '# Report',
               findings: [{ id: 'M-1', title: 'One', severity: 'HIGH', body: '' }],
               organization: HERE(ACME),
-              onlyHere: true,
-              notice: NOTICE,
             })
           : undefined,
     });
@@ -500,20 +485,8 @@ describe('Feature: a copy that is only on this computer is shown as that', () =>
     await page.flush();
     assert.equal(page.node('report-dialog').open, true);
     const said = page.node('report-quality').textContent;
-    assert.match(said, /This report is on this computer only\./);
-    assert.doesNotMatch(said, /Saved by|Yours|another computer/);
+    assert.match(said, /Not delivered yet: this report is on this computer only\./);
+    assert.doesNotMatch(said, /Saved by|another computer/);
     assert.equal(shown(page, 'report-ask'), true);
-    const since = page.requests.length;
-    buttonIn(page.node('report-quality'), 'Delete this copy…').click();
-    await page.flush();
-    assert.match(
-      page.confirmations.at(-1),
-      /^Delete "MobSF import"\? This deletes the copy on this/,
-    );
-    assert.equal(
-      page.after(since).find(request => request.method === 'DELETE').url,
-      '/api/library/reports/r9?on=computer',
-    );
-    assert.equal(page.node('report-dialog').open, false);
   });
 });

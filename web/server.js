@@ -79,6 +79,7 @@ const { sharedLibraryConfig } = require('./lib/shared-library/config.cjs');
 const { pauseStoredGitHubSession } = require('./lib/shared-library/session-file.cjs');
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
 const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
+const { registerSharedMemberRoutes } = require('./lib/routes/shared-members.cjs');
 const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
 const {
   createLaunchGuard,
@@ -129,7 +130,11 @@ function createWorkbench(options = {}) {
   const server = http.createServer(app);
   const launch = createLaunchGuard({ secret: options.launchSecret });
   const store = createStore(options.storageDir ?? defaultStorageDir());
-  const reports = createReportWriter(store, { convertToPdf: options.integrations?.convertToPdf });
+  const reports = createReportWriter(store, {
+    convertToPdf: options.integrations?.convertToPdf,
+    // The open organization (lib/shared-library/index.cjs), asked only once all of this is made.
+    workContext: named => shared?.workContext(named) ?? null,
+  });
   const scm = options.sourceManagers || createSourceManagers();
   const activateSavedSource = createSavedSourceActivator(scm);
   const resolveSource = require('./lib/source-context.cjs').createSourceResolver({ scm, store });
@@ -427,6 +432,7 @@ function createWorkbench(options = {}) {
   registerLibraryRoutes(app, { library: shared?.library || library });
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   registerSharedOrganizationRoutes(app, { shared });
+  registerSharedMemberRoutes(app, { shared });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
     store,

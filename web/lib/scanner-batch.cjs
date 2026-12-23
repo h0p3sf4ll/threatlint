@@ -24,7 +24,8 @@
  * A run is a DefectDojo or SonarQube review set (scanner-runs.cjs) or an MCP scanner job (mcp-reviews.cjs). Every run
  * takes the Workbench's review slots and record claims, shared with ServiceNow sets (avit-batch.cjs): reviews in
  * progress stay within the slots, and a finding another running set or job holds is reviewed once, then shown in
- * both (review-claims.cjs).
+ * both (review-claims.cjs). Runs for different organizations or people never show each other's result: each reviews
+ * the finding, one after the other.
  */
 
 const fs = require('node:fs');
@@ -222,7 +223,7 @@ function createScannerBatch({
   async function reviewOne(
     toolId,
     reference,
-    { settings, message, signal, send, profile, scm = NO_HANDOFF },
+    { settings, message, signal, send, profile, scm = NO_HANDOFF, organization = null },
   ) {
     const spec = scanners.tool(toolId);
     const step = (stage, detail = '', extra = {}) =>
@@ -331,6 +332,7 @@ function createScannerBatch({
           },
           findingKind: target.kind,
         },
+        context: organization,
       });
       const finding =
         report.findings.find(item =>
@@ -366,7 +368,8 @@ function createScannerBatch({
   /**
    * Checks a review before any network, CLI or model work: the tool and its saved connection, the model settings,
    * the AWS profile, explicit references and the filter, and, when no search adds references, the model-run budget.
-   * A review set calls it to refuse a bad start before the set exists; run() calls it again.
+   * A review set calls it to refuse a bad start before the set exists; run() calls it again. organization is what
+   * the reports are for (report-writer.cjs startWork()); message.organization is the one the starting page names.
    */
   function plan(message) {
     let execution;
@@ -390,18 +393,26 @@ function createScannerBatch({
       : [];
     const filter = filterArgs(toolId, message.filter);
     if (!filter.length) execution = budgeted(execution, references.length, false, spec.label);
-    return { toolId, spec, settings, url, profile, references, filter, execution };
+    const organization = reports.startWork?.(message.organization) ?? null;
+    return { toolId, spec, settings, url, profile, references, filter, execution, organization };
   }
 
   /**
    * Runs one review. A long one keeps the Mac from idle-sleeping until it ends, as ServiceNow sets do. `context`
-   * ({ runId, name }) is how other sets name this one when they share a finding with it.
+   * ({ runId, name }) is how other sets name this one when they share a finding with it. Its reports are for the
+   * organization open now (report-writer.cjs startWork()), so it shares a finding only with sets that are for the
+   * same person and organization, or, like this one, for none.
    */
   async function run(message, rawSend, controller, context = {}) {
+    const planned = plan(message);
     const release = (integrations.keepAwake || require('./keep-awake.cjs').keepAwake)();
-    const member = claims.join(context);
+    const { organization } = planned;
+    const scope = organization
+      ? `${organization.project}|${organization.githubId}|${organization.org}`
+      : '';
+    const member = claims.join({ ...context, scope });
     try {
-      return await runQueue(message, rawSend, controller, member);
+      return await runQueue(planned, message, rawSend, controller, member);
     } finally {
       // However the run ended, whatever it still holds is released, so a set waiting on it takes over.
       member.leave();
@@ -409,7 +420,7 @@ function createScannerBatch({
     }
   }
 
-  async function runQueue(message, rawSend, controller, member) {
+  async function runQueue(planned, message, rawSend, controller, member) {
     const { signal } = controller;
     // The last final event of each finding: what its claim settles with, and proof that none is left without one.
     const finals = new Map();
@@ -424,8 +435,7 @@ function createScannerBatch({
       rawSend(stamped);
       if (stamped.type === 'scanner_item' && stamped.done) finals.set(stamped.reference, stamped);
     };
-    const planned = plan(message);
-    const { toolId, spec, settings, url, profile, references: explicit, filter } = planned;
+    const { toolId, spec, settings, url, profile, filter, organization } = planned;
     let { execution } = planned;
     let found = [];
     // A Stop before or during the search ends the run as stopped, as a Stop during its reviews does, not as failed:
@@ -448,7 +458,7 @@ function createScannerBatch({
         fs.rmSync(work, { recursive: true, force: true });
       }
     }
-    const all = [...new Set([...explicit, ...found])];
+    const all = [...new Set([...planned.references, ...found])];
     // Only now does a search say how many findings there are; plan() budgeted explicit references alone.
     if (filter.length && !signal.aborted)
       execution = budgeted(execution, all.length, true, spec.label);
@@ -476,7 +486,15 @@ function createScannerBatch({
             // the tool and may come from this run's own model or AWS profile: a waiting set reviews it itself.
             retryable: ending => ending.stage === 'error',
             review: () =>
-              reviewOne(toolId, reference, { settings, message, signal, send, profile, scm }),
+              reviewOne(toolId, reference, {
+                settings,
+                message,
+                signal,
+                send,
+                profile,
+                scm,
+                organization,
+              }),
           }),
         { concurrency: execution.maxConcurrency, signal },
       );

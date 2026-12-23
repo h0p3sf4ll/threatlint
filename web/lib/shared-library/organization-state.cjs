@@ -12,7 +12,6 @@
  *     lost: { id, name } | null,    the open organization ended, but not by their choice here
  *     seen: ["<org id>|<addedAt>"], the invitations listed when they chose "Not now"
  *     entries: [entry, no addedBy], what the last sync listed, for offline use
- *     consent: { "<org id>": { share: boolean, at: ms } },
  *     left: [{ id, at: ms }],       organizations whose files here may still need cleaning
  *     leaving: [{ id, at: ms }],    those the person asked to leave, while the outcome is not known
  *     syncedAt: ms                  0 before the first sync
@@ -44,7 +43,6 @@ const ROLES = Object.freeze(['administrator', 'analyst', 'viewer']);
 const LIMITS = Object.freeze({
   people: 20,
   entries: 200,
-  consent: 200,
   seen: 200,
   left: 200,
   /** Characters of a name, counted as PostgreSQL does (code points). */
@@ -103,7 +101,7 @@ function addedByOf(value) {
 /**
  * The organization entry of a row of the project's answer, as the Workbench passes it on, or null
  * for a row without a valid id, name, role or acceptance. Any other field that is not valid is null
- * (opened: false), because dropping the row would tell the person that they lost the organization.
+ * (opened and suspended: false), because dropping the row would tell the person that they lost the organization.
  */
 function entryFrom(row) {
   const value = objectOf(row);
@@ -118,6 +116,7 @@ function entryFrom(row) {
     role: value.role,
     accepted: value.accepted,
     opened: value.opened === true,
+    suspended: value.suspended === true,
     createdAt: isTime(value.createdAt) ? value.createdAt : null,
     addedAt: isTime(value.addedAt) ? value.addedAt : null,
     addedBy: addedByOf(value.addedBy),
@@ -191,16 +190,6 @@ function leftFrom(value) {
   return top(left, LIMITS.left, item => item.at);
 }
 
-function consentFrom(value) {
-  const answers = [];
-  for (const [id, item] of Object.entries(objectOf(value) || {})) {
-    const answer = objectOf(item);
-    if (!isOrgId(id) || typeof answer?.share !== 'boolean' || !isMoment(answer.at)) continue;
-    answers.push([id, { share: answer.share, at: answer.at }]);
-  }
-  return Object.fromEntries(top(answers, LIMITS.consent, ([, answer]) => answer.at));
-}
-
 function emptyRecord() {
   return {
     active: null,
@@ -208,7 +197,6 @@ function emptyRecord() {
     lost: null,
     seen: [],
     entries: [],
-    consent: {},
     left: [],
     leaving: [],
     syncedAt: 0,
@@ -231,7 +219,6 @@ function recordFrom(value) {
     lost: lost && isOrgId(lost.id) ? { id: lost.id, name: nameOf(lost.name) } : null,
     seen: seen.slice(-LIMITS.seen),
     entries: cached([...entriesById(record.entries).values()], active),
-    consent: consentFrom(record.consent),
     left: leftFrom(record.left),
     leaving: leftFrom(record.leaving),
     syncedAt: isMoment(record.syncedAt) ? record.syncedAt : 0,

@@ -131,6 +131,9 @@ const DESKTOP = Object.freeze({
   threatlint_facets: ['p_org'],
   threatlint_get_report: ['p_org', 'p_id'],
   threatlint_stale_objects: ['p_org', 'p_limit'],
+  threatlint_organization_state: ['p_org'],
+  threatlint_metric_reports: ['p_org', 'p_after'],
+  threatlint_metric_facts: ['p_org', 'p_reports'],
 });
 /** The desktop operations the gateway has a twin of (threatlint_gw_<name>, p_actor first). */
 const TWINS = Object.freeze([
@@ -146,6 +149,9 @@ const TWINS = Object.freeze([
   'revoke_invitation',
   'set_role',
   'remove_member',
+  'organization_state',
+  'metric_reports',
+  'metric_facts',
 ]);
 /**
  * The gateway wrappers (EXECUTE threatlint_gateway only) and their named arguments, in order. The
@@ -182,10 +188,13 @@ const ORGANIZATION_TABLES = Object.freeze([
   'events',
   'invitations',
   'memberships',
+  'organization_changes',
   'organizations',
   'people',
   'schema_version',
   'settings',
+  'upload_hours',
+  'upload_totals',
 ]);
 /** 0001's library tables, moved into threatlint_private by 0004's first application. */
 const ARCHIVE_TABLES = Object.freeze([
@@ -233,9 +242,17 @@ const SETTINGS = Object.freeze({
   daily_new_people: 5000,
   daily_upload_bytes: 20 * GIB,
   organizations_enabled: true,
+  minimum_client: null,
 });
 
-const SYNC_KEYS = ['canCreate', 'lastOrgId', 'organizations', 'person', 'retrySoon'];
+const SYNC_KEYS = [
+  'canCreate',
+  'lastOrgId',
+  'minimumClient',
+  'organizations',
+  'person',
+  'retrySoon',
+];
 const PERSON_KEYS = ['githubId', 'login', 'name'];
 const ENTRY_KEYS = [
   'accepted',
@@ -247,6 +264,7 @@ const ENTRY_KEYS = [
   'opened',
   'role',
   'slug',
+  'suspended',
 ];
 const MEMBER_KEYS = [
   'accepted',
@@ -384,6 +402,8 @@ const TYPES = Object.freeze({
   p_id: 'text',
   p: 'jsonb',
   p_limit: 'integer',
+  p_after: 'text',
+  p_reports: 'jsonb',
   p_actor: 'bigint',
   p_fresh_at: 'timestamptz',
   p_invited_at: 'timestamptz',
@@ -902,6 +922,7 @@ function publishArguments(orgId, published, { formats = ['md'], sizes = {}, arti
     p_org: orgId,
     p_report: {
       ...fields,
+      sourceKind: published.sourceKind ?? fields.sourceKind,
       origin: ORIGIN,
       formats: { md: true, pdf: formats.includes('pdf'), docx: formats.includes('docx') },
       artifacts:
@@ -1172,6 +1193,9 @@ function desktopCalls(orgId, reportId = 'aaaaaaaa-0000-4000-8000-00000000ffff') 
     ['facets', { p_org: orgId }],
     ['get_report', { p_org: orgId, p_id: reportId }],
     ['stale_objects', { p_org: orgId, p_limit: 10 }],
+    ['organization_state', { p_org: orgId }],
+    ['metric_reports', { p_org: orgId }],
+    ['metric_facts', { p_org: orgId, p_reports: [{ id: reportId, version: '0'.repeat(24) }] }],
   ];
 }
 
@@ -1188,6 +1212,9 @@ const libraryCalls = (orgId, reportId) =>
       'facets',
       'get_report',
       'stale_objects',
+      'organization_state',
+      'metric_reports',
+      'metric_facts',
     ].includes(name),
   );
 
@@ -1810,9 +1837,16 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
       assert.equal(rows[0].id, true);
       for (const [column, value] of Object.entries(SETTINGS))
         assert.equal(
-          typeof value === 'boolean' ? rows[0][column] : Number(rows[0][column]),
+          typeof value === 'number' ? Number(rows[0][column]) : rows[0][column],
           value,
           column,
+        );
+      assert.deepEqual(keys(rows[0]), [...Object.keys(SETTINGS), 'id'].sort());
+      for (const version of ['1.4', 'v1.4.0', '1.4.0-beta', ''])
+        await assert.rejects(
+          configure(db, { minimum_client: version }),
+          error => error.code === '23514',
+          version,
         );
       for (const id of [true, false])
         await assert.rejects(
@@ -2830,7 +2864,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
       );
     });
 
-    it('Scenario: Given a creator at 3 new organizations today, or at 10 live ones, when they create another then it is refused limit and canCreate is false, until one of the 10 is deleted', async t => {
+    it('Scenario: Given a creator at 3 new organizations today, or at 10 live ones, when they create another then it is refused limit and canCreate is false, until an empty one of the 10 is deleted; deleting one that ever held a report, also one deleted since, makes no room', async t => {
       const db = await project(t);
       await signIn(db, ALICE);
       const create = (person, name) =>
@@ -2843,11 +2877,23 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
       await signIn(db, BOB);
       const bobs = [];
       for (let n = 1; n <= 10; n++) bobs.push(await create(BOB, `Globex ${n}`));
-      assert.equal((await signIn(db, BOB)).canCreate, false);
-      await assert.rejects(create(BOB, 'Globex 11'), LIMIT);
+      const refused = async () => {
+        assert.equal((await signIn(db, BOB)).canCreate, false);
+        await assert.rejects(create(BOB, 'Globex 11'), LIMIT);
+      };
+      await refused();
+      const gone = report();
+      await publish(db, BOB, bobs[1].id, gone);
+      await desk(db, BOB, 'delete_report', { p_org: bobs[1].id, p_id: gone.id });
+      await publish(db, BOB, bobs[2].id, report());
+      for (const n of [1, 2]) await desk(db, BOB, 'delete_organization', { p_org: bobs[n].id });
+      await refused();
       await desk(db, BOB, 'delete_organization', { p_org: bobs[0].id });
       assert.equal((await signIn(db, BOB)).canCreate, true);
       assert.match((await create(BOB, 'Globex 11')).id, ORG_ID);
+      await refused();
+      await configure(db, { orgs_per_creator: 11 });
+      assert.match((await create(BOB, 'Globex 12')).id, ORG_ID);
     });
 
     it('Scenario: Given the project-wide daily budget of new organizations is spent, or organizations are switched off, when someone creates one then it is refused, and with organizations off canCreate is false', async t => {
@@ -4508,10 +4554,11 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
       assert.equal((await desk(db, CAROL, 'list_reports', { p_org: acme.id, p: {} })).total, 0);
     });
 
-    it('Scenario: Given Bob published as an analyst when he is demoted to viewer then he can still delete his own report but no longer publish', async t => {
+    it('Scenario: Given Bob published as an analyst when he is demoted to viewer then he publishes and deletes nothing, his own reports included, whatever id he names, and still reads them; another analyst deletes his', async t => {
       const db = await project(t);
       const acme = await organization(db, ALICE, 'Acme');
       await join(db, ALICE, acme.id, BOB, 'analyst');
+      await join(db, ALICE, acme.id, CAROL, 'analyst');
       const own = report();
       await publish(db, BOB, acme.id, own);
       await desk(db, ALICE, 'set_role', {
@@ -4520,11 +4567,16 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
         p_role: 'viewer',
       });
       await assert.rejects(publish(db, BOB, acme.id, report(), { files: false }), FORBIDDEN);
-      assert.equal(
-        (await desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: own.id })).id,
-        own.id,
-      );
-      assert.equal((await desk(db, BOB, 'my_versions', { p_org: acme.id }))[own.id], 'deleted');
+      const remove = (person, id) =>
+        desk(db, person, 'delete_report', { p_org: acme.id, p_id: id });
+      for (const id of [own.id, report().id, 'not an id', null])
+        await assert.rejects(remove(BOB, id), FORBIDDEN, String(id));
+      const mine = async () => (await desk(db, BOB, 'my_versions', { p_org: acme.id }))[own.id];
+      assert.equal(await mine(), own.version);
+      assert.equal((await remove(CAROL, own.id)).id, own.id);
+      assert.equal(await mine(), 'deleted');
+      for (const id of [own.id, report().id, 'not an id', null])
+        assert.equal(await remove(CAROL, id), null, String(id));
     });
 
     it("Scenario: Given Alice is Acme's only accepted administrator when she demotes herself or leaves it is refused last_admin, even with an administrator pinned but unaccepted; demoting another administrator marks that administrator's pending invitations in Acme only dropped, and they stay", async t => {
@@ -5144,81 +5196,88 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
       );
     });
 
-    it('Scenario: Given Bob published a report of 15000 bytes in Acme under person quotas of 1 report and 20000 bytes when he leaves Acme then it still counts toward his quotas, so his own Globex refuses another report and the bytes, until he deletes the report he left, which he still may, and its file; Carol, removed, likewise', async t => {
+    it('Scenario: Given Bob and Carol each published a report of 15000 bytes in Alice’s Acme under person quotas of 1 report and 20000 bytes when he leaves and she is removed then what they left counts toward no quota or upload cap of theirs, stays Acme’s, and cannot be deleted by them; an accepted return counts it again', async t => {
       const db = await project(t);
       const acme = await organization(db, ALICE, 'Acme');
       await join(db, ALICE, acme.id, BOB, 'analyst');
       await join(db, ALICE, acme.id, CAROL, 'analyst');
-      const kept = report();
-      await publish(db, ALICE, acme.id, kept);
       await configure(db, { person_report_quota: 1, person_byte_quota: 20000 });
-      const left = report();
-      assert.equal(
-        (await publish(db, BOB, acme.id, left, { sizes: { md: 15000 } })).status,
-        'published',
-      );
-      await desk(db, BOB, 'leave_organization', { p_org: acme.id });
-      const globex = await desk(db, BOB, 'create_organization', {
-        p_name: 'Globex',
-        p_request: crypto.randomUUID(),
-      });
-      const next = report();
-      await assert.rejects(publish(db, BOB, globex.id, next), quota('ownerReports'));
-      // His own objects may hold 20000 bytes and a sixteenth (21250): Acme's 15000 still count.
-      assert.equal((await upload(db, BOB, globex.id, report(), 'md', 6250)).rowCount, 1);
-      await assert.rejects(upload(db, BOB, globex.id, report(), 'md', 1), DENIED);
-      // Out of Acme, he still deletes his own report there (never another's), and then its file.
-      await assert.rejects(
-        desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: kept.id }),
-        NOT_MEMBER,
-      );
-      const deleted = await desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: left.id });
-      assert.equal(deleted.id, left.id);
-      assert.equal(
-        await desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: left.id }),
-        null,
-        'deleted already',
-      );
-      assert.equal(
-        (
-          await runAs(
-            db,
-            personRole(BOB),
-            'DELETE FROM storage.objects WHERE bucket_id = $1 AND name = $2',
-            [BUCKET, objectName(acme.id, left.id, left.version)],
-          )
-        ).rowCount,
-        1,
-      );
-      // His quotas are free again; Acme keeps Alice's report.
-      assert.equal((await publish(db, BOB, globex.id, next, { files: false })).status, 'published');
-      assert.equal((await upload(db, BOB, globex.id, report(), 'md', 6000)).rowCount, 1);
-      assert.equal((await desk(db, ALICE, 'list_reports', { p_org: acme.id, p: {} })).total, 1);
+      const own = (person, name) =>
+        desk(db, person, 'create_organization', { p_name: name, p_request: crypto.randomUUID() });
+      const leaving = {
+        Globex: [BOB, () => desk(db, BOB, 'leave_organization', { p_org: acme.id })],
+        Hooli: [
+          CAROL,
+          () => desk(db, ALICE, 'remove_member', { p_org: acme.id, p_github_id: CAROL.githubId }),
+        ],
+      };
+      for (const [name, [person, leaves]] of Object.entries(leaving)) {
+        const left = report();
+        await publish(db, person, acme.id, left, { sizes: { md: 15000 } });
+        const { id } = await own(person, name);
+        const next = report();
+        await assert.rejects(publish(db, person, id, next), quota('ownerReports'), name);
+        // Their files may take 20000 bytes and a sixteenth: 21250. Acme's 15000 count until they go.
+        assert.equal((await upload(db, person, id, report(), 'md', 6160)).rowCount, 1);
+        await assert.rejects(upload(db, person, id, report(), 'md', 1), DENIED);
+        await leaves();
+        assert.equal((await upload(db, person, id, report(), 'md', 15000)).rowCount, 1);
+        await assert.rejects(upload(db, person, id, report(), 'md', 1), DENIED);
+        assert.equal((await publish(db, person, id, next, { files: false })).status, 'published');
+        // Pinned again, they have accepted nothing yet: it is still a report left behind.
+        await pin(db, ALICE, acme.id, person, 'analyst');
+        for (const refused of [NOT_ACCEPTED, NOT_MEMBER]) {
+          for (const [call, args] of [
+            ['delete_report', { p_id: left.id }],
+            ['my_versions', {}],
+          ])
+            await assert.rejects(
+              desk(db, person, call, { p_org: acme.id, ...args }),
+              refused,
+              `${person.login} ${call}`,
+            );
+          if (refused === NOT_ACCEPTED)
+            await desk(db, person, 'decline_organization', { p_org: acme.id });
+        }
+        assert.equal(
+          (await desk(db, ALICE, 'get_report', { p_org: acme.id, p_id: left.id })).report.id,
+          left.id,
+        );
+      }
+      // Bob comes back: what he had left is his to delete again, and counts.
+      await configure(db, { person_report_quota: 2 });
+      await join(db, ALICE, acme.id, BOB, 'analyst');
+      await assert.rejects(publish(db, BOB, acme.id, report(), { files: false }), ARTIFACT_MISSING);
+      await db.query('UPDATE threatlint_private.settings SET person_byte_quota = 2147483648');
+      await assert.rejects(publish(db, BOB, acme.id, report()), quota('ownerReports'));
+    });
 
-      // Removed rather than leaving, Carol's report counts until she deletes it.
-      const hers = report();
-      await publish(db, CAROL, acme.id, hers);
-      await desk(db, ALICE, 'remove_member', { p_org: acme.id, p_github_id: CAROL.githubId });
-      const hooli = await desk(db, CAROL, 'create_organization', {
-        p_name: 'Hooli',
-        p_request: crypto.randomUUID(),
-      });
-      const another = report();
-      await assert.rejects(publish(db, CAROL, hooli.id, another), quota('ownerReports'));
-      assert.equal(
-        (await desk(db, CAROL, 'delete_report', { p_org: acme.id, p_id: hers.id })).id,
-        hers.id,
-      );
-      assert.equal(
-        (await publish(db, CAROL, hooli.id, another, { files: false })).status,
-        'published',
-      );
-      // Once Acme is deleted there is nothing of theirs to delete there: not_member, as for anyone.
-      await desk(db, ALICE, 'delete_organization', { p_org: acme.id });
-      await assert.rejects(
-        desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: left.id }),
-        NOT_MEMBER,
-      );
+    it('Scenario: Given a person quota of 1 report and Bob’s own Acme with a report of his and one of Carol’s when he leaves it to Carol, and she deletes it, then his report counts toward his quota all along, Carol’s toward hers only while it is live, and a report he had deleted before counts for neither', async t => {
+      const db = await project(t);
+      const acme = await organization(db, BOB, 'Acme');
+      await join(db, BOB, acme.id, CAROL, 'administrator');
+      await configure(db, { person_report_quota: 1 });
+      const dropped = report();
+      await publish(db, CAROL, acme.id, dropped);
+      await desk(db, CAROL, 'delete_report', { p_org: acme.id, p_id: dropped.id });
+      await publish(db, BOB, acme.id, report());
+      await publish(db, CAROL, acme.id, report());
+      const elsewhere = {};
+      for (const person of [BOB, CAROL])
+        elsewhere[person.login] = (await organization(db, person, 'Globex')).id;
+      const waiting = { bob: report(), carol: report() };
+      for (const person of [BOB, CAROL])
+        await upload(db, person, elsewhere[person.login], waiting[person.login]);
+      const send = person =>
+        publish(db, person, elsewhere[person.login], waiting[person.login], { files: false });
+      for (const person of [BOB, CAROL]) await assert.rejects(send(person), quota('ownerReports'));
+      await desk(db, BOB, 'leave_organization', { p_org: acme.id });
+      await assert.rejects(send(BOB), quota('ownerReports'), 'he created it, so it stays his');
+      await desk(db, CAROL, 'delete_organization', { p_org: acme.id });
+      await assert.rejects(send(BOB), quota('ownerReports'), 'deleted, by whomever');
+      assert.equal((await send(CAROL)).status, 'published');
+      await configure(db, { person_report_quota: 2 });
+      assert.equal((await send(BOB)).status, 'published');
     });
 
     it('Scenario: Given Acme is suspended by the owner when Alice publishes files she uploaded before, or uploads more, then she is refused suspended, and the gateway sees it suspended', async t => {
@@ -7882,87 +7941,49 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
   });
 
-  describe('Rule: a report’s owner finds and deletes it without a membership, and their rows are bounded', () => {
-    it('Scenario: Given Bob published two reports in Acme and deleted one when he leaves then my_versions still answers both, he deletes the live one, and Dave, never a member, is refused not_member; Carol, removed and pinned again but not accepted, likewise finds and deletes hers while the library refuses her not_accepted; once Acme is deleted both are not_member', async t => {
+  describe('Rule: a report is its organization’s, whoever published it, and what a person keeps is bounded', () => {
+    it('Scenario: Given Bob and Carol published in Acme when he leaves and she is removed and pinned again then neither lists nor deletes what they published there, as for Dave, never a member; the reports stay Acme’s, and once it is deleted all are not_member', async t => {
       const db = await project(t);
       const acme = await organization(db, ALICE, 'Acme');
       await join(db, ALICE, acme.id, BOB, 'analyst');
       await join(db, ALICE, acme.id, CAROL, 'analyst');
-      const live = report();
-      const gone = report();
-      const hers = report();
-      const alices = report();
-      await publish(db, BOB, acme.id, live);
+      const [his, gone, hers] = [report(), report(), report()];
+      await publish(db, BOB, acme.id, his);
       await publish(db, BOB, acme.id, gone);
       await publish(db, CAROL, acme.id, hers);
-      await publish(db, ALICE, acme.id, alices);
       await desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: gone.id });
+      assert.deepEqual(await desk(db, BOB, 'my_versions', { p_org: acme.id }), {
+        [his.id]: his.version,
+        [gone.id]: 'deleted',
+      });
       await desk(db, BOB, 'leave_organization', { p_org: acme.id });
-      assert.deepEqual(await desk(db, BOB, 'my_versions', { p_org: acme.id }), {
-        [live.id]: live.version,
-        [gone.id]: 'deleted',
-      });
-      await assert.rejects(desk(db, BOB, 'list_reports', { p_org: acme.id, p: {} }), NOT_MEMBER);
-      await assert.rejects(
-        desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: alices.id }),
-        NOT_MEMBER,
-        'never another’s',
-      );
-      assert.equal(
-        (await desk(db, BOB, 'delete_report', { p_org: acme.id, p_id: live.id })).id,
-        live.id,
-      );
-      assert.deepEqual(await desk(db, BOB, 'my_versions', { p_org: acme.id }), {
-        [live.id]: 'deleted',
-        [gone.id]: 'deleted',
-      });
-      const tombstone = await one(
-        db,
-        `SELECT deleted_at IS NOT NULL AS deleted, deleted_by::text AS by
-         FROM public.threatlint_reports WHERE org_id = $1 AND id = $2`,
-        [acme.id, live.id],
-      );
-      assert.deepEqual(tombstone, { deleted: true, by: String(BOB.githubId) });
-      assert.equal(
-        (
-          await one(
-            db,
-            'SELECT count(*)::int AS n FROM public.threatlint_findings WHERE org_id = $1 AND report_id = $2',
-            [acme.id, live.id],
-          )
-        ).n,
-        2,
-        'its findings stay as rows',
-      );
-
-      await signIn(db, DAVE);
-      await assert.rejects(desk(db, DAVE, 'my_versions', { p_org: acme.id }), NOT_MEMBER);
-      await assert.rejects(
-        desk(db, DAVE, 'delete_report', { p_org: acme.id, p_id: alices.id }),
-        NOT_MEMBER,
-      );
-
       await desk(db, ALICE, 'remove_member', { p_org: acme.id, p_github_id: CAROL.githubId });
-      await pin(db, ALICE, acme.id, CAROL, 'viewer');
-      await assert.rejects(
-        desk(db, CAROL, 'list_reports', { p_org: acme.id, p: {} }),
-        NOT_ACCEPTED,
-      );
-      assert.deepEqual(await desk(db, CAROL, 'my_versions', { p_org: acme.id }), {
-        [hers.id]: hers.version,
-      });
+      await pin(db, ALICE, acme.id, CAROL, 'analyst');
+      await signIn(db, DAVE);
+      const refusals = async expected => {
+        for (const [person, refused] of expected)
+          for (const [name, args] of memberCalls(libraryCalls(acme.id, his.id)))
+            await assert.rejects(desk(db, person, name, args), refused, `${person.login} ${name}`);
+      };
+      const counts = await rowCounts(db);
+      await refusals([
+        [BOB, NOT_MEMBER],
+        [CAROL, NOT_ACCEPTED],
+        [DAVE, NOT_MEMBER],
+      ]);
+      assert.deepEqual(await rowCounts(db), counts, 'no refusal is recorded');
+      const list = await desk(db, ALICE, 'list_reports', { p_org: acme.id, p: {} });
+      assert.deepEqual(list.items.map(item => item.id).sort(), [his.id, hers.id].sort());
       assert.equal(
-        (await desk(db, CAROL, 'delete_report', { p_org: acme.id, p_id: hers.id })).id,
-        hers.id,
+        (await desk(db, ALICE, 'delete_report', { p_org: acme.id, p_id: his.id })).id,
+        his.id,
       );
-
       await desk(db, ALICE, 'delete_organization', { p_org: acme.id });
-      for (const person of [BOB, CAROL])
-        await assert.rejects(
-          desk(db, person, 'my_versions', { p_org: acme.id }),
-          NOT_MEMBER,
-          person.login,
-        );
+      await refusals([
+        [BOB, NOT_MEMBER],
+        [CAROL, NOT_MEMBER],
+        [DAVE, NOT_MEMBER],
+      ]);
     });
 
     it('Scenario: Given a person report quota of 1 when Alice has published and deleted ten reports across Acme and Globex then her next report is refused ownerRows, as her deleted reports count toward ten times the quota, until the quota is raised', async t => {
@@ -8417,7 +8438,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
       assert.ok(kept < 100000, `${kept}`);
     });
 
-    it('Scenario: Given Bob, an accepted analyst of Acme, owns a live report there when he deletes it while Alice’s removal of him, or his removal and a pin of him again, is not yet committed then his delete waits for her and, once she commits, tombstones his report, as its owner may without an accepted membership', async t => {
+    it('Scenario: Given Bob, an accepted analyst of Acme, owns a live report there when he deletes it while Alice’s removal of him, or his removal and a pin of him again, is not yet committed then his delete waits for her and, once she commits, is refused, and the report stays', async t => {
       const db = await project(t, [ALICE, BOB]);
       const acme = await organization(db, ALICE, 'Acme');
       for (const pinnedAgain of [false, true]) {
@@ -8456,19 +8477,10 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
           await removing.end(false).catch(() => {});
           await deleting.end(false).catch(() => {});
         }
-        assert.equal(answer.error, undefined, `${what}: ${answer.error?.message}`);
-        assert.equal(answer.value.id, published.id, what);
-        assert.equal(answer.value.version, published.version, what);
-        assert.deepEqual(
-          await one(
-            db,
-            `SELECT deleted_at IS NOT NULL AS deleted, deleted_by::text AS by
-             FROM public.threatlint_reports WHERE org_id = $1 AND id = $2`,
-            [acme.id, published.id],
-          ),
-          { deleted: true, by: String(BOB.githubId) },
-          what,
-        );
+        assert.ok(answer.error, what);
+        (pinnedAgain ? NOT_ACCEPTED : NOT_MEMBER)(answer.error);
+        const left = await desk(db, ALICE, 'get_report', { p_org: acme.id, p_id: published.id });
+        assert.equal(left.report.version, published.version, what);
       }
     });
 
@@ -8572,6 +8584,508 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
         ).n,
         1,
       );
+    });
+  });
+
+  describe('Rule: a member sees that something changed, and what the metrics count, without an event', () => {
+    const GROUPS = ['decisions', 'library', 'members', 'settings', 'team', 'trackers', 'work'];
+    const state = (db, person, orgId) => desk(db, person, 'organization_state', { p_org: orgId });
+    /** The answers of a desktop read and of its gateway twin, which must be the same. */
+    async function both(db, person, name, args) {
+      const answer = await desk(db, person, name, args);
+      assert.deepEqual(await gw(db, name, { p_actor: person.githubId, ...args }), answer, name);
+      return answer;
+    }
+
+    it('Scenario: Given Acme with a viewer when the owner names a minimum version, suspends Acme, or an administrator changes a role then the state, and the sync answer’s entry, say so to every member, and no event is written', async t => {
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      await join(db, ALICE, acme.id, BOB, 'viewer');
+      const before = await lastEvent(db);
+      const first = await both(db, BOB, 'organization_state', { p_org: acme.id });
+      assert.deepEqual(first, {
+        role: 'viewer',
+        suspended: false,
+        name: 'Acme',
+        minimumClient: null,
+        // Bob was added and accepted.
+        changes: { ...Object.fromEntries(GROUPS.map(name => [name, 0])), members: 2 },
+      });
+      await configure(db, { minimum_client: '1.4.0' });
+      await db.query('UPDATE threatlint_private.organizations SET suspended_at = now()');
+      const changed = { ...first, suspended: true, minimumClient: '1.4.0' };
+      assert.deepEqual(await both(db, BOB, 'organization_state', { p_org: acme.id }), changed);
+      assert.equal((await state(db, ALICE, acme.id)).role, 'administrator');
+      assert.equal(await lastEvent(db), before, 'a read writes no event');
+      const synced = await signIn(db, BOB);
+      assert.equal(synced.minimumClient, '1.4.0');
+      assert.equal(entryOf(synced, acme.id).suspended, true);
+      await desk(db, ALICE, 'set_role', {
+        p_org: acme.id,
+        p_github_id: BOB.githubId,
+        p_role: 'analyst',
+      });
+      const last = await state(db, BOB, acme.id);
+      assert.deepEqual([last.role, last.changes.members], ['analyst', 3]);
+    });
+
+    it('Scenario: Given Acme and Globex when reports are published, sent again, changed back, refused and deleted then the library number of that organization alone grows by one for each change, and for nothing else', async t => {
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      const globex = await organization(db, ALICE, 'Globex');
+      const library = async orgId => (await state(db, ALICE, orgId)).changes.library;
+      const first = report();
+      const second = { ...first, version: nextVersion() };
+      const send = published => publish(db, ALICE, acme.id, published, { files: false });
+      for (const published of [first, second]) await upload(db, ALICE, acme.id, published);
+      const remove = () => desk(db, ALICE, 'delete_report', { p_org: acme.id, p_id: first.id });
+      for (const [what, act, number] of [
+        ['published', () => send(first), 1],
+        ['sent again', () => send(first), 1],
+        ['a new version', () => send(second), 2],
+        ['changed back', () => send(first), 3],
+        ['refused', () => settle(send(report())), 3],
+        ['deleted', remove, 4],
+        ['deleted already', remove, 4],
+        ['sent after that', () => send(second), 4],
+      ]) {
+        await act();
+        assert.equal(await library(acme.id), number, what);
+      }
+      assert.equal(await library(globex.id), 0);
+      const { changes } = await state(db, ALICE, acme.id);
+      assert.deepEqual(keys(changes), GROUPS);
+      assert.equal(changes.work, 0);
+    });
+
+    it('Scenario: Given Alice’s publish to Acme that is not committed yet when Bob publishes there and she commits, or rolls back, then a member never reads a number before its change is there, and each committed change counts once', async t => {
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      await join(db, ALICE, acme.id, BOB, 'analyst');
+      let expected = 0;
+      for (const commits of [true, false]) {
+        const [hers, his] = [report(), report()];
+        await upload(db, ALICE, acme.id, hers);
+        await upload(db, BOB, acme.id, his);
+        const [one1, two] = [
+          await transaction(db, personRole(ALICE)),
+          await transaction(db, personRole(BOB)),
+        ];
+        try {
+          const published = await callIn(
+            one1,
+            'threatlint_publish_report',
+            publishArguments(acme.id, hers),
+          );
+          assert.equal(published.error, undefined, published.error?.message);
+          const pending = callIn(two, 'threatlint_publish_report', publishArguments(acme.id, his));
+          assert.ok(await waitsForLock(db, two.pid), 'the last step of the second one waits');
+          const seen = await state(db, BOB, acme.id);
+          assert.equal(seen.changes.library, expected, 'nothing is committed');
+          await one1.end(commits);
+          assert.equal((await pending).error, undefined);
+          await two.end(true);
+        } finally {
+          await one1.end(false).catch(() => {});
+          await two.end(false).catch(() => {});
+        }
+        expected += commits ? 2 : 1;
+        assert.equal((await state(db, BOB, acme.id)).changes.library, expected);
+      }
+    });
+
+    it('Scenario: Given reports of two people, an earlier version and a deleted one when a viewer reads what the metrics count then every live report is there with its current version’s facts, and no text, evidence or owner', async t => {
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      const globex = await organization(db, ALICE, 'Globex');
+      await join(db, ALICE, acme.id, BOB, 'analyst');
+      await join(db, ALICE, acme.id, CAROL, 'viewer');
+      const [base] = report().findings;
+      const old = report({ id: 'a-1' });
+      const current = {
+        ...old,
+        version: nextVersion(),
+        sourceKind: 'runtime-scan',
+        findings: [
+          { ...base, id: 'F-1', evidence: ['src/a.js:3'], severity: 'HIGH', cwe: 'CWE-89' },
+          { ...base, id: 'F-2', evidence: [], disposition: 'FALSE POSITIVE' },
+          { ...base, id: 'F-3', evidence: [''] },
+        ],
+      };
+      const empty = report({ id: 'b-1', sourceKind: 'security-scan', findings: [] });
+      const gone = report({ id: 'c-1' });
+      for (const [person, published] of [
+        [BOB, old],
+        [BOB, current],
+        [ALICE, empty],
+        [ALICE, gone],
+      ])
+        await publish(db, person, acme.id, published);
+      await publish(db, ALICE, globex.id, report());
+      await desk(db, ALICE, 'delete_report', { p_org: acme.id, p_id: gone.id });
+      const list = await both(db, CAROL, 'metric_reports', { p_org: acme.id });
+      const listed = published => ({
+        id: published.id,
+        version: published.version,
+        agent_id: published.agentId,
+        label: published.label,
+        source_kind: published.sourceKind,
+        workspace: published.workspace,
+        created_at: published.createdAt,
+      });
+      assert.deepEqual(list, { change: 5, reports: [listed(current), listed(empty)], next: null });
+      const asked = [empty, old, current, gone, report(), current].map(({ id, version }) => ({
+        id,
+        version,
+      }));
+      const facts = await both(db, CAROL, 'metric_facts', { p_org: acme.id, p_reports: asked });
+      const fact = (finding, evidence) => {
+        const [kept] = model.normalizePublishedReport({ ...old, findings: [finding] }).findings;
+        return {
+          finding_id: kept.id,
+          title: kept.title,
+          severity: kept.severity,
+          confidence: kept.confidence,
+          disposition: kept.disposition,
+          rule: kept.rule,
+          cwe: kept.cwe,
+          fingerprint: kept.fingerprint,
+          has_evidence: evidence,
+        };
+      };
+      const kept = (
+        await desk(db, CAROL, 'get_report', { p_org: acme.id, p_id: current.id })
+      ).findings.map(finding => finding.evidence.length > 0);
+      assert.deepEqual(kept.slice(0, 2), [true, false]);
+      assert.deepEqual(facts, {
+        reports: [
+          { id: 'b-1', version: empty.version, findings: [] },
+          {
+            id: 'a-1',
+            version: current.version,
+            findings: current.findings.map((finding, n) => fact(finding, kept[n])),
+          },
+        ],
+        left: [],
+      });
+    });
+
+    it('Scenario: Given 5001 reports when a member reads their pages then the first has 5000 and names the next, and facts stop before the report that would pass 5000 findings', async t => {
+      const db = await project(t, [ALICE]);
+      const acme = await organization(db, ALICE, 'Acme');
+      const version = 'a'.repeat(24);
+      const seeded = await transaction(db, { role: 'postgres' });
+      await seeded.client.query(
+        `INSERT INTO public.threatlint_reports (org_id, id, owner_github_id, version, updated_at)
+         SELECT $1, 'r' || n, $2, $3, 1 FROM generate_series(1, 5001) n`,
+        [acme.id, ALICE.githubId, version],
+      );
+      await seeded.client.query(
+        `INSERT INTO public.threatlint_report_versions (org_id, report_id, version, origin, agent_id,
+           title, created_at, published_at)
+         SELECT $1, 'r' || n, $2, $3, 'appsec-code-reviewer', 'Report', 1, 1
+         FROM generate_series(1, 5001) n`,
+        [acme.id, version, ORIGIN],
+      );
+      await seeded.client.query(
+        `INSERT INTO public.threatlint_findings (org_id, report_id, version, position, finding_id)
+         SELECT $1, r.id, $2, n, 'F-' || n
+         FROM (VALUES ('r1', 3000), ('r2', 1999), ('r3', 2), ('r4', 1)) AS r(id, count),
+           generate_series(0, r.count - 1) n`,
+        [acme.id, version],
+      );
+      await seeded.end(true);
+      const page = p_after => desk(db, ALICE, 'metric_reports', { p_org: acme.id, p_after });
+      const first = await page(null);
+      const second = await page(first.next);
+      assert.deepEqual([first.reports.length, second.reports.length], [5000, 1]);
+      assert.equal(first.next, first.reports.at(-1).id);
+      assert.equal(second.next, null);
+      const ids = [...first.reports, ...second.reports].map(({ id }) => id);
+      assert.deepEqual(ids, [...ids].sort(), 'by id, in byte order');
+      assert.equal(new Set(ids).size, 5001);
+      assert.deepEqual(await page('zzz'), { change: 0, reports: [], next: null });
+
+      const facts = async (...names) => {
+        const answer = await desk(db, ALICE, 'metric_facts', {
+          p_org: acme.id,
+          p_reports: names.map(id => ({ id, version })),
+        });
+        return [answer.reports.map(({ id, findings }) => [id, findings.length]), answer.left];
+      };
+      assert.deepEqual(await facts('r1', 'r2', 'r3', 'r4'), [
+        [
+          ['r1', 3000],
+          ['r2', 1999],
+        ],
+        ['r3', 'r4'],
+      ]);
+      assert.deepEqual(await facts('r1', 'r2', 'r4'), [
+        [
+          ['r1', 3000],
+          ['r2', 1999],
+          ['r4', 1],
+        ],
+        [],
+      ]);
+      for (const asked of [
+        [],
+        {},
+        '"r1"',
+        null,
+        [null],
+        ['r1'],
+        [{ id: 'r1' }],
+        [{ id: 1, version }],
+        Array(5001).fill({ id: 'r1', version }),
+      ])
+        await assert.rejects(
+          desk(db, ALICE, 'metric_facts', { p_org: acme.id, p_reports: asked }),
+          INVALID,
+          JSON.stringify(asked)?.slice(0, 40),
+        );
+    });
+  });
+
+  describe('Rule: the upload caps read counts, which follow every change of the bucket', () => {
+    /** Both tables as they are, and as a count of the bucket would write them. */
+    const counted = db =>
+      one(
+        db,
+        `SELECT
+           (SELECT jsonb_agg(jsonb_build_array(owner_id, org_id, objects, bytes) ORDER BY owner_id, org_id)
+            FROM threatlint_private.upload_totals WHERE objects <> 0 OR bytes <> 0) AS totals,
+           (SELECT jsonb_agg(jsonb_build_array(hour, shard, bytes) ORDER BY hour, shard)
+            FROM threatlint_private.upload_hours
+            WHERE bytes <> 0 AND hour > now() - interval '2 days') AS hours`,
+      );
+    const counts = db =>
+      one(
+        db,
+        `WITH o AS (SELECT owner_id, split_part(name, '/', 1) AS org_id,
+             (metadata ->> 'size')::numeric AS size,
+             date_trunc('hour', greatest(created_at, updated_at), 'UTC') AS hour,
+             hashtext(coalesce(owner_id, '')) & 15 AS shard
+           FROM storage.objects WHERE bucket_id = $1 AND name LIKE 'org\\_%/report.%')
+         SELECT
+           (SELECT jsonb_agg(jsonb_build_array(owner_id, org_id, n, size) ORDER BY owner_id, org_id)
+            FROM (SELECT owner_id, org_id, count(*) AS n, sum(size) AS size FROM o
+              WHERE owner_id IS NOT NULL GROUP BY 1, 2) x) AS totals,
+           (SELECT jsonb_agg(jsonb_build_array(hour, shard, size) ORDER BY hour, shard)
+            FROM (SELECT hour, shard, sum(size) AS size FROM o
+              WHERE hour > now() - interval '2 days' GROUP BY 1, 2) x) AS hours`,
+        [BUCKET],
+      );
+    const assertCounted = async (db, what) =>
+      assert.deepEqual(await counted(db), await counts(db), what);
+
+    it('Scenario: Given files of Alice, Bob and the gateway when files are added, replaced, moved, aged, deleted or rolled back, also many in one statement and in another bucket, then the counts are always those of the bucket', async t => {
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      await join(db, ALICE, acme.id, BOB, 'analyst');
+      const [a, b] = [report(), report()];
+      await upload(db, ALICE, acme.id, a);
+      await upload(db, BOB, acme.id, b, 'pdf', 5000);
+      await assertCounted(db, 'added');
+      assert.equal((await counted(db)).totals.length, 2);
+      await upload(db, ALICE, acme.id, a, 'md', 70, { upsert: true });
+      await assertCounted(db, 'replaced');
+      await db.query(
+        `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
+         SELECT $1, 'org_seeded' || n % 3 || '/r' || n || '/' || lpad(n::text, 24, '0') || '/report.md',
+           CASE WHEN n % 2 = 0 THEN $2 END, jsonb_build_object('size', n)
+         FROM generate_series(1, 50) n`,
+        [BUCKET, BOB.userId],
+      );
+      await db.query("INSERT INTO storage.buckets (id, name) VALUES ('other', 'other')");
+      await db.query(
+        `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
+         VALUES ('other', $1, $2, '{"size": 9}'), ($3, 'not-a-report.md', $2, '{"size": 9}')`,
+        [objectName(acme.id, a.id, a.version), ALICE.userId, BUCKET],
+      );
+      await assertCounted(db, 'many at once, other names and another bucket');
+      await db.query(
+        `UPDATE storage.objects SET owner_id = $1, metadata = '{"size": 11}',
+           name = replace(name, 'org_seeded1/', 'org_seeded2/')
+         WHERE name LIKE 'org\\_seeded1/%'`,
+        [ALICE.userId],
+      );
+      await assertCounted(db, 'moved, given to another and resized');
+      await db.query(
+        `UPDATE storage.objects SET created_at = created_at - interval '5 hours',
+           updated_at = updated_at - interval '5 hours' WHERE name LIKE 'org\\_seeded2/%'`,
+      );
+      await assertCounted(db, 'aged');
+      const request = await transaction(db, personRole(BOB));
+      await request.client.query('DELETE FROM storage.objects WHERE owner_id = $1', [BOB.userId]);
+      await request.end(false);
+      await assertCounted(db, 'rolled back');
+      await db.query("DELETE FROM storage.objects WHERE name LIKE 'org\\_seeded%'");
+      await assertCounted(db, 'deleted');
+      await db.query('DELETE FROM storage.objects');
+      await assertCounted(db, 'empty');
+    });
+
+    it('Scenario: Given files that came or went with the triggers off when the owner counts again, or applies 0004 again, then the counts are those of the bucket, and a second time writes nothing', async t => {
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      const kept = report();
+      const lost = report();
+      for (const published of [kept, lost]) await upload(db, ALICE, acme.id, published);
+      const disturb = () =>
+        inReplica(
+          db,
+          `DELETE FROM storage.objects WHERE name LIKE '%/${lost.id}/%';
+           INSERT INTO storage.objects (bucket_id, name, owner_id, metadata) VALUES
+             ('${BUCKET}', '${objectName(acme.id, report().id, nextVersion())}', '${BOB.userId}', '{"size": 7}')`,
+        );
+      for (const again of [
+        () => db.query('SELECT threatlint_private.recount_uploads()'),
+        () => db.migrate('0004'),
+      ]) {
+        await disturb();
+        assert.notDeepEqual(await counted(db), await counts(db));
+        await again();
+        await assertCounted(db);
+        const rows = () =>
+          all(db, 'SELECT xmin::text, * FROM threatlint_private.upload_totals ORDER BY 2, 3');
+        const written = await rows();
+        await again();
+        assert.deepEqual(await rows(), written, 'nothing to correct');
+      }
+    });
+
+    it('Scenario: Given many files of the caller and of others when the caller’s upload is judged then no file of the bucket is read, and at the caller’s cap only those of organizations they left', async t => {
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      await join(db, ALICE, acme.id, BOB, 'analyst');
+      await db.query(
+        `INSERT INTO storage.objects (bucket_id, name, owner_id, metadata)
+         SELECT $1, $2 || '/s' || n || '/' || lpad(n::text, 24, '0') || '/report.md',
+           ($3::text[])[1 + n % 2], '{"size": 1}' FROM generate_series(1, 1000) n`,
+        [BUCKET, acme.id, [BOB.userId, ALICE.userId]],
+      );
+      await db.query('UPDATE threatlint_private.organizations SET report_quota = 5000');
+      /** may_upload_object's answer for Bob, and the rows of storage.objects it read. */
+      const judged = async () => {
+        const client = await freshClient(db);
+        try {
+          await client.query('BEGIN');
+          await client.query("SELECT set_config('request.jwt.claims', $1, true)", [
+            JSON.stringify(personRole(BOB).claims),
+          ]);
+          const { rows } = await client.query(
+            'SELECT threatlint_private.may_upload_object($1) AS may',
+            [objectName(acme.id, report().id, nextVersion())],
+          );
+          const read = await client.query(
+            `SELECT seq_scan + coalesce(idx_scan, 0) AS scans
+             FROM pg_stat_xact_user_tables WHERE relid = 'storage.objects'::regclass`,
+          );
+          return [rows[0].may, Number(read.rows[0].scans)];
+        } finally {
+          await client.end();
+        }
+      };
+      assert.deepEqual(await judged(), [true, 0]);
+      await configure(db, { person_report_quota: 100 });
+      assert.equal((await judged())[0], false);
+    });
+
+    it('Scenario: Given a role that has the rights Supabase leaves the migration’s role on storage.objects, and does not own it, when it makes these triggers twice then it may, and may not make an index', async t => {
+      const db = await project(t);
+      const role = `threatlint_test_${crypto.randomBytes(4).toString('hex')}`;
+      await db.query(`CREATE ROLE ${role} NOLOGIN BYPASSRLS`);
+      const client = await freshClient(db);
+      try {
+        await db.query(`GRANT USAGE ON SCHEMA storage, threatlint_private TO ${role}`);
+        await db.query(`GRANT ALL ON storage.objects TO ${role}`);
+        await db.query(`GRANT EXECUTE ON FUNCTION threatlint_private.count_uploads() TO ${role}`);
+        const triggers = statements(migrationSql('0004')).filter(sql =>
+          /create or replace trigger threatlint_uploads_/.test(sql),
+        );
+        assert.equal(triggers.length, 3);
+        await client.query('BEGIN');
+        for (const name of ['added', 'changed', 'removed'])
+          await client.query(`DROP TRIGGER threatlint_uploads_${name} ON storage.objects`);
+        await client.query(`SET LOCAL ROLE ${role}`);
+        for (const sql of [...triggers, ...triggers]) await client.query(sql);
+        await client.query('LOCK TABLE storage.objects IN SHARE ROW EXCLUSIVE MODE');
+        await assert.rejects(
+          client.query('CREATE INDEX ON storage.objects (owner_id)'),
+          /must be owner of table objects/,
+        );
+        await client.query('ROLLBACK');
+      } finally {
+        await client.end();
+        await db.query(`DROP OWNED BY ${role}`);
+        await db.query(`DROP ROLE ${role}`);
+      }
+    });
+  });
+
+  describe('Rule: a project that took an earlier 0004 ends as a fresh one, and 0005 ends 0004', () => {
+    it('Scenario: Given a project as the first 0004 left it, with a report and a file, when 0004 is applied then its catalog is a fresh project’s, its rows stay, its file is counted, and applied again it changes nothing', async t => {
+      const fresh = await catalog(await project(t, []));
+      const db = await project(t);
+      const acme = await organization(db, ALICE, 'Acme');
+      const kept = report();
+      await publish(db, ALICE, acme.id, kept);
+      const owner = await freshClient(db);
+      try {
+        await owner.query(`
+          SET session_replication_role = replica;
+          DROP TRIGGER threatlint_uploads_added ON storage.objects;
+          DROP TRIGGER threatlint_uploads_changed ON storage.objects;
+          DROP TRIGGER threatlint_uploads_removed ON storage.objects;
+          DROP FUNCTION threatlint_private.count_uploads(), threatlint_private.recount_uploads(),
+            threatlint_private.record_change(text, text), threatlint_private.cannot_delete_in(bigint, text),
+            threatlint_private.created_orgs(bigint),
+            threatlint_private.op_organization_state(bigint, text),
+            threatlint_private.op_metric_reports(bigint, text, text),
+            threatlint_private.op_metric_facts(bigint, text, jsonb),
+            public.threatlint_organization_state(text),
+            public.threatlint_metric_reports(text, text), public.threatlint_metric_facts(text, jsonb),
+            public.threatlint_gw_organization_state(bigint, text),
+            public.threatlint_gw_metric_reports(bigint, text, text),
+            public.threatlint_gw_metric_facts(bigint, text, jsonb);
+          DROP TABLE threatlint_private.organization_changes, threatlint_private.upload_totals,
+            threatlint_private.upload_hours;
+          ALTER TABLE threatlint_private.settings DROP COLUMN minimum_client;
+          ALTER TABLE public.threatlint_report_versions
+            DROP CONSTRAINT threatlint_report_versions_source_kind_check,
+            ADD CONSTRAINT threatlint_report_versions_source_kind_check CHECK (source_kind IN
+              ('agent-review', 'scan-import', 'scanner-review', 'mcp-client-review', 'other'));`);
+      } finally {
+        await owner.end();
+      }
+      assert.notDeepEqual(await catalog(db), fresh);
+      const before = await contents(db);
+      await db.migrate('0004');
+      assert.deepEqual(await catalog(db), fresh);
+      const after = await contents(db);
+      for (const [table, rows] of Object.entries(before))
+        if (table !== 'threatlint_private.settings')
+          assert.deepEqual(after[table], rows, `${table} is as it was`);
+      const [totals] = after['threatlint_private.upload_totals'];
+      assert.deepEqual([totals.org_id, totals.objects, totals.bytes], [acme.id, 1, DEFAULT_SIZE]);
+      const scan = report({ sourceKind: 'runtime-scan' });
+      assert.equal((await publish(db, ALICE, acme.id, scan)).status, 'published');
+      const used = await contents(db);
+      await db.migrate('0004');
+      assert.deepEqual(await contents(db), used);
+      assert.deepEqual(await catalog(db), fresh);
+    });
+
+    it('Scenario: Given 0005 is recorded when 0004 is applied again then its first statement refuses, naming 0005, and nothing changes', async t => {
+      const db = await project(t, []);
+      await db.query("INSERT INTO threatlint_private.schema_version (version) VALUES ('0005')");
+      const before = [await catalog(db), await contents(db)];
+      const refused = error => /migration 0005, which builds on 0004/.test(error.message);
+      const [first] = statements(migrationSql('0004'));
+      await assert.rejects(db.query(first), refused, 'its first statement');
+      await assert.rejects(db.migrate('0004'), refused, 'in one transaction');
+      assert.deepEqual([await catalog(db), await contents(db)], before);
     });
   });
 
@@ -8865,8 +9379,9 @@ describe(
         1000,
       );
 
-      const [quotas, suspension, ...rest] = readmeStatements('report_quota = 1000');
-      assert.deepEqual(rest, []);
+      const [quotas, ...rest] = readmeStatements('report_quota = 1000');
+      const [suspension, ...more] = readmeStatements('set suspended_at = now()');
+      assert.deepEqual([...rest, ...more], []);
       await db.query(quotas);
       assert.equal(
         await lastEvent(db),

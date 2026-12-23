@@ -9,6 +9,10 @@
  * (lib/shared-library/switch.cjs) that answers from it while the member is signed in. Either may
  * answer synchronously or with a promise; a download is a local file ({ path }) or the shared one's
  * bytes ({ content }). The worker-only routes always take the plain local library.
+ *
+ * The switch also reads DELETE's query: organization=<id or none> says which one the page was loaded
+ * with. It is 409 organization_changed without it, or when another one is open, wherever one can be.
+ * The local library ignores it.
  */
 
 const { handle, sendError, HttpError } = require('../http.cjs');
@@ -58,7 +62,7 @@ function registerLibraryRoutes(app, { library }) {
   });
   app.delete(
     '/api/library/reports/:id',
-    handle(req => library.remove(req.params.id)),
+    handle(req => library.remove(req.params.id, req.query)),
   );
 }
 

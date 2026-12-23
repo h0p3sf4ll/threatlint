@@ -325,6 +325,10 @@
     const error = el('p', 'form-error');
     error.id = ids.error(tool);
     error.setAttribute('role', 'alert');
+    // Where the results go: shared-organizations.js writes it while an organization is open.
+    const results = el('p', 'results-line');
+    results.dataset.organizationResults = '';
+    results.hidden = true;
     const actions = el('div', 'settings-actions');
     // Running sets never lock the form; a set is stopped from its row or its view in Review sets.
     const start = button('Start review set', 'button primary', null, 'submit');
@@ -354,6 +358,7 @@
       window.ThreatlintPlatformControls.batchControls(`${tool}review`),
       outcomes,
       connection,
+      results,
       error,
       actions,
     );
@@ -457,6 +462,7 @@
         // The model the set's row and view name, as the ServiceNow form sends it.
         modelLabel: context.models?.review || undefined,
         execution,
+        ...window.ThreatlintProfile?.startsFor?.(),
       }),
     );
   }

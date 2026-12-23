@@ -492,6 +492,8 @@ describe('Feature: the sign-in files hold no character a reviewer cannot see, ev
     path.join(WEB, 'lib', 'routes', 'github-sign-in.cjs'),
     path.join(WEB, 'lib', 'routes', 'shared-library.cjs'),
     path.join(WEB, 'lib', 'routes', 'shared-organizations.cjs'),
+    path.join(WEB, 'lib', 'routes', 'shared-members.cjs'),
+    path.join(WEB, 'lib', 'github-lookup.cjs'),
     path.join(WEB, 'desktop', 'main.cjs'),
     path.join(WEB, 'desktop', 'security-policy.cjs'),
     path.join(WEB, 'public', 'shared-organizations.js'),
@@ -504,9 +506,19 @@ describe('Feature: the sign-in files hold no character a reviewer cannot see, ev
     path.join(__dirname, 'shared-library-organization-state.test.cjs'),
     path.join(__dirname, 'shared-library-organizations.test.cjs'),
     path.join(__dirname, 'shared-library-organizations-routes.test.cjs'),
+    path.join(__dirname, 'shared-library-members.test.cjs'),
+    path.join(__dirname, 'github-lookup.test.cjs'),
+    path.join(__dirname, 'shared-library-organization-repository.test.cjs'),
+    path.join(__dirname, 'shared-library-organization-publisher.test.cjs'),
+    path.join(__dirname, 'shared-library-organization-switch.test.cjs'),
+    path.join(__dirname, 'shared-library-organization-people.test.cjs'),
     path.join(__dirname, 'supabase-orgs-fake.test.cjs'),
     path.join(__dirname, 'helpers', 'supabase-auth-stub.cjs'),
     path.join(__dirname, 'helpers', 'supabase-orgs-fake.cjs'),
+    path.join(__dirname, 'helpers', 'supabase-orgs-library-fake.cjs'),
+    path.join(__dirname, 'helpers', 'organization-library.cjs'),
+    path.join(__dirname, 'helpers', 'organizations-conformance.cjs'),
+    path.join(__dirname, 'shared-library-organizations-conformance.test.cjs'),
   ];
 
   /** Each unseen character of text as "line: U+XXXX". */

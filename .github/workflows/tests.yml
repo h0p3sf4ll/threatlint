@@ -83,12 +83,38 @@ jobs:
   # The Workbench tests that need a real PostgreSQL server (skipped in the test job, which has none):
   # the Supabase migrations in deploy/supabase/migrations applied in order, their row level security
   # and functions, and the PostgreSQL stores. A throwaway server on the runner's loopback only.
+  # The files are divided among parts that run at the same time, each with a server of its own; every
+  # file is in one part. The check to require is "PostgreSQL tests", the job after this one.
   postgres:
-    name: PostgreSQL tests
+    name: PostgreSQL tests (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      # Every part runs to its end, as every file did in one job.
+      fail-fast: false
+      matrix:
+        # Every test file that reads THREATLINT_TEST_DATABASE_URL, itself or through
+        # tests/helpers/supabase-pg.cjs or the STORES of tests/helpers/organization-records.cjs.
+        include:
+          - part: organizations
+            files: >-
+              tests/shared-library-orgs-rls.test.cjs
+          - part: conformance and invitations
+            files: >-
+              tests/invitation-service.test.cjs
+              tests/library-database-integration.test.cjs
+              tests/shared-library-organizations-conformance.test.cjs
+          - part: team library
+            files: >-
+              tests/library-worker-gateway-e2e.test.cjs
+              tests/shared-library-rls.test.cjs
+              tests/web-entrypoints.test.cjs
+          - part: end to end and documents
+            files: >-
+              tests/documents-postgres.test.cjs
+              tests/shared-library-e2e.test.cjs
     services:
       postgres:
         image: postgres:17.6
@@ -112,8 +138,6 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install the Workbench
         run: npm --prefix web ci --ignore-scripts
-      # Every test file that reads THREATLINT_TEST_DATABASE_URL, itself or through
-      # tests/helpers/supabase-pg.cjs or the STORES of tests/helpers/organization-records.cjs.
       - name: PostgreSQL tests
         working-directory: web
         timeout-minutes: 15
@@ -121,15 +145,22 @@ jobs:
           THREATLINT_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
         run: >-
           node --require ./tests/helpers/no-network.cjs --require ./tests/helpers/no-child-process.cjs
-          --test
-          tests/documents-postgres.test.cjs
-          tests/invitation-service.test.cjs
-          tests/library-database-integration.test.cjs
-          tests/library-worker-gateway-e2e.test.cjs
-          tests/shared-library-e2e.test.cjs
-          tests/shared-library-orgs-rls.test.cjs
-          tests/shared-library-rls.test.cjs
-          tests/web-entrypoints.test.cjs
+          --test ${{ matrix.files }}
+
+  # One check for all parts, under the name the single job had. It always runs and fails unless every
+  # part passed: a job that is skipped would count as passed.
+  postgres-result:
+    name: PostgreSQL tests
+    needs: postgres
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.postgres.result }}
+        run: test "$RESULT" = success
 
   smoke:
     name: Browser smoke tests

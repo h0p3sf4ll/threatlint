@@ -47,6 +47,7 @@ const row = (id, name, extra = {}) => ({
   role: 'analyst',
   accepted: true,
   opened: true,
+  suspended: false,
   addedBy: { githubId: 583231, login: 'octocat' },
   addedAt: ADDED,
   createdAt: '2026-12-01T09:00:00+00:00',
@@ -96,7 +97,6 @@ const fullRecord = () => ({
   entries: [row(ACME, 'Acme'), row(BETA, 'Beta', { accepted: false, opened: false })].map(
     ({ addedBy, ...entry }) => entry,
   ),
-  consent: { [ACME]: { share: true, at: NOW } },
   left: [{ id: GAMMA, at: NOW }],
   leaving: [{ id: BETA, at: NOW }],
   syncedAt: NOW,
@@ -111,10 +111,19 @@ describe('an organization entry', () => {
       role: 'analyst',
       accepted: true,
       opened: true,
+      suspended: false,
       createdAt: '2026-12-01T09:00:00+00:00',
       addedAt: ADDED,
       addedBy: { githubId: '583231', login: 'octocat' },
     });
+    // A project that does not say it yet means no.
+    for (const [suspended, expected] of [
+      [true, true],
+      [false, false],
+      ['true', false],
+      [undefined, false],
+    ])
+      assert.equal(entryFrom(row(ACME, 'Acme', { suspended })).suspended, expected);
   });
 
   it('drops a row without a valid id, name, role or acceptance', () => {
@@ -285,7 +294,6 @@ describe('reading the file field', () => {
         lost: 'x',
         seen: {},
         entries: 'x',
-        consent: [],
         left: { length: 1 },
         leaving: { length: 1 },
         syncedAt: -1,
@@ -296,13 +304,6 @@ describe('reading the file field', () => {
       "active": "${ACME}",
       "seen": [7, "x", "__proto__|", "${BETA}|<b>", "${BETA}|${ADDED}", "${BETA}|${ADDED}", "${GAMMA}|"],
       "entries": [null, {"id": "x"}, ${JSON.stringify(row(ACME, 'Acme'))}],
-      "consent": {
-        "__proto__": {"share": true, "at": 1},
-        "constructor": {"share": true, "at": 1},
-        "${ACME}": {"share": true, "at": 5, "more": 1},
-        "${BETA}": {"share": "true", "at": 5},
-        "${GAMMA}": {"share": false, "at": 1.5}
-      },
       "left": [null, {"id": "x", "at": 1}, {"id": "${BETA}", "at": "1"}, {"id": "${GAMMA}", "at": 4},
         {"id": "${GAMMA}", "at": 9}],
       "syncedAt": 12
@@ -310,9 +311,22 @@ describe('reading the file field', () => {
     const record = read(mixed);
     assert.deepEqual(record.seen, [`${BETA}|${ADDED}`, `${GAMMA}|`]);
     assert.deepEqual(idsOf(record.entries), [ACME]);
-    assert.deepEqual(record.consent, { [ACME]: { share: true, at: 5 } });
     assert.deepEqual(record.left, [{ id: GAMMA, at: 9 }]);
     assert.equal(record.syncedAt, 12);
+  });
+
+  it('loads a record of the build that kept a share answer, without it', () => {
+    const { entries, ...kept } = fullRecord();
+    const earlier = {
+      ...kept,
+      entries: entries.map(({ suspended: _none, ...entry }) => entry),
+      consent: { [ACME]: { share: false, at: NOW } },
+    };
+    const read = readOrganizations(JSON.parse(JSON.stringify({ [KEY]: earlier })))[KEY];
+    assert.deepEqual(read, {
+      ...kept,
+      entries: entries.map(entry => ({ ...entry, suspended: false })),
+    });
   });
 
   it('never keeps who added the person in the cache', () => {
@@ -349,9 +363,6 @@ describe('reading the file field', () => {
         active: orgId(999),
         seen: numbers.map(number => `${orgId(number)}|${ADDED}`),
         entries: numbers.map(number => row(orgId(number), `Org ${number}`)),
-        consent: Object.fromEntries(
-          numbers.map(number => [orgId(number), { share: true, at: many - number }]),
-        ),
         left: numbers.map(number => ({ id: orgId(number), at: many - number })),
       },
     })[KEY];
@@ -359,7 +370,6 @@ describe('reading the file field', () => {
     assert.equal(record.seen.at(-1), `${orgId(999)}|${ADDED}`);
     assert.equal(record.entries.length, LIMITS.entries);
     assert.ok(idsOf(record.entries).includes(orgId(999)));
-    assert.deepEqual(Object.keys(record.consent), numbers.slice(0, LIMITS.consent).map(orgId));
     assert.deepEqual(idsOf(record.left), numbers.slice(0, LIMITS.left).map(orgId));
   });
 
@@ -501,13 +511,12 @@ describe('a sync of a person this computer knows', () => {
     }
   });
 
-  it('keeps the share answers and the invitations seen, and bounds what was left', () => {
+  it('keeps the invitations seen, and bounds what was left', () => {
     const before = {
       ...fullRecord(),
       left: Array.from({ length: LIMITS.left }, (_, index) => ({ id: orgId(index), at: index })),
     };
     const after = synced(before, [], {}, NOW);
-    assert.deepEqual(after.consent, before.consent);
     assert.deepEqual(after.seen, before.seen);
     assert.equal(after.left.length, LIMITS.left);
     assert.deepEqual(after.left.at(-1), { id: ACME, at: NOW });
@@ -725,7 +734,6 @@ describe('every function', () => {
     assert.deepEqual(LIMITS, {
       people: 20,
       entries: 200,
-      consent: 200,
       seen: 200,
       left: 200,
       name: 80,

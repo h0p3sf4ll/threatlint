@@ -622,8 +622,13 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
     }
   }
 
-  async function start(body) {
+  /** named: the organization of the page that starts it (report-writer.cjs startWork()). */
+  async function start(body, { named } = {}) {
     if (closed) throw new HttpError('*-Shell reviews are closing', 503);
+    const controller = new AbortController();
+    // Before the first wait: the report is for the organization open now, not for the one that is open
+    // when the inputs, which can take an hour to collect, reach the model.
+    pipeline?.startWork?.(controller, named);
     const settings = await plan(body);
     if (running() >= CONCURRENT)
       throw new HttpError(
@@ -631,7 +636,6 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
         429,
       );
     const id = crypto.randomUUID();
-    const controller = new AbortController();
     const job = {
       id,
       status: 'running',

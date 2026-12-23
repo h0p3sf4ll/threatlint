@@ -11,7 +11,7 @@ description: Sign Threatlint Desktop in to a team library in Supabase so every m
 
 Signing in is optional. Not signed in, Threatlint works exactly as before: every report stays on your computer. Signed in, the **Findings** page and the **Report library** list every member's reports and findings, each marked with its owner, and your Workbench publishes your new reports to the team library in the background.
 
-The Workbench's local server does all the talking to Supabase. The page never sees a sign-in token, and nothing is sent until you sign in and choose what to share.
+The Workbench's local server does all the talking to Supabase. The page never sees a sign-in token, and nothing is sent until you sign in.
 
 ## Connect Threatlint to the library
 
@@ -71,7 +71,7 @@ The dialog names the Supabase project shared reports are stored in. Later, **Sig
 3. Threatlint asks **Continue as @octocat?** and names the GitHub account it signed in as: its name, `@login` and GitHub account number. Choose **Continue** only if it is your account; it takes a click only once the question has been there for a second, so a click meant for something else never chooses it. **Not me** ends that sign-in, and nothing is saved. Nothing is stored before you answer, and an unanswered question ends after 2 minutes.
 4. What happens next depends on the library:
    - **A library of members** asks the question about your existing reports, starting with **Signed in as @octocat.** If your GitHub account is not a member yet, Settings says so: ask the library owner to add you. Supabase links your GitHub account to your membership when the verified primary email address of your GitHub account is the one the owner added.
-   - **A library of organizations** (migration 0004): Settings says **Shared organization libraries arrive in a later update. Your reports stay on this computer.** This release signs you in, but shares nothing yet.
+   - **A library of organizations** (migration 0004): you choose, join or create an organization. The results of the work you start while it is open go to it. See [Organizations](#organizations).
 
 Signed in, the top right shows `@octocat` and **Sign out**; hover over it for the name, the GitHub account number and the project.
 
@@ -134,6 +134,66 @@ Signed out, **Delete…** in the Report library removes only this computer's cop
 Offline, or while Supabase is down, the Findings page and the Report library show the reports saved on this computer and say so. Deleting waits until the library is back. Reports saved meanwhile are published at the next sync, as long as you stay signed in until then (see [Reports saved while you were signed out](#reports-saved-while-you-were-signed-out)).
 
 If the library ends your sign-in (the owner removed and re-added you, or your sign-in was revoked), Threatlint signs you out. Both sections then show the reports saved on this computer and say that you were signed out. Sign in again in **Settings → General → Team library**.
+
+## Organizations
+
+A library that has organizations (the library owner applied migration 0004) keeps each organization's reports apart. You sign in with GitHub, and one organization at a time is open on your computer. **Findings** and the **Report library** then show that organization's reports.
+
+This section applies only to such a library. A library of members, with an email code or GitHub, works as the rest of this page says.
+
+### Where results go
+
+While an organization is open, what you start is its work, and everyone in it sees the results. Nothing asks whether to share, and there is no setting for it. The places where you start work say so, and so does **Live activity** while a review runs: **Results go to Acme. Everyone in Acme sees them.** Beside each start button, **Work without an organization** closes the organization: what you start then is your own and stays on this computer. The page loads again for it, so what you entered in the form is lost; Threatlint asks first.
+
+A report belongs to the organization that was open when its work **started** (a review, a scan import, an import of tickets, a *-Shell fleet review):
+
+- If you open another organization, choose **Work without an organization** or sign out while the work runs, its report still goes to the organization it was started in, and only there.
+- A window that still shows another organization than the one open now starts nothing: it says that the open organization has changed. Load the page again.
+- Work you start with no organization open is your own, even if you open one before the work ends. Threatlint never uploads it, and neither does it upload reports you made before you joined an organization. To give an organization such a result, open it and run the review again.
+- A report is delivered only by the GitHub account that started its work. Someone else who signs in to Threatlint on this computer does not see it in the **Report library** or **Findings**, and does not deliver it.
+
+### What each role can do
+
+- **Administrators and analysts** start work, and see and delete every report.
+- **Viewers** see and download everything, and start and delete nothing.
+
+### Switch organizations
+
+Choose another organization in the menu at the top right. The page loads again with its reports. If a review runs in the window, it loads again when the review ends.
+
+### Reports that wait to be delivered
+
+Threatlint delivers each report in the background, also to an organization that is not open. A report that cannot be delivered yet waits on this computer. The menu then says, for example, **2 reports are waiting to be delivered…**; choose it to see for which organization and why, or look in **Settings → General → Team library**:
+
+- the organization cannot be reached: they go out once it can be;
+- the organization is suspended, or its library or your own limit is full: they go out when that ends;
+- you are a viewer now, or no longer in the organization: they go out only if you may write there again.
+
+With the organization open, the **Report library** and **Findings** also say so. If you sign out before a report is delivered, it goes out after you sign in again with the same GitHub account.
+
+### No organization open
+
+Signed out, or after **Work without an organization** or **Not now**, both sections show your own reports on this computer: those of work you started with no organization open. Reports made for an organization are not among them.
+
+### Delete from an organization
+
+**Delete…** removes a report for everyone in the organization, and the copy on this computer if you made it here. It is never delivered again. A report that still waits is only removed from this computer. While a report is being delivered, the delete waits for that and then removes it.
+
+### Offline, suspended, or no longer a member
+
+- **Offline:** Threatlint says that the organization cannot be reached, and shows only your reports that wait on this computer to be delivered to it. Other people's reports are not kept on your computer.
+- **Suspended:** the library owner can suspend an organization. Its reports can still be read, and new ones wait on this computer.
+- **No longer a member:** Threatlint says **You no longer have access to Acme. What you made for it stays there.** If you leave or are removed, you can no longer see or delete its reports.
+
+### Limits of organizations
+
+- A report that someone has downloaded cannot be recalled.
+- A changed role, or a suspension, shows within about a minute while a Threatlint window is visible. Otherwise it shows at the next sync, at most 10 minutes later, or when the library refuses something.
+- Open workspaces, their report lists and running work on this computer are not yet kept apart by organization or person. Use separate operating-system accounts for people who share a computer.
+- **Metrics** counts only your own work so far, also while an organization is open: no report made for an organization is in its numbers.
+- Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
+- Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.
+- Two Workbenches that use the same storage folder at the same time each remember the open organization. The one that saves last wins.
 
 ## Sign out
 

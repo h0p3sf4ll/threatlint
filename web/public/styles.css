@@ -7927,14 +7927,10 @@
   gap: 10px;
   margin: 18px 0;
 }
-.organization-list,
-.organization-choices {
+.organization-list {
   display: grid;
   gap: 10px;
   margin: 4px 0 14px;
-}
-.organization-choices {
-  margin-top: 18px;
 }
 .organization-choice {
   display: flex;
@@ -7950,7 +7946,7 @@
 }
 #organization-lost-text,
 #organization-held-text,
-#organization-share-banner-text {
+#organization-joined-text {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -7958,14 +7954,15 @@
 #shared-library-lost:empty {
   display: none;
 }
-.library-place {
-  margin-right: auto;
+/* Where the results of work started here go, at every start control (shared-organizations.js). */
+.results-line {
+  margin: 12px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
-.library-place button {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+#organization-running {
+  margin: 12px 20px 0;
 }
 
 /* ── Scan import upload status ── */

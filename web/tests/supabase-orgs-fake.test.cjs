@@ -87,7 +87,8 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
       revoke_invitation: { p_invitation: randomUUID() },
       set_role: { p_github_id: 1000002, p_role: 'viewer' },
       remove_member: { p_github_id: 1000002 },
-      id_taken: { p_id: 'membership-check' },
+      id_taken: { p_id: 'nobodys' },
+      organization_state: {},
     };
     for (const [name, args] of Object.entries(calls))
       for (const org of [removed.id, ended.id, busy.id, UNKNOWN_ORG])
@@ -178,6 +179,7 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
       role: 'administrator',
       accepted: true,
       opened: false,
+      suspended: false,
       addedBy: null,
     });
 
@@ -264,6 +266,7 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
         organizations: [],
         canCreate: true,
         lastOrgId: null,
+        minimumClient: null,
         retrySoon: true,
       },
     });
@@ -283,6 +286,7 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
       role: 'analyst',
       accepted: false,
       opened: false,
+      suspended: false,
       addedBy: { githubId: 1000001, login: 'alice-acme' },
     });
     assert.equal(project.invitations.get(id).status, 'used');
@@ -311,7 +315,7 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
     );
   });
 
-  it('Scenario: Given a member, when they sync, open and ask threatlint_id_taken, then sync and open each write an event and id_taken and members write none', async t => {
+  it('Scenario: Given a member, when they sync, open and ask for its state, an id and its members, then sync and open each write an event and the others none', async t => {
     const project = await startOrganizationsProject(t);
     const acme = project.organization();
     project.member(acme, OCTOCAT);
@@ -325,8 +329,14 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
     assert.equal(project.events[0].actor, 583231);
     assert.equal(project.events[0].org_id, null);
     assert.equal(project.events[1].org_id, acme.id);
-    const check = { p_org: acme.id, p_id: 'membership-check' };
-    assert.deepEqual(await octocat('id_taken', check), { status: 200, body: false });
+    const p_org = acme.id;
+    const state = await octocat('organization_state', { p_org });
+    assert.deepEqual(
+      [state.status, state.body.role, state.body.suspended],
+      [200, 'analyst', false],
+    );
+    const taken = await octocat('id_taken', { p_org, p_id: 'nobodys' });
+    assert.deepEqual(taken, { status: 200, body: false });
     assert.equal((await octocat('members', { p_org: acme.id })).status, 200);
     assert.deepEqual(kinds(project), written);
   });

@@ -247,12 +247,7 @@ describe('Feature: whitespace at the edge of a static container never renders be
     ]);
     // scanner-run.js builds each DefectDojo and SonarQube set's view detached and finds its
     // cards through the view's own map, so it looks nothing up by a static id.
-    // workbench-reports.js showNotice() fills #findings-notice or #library-notice, both empty in
-    // the markup, and sets the line's text before it adds the button.
-    assert.deepEqual(open, [
-      'workbench-reports.js append $(id): emptied first',
-      'scanners.js append $(ids.status(tool)): emptied first',
-    ]);
+    assert.deepEqual(open, ['scanners.js append $(ids.status(tool)): emptied first']);
   });
 
   it('Scenario: Given login.html and the scripts it loads when the same list is made then it is empty', () => {

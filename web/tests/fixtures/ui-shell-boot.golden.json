@@ -135,8 +135,6 @@
     "#library-mine change": ["<anonymous 22ce3471>"],
     "#library-more click": ["<anonymous 8009cb4b>"],
     "#library-refresh click": ["<anonymous c0389f65>"],
-    "#library-place-organization click": ["<anonymous f7db9e68>"],
-    "#library-place-computer click": ["<anonymous 1e77932c>"],
     "document threatlint:open-report": ["<anonymous 4a115938>"],
     "document threatlint:show-findings": ["<anonymous adea8bf0>"],
     "document threatlint:asked": ["<anonymous 4dcce3a1>"],

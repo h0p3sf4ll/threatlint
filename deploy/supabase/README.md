@@ -283,7 +283,7 @@ Apply it after 0001, 0002 and 0003, as the project's `postgres` role, in one tra
 
 None of its tables may be in Realtime's `supabase_realtime` publication. Of the tables you turned Realtime on for one by one, this library's three need nothing: the first application takes them out (see [What happens to this library](#what-happens-to-this-library)). Any other table of these migrations in the publication, such as one of 0002's invitation tables or a table of 0004 added after it was applied, stops the migration at its closing check, changing nothing, with `Verification failed: <table> is in the supabase_realtime publication`: take that table out (`alter publication supabase_realtime drop table <table>`) and apply 0004 again. A publication `FOR ALL TABLES`, or `FOR TABLES IN SCHEMA public`, would publish every table of this library and of 0002, and no table can be taken out of it, so the migration refuses it before changing anything, with a message naming the publication and what to do: for a schema, `alter publication supabase_realtime drop tables in schema public` and then `alter publication supabase_realtime add table <table>` for each table you stream; for all tables, `drop publication supabase_realtime; create publication supabase_realtime;` and then the same `add table` for each. Apply 0004 again afterwards.
 
-It ends by checking its own grants, function settings, no-delete triggers and storage policies, and that none of its tables is in the `supabase_realtime` publication, and fails, changing nothing, if any of them is off. You can apply it again at any time, and 0002 too. Once it is applied, migrations 0001 and 0003 refuse to run. Check the result:
+It ends by checking its own grants, function settings, no-delete triggers and storage policies, and that none of its tables is in the `supabase_realtime` publication, and fails, changing nothing, if any of them is off. You can apply it again at any time until migration 0005 is applied, which it refuses to run after, and 0002 at any time. A project that took an earlier version of this file is brought up to date by applying it again. It also adds three triggers to Storage's `storage.objects`, which count uploads for the limits below: Supabase allows triggers on that table, and no index. Once it is applied, migrations 0001 and 0003 refuse to run. Check the result:
 
 ```sql
 select version, applied_at from threatlint_private.schema_version;
@@ -373,7 +373,7 @@ To cut the gateway off, run `alter role threatlint_gateway nologin;`. New connec
 
 ### Limits and organizations
 
-The limits live in one row of `threatlint_private.settings`. The defaults: 200 reports and 500 MiB for each organization, 2,000 reports and 2 GiB for each person across all their organizations, 10 organizations per creator (3 a day), 500 members and 200 pending invitations per organization, 100 additions per organization an hour, 500 new organizations and 5,000 new people a day across the project, and 20 GiB of uploads a day. Change one with, for example:
+The limits live in one row of `threatlint_private.settings`. The defaults: 200 reports and 500 MiB for each organization, 2,000 reports and 2 GiB for each person across all their organizations, 10 organizations per creator (3 a day), 500 members and 200 pending invitations per organization, 100 additions per organization an hour, 500 new organizations and 5,000 new people a day across the project, and 20 GiB of uploads a day. A person's own limits leave out the reports of organizations that someone else created and that they left, were removed from or only view now. They count the reports of organizations the person created also after deleting the organization: nobody can delete those reports any more, so if they fill a person's quota, only you can make room, by raising `person_report_quota` or `person_byte_quota`. The 10 organizations count deleted ones that ever held a report. Change one with, for example:
 
 ```sql
 update threatlint_private.settings set members_per_org = 1000;
@@ -381,19 +381,35 @@ update threatlint_private.settings set members_per_org = 1000;
 
 To stop people creating organizations, set `organizations_enabled = false`. Existing organizations keep working.
 
-Give one organization its own quotas, or suspend it so that nobody can publish to it (members still read):
+Anyone with a GitHub account can create an organization, so the default is low, and reports arrive by themselves as members work: raise both quotas for each organization you know, before it fills.
 
 ```sql
 update threatlint_private.organizations
 set report_quota = 1000, byte_quota = 5368709120
 where slug = 'acme';
+```
 
+Suspend an organization so that nobody can publish to it (members still read; `suspended_at = null` ends it):
+
+```sql
 update threatlint_private.organizations set suspended_at = now() where slug = 'acme';
 ```
 
 Nothing published is deleted, so what every version keeps is bounded as well: a person may have ten times their report quota in reports, deleted ones included, `person_history_rows` findings and file records of every version (a million unless you change it), and texts of every version and of its findings up to ten times their byte quota; the texts of every version of an organization's reports and of their findings may take up to ten times its byte quota. One member's share of an organization's bound, the texts of every version of their reports there and of their findings, deleted ones included, is twice its byte quota, a fifth of the bound, so no one member (a hostile one, or one whose GitHub account was taken over) can fill it and stop the others publishing there. Every new version counts its texts, with findings or without, as they are stored: every text and jsonb column of the version and of its findings (the ids, title, label, source label, workspace, summary, conversion note, quality notes, upload and local records, and each finding's texts and evidence) at its stored size, compressed or not, which the database knows without reading the texts. The quotas above still measure a report's current version as the Workbench does. Publishing an earlier version again adds nothing. A publish past one of these bounds is refused (`ownerRows` or `scopeRows`); a report deleted or republished, or a member removed, frees none of it. Only you can free them: raise `person_report_quota`, `person_history_rows` or `person_byte_quota` in `threatlint_private.settings` for a person's bounds, or an organization's `byte_quota` (above), which raises each member's share too. Redacting deleted reports ([Deleted reports](#deleted-reports)) frees the bytes of their texts, not their rows.
 
 Uploads stop for organizations on the default quotas, or with either quota lowered, once the project has stored three quarters of the day's upload allowance, so the last quarter stays for organizations with a quota you raised above the default and neither lowered below it. This compares with the current defaults: if you lower a default below a quota you set to throttle an organization, lower that organization's quota too.
+
+These allowances are counted as files come and go. After a restore, or anything else that changed `storage.objects` with triggers off, count them again:
+
+```sql
+select threatlint_private.recount_uploads();
+```
+
+`minimum_client` will name the oldest desktop release that may open organizations (null: any version). The database answers it to clients, but **no release enforces it yet**, so setting it has no effect today:
+
+```sql
+update threatlint_private.settings set minimum_client = '1.4.0';
+```
 
 Every change made through the desktop app or the web gateway (to organizations, members, invitations and reports) is recorded in `threatlint_private.events`; changes you make in the SQL editor (settings, quotas, suspensions, a redaction) are not:
 
@@ -492,10 +508,10 @@ Only the publishable key belongs in the repository, and only as the Actions secr
 | "Too many requests" | Supabase's Auth rate limits: wait, or raise the email limit with custom SMTP (step 0). |
 | "… you are not a member of this library yet" | The user exists but has no `threatlint_members` row: step 3, item 2. |
 | A report stays unpublished with a quota message | The member or library is at a quota (step 7): delete reports that are no longer needed. |
-| "… counting the … you deleted" | The member has 20,000 rows with their deleted reports: purge old deleted reports (step 7, Deleted reports). With migration 0004, deleted reports are never purged (the purge is refused) and the member may have ten times `person_report_quota` reports, deleted ones included: raise `person_report_quota` in `threatlint_private.settings` (step 8, [Limits and organizations](#limits-and-organizations)). |
+| "… counting the … you deleted" (migration 0004: "… counting deleted ones …") | The member has 20,000 rows with their deleted reports: purge old deleted reports (step 7, Deleted reports). With migration 0004, deleted reports are never purged (the purge is refused) and the member may have ten times `person_report_quota` reports, deleted ones included: raise `person_report_quota` in `threatlint_private.settings` (step 8, [Limits and organizations](#limits-and-organizations)). |
 | "… findings and files of yours …" (migration 0004) | The member's findings and file records of every version, deleted reports included, reached `person_history_rows` (step 8, [Limits and organizations](#limits-and-organizations)): raise `person_history_rows` in `threatlint_private.settings`. Redacting deleted reports does not free it, as their rows stay. |
 | "… of your reports, deleted ones included … one person may keep" (migration 0004) | The texts of every version the member published, in every organization and deleted reports included, reached ten times `person_byte_quota` (step 8, [Limits and organizations](#limits-and-organizations)): raise `person_byte_quota` in `threatlint_private.settings`, or redact the member's deleted reports ([Deleted reports](#deleted-reports)). |
 | "… one member may keep there" (migration 0004) | The texts of every version the member published in that organization, deleted reports included, reached their share, twice its byte quota (step 8, [Limits and organizations](#limits-and-organizations)): raise the organization's `byte_quota`, which raises every member's share, or redact the member's deleted reports there ([Deleted reports](#deleted-reports)). |
 | "… of this organization's reports …" (migration 0004) | The texts of every version of the organization's reports, deleted ones included, reached ten times its byte quota (step 8, [Limits and organizations](#limits-and-organizations)): raise the organization's `byte_quota`, or redact deleted reports there ([Deleted reports](#deleted-reports)). |
-| "… you already keep … reports across your organizations", "… this organization already holds … reports", "… would take your reports past …" or "… would take this organization past …" (migration 0004) | A quota on the current versions of live reports (step 8, [Limits and organizations](#limits-and-organizations)): members delete reports they no longer need, or you raise `person_report_quota` or `person_byte_quota` in `threatlint_private.settings`, or the organization's `report_quota` or `byte_quota`. |
+| "… you already keep … reports across your organizations", "… this organization already holds … reports", "… would take your reports past …" or "… would take this organization past …" (migration 0004) | A quota on the current versions of live reports (step 8, [Limits and organizations](#limits-and-organizations)): members delete reports they no longer need, or you raise `person_report_quota` or `person_byte_quota` in `threatlint_private.settings`, or the organization's `report_quota` or `byte_quota`. The reports of an organization the person created and deleted keep counting toward their own quotas, and only raising those makes room for them. |
 | "Verification failed: … is in the supabase_realtime publication" (migration 0004) | A table of 0002 or 0004 is in Realtime's publication: take it out (`alter publication supabase_realtime drop table <table>`) and apply 0004 again (step 8, [Apply it](#apply-it)). |

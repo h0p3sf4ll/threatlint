@@ -1,8 +1,8 @@
 'use strict';
 
 // The organizations of a team library: the header's menu, the one dialog (an invitation, the
-// choice of an organization, a new one, and whether this computer shares its reports), the notices
-// about lost access and the open share question, and the page's own checks of the membership. Only
+// choice of an organization, a new one), the line at every start control that says where the results
+// go, the notices about lost access, and the page's own checks of the membership. Only
 // on a desktop signed in with GitHub to a project with organizations: the status then holds
 // `organization` (lib/shared-library/organizations.cjs says what is in it), and nothing here shows
 // without it. shared-library.js owns the status and hands it over through
@@ -22,16 +22,16 @@
     viewer: 'Viewer',
   });
   // The dialog's parts, each an element organization-<part> of index.html; one shows at a time.
-  const PARTS = ['invitation', 'choose', 'create', 'share'];
+  const PARTS = ['invitation', 'choose', 'create'];
   // The status is read again when the window takes the focus and the last sync is older than this.
   const STALE_MS = 5 * 60 * 1000;
-  // How often the membership of the open organization is confirmed while the page is visible.
+  // How often the page checks what is open while it is visible.
   const CHECK_MS = 60 * 1000;
   const NAME_MAX = 80;
   // Control and invisible characters, which the local server refuses in a name (organizations.cjs).
   const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-  // The share question opens by itself once per window for each organization: the last one asked.
-  const ASKED = 'threatlint.organization-share-asked';
+  // The organization whose invitation was accepted last, until the page that loads for it has said so.
+  const JOINED = 'threatlint.organization-joined';
   // Set while a page whose first read of the status failed has loaded again for it: once is enough.
   const AGAIN = 'threatlint.organization-loaded-again';
   const NOTHING_NEW =
@@ -39,6 +39,17 @@
   const UNREACHABLE = 'The team library cannot be reached right now. Try again in a few minutes.';
   const FAILED = 'The team library did not answer. Try again.';
   const SAVING = 'Saving your answer…';
+  const WITHOUT = 'Work without an organization';
+  /** Why reports for an organization wait here (publisher.cjs waiting()), as waitingReports() ends its sentence. */
+  const REASONS = Object.freeze({
+    not_member: () => 'you no longer have access there',
+    viewer: name => `you are a viewer in ${name} now`,
+    suspended: name => `${name} is suspended by the library owner`,
+    full: name => `the library of ${name} is full, or your own limit is reached`,
+    refused: name => `refused by the library of ${name}. The Report library says why`,
+    offline: name => `${name} cannot be reached`,
+    sending: () => 'the next delivery is due soon',
+  });
 
   let library = null;
   // What this page was loaded with (web-profile.js): the open organization, or null, and the
@@ -61,7 +72,10 @@
   // A page that was loaded signed out loads again once a sign-in ends: nothing opens on it before.
   let signedInHere = false;
   let listed = '';
-  let bannerClosed = false;
+  // The organization this page was loaded for by an accepted invitation, until its notice is closed.
+  let joined = '';
+  // Where the results of the review that runs in this window go: the line as it was at its start.
+  let runningLine = '';
   // The attempt to create an organization: the same request for the same name, so trying again
   // after a lost answer never makes a second one.
   let attempt = { name: '', request: '' };
@@ -83,7 +97,27 @@
   const invitations = () => entries().filter(entry => entry.accepted !== true);
   const nameOf = entry => text(entry?.name) || 'this organization';
   const roleOf = entry => (Object.hasOwn(ROLES, entry?.role) ? ROLES[entry.role] : 'Member');
-  const canAnswer = value => ['ask', 'on', 'off'].includes(value?.sharing);
+
+  /** Where the results of work started now go, or ''. */
+  const resultsLine = () => (block() ? library.resultsLine() : '');
+
+  /** The reports that wait here to be delivered: how many, and a sentence for each organization. */
+  function waitingReports() {
+    const list = (Array.isArray(block()?.waiting) ? block().waiting : []).filter(entry =>
+      whole(entry?.count),
+    );
+    const total = list.reduce((sum, entry) => sum + entry.count, 0);
+    const reports = count => (count === 1 ? '1 report' : `${count} reports`);
+    return {
+      total,
+      title: `${reports(total)} ${total === 1 ? 'is' : 'are'} waiting to be delivered`,
+      lines: list.map(({ name, count, reason }) => {
+        const to = text(name) || 'an organization you are not in';
+        const why = Object.hasOwn(REASONS, reason) ? REASONS[reason](to) : REASONS.sending();
+        return `${reports(count)} for ${to} ${count === 1 ? 'waits' : 'wait'} on this computer: ${why}.`;
+      }),
+    };
+  }
 
   /** "1 December 2026", in the reader's own format, or ''. */
   function dayOf(value) {
@@ -108,7 +142,11 @@
 
   /** The shell's state: the end of a review is what a held reload waits for. */
   function followReview(event) {
-    reviewing = event.detail?.running === true;
+    const running = event.detail?.running === true;
+    // Another organization may open while it runs; its results go where they went at the start.
+    if (running !== reviewing) runningLine = running ? resultsLine() : '';
+    reviewing = running;
+    renderLines();
     if (reviewing || !held) return;
     held = false;
     reload();
@@ -218,8 +256,8 @@
     if (value.canCreate === true)
       items.push(menuItem('Create organization…', () => showPart('create')));
     items.push(menuItem('Check for invitations…', checkFromMenu));
-    if (open && canAnswer(value))
-      items.push(menuItem('Share reports from this computer…', () => showPart('share')));
+    if (waitingReports().total) items.push(menuItem(`${waitingReports().title}…`, showWaiting));
+    if (open) items.push(menuItem(WITHOUT, notNow));
     if (open) items.push(menuItem(`Leave ${nameOf(open)}…`, () => leave(open)));
     items.push(separator(), menuItem('Sign out', signOut));
     $('organization-menu').replaceChildren(...items);
@@ -280,15 +318,9 @@
     return block()?.canCreate === true ? 'create' : '';
   }
 
-  // What a screen reader says after the title when the dialog opens on a part.
-  const ABOUT = {
-    invitation: 'organization-invitation-text',
-    share: 'organization-share-text',
-  };
-
   /**
    * Shows one part of the dialog (none: only its title and message, or the error), and opens it. The
-   * title takes the focus: never a button that joins or shares, nor the name field unless the person
+   * title takes the focus: never a button that joins, nor the name field unless the person
    * asked for that part, since the dialog also opens by itself (byItself) and a key meant for the
    * page would press the one or fill in the other.
    */
@@ -302,7 +334,9 @@
     }
     if (title) setTitle(title);
     renderPart();
-    const about = ABOUT[part] || (error ? 'organization-error' : '');
+    // What a screen reader says after the title.
+    const about =
+      part === 'invitation' ? 'organization-invitation-text' : error ? 'organization-error' : '';
     if (about) dialog().setAttribute('aria-describedby', about);
     else dialog().removeAttribute('aria-describedby');
     library.openDialog(dialog());
@@ -330,14 +364,12 @@
     for (const name of PARTS) $(`organization-${name}`).hidden = name !== part;
     const open = active(value);
     // "Not now" is an answer (no organization, reports stay here). With one open, or with nothing to
-    // answer, the button only closes the dialog. The share question has its own "do not share".
+    // answer, the button only closes the dialog.
     const answered = open || (value.notNow === true && part !== 'invitation');
-    $('organization-not-now').textContent =
-      ['invitation', 'choose', 'create'].includes(part) && !answered ? 'Not now' : 'Close';
+    $('organization-not-now').textContent = part && !answered ? 'Not now' : 'Close';
     if (part === 'invitation') renderInvitation();
     else if (part === 'choose') renderChoose(value, open);
     else if (part === 'create') setTitle('Create your organization');
-    else if (part === 'share') renderShare(value, open);
   }
 
   function renderInvitation() {
@@ -387,37 +419,6 @@
     );
   }
 
-  /** The share question, or, once it was answered, the answer in force and what can change. */
-  function renderShare(value, open) {
-    if (!open) return;
-    const name = nameOf(open);
-    const project = text(status()?.project);
-    const earlier = whole(value.earlier);
-    const on = value.sharing === 'on';
-    const off = value.sharing === 'off';
-    setTitle(on ? `Sharing reports with ${name}` : `Share reports with ${name}?`);
-    $('organization-share-text').replaceChildren(
-      off ? 'Reports from this computer are not shared now. ' : '',
-      on
-        ? 'New reports from this computer are shared now with everyone in '
-        : 'Reports of the work you start on this computer from now on can be shared with everyone in ',
-      el('strong', '', name),
-      '.',
-      project ? ` They are stored in the Supabase project ${project}.` : '',
-      on ? ' If you stop, reports shared before stay there.' : '',
-    );
-    const restricted = status()?.restricted === true;
-    $('organization-share-restricted').hidden = !restricted;
-    $('organization-share-new').hidden = on;
-    $('organization-share-earlier').hidden = restricted || !earlier;
-    $('organization-share-earlier').textContent =
-      `${on ? 'Also share' : 'Share new reports and'} the ${earlier === 1 ? 'earlier one' : `${earlier} earlier ones`}`;
-    $('organization-share-none').hidden = off;
-    $('organization-share-none').textContent = on
-      ? 'Stop sharing from this computer'
-      : 'Do not share from this computer';
-  }
-
   /** The open dialog after a new status: what it shows may have ended meanwhile. */
   function followPart() {
     if (!dialog().open || busy) return;
@@ -428,8 +429,7 @@
     const gone =
       (part === 'invitation' && !invitations().some(entry => entry.id === invited)) ||
       (part === 'choose' && !entries().length) ||
-      (part === 'create' && block().canCreate !== true) ||
-      (part === 'share' && !(active() && canAnswer(block())));
+      (part === 'create' && block().canCreate !== true);
     if (!gone) {
       renderPart();
       return;
@@ -440,35 +440,25 @@
   }
 
   /**
-   * Opens the dialog by itself, once on this page: on the screen the status names, or on the share
-   * question of an organization this window has not asked about yet. Never over another dialog.
+   * Opens the dialog by itself, once on this page, on the screen the status names. Never over
+   * another dialog.
    */
   function openItself() {
     const value = block();
     if (!value || busy || reloading || held || openedItself || !signedInHere) return;
-    const share = Boolean(active(value)) && value.sharing === 'ask' && !askedBefore(value);
-    const screen = ['invitation', 'choose', 'create'].includes(value.screen) ? value.screen : '';
-    if (!share && !screen) return;
-    if (document.querySelector('dialog[open]')) return;
+    if (!PARTS.includes(value.screen) || document.querySelector('dialog[open]')) return;
     openedItself = true;
-    if (share) {
-      rememberAsked(value);
-      showPart('share');
-    } else showPart(screen, { byItself: true });
+    showPart(value.screen, { byItself: true });
   }
   const windowStore = () => window.ThreatlintProfile?.sessionStorage || window.sessionStorage;
-  function askedBefore(value) {
+  /** The mark accept() left for the page that loads after it, once. */
+  function takeJoined() {
     try {
-      return windowStore().getItem(ASKED) === value.active.id;
+      const id = windowStore().getItem(JOINED) || '';
+      windowStore().removeItem(JOINED);
+      return id;
     } catch {
-      return false;
-    }
-  }
-  function rememberAsked(value) {
-    try {
-      windowStore().setItem(ASKED, value.active.id);
-    } catch {
-      // Without a window store the question opens once on each page.
+      return '';
     }
   }
 
@@ -484,7 +474,7 @@
     const gone = value?.lost && !open ? value.lost : null;
     const next = nextPart();
     const lost = gone
-      ? `You no longer have access to ${nameOf(gone)}. Reports saved on this computer are unchanged.${next ? '' : ` To get access again, ask an administrator of ${nameOf(gone)}.`}`
+      ? `You no longer have access to ${nameOf(gone)}. What you made for it stays there.${next ? '' : ` To get access again, ask an administrator of ${nameOf(gone)}.`}`
       : '';
     // Written after it shows, so a screen reader hears it.
     $('organization-lost').hidden = !gone;
@@ -498,42 +488,48 @@
     $('organization-held').hidden = !held;
     write('organization-held-text', held ? heldLine(open) : '');
 
-    const ask = Boolean(open) && value.sharing === 'ask';
-    $('organization-share-banner').hidden = !ask || bannerClosed;
-    write(
-      'organization-share-banner-text',
-      ask
-        ? `Choose whether to share the reports you save on this computer with ${nameOf(open)}.`
-        : '',
-    );
+    const welcome = Boolean(joined) && open?.id === joined;
+    $('organization-joined').hidden = !welcome;
+    write('organization-joined-text', welcome ? resultsLine() : '');
 
-    const waiting = whole(value?.waiting);
-    const stranded = whole(value?.stranded);
+    const waiting = waitingReports();
     $('shared-library-organization').hidden = !value;
     write('shared-library-lost', lost);
-    $('shared-library-waiting').hidden = !waiting;
-    write(
-      'shared-library-waiting',
-      waiting === 1
-        ? '1 report made for your other organizations waits until you switch back to it.'
-        : `${waiting} reports made for your other organizations wait until you switch back to them.`,
-    );
-    $('shared-library-stranded').hidden = !stranded;
-    write(
-      'shared-library-stranded',
-      stranded === 1
-        ? '1 report made for an organization you are no longer in, or for another project, stays on this computer and cannot be shared.'
-        : `${stranded} reports made for an organization you are no longer in, or for another project, stay on this computer and cannot be shared.`,
-    );
-    const choose = Boolean(value) && !open && Boolean(next);
-    const sharing = Boolean(open) && canAnswer(value);
-    $('shared-library-organization-actions').hidden = !choose && !sharing;
-    $('shared-library-choose-organization').hidden = !choose;
+    $('shared-library-waiting').hidden = !waiting.total;
+    write('shared-library-waiting', waiting.lines.join(' '));
+    $('shared-library-organization-actions').hidden = !value || Boolean(open) || !next;
     $('shared-library-choose-organization').textContent = entries().length
       ? 'Choose an organization…'
       : 'Create an organization…';
-    $('shared-library-choose-sharing').hidden = !sharing;
-    $('shared-library-choose-sharing').textContent = ask ? 'Choose…' : 'Change…';
+    renderLines();
+  }
+
+  /** Says at every start control where the results go, and in the running view where they will. */
+  function renderLines() {
+    const line = resultsLine();
+    for (const place of document.querySelectorAll('[data-organization-results]'))
+      renderLine(place, line);
+    // No way out here: closing the organization changes nothing for work that runs.
+    $('organization-running').hidden = !runningLine;
+    write('organization-running', runningLine);
+  }
+
+  /** A start control's line, with the way out of the organization. */
+  function renderLine(place, line) {
+    place.hidden = !line;
+    if (place.dataset.line === line) return;
+    place.dataset.line = line;
+    const without = button(WITHOUT, 'text-button', () => {
+      if (window.confirm(`${WITHOUT}? The page loads again, and what you entered in it is lost.`))
+        void notNow();
+    });
+    without.disabled = busy;
+    place.replaceChildren(...(line ? [line, ' ', without] : []));
+  }
+
+  function showWaiting() {
+    showPart('', { title: waitingReports().title });
+    say(waitingReports().lines.join(' '));
   }
 
   /** Why the page will load again, while it waits for the review. */
@@ -558,8 +554,8 @@
       ...['organization-menu-button', 'organization-lost-choose', 'organization-lost-not-now'].map(
         $,
       ),
-      ...['organization-share-banner-choose', 'organization-share-banner-dismiss'].map($),
-      ...['shared-library-choose-organization', 'shared-library-choose-sharing'].map($),
+      ...['organization-joined-without', 'shared-library-choose-organization'].map($),
+      ...document.querySelectorAll('.results-line button'),
     ])
       control.disabled = value;
   }
@@ -640,6 +636,11 @@
     if (!entry) return undefined;
     return step(`Joining ${nameOf(entry)}…`, async () => {
       await send('accept', { organization: entry.id });
+      try {
+        windowStore().setItem(JOINED, entry.id);
+      } catch {
+        // Without a window store the page that loads next does not say it once more.
+      }
       return true;
     });
   }
@@ -664,7 +665,7 @@
     if (
       busy ||
       !window.confirm(
-        `Leave ${nameOf(entry)}? Reports you shared stay there, and count towards your limit. Delete those you do not want there first. Reports saved on this computer stay here.`,
+        `Leave ${nameOf(entry)}? Everything made for it stays there, and you can no longer see or delete it. Reports that still wait on this computer are not delivered.`,
       )
     )
       return undefined;
@@ -703,15 +704,6 @@
     );
   }
 
-  function answerShare(share, earlier = false) {
-    const open = active();
-    if (!open) return undefined;
-    return step(SAVING, async () => {
-      await send('share', { organization: open.id, share, earlier });
-      return true;
-    });
-  }
-
   /** "Not now": no organization, until the person opens one. */
   function notNow() {
     return step(
@@ -744,13 +736,14 @@
 
   /**
    * Asks for invitations again and shows one, else says that there is none, but only when the
-   * project was asked now: the local server asks it at most every 5 minutes. An invitation by
-   * username is found only by a new GitHub sign-in, which also asks now, so that is offered.
+   * project was asked now: for a click the local server asks it at most every 15 seconds, whichever
+   * window the clicks came from. An invitation by username is found only by a new GitHub sign-in,
+   * which also asks now, so that is offered.
    */
   function check() {
     const clicked = Date.now();
     return step('Checking for invitations…', async () => {
-      await send('refresh', {});
+      await send('refresh', { now: true });
       const found = invitations().toSorted((a, b) =>
         text(b.addedAt).localeCompare(text(a.addedAt)),
       )[0];
@@ -765,7 +758,7 @@
   }
   function notAsked(at) {
     const last = new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-    return `Your invitations were last read at ${last}, and they are read at most every 5 minutes. Try again in a few minutes, or sign in with GitHub again to check now.`;
+    return `Your invitations were last read at ${last}, and they are read at most every 15 seconds. Try again in a moment, or sign in with GitHub again to check now.`;
   }
   function checkFromMenu() {
     showPart('', { title: 'Check for invitations' });
@@ -798,16 +791,28 @@
     return !Number.isFinite(at) || at <= 0 || age < 0 || age > STALE_MS;
   }
 
-  /** Confirms the membership every minute, only while the page is visible and one is open. */
+  /**
+   * Reads the status of the local server, which asks the project nothing: another window may have
+   * opened another organization.
+   */
+  async function readStatus() {
+    if (busy || reloading || refreshing || !block()) return;
+    await library.api('/api/shared-library').catch(() => null);
+  }
+
+  /**
+   * Every minute, only while the page is visible: confirms the membership of the open organization,
+   * or, with none open, reads whether another window opened one.
+   */
   function scheduleCheck() {
-    if (document.hidden || !active() || reloading) {
+    if (document.hidden || !block() || reloading) {
       clearTimeout(checkTimer);
       checkTimer = undefined;
       return;
     }
     checkTimer ??= setTimeout(async () => {
       checkTimer = undefined;
-      if (!document.hidden && active()) await refresh({ check: true });
+      if (!document.hidden) await (active() ? refresh({ check: true }) : readStatus());
       scheduleCheck();
     }, CHECK_MS);
   }
@@ -851,9 +856,6 @@
       void create();
     });
     $('organization-create-check').addEventListener('click', () => void check());
-    $('organization-share-new').addEventListener('click', () => void answerShare(true));
-    $('organization-share-earlier').addEventListener('click', () => void answerShare(true, true));
-    $('organization-share-none').addEventListener('click', () => void answerShare(false));
     $('organization-not-now').addEventListener('click', () => void leaveDialog());
     $('organization-sign-in-again').addEventListener('click', () => {
       library.closeDialog(dialog());
@@ -869,16 +871,15 @@
     });
     $('organization-lost-choose').addEventListener('click', () => showPart(nextPart()));
     $('organization-lost-not-now').addEventListener('click', () => void notNow());
-    $('organization-share-banner-choose').addEventListener('click', () => showPart('share'));
-    $('organization-share-banner-dismiss').addEventListener('click', () => {
-      bannerClosed = true;
+    $('organization-joined-without').addEventListener('click', () => void notNow());
+    $('organization-joined-close').addEventListener('click', () => {
+      joined = '';
       renderNotices();
       $('main')?.focus();
     });
     $('shared-library-choose-organization').addEventListener('click', () => showPart(nextPart()));
-    $('shared-library-choose-sharing').addEventListener('click', () => showPart('share'));
     window.addEventListener('focus', () => {
-      if (isStale()) void refresh({});
+      void (isStale() ? refresh({}) : readStatus());
     });
     document.addEventListener('visibilitychange', scheduleCheck);
   }
@@ -892,6 +893,7 @@
     loaded = window.ThreatlintProfile?.organization?.id ?? null;
     loadedPerson = text(window.ThreatlintProfile?.person?.githubId);
     if (!unread) forgetTry();
+    joined = takeJoined();
     signedInHere = status()?.state === 'signed_in';
     wire();
     library.onStatus(update);
