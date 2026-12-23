@@ -176,6 +176,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/operations.js',
         '/review-source.js',
         '/management-access.js',
+        '/management-organization.js',
         '/management-connections.js',
         '/management-integrations.js',
         '/management-tickets.js',
@@ -421,9 +422,9 @@ describe('Feature: only the default view is visible when the page loads', () => 
 
   it('Scenario: Given every dialog when read then none is open', () => {
     const dialogs = INDEX.elements.filter(element => element.name === 'dialog');
-    // 16 with the GitHub sign-in's welcome, waiting and confirmation dialogs and the one of the
-    // organizations.
-    assert.equal(dialogs.length, 16);
+    // 17 with the GitHub sign-in's welcome, waiting and confirmation dialogs, the one of the
+    // organizations and the history of an organization's connection.
+    assert.equal(dialogs.length, 17);
     for (const dialog of dialogs) assert.equal(has(dialog, 'open'), false, attr(dialog, 'id'));
   });
 

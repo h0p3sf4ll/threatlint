@@ -44,6 +44,7 @@ const PARTS = [
   'createConnections',
   'createIntegrations',
   'createManagement',
+  'createOrganizationPanel',
   'createPullRequests',
   'createTicketDialogs',
 ];
@@ -494,6 +495,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
   // The factory each part script registers; a part not listed here fails the scenario.
   const FACTORIES = {
     'management-access.js': 'createAccessPanel',
+    'management-organization.js': 'createOrganizationPanel',
     'management-connections.js': 'createConnections',
     'management-integrations.js': 'createIntegrations',
     'management-tickets.js': 'createTicketDialogs',
@@ -624,6 +626,7 @@ describe('Feature: a part whose factory throws while it is built', () => {
   for (const name of [
     'createAccessPanel',
     'createTicketDialogs',
+    'createOrganizationPanel',
     'createConnections',
     'createIntegrations',
     'createPullRequests',
@@ -762,7 +765,7 @@ describe('Feature: each Management part registers one factory and takes window a
 
   it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
-    assert.equal(parts.length, 5);
+    assert.equal(parts.length, 6);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
   });
 
@@ -798,7 +801,11 @@ describe('Feature: createConnections owns the saved connections and the connecti
   it('Scenario: Given its dependencies, when it is constructed, then it only looks up its three controls to wire them, sends no request, adds no document listener and returns the three functions the page calls', () => {
     const { part, calls, listeners } = construct(
       'createConnections',
-      { state: { connections: [], providers: [] }, fallbackProviders: [] },
+      {
+        state: { connections: [], providers: [] },
+        fallbackProviders: [],
+        organization: { mayChange: () => true, placed: path => path },
+      },
       [
         '$',
         'confirm',
@@ -833,6 +840,7 @@ describe('Feature: createIntegrations owns the Integrations rows and the connect
         'node',
         'toast',
         'can',
+        'mayChange',
         'automaticServiceNow',
         'openConnection',
         'connectionCard',

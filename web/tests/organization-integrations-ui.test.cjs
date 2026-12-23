@@ -1,0 +1,358 @@
+'use strict';
+
+/**
+ * Feature: the Integrations page while an organization is open (web/public/management-organization.js
+ * with management-connections.js and management-integrations.js). The real page scripts run in the
+ * fake DOM, and their requests go to a whole Workbench (helpers/organization-workbench.cjs), so
+ * what the page sends and what the server answers are the real ones. That the page without an
+ * organization is as before is held by ui-management-integrations-invariants.test.cjs.
+ */
+const assert = require('node:assert/strict');
+const { describe, it } = require('node:test');
+const {
+  DetailEvent,
+  createDocument,
+  createStorage,
+  plain,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
+const { FormAwareElement, aggregateForm, loadManagementPage } = require('./helpers/management.cjs');
+const { callName } = require('./helpers/supabase-orgs-fake.cjs');
+const { BASE, MARKER, inAcme } = require('./helpers/organization-workbench.cjs');
+
+const NOT_YET = 'A token cannot be saved for an organization yet. You can save the rest.';
+
+async function until(predicate, what) {
+  const end = Date.now() + 5000;
+  while (!predicate()) {
+    if (Date.now() > end) assert.fail(`never happened: ${what}`);
+    await settle();
+  }
+}
+
+/** The Management page of the person of a Workbench, on the Integrations settings unless closed. */
+async function pageOf({ api, acme }, { storage = new Map(), settings = true } = {}) {
+  const document = createDocument({ autoCreate: true, Element: FormAwareElement });
+  document.register('view-management').hidden = true;
+  aggregateForm(document);
+  const requests = [];
+  const toasts = [];
+  document.addEventListener('threatlint:toast', event => toasts.push(event.detail.message));
+  const confirmed = [];
+  const confirm = question => confirmed.push(question) > 0;
+  let ready;
+  const profile = {
+    web: false,
+    user: null,
+    person: { githubId: '583231' },
+    organization: { id: acme.id, name: 'Acme' },
+    storage: createStorage(storage),
+    ready: new Promise(resolve => {
+      ready = resolve;
+    }),
+    fetch: async (url, { method, body } = {}) => {
+      const sent = body ? JSON.parse(body) : undefined;
+      requests.push({ url, method: method || 'GET', body: sent });
+      const answer = await api(url, sent, method || 'GET');
+      return response(answer.body, { status: answer.status });
+    },
+    loginPath: () => '/login',
+  };
+  loadManagementPage({
+    ...{ document, confirm, window: { ThreatlintProfile: profile, confirm } },
+    ...{ location: { replace: () => {} }, FormData: class {} },
+    ...{ CustomEvent: DetailEvent, Event, URL, URLSearchParams, AbortController },
+    ...{ setTimeout, clearTimeout, console },
+  });
+  const $ = id => document.getElementById(id);
+  const answered = () => $('organization-note').textContent;
+  ready();
+  await until(answered, 'the connections loaded when the page started');
+  const section = name =>
+    document.dispatchEvent(
+      new DetailEvent('threatlint:settings-section', { detail: { section: name } }),
+    );
+  if (settings) {
+    section('integrations');
+    await until(() => $('management-connections').querySelectorAll('li').length, 'the rows');
+    await settle(20);
+  }
+  const row = id =>
+    [...$('management-connections').querySelectorAll('.integration-row')].find(
+      item => item.dataset.integration === id,
+    );
+  const action = id => row(id).querySelector('.integration-row-actions button');
+  const card = id => row(id).querySelector('.management-connection');
+  const buttons = element => [...element.querySelectorAll('button')].map(item => item.textContent);
+  const press = (element, text) =>
+    [...element.querySelectorAll('button')].find(item => item.textContent === text).click();
+  const submit = async form => {
+    const before = requests.length;
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => requests.length > before, 'the request of a form');
+  };
+  const setting = name =>
+    [...$('organization-settings-list').querySelectorAll('.organization-setting')].find(
+      item => item.dataset.setting === name,
+    );
+  return {
+    ...{ $, document, requests, toasts, confirmed, storage, section },
+    ...{ row, action, card, buttons, press, submit, setting },
+  };
+}
+
+const facts = card =>
+  Object.fromEntries(
+    [...card.querySelectorAll('dt')].map((term, at) => [
+      term.textContent,
+      card.querySelectorAll('dd')[at].textContent,
+    ]),
+  );
+
+describe('Feature: an administrator changes the organization’s connections', () => {
+  it('Scenario: Given Acme open, when Jira is connected in the dialog, then the request names Acme, the row lists who saved the token and when, and the typed token is gone from the page', async t => {
+    const here = await inAcme(t);
+    const page = await pageOf(here);
+    assert.match(page.$('organization-note').textContent, /connections and settings of Acme/);
+    assert.equal(page.$('management-scope').hidden, true);
+    page.action('jira').click();
+    assert.equal(page.$('management-save-connection').textContent, 'Save');
+    assert.equal(page.$('management-connection-token-source').hidden, true);
+    page.$('management-field-baseUrl').value = 'https://acme.atlassian.net';
+    page.$('management-field-username').value = 'bot@example.com';
+    page.$('management-field-project').value = 'SEC';
+    page.$('management-field-issueType').value = 'Task';
+    page.$('management-connection-token').value = MARKER;
+    page.$('management-connection-enabled').checked = true;
+    await page.submit(page.$('management-connection-form'));
+    await until(() => page.card('jira'), 'the saved connection');
+    assert.equal(page.requests.at(-1).url, `${BASE}/connect?organization=${here.acme.id}`);
+    assert.equal(page.$('management-connection-token').value, '');
+    const shown = facts(page.card('jira'));
+    assert.match(shown['API token'], /^Saved by @octocat on /);
+    assert.match(shown['Last changed'], /^by @octocat on /);
+    assert.ok(Object.values(shown).includes('https://acme.atlassian.net'));
+    assert.equal(page.document.body.textContent.includes(MARKER), false);
+    assert.deepEqual(page.toasts, ['Jira saved.']);
+  });
+
+  it('Scenario: Given a saved connection, when its card is shown, then it offers no test and no use as a source, and an edit names the revision it started from', async t => {
+    const here = await inAcme(t);
+    await here.save({});
+    const page = await pageOf(here);
+    assert.deepEqual(page.buttons(page.card('jira')), ['History', 'Edit', 'Remove']);
+    page.press(page.card('jira'), 'Edit');
+    page.$('management-connection-name').value = 'Tickets';
+    await page.submit(page.$('management-connection-form'));
+    assert.equal(page.requests.at(-1).body.revision, 1);
+    await until(() => page.toasts.length, 'the answer');
+    assert.match(page.card('jira').textContent, /Tickets/);
+  });
+
+  it('Scenario: Given somebody changed the connection after the dialog opened, when it is saved, then the dialog stays open and says who changed it', async t => {
+    const here = await inAcme(t);
+    const { id } = (await here.save({})).body.connections[0];
+    const page = await pageOf(here);
+    page.press(page.card('jira'), 'Edit');
+    await here.aliceSaves({ name: 'Hers' }, {}, { id, from: 1 });
+    await page.submit(page.$('management-connection-form'));
+    await until(() => page.$('management-connection-error').textContent, 'the refusal');
+    assert.match(page.$('management-connection-error').textContent, /alice-acme/);
+    assert.equal(page.$('management-connection-dialog').open, true);
+  });
+
+  it('Scenario: Given an application that cannot save secrets yet, when a connection is entered, then its secret is closed with one sentence and the rest is saved', async t => {
+    const here = await inAcme(t, 'administrator', { sealer: null });
+    const page = await pageOf(here);
+    page.action('semgrep').click();
+    const token = page.$('management-connection-token');
+    assert.deepEqual([token.disabled, token.required], [true, false]);
+    assert.equal(page.$('management-token-note').textContent, NOT_YET);
+    page.$('management-connection-enabled').checked = true;
+    await page.submit(page.$('management-connection-form'));
+    await until(() => page.card('semgrep'), 'the saved connection');
+    assert.equal('API token' in facts(page.card('semgrep')), false);
+  });
+
+  it('Scenario: Given a connection, when it is removed, then the question names Acme and it leaves the page', async t => {
+    const here = await inAcme(t);
+    await here.save({});
+    const page = await pageOf(here);
+    page.press(page.card('jira'), 'Remove');
+    await until(() => !page.card('jira'), 'the removal');
+    assert.equal(
+      page.confirmed[0],
+      'Remove Jira from Acme? Its saved secrets are deleted, for every member.',
+    );
+  });
+
+  it('Scenario: Given the services that have a settings form on a computer, when Acme is open, then each is one saved connection, DefectDojo is one row, and a form’s own status changes nothing', async t => {
+    const page = await pageOf(await inAcme(t));
+    assert.equal(page.row('defectdojo'), undefined);
+    for (const id of ['servicenow', 'sonarqube', 'semgrep', 'openai', 'defectdojo-tracker'])
+      assert.equal(page.action(id).textContent, 'Connect', id);
+    page.document.dispatchEvent(
+      new DetailEvent('threatlint:integration-status', {
+        detail: { integration: 'servicenow', connected: true },
+      }),
+    );
+    assert.equal(page.action('servicenow').textContent, 'Connect');
+    page.section('defectdojo');
+    await until(() => page.$('management-connection-dialog').open, 'the DefectDojo form');
+    assert.equal(page.$('management-connection-provider').value, 'defectdojo');
+    assert.notEqual(page.$('integration-connect-dialog').open, true);
+  });
+});
+
+for (const role of ['analyst', 'viewer'])
+  describe(`Feature: the ${role} sees the same configuration, read-only`, () => {
+    it('Scenario: Given a connection and a setting of Acme, when the page is read, then both show with who and when, and nothing on it changes them', async t => {
+      const here = await inAcme(t, role);
+      await here.aliceSaves({}, { token: here.sealed });
+      await here.alice('threatlint_set_setting', {
+        ...{ p_name: 'general_model', p_value: 'opus', p_from: null },
+      });
+      const page = await pageOf(here);
+      assert.match(page.$('organization-note').textContent, /Only an administrator of Acme can/);
+      assert.equal(page.action('jira').textContent, 'Show');
+      assert.equal(page.action('gitlab').hidden, true);
+      page.action('jira').click();
+      const card = page.card('jira');
+      assert.equal(card.parentNode.hidden, false);
+      assert.match(facts(card)['API token'], /^Saved by @alice-acme on /);
+      assert.deepEqual(page.buttons(card), ['History']);
+      const settings = page.$('organization-settings-list');
+      assert.equal(settings.querySelectorAll('input, select, textarea, button').length, 0);
+      const before = page.requests.length;
+      page.section('gitlab');
+      await settle(20);
+      assert.notEqual(page.$('management-connection-dialog').open, true);
+      assert.equal(
+        page.requests.slice(before).every(({ method }) => method === 'GET'),
+        true,
+      );
+    });
+  });
+
+describe('Feature: the connections of the open organization cannot be read', () => {
+  const missing = () => ({ status: 404, body: { code: 'PGRST202', message: 'No function' } });
+  const unreachable = () => ({ status: 503, body: {} });
+  const list = callName('threatlint_integrations');
+
+  for (const role of ['viewer', 'administrator'])
+    for (const [what, fail, said] of [
+      ['a library without migration 0005', missing, /^This library cannot keep connections yet\./],
+      ['a library that cannot be reached', unreachable, /could not be reached/],
+    ])
+      it(`Scenario: Given ${what}, when the page of the ${role} opens, then it says so, and nothing of this computer can be seen, connected or edited in its place`, async t => {
+        const here = await inAcme(t, role);
+        here.stub.failures[list] = fail;
+        const page = await pageOf(here, { settings: false });
+        for (const section of ['integrations', 'jira', 'servicenow', 'semgrep']) {
+          page.section(section);
+          await settle(20);
+        }
+        for (const event of ['threatlint:integration-status', 'threatlint:integration-connected'])
+          page.document.dispatchEvent(
+            new DetailEvent(event, { detail: { integration: 'semgrep', connected: true } }),
+          );
+        assert.match(page.$('management-connections-error').textContent, said);
+        assert.match(page.$('organization-note').textContent, /^Acme is open, but/);
+        assert.equal(page.$('organization-note').hidden, false);
+        assert.equal(page.$('management-scope').hidden, true);
+        assert.equal(page.$('management-connections').children.length, 0);
+        for (const dialog of ['management-connection-dialog', 'integration-connect-dialog'])
+          assert.notEqual(page.$(dialog).open, true, dialog);
+        assert.ok(page.requests.every(({ method }) => method === 'GET'));
+
+        delete here.stub.failures[list];
+        page.section('integrations');
+        await until(() => page.row('jira'), 'the rows once the library answers');
+        assert.equal(page.$('management-connections-error').textContent, '');
+        assert.equal(page.action('jira').hidden, role === 'viewer');
+      });
+});
+
+describe('Feature: the history of a connection', () => {
+  it('Scenario: Given a connection that was renamed, when its history is opened, then each change says what, who and when, and a name is text, never markup', async t => {
+    const here = await inAcme(t, 'viewer');
+    const { id } = await here.aliceSaves();
+    await here.aliceSaves({ name: '<img src=x>' }, {}, { id, from: 1 });
+    const page = await pageOf(here);
+    page.press(page.card('jira'), 'History');
+    const list = page.$('management-history-list');
+    await until(() => list.querySelectorAll('ul').length, 'the history');
+    assert.match(list.textContent, /by @alice-acme on /);
+    assert.match(list.textContent, /Jira → <img src=x>/);
+    assert.equal(list.querySelectorAll('img').length, 0);
+    assert.equal(page.$('management-history-title').textContent, 'History of <img src=x>');
+  });
+});
+
+describe('Feature: the settings of the organization', () => {
+  it('Scenario: Given an unset setting, when an administrator saves it, then the request names Acme and what it started from, and the row says who changed it', async t => {
+    const here = await inAcme(t);
+    const page = await pageOf(here);
+    const field = page.setting('general_model').querySelector('input');
+    assert.equal(field.value, '');
+    field.value = 'opus';
+    await page.submit(page.setting('general_model'));
+    const sent = page.requests.at(-1);
+    assert.equal(sent.url, `${BASE}/settings?organization=${here.acme.id}`);
+    assert.deepEqual([sent.body.name, sent.body.from], ['general_model', null]);
+    await until(() => page.toasts.length, 'the answer');
+    assert.match(page.setting('general_model').textContent, /Changed by @octocat on /);
+  });
+
+  it('Scenario: Given text typed into one setting, when another is saved, then the typed text stays', async t => {
+    const page = await pageOf(await inAcme(t));
+    page.setting('scan_model').querySelector('input').value = 'being typed';
+    page.setting('general_model').querySelector('input').value = 'opus';
+    await page.submit(page.setting('general_model'));
+    await until(() => page.toasts.length, 'the answer');
+    assert.equal(page.setting('scan_model').querySelector('input').value, 'being typed');
+  });
+
+  it('Scenario: Given a value the server refuses, when it is saved, then the row says why and keeps what was typed', async t => {
+    const page = await pageOf(await inAcme(t));
+    const row = page.setting('aws_account_id');
+    const field = row.querySelector('input');
+    field.value = 'not an account';
+    await page.submit(row);
+    await until(() => row.querySelector('.form-error').textContent, 'the refusal');
+    assert.equal(field.value, 'not an account');
+  });
+});
+
+describe('Feature: every member is told of a connection that goes to a new place', () => {
+  const moved = async here => {
+    const { id } = await here.aliceSaves();
+    await here.aliceSaves(
+      { fields: { baseUrl: 'https://beta.atlassian.net', project: 'SEC', issueType: 'Task' } },
+      {},
+      { id, from: 1 },
+    );
+  };
+
+  it('Scenario: Given an address Alice changed, when the octocat opens any page, then the notice names the address and Alice, and stays away once closed', async t => {
+    const here = await inAcme(t, 'viewer');
+    await moved(here);
+    const page = await pageOf(here, { settings: false });
+    assert.equal(page.$('organization-moved').hidden, false);
+    assert.match(
+      page.$('organization-moved-text').textContent,
+      /changed to beta\.atlassian\.net \/ SEC by @alice-acme/,
+    );
+    page.$('organization-moved-close').click();
+    assert.equal(page.$('organization-moved').hidden, true);
+    const again = await pageOf(here, { settings: false, storage: page.storage });
+    assert.equal(again.$('organization-moved').hidden, true);
+  });
+
+  it('Scenario: Given nothing moved, when a page opens, then no notice shows', async t => {
+    const page = await pageOf(await inAcme(t), { settings: false });
+    assert.equal(page.$('organization-moved').hidden, true);
+    assert.deepEqual(plain([...page.storage]), []);
+  });
+});

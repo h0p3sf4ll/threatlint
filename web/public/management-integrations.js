@@ -19,6 +19,7 @@
   node,
   toast,
   can,
+  mayChange,
   automaticServiceNow,
   openConnection,
   connectionCard,
@@ -27,7 +28,8 @@
 }) {
   // The client catalog. providers: the saved-connection providers of a row (any number of named
   // connections each; the first is the one a new connection starts with); form: the id of the one
-  // form that connects it.
+  // form that connects it. organization: what the row has instead while an organization is open,
+  // whose connections are all saved ones; null leaves the row out.
   const GROUPS = Object.freeze([
     {
       id: 'trackers',
@@ -55,6 +57,8 @@
           id: 'defectdojo',
           name: 'DefectDojo',
           form: 'dojo-form',
+          // An organization has one DefectDojo connection, the next row's.
+          organization: null,
           description: 'Fetch findings for review and post verdicts back.',
         },
         {
@@ -67,6 +71,7 @@
           id: 'servicenow',
           name: 'ServiceNow AVR',
           form: 'servicenow-form',
+          organization: ['servicenow'],
           description:
             'Import application vulnerable items (AVITs) for triage, Metrics and closure.',
         },
@@ -130,31 +135,68 @@
           id: 'sonarqube',
           name: 'SonarQube / SonarCloud',
           form: 'sonar-form',
+          organization: ['sonarqube'],
           description: 'Review issues and security hotspots and post verdicts back.',
         },
         {
           id: 'semgrep',
           name: 'Semgrep AppSec Platform',
           form: 'semgrep-form',
+          organization: ['semgrep'],
           description: 'Ignore proven false positives and replace rules with tuned versions.',
         },
       ],
     },
   ]);
-  const ITEMS = new Map(GROUPS.flatMap(group => group.items.map(item => [item.id, item])));
-  // The row of each saved-connection provider; one row may hold several (Bitbucket Cloud and
-  // Bitbucket Data Center), so integration-connected, which names a provider, finds its row here.
-  const PROVIDER_ROWS = new Map(
-    GROUPS.flatMap(group =>
-      group.items.flatMap(item => (item.providers || []).map(provider => [provider, item.id])),
-    ),
-  );
+  const MODELS = Object.freeze({
+    id: 'models',
+    title: 'Model services',
+    items: [
+      ['claude', 'Anthropic (Claude)'],
+      ['bedrock', 'Amazon Bedrock'],
+      ['foundry', 'Microsoft Foundry'],
+      ['openai', 'OpenAI'],
+      ['gemini', 'Google Gemini'],
+      ['grok', 'xAI Grok'],
+    ].map(([id, name]) => ({
+      id,
+      name,
+      providers: [id],
+      description: 'Reviews with an API key of the organization.',
+    })),
+  });
+  const ORGANIZATION_GROUPS = Object.freeze([
+    ...GROUPS.map(group => ({
+      ...group,
+      items: group.items
+        .filter(item => item.organization !== null)
+        .map(item =>
+          item.organization ? { ...item, form: undefined, providers: item.organization } : item,
+        ),
+    })),
+    MODELS,
+  ]);
+  /** Groups with their rows by id, and the row of each saved-connection provider: one row may hold
+   * several (Bitbucket Cloud and Bitbucket Data Center), and integration-connected names a provider. */
+  function catalogue(groups) {
+    const items = groups.flatMap(group => group.items);
+    return {
+      groups,
+      items: new Map(items.map(item => [item.id, item])),
+      providerRows: new Map(
+        items.flatMap(item => (item.providers || []).map(provider => [provider, item.id])),
+      ),
+    };
+  }
+  const OWN = catalogue(GROUPS);
+  const SHARED = catalogue(ORGANIZATION_GROUPS);
+  const shown = () => (state.organization ? SHARED : OWN);
   // The Settings sections that name one integration. github is the GitHub App, as every earlier
   // link meant it; ado is Azure DevOps, whose service-account row its sign-in types replaced;
   // tracker-<id> are the triage tracker cards these rows replace. A Map compares without
   // coercion, so a section that is not a string never matches a key.
   const SECTIONS = new Map([
-    ...[...ITEMS.keys()].map(id => [id, id]),
+    ...[...OWN.items.keys()].map(id => [id, id]),
     ['github', 'github-app'],
     ['ado', 'azure-devops'],
     ['tracker-github', 'github-issues'],
@@ -180,7 +222,7 @@
   const importable = new Map();
 
   function groupOf(item) {
-    return GROUPS.find(group => group.items.includes(item));
+    return shown().groups.find(group => group.items.includes(item));
   }
   function connectionsOf(item) {
     return state.connections.filter(
@@ -216,6 +258,8 @@
    * or Add connection), since the button the keyboard was on is replaced.
    */
   function renderConnections() {
+    // The connections of the open organization are not known: this computer's rows are not theirs.
+    if (state.organization?.unread) return;
     const list = $('management-connections');
     const active = document.activeElement;
     const focused = active && list.contains(active) ? active.closest('.integration-row') : null;
@@ -223,7 +267,7 @@
       ? 'another'
       : 'action';
     list.replaceChildren();
-    for (const group of GROUPS) {
+    for (const group of shown().groups) {
       const section = node('section', 'integration-group');
       section.dataset.integrationGroup = group.id;
       const heading = node('h3', '', group.title);
@@ -261,8 +305,15 @@
     );
     action.type = 'button';
     action.setAttribute('aria-label', `${isConnected ? 'Manage' : 'Connect'} ${item.name}`);
-    action.dataset.managementAdmin = '';
-    action.disabled = !can('manageSettings');
+    const readOnly = Boolean(state.organization) && !mayChange();
+    if (readOnly) {
+      action.textContent = 'Show';
+      action.setAttribute('aria-label', `Show ${item.name}`);
+      action.hidden = !isConnected;
+    } else {
+      action.dataset.managementAdmin = '';
+      action.disabled = !mayChange();
+    }
     const controls = node('div', 'integration-row-actions');
     controls.append(badge, action);
     const names = importable.get(IMPORTS.get(item.id)) || [];
@@ -281,7 +332,8 @@
         another.type = 'button';
         another.setAttribute('aria-label', `Add a ${item.name} connection`);
         another.dataset.managementAdmin = '';
-        another.disabled = !can('manageSettings');
+        another.disabled = !mayChange();
+        another.hidden = readOnly;
         another.addEventListener('click', () => openIntegration(item.id));
         details.append(another);
         action.setAttribute('aria-controls', details.id);
@@ -343,7 +395,7 @@
    */
   async function loadImports() {
     importable.clear();
-    if (profile?.web || !can('manageSettings')) return;
+    if (profile?.web || state.organization || !can('manageSettings')) return;
     await Promise.all(
       [...IMPORTS.values()].map(async source => {
         try {
@@ -370,8 +422,8 @@
   }
   /** Opens the connect sub-card of one integration from the catalog; anything else is ignored. */
   function openIntegration(id) {
-    const item = ITEMS.get(id);
-    if (!item || !can('manageSettings')) return;
+    const item = shown().items.get(id);
+    if (!item || !mayChange()) return;
     if (item.providers) {
       openConnection(null, item.providers);
       return;
@@ -408,12 +460,15 @@
    */
   async function openSection(section) {
     if (!SECTIONS.has(section)) return;
-    const item = ITEMS.get(SECTIONS.get(section));
-    if (!item.providers) {
-      openIntegration(item.id);
+    const own = OWN.items.get(SECTIONS.get(section));
+    if (!own.providers && !profile?.organization) {
+      openIntegration(own.id);
       return;
     }
     await connectionsLoaded();
+    const { items, providerRows } = shown();
+    const item = items.get(own.id) || items.get(providerRows.get(own.id));
+    if (!item) return;
     if (connectionsOf(item).length) revealIntegration(item);
     else openIntegration(item.id);
   }
@@ -485,7 +540,7 @@
    * and is renamed for the state (Connect or Manage).
    */
   function integrationStatus(detail) {
-    const item = ITEMS.get(detail?.integration);
+    const item = shown().items.get(detail?.integration);
     if (!item || item.providers) return;
     configured.set(item.id, detail.connected === true);
     renderConnections();
@@ -501,12 +556,13 @@
   function integrationConnected(detail) {
     const integration = detail?.integration;
     // A saved connection names its provider; a settings form names its own row (DefectDojo is both).
-    const item = ITEMS.get(
+    const { items, providerRows } = shown();
+    const item = items.get(
       detail?.connection
-        ? PROVIDER_ROWS.get(integration)
-        : ITEMS.has(integration)
+        ? providerRows.get(integration)
+        : items.has(integration)
           ? integration
-          : PROVIDER_ROWS.get(integration),
+          : providerRows.get(integration),
     );
     if (!item) return;
     if (item.providers) expanded.add(item.id);
@@ -516,7 +572,7 @@
     }
     renderConnections();
     focusRow(item.id);
-    toast(`${item.name} connected.`);
+    toast(`${item.name} ${state.organization ? 'saved' : 'connected'}.`);
   }
   return {
     renderConnections,

@@ -595,6 +595,29 @@ describe('Feature: saved Settings sources are activated on every listing', () =>
   );
 
   it(
+    'Scenario: Given the connections of the open organization, when they are listed, then none is ' +
+      'activated, and each says that Threatlint cannot use it yet, without a Reconnect that cannot help',
+    async () => {
+      const acme = response({ connections: SAVED, organization: { name: 'Acme' } });
+      const page = operationsPage({
+        sourcesVisible: true,
+        route: router([[table[0][0], acme], ...table.slice(1)]),
+      });
+      await settle(10);
+      assert.deepEqual(activations(page), []);
+      const rows = page.node('scm-connections').children;
+      assert.deepEqual(
+        rows.map(row => row.querySelector('small').textContent),
+        Array(2).fill(
+          'Saved in Settings · not connected — Threatlint cannot use the connections of Acme ' +
+            'yet. To connect for this session, enter a token.',
+        ),
+      );
+      assert.ok(rows.every(row => !row.querySelector('button')));
+    },
+  );
+
+  it(
     'Scenario: Given another page, when it calls ThreatlintSources.activateSaved, then the ' +
       'frozen helper activates the saved records again',
     async () => {

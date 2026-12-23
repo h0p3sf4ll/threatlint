@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * The 0004 contract as the desktop's clients meet it over HTTP, as one list of cases that runs against
- * two projects: the one in memory (helpers/supabase-orgs-fake.cjs with
- * helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
+ * The contract of 0004 and 0005 as the desktop's clients meet it over HTTP, as one list of cases that
+ * runs against two projects: the one in memory (helpers/supabase-orgs-fake.cjs with
+ * helpers/supabase-orgs-data-fake.cjs and helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
  * helpers/supabase-pg.cjs, when there is a database. The fakes are what the other organization tests
  * trust; this list keeps them honest.
  *
@@ -299,6 +299,8 @@ async function memorySide(t) {
         memberships: rowsOf(project.memberships),
         invitations: rowsOf(project.invitations),
         events: project.events,
+        integrations: rowsOf(project.integrations),
+        settings: project.organizationSettings,
         reports: reports.map(({ versions: _versions, ...row }) => row),
         versions: reports.flatMap(row => [...row.versions]),
         objects: [...project.objects].map(([name, { bytes, ...row }]) => [
@@ -320,6 +322,8 @@ async function memorySide(t) {
       memberships: project.memberships.size,
       invitations: project.invitations.size,
       events: project.events.length,
+      integrations: project.integrations.size,
+      settings: project.organizationSettings.length,
       reports: project.reports.size,
       versions: rowsOf(project.reports).reduce((sum, row) => sum + row.versions.size, 0),
       objects: project.objects.size,
@@ -329,7 +333,7 @@ async function memorySide(t) {
 
 async function postgresSide(t) {
   const project = await supabaseProject(t, {
-    migrations: ['0001', '0002', '0003', '0004'],
+    migrations: ['0001', '0002', '0003', '0004', '0005'],
     people: PEOPLE,
   });
   const { db } = project;
@@ -437,6 +441,8 @@ async function postgresSide(t) {
           (SELECT count(*) FROM threatlint_private.memberships) AS memberships,
           (SELECT count(*) FROM threatlint_private.invitations) AS invitations,
           (SELECT count(*) FROM threatlint_private.events) AS events,
+          (SELECT count(*) FROM threatlint_private.integrations) AS integrations,
+          (SELECT count(*) FROM threatlint_private.organization_settings) AS settings,
           (SELECT count(*) FROM public.threatlint_reports) AS reports,
           (SELECT count(*) FROM public.threatlint_report_versions) AS versions,
           (SELECT count(*) FROM storage.objects) AS objects) c`)
@@ -526,9 +532,32 @@ const LIBRARY_CALLS = Object.freeze({
   metric_reports: {},
   metric_facts: { p_reports: [{ id: 'nobodys', version: 'a' }] },
 });
+/** The format of a sealed secret (0005), of nothing: the project cannot tell. */
+const SEALED = `v1:0123abcd:${Buffer.alloc(40, 7).toString('base64')}`;
+const JIRA = Object.freeze({
+  provider: 'jira',
+  name: 'Jira',
+  enabled: true,
+  isDefault: false,
+  fields: { baseUrl: 'https://acme.example', project: 'SEC' },
+});
+const CONNECTION = 'cccccccc-0000-4000-8000-00000000000c';
+/** The functions of 0005. */
+const DATA_CALLS = Object.freeze({
+  integrations: {},
+  save_integration: { p_integration: CONNECTION, p_revision: 0, p_connection: JIRA },
+  remove_integration: { p_integration: CONNECTION },
+  set_default_integration: { p_integration: CONNECTION },
+  integration_history: { p_integration: CONNECTION },
+  use_integration: { p_integration: CONNECTION, p_purpose: 'review' },
+  organization_settings: {},
+  set_setting: { p_name: 'report_footer', p_value: 'Acme', p_from: null },
+});
+const EVERY_CALL = Object.freeze({ ...ORGANIZATION_CALLS, ...LIBRARY_CALLS, ...DATA_CALLS });
 const ADMINISTRATORS_ONLY = [
   ...['delete_organization', 'add_member', 'invite', 'revoke_invitation', 'set_role'],
-  'remove_member',
+  ...['remove_member', 'save_integration', 'remove_integration', 'set_default_integration'],
+  'set_setting',
 ];
 // ── The cases: people, organizations, members and invitations ────────────────
 
@@ -586,7 +615,7 @@ given(
   async side => {
     const { alice, acme } = await acmeWith(side);
     const twice = side.actor(BOB_GITHUB, await side.signInTwice(BOB_GITHUB));
-    const calls = { ...ORGANIZATION_CALLS, ...LIBRARY_CALLS, stale_objects: {} };
+    const calls = { ...EVERY_CALL, stale_objects: {} };
     for (const [name, args] of Object.entries(calls))
       refused(await twice.rpc(name, { p_org: acme.id, ...args }), 'not_signed_in');
     refused(await twice.rpc('sync_me'), 'not_signed_in');
@@ -613,7 +642,7 @@ given(
     await removeMember(alice, acme, OCTOCAT);
     const said = new Set();
     for (const org of [NO_ORG, others.id, acme.id, deleted.id])
-      for (const [name, args] of Object.entries({ ...ORGANIZATION_CALLS, ...LIBRARY_CALLS })) {
+      for (const [name, args] of Object.entries(EVERY_CALL)) {
         const answer = await octocat.rpc(name, { p_org: org, ...args });
         refused(answer, 'not_member');
         said.add(JSON.stringify(answer));
@@ -630,7 +659,7 @@ given(
   async side => {
     const { alice, acme } = await acmeWith(side);
     const bob = await join(side, alice, acme, BOB_GITHUB, 'administrator', { accept: false });
-    for (const [name, args] of Object.entries({ ...ORGANIZATION_CALLS, ...LIBRARY_CALLS }))
+    for (const [name, args] of Object.entries(EVERY_CALL))
       if (!['accept_organization', 'decline_organization', 'leave_organization'].includes(name))
         refused(await bob.rpc(name, { p_org: acme.id, ...args }), 'not_accepted');
     await bob.ask('leave_organization', { p_org: acme.id });
@@ -645,10 +674,7 @@ given(
     const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
     for (const actor of [octocat, carol]) {
       for (const name of ADMINISTRATORS_ONLY)
-        refused(
-          await actor.rpc(name, { p_org: acme.id, ...ORGANIZATION_CALLS[name] }),
-          'forbidden',
-        );
+        refused(await actor.rpc(name, { p_org: acme.id, ...EVERY_CALL[name] }), 'forbidden');
       const list = await actor.ask('members', { p_org: acme.id });
       assert.deepEqual(Object.keys(list), ['members']);
       assert.equal(list.members.length, 3);
@@ -1858,6 +1884,222 @@ given(
       (await side.events()).find(event => event.kind === 'organization_deleted').count,
     );
     assert.deepEqual((await octocat.ask('sync_me')).organizations, []);
+  },
+);
+
+// ── The cases: connections and settings ──────────────────────────────────────
+
+given(
+  'connections, when an administrator adds, changes, moves, makes default and removes them, then every member reads the same list and history, and no answer but a use holds a secret',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'viewer');
+    const place = { p_org: acme.id };
+    const jira = { ...place, p_integration: CONNECTION };
+    const save = (from, change = {}, secrets = {}) =>
+      alice.ask('save_integration', {
+        ...jira,
+        p_revision: from,
+        p_connection: { ...JIRA, ...change },
+        p_secrets: secrets,
+      });
+    const moved = { ...JIRA.fields, project: 'OPS' };
+    const answers = [
+      await save(0, { isDefault: true }, { token: SEALED }),
+      await save(1, { name: 'Tickets', fields: { ...JIRA.fields, username: 'bot' } }),
+      await save(2, { name: 'Tickets', fields: moved, isDefault: true }),
+      await save(3, { name: 'Tickets', fields: moved, enabled: false }, { token: SEALED }),
+      await save(4, { name: 'Tickets', fields: moved }, { token: SEALED }),
+    ];
+    assert.deepEqual(
+      answers.map(({ revision, isDefault, secrets }) => [
+        revision,
+        isDefault,
+        Object.keys(secrets),
+      ]),
+      [
+        [1, true, ['token']],
+        [2, false, ['token']],
+        [3, true, []],
+        [4, false, ['token']],
+        [5, false, ['token']],
+      ],
+    );
+    answers.push(await alice.ask('set_default_integration', jira));
+    await alice.ask('set_default_integration', jira);
+    await alice.ask('save_integration', {
+      ...place,
+      p_integration: 'dddddddd-0000-4000-8000-00000000000d',
+      p_revision: 0,
+      p_connection: {
+        ...{ provider: 'servicenow', name: 'records', enabled: true, isDefault: false },
+        fields: { instance: 'https://acme.example', clientId: 'client' },
+      },
+      p_secrets: { clientSecret: SEALED },
+    });
+    for (const actor of [alice, octocat, bob])
+      for (const [name, args] of [
+        ['integrations', place],
+        ['integration_history', jira],
+        ['organization_settings', place],
+      ])
+        answers.push(await actor.ask(name, args));
+    const uses = { ...jira, p_purpose: 'review' };
+    assert.deepEqual((await octocat.ask('use_integration', uses)).secrets, { token: SEALED });
+    await octocat.ask('use_integration', uses);
+    refused(await bob.rpc('use_integration', uses), 'forbidden');
+    answers.push(await alice.ask('remove_integration', jira));
+    for (const name of ['remove_integration', 'set_default_integration'])
+      refused(await alice.rpc(name, jira), 'not_found');
+    refused(await octocat.rpc('use_integration', uses), 'not_found');
+    answers.push(await bob.ask('integration_history', jira));
+    answers.push(await side.events());
+    assert.ok(!JSON.stringify(answers).includes(SEALED));
+    assert.deepEqual((await alice.ask('organization_state', place)).changes.settings, 8);
+  },
+);
+
+given(
+  'connections that changed their account, then their address, when they are read, then only the address is a new destination, and deleting the organization ends their secrets',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const save = (from, fields, p_secrets = {}) =>
+      alice.ask('save_integration', {
+        ...{ ...place, p_integration: CONNECTION, p_revision: from, p_secrets },
+        p_connection: { ...JIRA, provider: 'bitbucket', fields },
+      });
+    await save(0, { organization: 'acme', email: 'a@example.com' }, { token: SEALED });
+    const other = await save(1, { organization: 'acme', email: 'b@example.com' });
+    assert.deepEqual([other.secrets, other.destinationChangedAt], [{}, null]);
+    const moved = await save(
+      2,
+      { organization: 'beta', email: 'b@example.com' },
+      { token: SEALED },
+    );
+    assert.equal(moved.destinationChangedAt, moved.changedAt);
+    const renamed = await save(3, { organization: 'beta' }, { token: SEALED });
+    assert.equal(renamed.destinationChangedAt, moved.changedAt);
+    await alice.ask('delete_organization', place);
+    assert.deepEqual(
+      (await side.events()).slice(-2).map(({ kind }) => kind),
+      ['integration_secret_ended', 'organization_deleted'],
+    );
+    refused(await alice.rpc('integrations', place), 'not_member');
+  },
+);
+
+given(
+  'connections and settings that are not as they must be, when they are saved, then each is refused and nothing is kept',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    await alice.ask('save_integration', { ...place, ...DATA_CALLS.save_integration });
+    const before = await side.snapshot();
+    const save = (change, more = {}) =>
+      alice.rpc('save_integration', {
+        ...place,
+        ...DATA_CALLS.save_integration,
+        p_revision: 1,
+        ...(change === undefined ? {} : { p_connection: change && { ...JIRA, ...change } }),
+        ...more,
+      });
+    const fields = more => ({ fields: { ...JIRA.fields, ...more } });
+    for (const [change, more] of [
+      [null],
+      [{ provider: 'unknown' }],
+      [{ provider: 'gitlab' }],
+      [{ provider: null }],
+      [{ name: '' }],
+      [{ name: ' Jira' }],
+      [{ name: 'a\nb' }],
+      [{ name: 'x'.repeat(201) }],
+      [{ enabled: 'yes' }],
+      [{ isDefault: null }],
+      [{ kind: 'tracker' }],
+      [{ fields: [] }],
+      [fields({ token: 'x' })],
+      [fields({ APIKey: 'x' })],
+      [fields({ apikey: 'x' })],
+      [fields({ accessToken: 'x' })],
+      [fields({ serverUrl: 'https://other.example' })],
+      [fields({ username: '' })],
+      [fields({ username: 5 })],
+      [fields({ username: 'ä'.repeat(4097) })],
+      [fields({ baseUrl: 'https://user:secret@acme.example' })],
+      [{}, { p_secrets: [] }],
+      [{}, { p_secrets: { password: SEALED } }],
+      [{}, { p_secrets: { token: 'plain' } }],
+      [{}, { p_secrets: { token: null } }],
+      [{}, { p_secrets: { token: SEALED.slice(0, -4).slice(0, 48) } }],
+      [{}, { p_integration: null }],
+      [{}, { p_revision: null }],
+      [{}, { p_revision: -1 }],
+    ])
+      refused(await save(change, more), 'invalid');
+    for (const revision of [0, 2]) {
+      const answer = await save({}, { p_revision: revision });
+      refused(answer, 'conflict');
+      assert.match(answer.body.message, /@alice-acme changed this connection/);
+    }
+    refused(await save({}, { p_integration: crypto.randomUUID() }), 'not_found');
+    const set = (p_name, p_value, more) =>
+      alice.rpc('set_setting', { ...place, p_name, p_value, ...more });
+    for (const [name, value] of [
+      ['unknown', 'x'],
+      [null, 'x'],
+      ['report_footer', ''],
+      ['report_footer', 5],
+      ['report_footer', ['x']],
+      ['allowed_models', 'x'],
+      ['allowed_models', []],
+      ['allowed_models', ['']],
+      ['allowed_models', [5]],
+    ])
+      refused(await set(name, value), 'invalid');
+    refused(await set('report_footer', 'x', { p_from: 1 }), 'conflict');
+    assert.deepEqual(await side.snapshot(), before);
+
+    const first = (await set('allowed_models', ['b', 'a', 'b'])).body;
+    assert.deepEqual(first.value, ['a', 'b']);
+    refused(await set('allowed_models', ['c']), 'conflict');
+    const cleared = (await set('allowed_models', null, { p_from: first.id })).body;
+    assert.equal(cleared.value, null);
+    await set('scan_model', 'model-a', { p_from: null });
+    await alice.ask('organization_settings', place);
+  },
+);
+
+given(
+  'each limit on connections and changes, and a suspended organization, when something is saved or used, then it is refused, and a removal is not',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const add = () =>
+      alice.rpc('save_integration', {
+        ...place,
+        ...DATA_CALLS.save_integration,
+        p_integration: crypto.randomUUID(),
+      });
+    const { id } = (await add()).body;
+    const row = { ...place, p_integration: id };
+    const everyChangeIs = async code => {
+      refused(await add(), code);
+      refused(await alice.rpc('set_default_integration', row), code);
+      refused(await alice.rpc('set_setting', { ...place, ...DATA_CALLS.set_setting }), code);
+    };
+    await side.settings({ integrations_per_org: 1 });
+    refused(await add(), 'limit');
+    await side.settings({ integrations_per_org: 50, config_changes_per_org_per_day: 1 });
+    await everyChangeIs('limit');
+    await side.settings({ config_changes_per_org_per_day: 200, changes_per_group: 1 });
+    await everyChangeIs('limit');
+    await side.settings({ changes_per_group: 100_000 });
+    await side.suspend(acme);
+    await everyChangeIs('suspended');
+    refused(await octocat.rpc('use_integration', { ...row, p_purpose: 'review' }), 'suspended');
+    await octocat.ask('integrations', place);
+    await alice.ask('remove_integration', row);
   },
 );
 

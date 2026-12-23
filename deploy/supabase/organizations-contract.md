@@ -1,6 +1,6 @@
-# Organizations in Supabase: the database contract (migration 0004)
+# Organizations in Supabase: the database contract (migrations 0004 and 0005)
 
-This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together.
+This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together. Section 11 is the same for `0005_threatlint_organization_data.sql` (connections and settings), which `web/tests/shared-library-org-data-rls.test.cjs` checks.
 
 It comes after `0001_threatlint_shared_library.sql` (the shared library it replaces) and `0002_threatlint_gateway_directory.sql` (the web gateway's invitation directory, which it leaves as it is).
 
@@ -101,9 +101,9 @@ Every table here has the no-delete triggers (§1). Foreign keys never cascade.
   | `organizations_enabled` | true |
   | `minimum_client` | null (any): the oldest desktop version that may open organizations, `<major>.<minor>.<patch>`. The database only answers it (`minimumClient`) and refuses nothing by it. **Not enforced yet:** no client reads it so far, so setting it has no effect; the desktop will refuse to open an organization and ask for an update before organizations are turned on |
 
-- **`organization_changes(org_id, change_group, number)`**, pk `(org_id, change_group)`: a number for each group of an organization's data: `library`, `members`, `decisions`, `trackers`, `settings`, `team` and `work`. Every function that changes such data adds one (`record_change`) as the last step of its transaction, so a number that grew says that change is committed. An event's id would not do: it is given when the event is written, so a client could miss a change that commits late. No row reads as 0. 0004 writes `library` (a publish that changes the current version, and a delete) and `members` (every change of the list of members and invitations: an addition, invitation, binding, acceptance, decline, role, removal, leaving, revocation or drop; one operation may add more than one). `members` is written with the event of the change (`log_event`), under the organization's row lock that each such operation holds. It does not count a new GitHub username or name of a member, nor an invitation that expires: the next read of the list shows those. The other groups are 0005's.
+- **`organization_changes(org_id, change_group, number)`**, pk `(org_id, change_group)`: a number for each group of an organization's data: `library`, `members`, `decisions`, `trackers`, `settings`, `team` and `work`. Every function that changes such data adds one (`record_change`) as the last step of its transaction, so a number that grew says that change is committed. An event's id would not do: it is given when the event is written, so a client could miss a change that commits late. No row reads as 0. 0004 writes `library` (a publish that changes the current version, and a delete) and `members` (every change of the list of members and invitations: an addition, invitation, binding, acceptance, decline, role, removal, leaving, revocation or drop; one operation may add more than one). `members` is written with the event of the change (`log_event`), under the organization's row lock that each such operation holds. It does not count a new GitHub username or name of a member, nor an invitation that expires: the next read of the list shows those. 0005 writes `settings` (§11). The other groups are written by nothing yet.
 - **`upload_totals(owner_id, org_id, objects, bytes)`**, pk `(owner_id, org_id)`, and **`upload_hours(hour, shard, bytes)`**, pk `(hour, shard)`: what the bucket holds by uploader and organization, and the bytes it took in each hour of the last two days, for the caps of §9. Three triggers on `storage.objects` (`threatlint_uploads_added`, `_changed`, `_removed`) keep them in the transaction that changes the objects, whoever changes them; they never refuse anything. `threatlint_private.recount_uploads()` counts the bucket again and corrects them: the migration runs it, and the project owner does after changing `storage.objects` with triggers off (a restore with `session_replication_role = replica`; a trigger on Supabase's table cannot be `ENABLE ALWAYS`).
-- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`.
+- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`, and `'0005'` once that is applied; 0004 then refuses to run.
 - **`archive_0001_members`, `archive_0001_reports`, `archive_0001_findings`**: 0001's library tables, moved here unchanged on the first application (§10). Nothing reads them; they keep 0001's rows.
 
 ## 5. Library tables (`public`)
@@ -250,3 +250,44 @@ The uploader's and the day's are read from `upload_totals` and `upload_hours` (�
   - no foreign key of those tables cascades;
   - the three triggers on `storage.objects` that count uploads are there and enabled;
   - the policies on `storage.objects` that name the bucket are exactly 0004's nine (four permissive, five restrictive).
+
+## 11. Connections and settings (migration 0005)
+
+What an organization has configured: its connections to code hosts, trackers, scanners, model providers and records, with their saved secrets, and its settings. Every accepted member reads all of it but the secrets; only administrators change it. Everything of §1 and §2 holds here too. Where this section says "the usual refusals", they are `not_signed_in`, `not_member` and `not_accepted`.
+
+### Tables (`threatlint_private`)
+
+All have row level security, no grants and the no-delete triggers; the ones marked append-only refuse `UPDATE` too.
+
+- **`integrations`**: `id uuid pk` (chosen by the client, as a secret is sealed to it before it is saved), `org_id`, `provider`, `revision int` (the current one), `is_default`, `created_by`, `created_at`, `deleted_at`, `deleted_by`. At most one live default per organization and provider. The provider never changes. Its kind (`tracker | source | scanner | model | records`) is not stored: the provider determines it (`integration_provider`).
+- **`integration_revisions(integration_id, revision, name, enabled, moved, changed_by, changed_at)`** and **`integration_fields(integration_id, revision, name, value)`**, append-only: each save is a whole new revision. `moved` says that an address field (below) differs from the revision before. The fields are those the provider has; the table itself refuses the name of a secret, in any case. A value is 1 byte to 8 KiB, and an address holds no username or password.
+- **`integration_secrets`**: a row for each secret ever saved: `name`, `ciphertext`, `set_by`, `set_at`, `ended_at`, `ended_by`, `end_reason` (`replaced | destination | removed`). A secret that ends loses its ciphertext and keeps its row. Deleting the organization ends all of them (`removed`), by a trigger on `organizations`: nobody could do it afterwards.
+- **`integration_secret_receipts(secret_id, github_id, received_at)`**, append-only: the first time a person's own computer received a secret (the desktop entrance of `use_integration`; the web gateway keeps secrets on its server and leaves none). It is what to read when a person is removed.
+- **`organization_settings(id, org_id, name, value, set_by, set_at)`** and **`organization_setting_items(setting_id, item)`**, append-only: the newest row of a name is the setting; one without a value or items is cleared. Items are the texts of `allowed_models`, the only list.
+- **`events`** gains `integration_id uuid null` and the kinds `integration_saved` (`count` is the revision), `integration_default_set`, `integration_default_cleared`, `integration_removed`, `integration_secret_set` and `integration_secret_ended` (`reason` is the secret's name), `credential_used` (`reason` is the purpose) and `setting_set` (`reason` is the setting's name).
+- **`settings`** gains three limits: `integrations_per_org` (50), `config_changes_per_org_per_day` (200: saves, defaults, removals and settings) and `changes_per_group` (100,000 for an organization's `settings` number).
+
+### Secrets
+
+- The database accepts only a **sealed** secret: `v1:<8 hex>:<base64>`, the format of `web/lib/organization-records/codec.cjs`. It holds no key and cannot check more than the form.
+- A secret is **bound** to its organization, connection, provider, kind and name, and to the fields that say where it is sent and as whom. `web/lib/organization-data/integration-providers.cjs` is the list; `threatlint_private.integration_provider(p_provider)` is the database's copy (the kind, all fields, the address fields and the fields of each secret), and the suite compares the two. A save that changes one of those fields without a new secret **ends the saved secret** (`destination`).
+- No answer, event or refusal holds a ciphertext but the answer of `use_integration`.
+
+### Functions
+
+Desktop wrappers are named below; the web gateway has the same as `threatlint_gw_*` with `p_actor` first.
+
+- **`threatlint_integrations(p_org)`** → `{ change, memberSince, integrations: [entry] }`, by name. `change` is the `settings` number; `memberSince` is when the caller accepted. An **entry** is `{ id, provider, kind, name, enabled, isDefault, revision, fields: { <name>: <text> }, secrets: { <name>: { setBy, setAt } }, createdBy, createdAt, changedBy, changedAt, destinationChangedBy, destinationChangedAt }`. A person is `{ githubId, login }`. The last two are of the newest `moved` revision, null without one: a changed account (a username, an app id, a sign-in type) ends a secret but is no new destination. A client tells members of a connection by `createdBy` and `createdAt` until it was moved.
+- **`threatlint_save_integration(p_org, p_integration, p_revision, p_connection, p_secrets = null)`** → entry. `p_connection` is exactly `{ provider, name, enabled, isDefault, fields }`, with no field the provider does not have; `p_secrets` is `{ <name>: <sealed> }` for the ones that change. `p_revision` is the revision it started from, 0 for a new connection. A stale one is `conflict: @login changed this connection after you opened it`. A connection that is off is never the default.
+- **`threatlint_remove_integration(p_org, p_integration)`** → `{ id }`. It ends the secrets. It is allowed while the organization is suspended and past every limit, so a secret can always be withdrawn.
+- **`threatlint_set_default_integration(p_org, p_integration)`** → entry. Nothing changes when it already is the default.
+- **`threatlint_integration_history(p_org, p_integration)`** → `{ id, provider, name, entries }`, the newest 200 first, also after a removal. An entry is `{ at, by, kind }` and: for `saved`, `revision` and `changes: [{ field, from, to }]` (`name` and `enabled` among them); for `secret_set`, `secret` and `replaced`; for `secret_ended`, `secret` and `reason`; nothing more for `default_set`, `default_cleared` and `removed`.
+- **`threatlint_use_integration(p_org, p_integration, p_purpose)`** → `{ id, provider, kind, name, revision, fields, secrets: { <name>: <sealed> } }`, for administrators and analysts; a viewer is `forbidden`. A connection that is off answers only the purpose `test`. It writes `credential_used` at most once an hour for each person and connection, and the receipts.
+- **`threatlint_organization_settings(p_org)`** → `{ change, settings: { <name>: { id, value, setBy, setAt } } }`: the settings ever set, `value` null for a cleared one.
+- **`threatlint_set_setting(p_org, p_name, p_value, p_from = null)`** → the setting's entry. `p_value` null clears it. `p_from` is the `id` it started from, null when it was never set; a stale one is a `conflict`. Names (`threatlint_private.organization_setting_names()`): `scan_model`, `general_model`, `allowed_models`, `aws_start_url`, `aws_sso_region`, `aws_region`, `aws_account_id`, `aws_role`, `sso_url`, `report_footer`, `email_domain`, `secret_validation`. The database checks the size and the type; what a value means is the Workbench's to check.
+
+Besides the usual refusals: a change by anyone but an administrator is `forbidden`; `suspended` for every change but a removal, and for a use; `limit` past one of the three limits; `invalid` for anything not as above; `not_found` for a connection of another organization, a removed one or none (the three alike).
+
+### Behaviour of the migration
+
+It refuses to run without 0004 and records `'0005'`. It can be applied again; the owner's limits stay. 0004 can no longer be applied after it. Its closing block asserts the grants, function settings, row level security, triggers and foreign keys of what it creates, and that none of its tables is in the `supabase_realtime` publication.

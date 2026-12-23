@@ -27,7 +27,7 @@ The first two create:
 | schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
 | bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
 
-A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004).
+A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005).
 
 ## 0. Before you start
 
@@ -290,6 +290,26 @@ select version, applied_at from threatlint_private.schema_version;
 -- 0004 | <when you applied it>
 ```
 
+### Connections and settings (migration 0005)
+
+Migration 0005 keeps what an organization has configured: its connections to GitHub, trackers, scanners and model providers, their saved secrets, and its settings. Administrators change them; analysts and viewers see them, and never a secret. Apply it after 0004, as the `postgres` role, the same way: paste [0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0005_threatlint_organization_data.sql`. Without 0004 it refuses and changes nothing. It ends with the same checks as 0004, and you can apply it again at any time. Once it is applied, 0004 refuses to run, and `schema_version` has a second row, `0005`.
+
+The database holds no key. It accepts a secret only already encrypted, and keeps nothing of one that was replaced or removed, or whose organization was deleted, but who set it and when. A database backup made before that still holds the encrypted secret, so revoke a leaked secret at the service it belongs to.
+
+To see whose computer received which saved secret, for example after you removed someone:
+
+```sql
+select p.login, r.name as connection, s.name as secret, c.received_at, s.ended_at
+from threatlint_private.integration_secret_receipts c
+  join threatlint_private.integration_secrets s on s.id = c.secret_id
+  join threatlint_private.integrations i on i.id = s.integration_id
+  join threatlint_private.integration_revisions r
+    on r.integration_id = i.id and r.revision = i.revision
+  join threatlint_private.people p on p.github_id = c.github_id
+where p.login = 'octocat'
+order by c.received_at;
+```
+
 ### Sign-in with GitHub only
 
 A person is their GitHub account, and an account that can also sign in another way is refused (`not_signed_in`). Supabase links a GitHub sign-in to an existing user with the same verified email address, so a member of this library who signs in with GitHub keeps their email sign-in too. Remove the other sign-in methods of every user who has GitHub; the users and everything else stay:
@@ -379,6 +399,8 @@ The limits live in one row of `threatlint_private.settings`. The defaults: 200 r
 update threatlint_private.settings set members_per_org = 1000;
 ```
 
+Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings) and `changes_per_group` (100,000 such changes in all, as each keeps a row).
+
 To stop people creating organizations, set `organizations_enabled = false`. Existing organizations keep working.
 
 Anyone with a GitHub account can create an organization, so the default is low, and reports arrive by themselves as members work: raise both quotas for each organization you know, before it fills.
@@ -411,7 +433,7 @@ select threatlint_private.recount_uploads();
 update threatlint_private.settings set minimum_client = '1.4.0';
 ```
 
-Every change made through the desktop app or the web gateway (to organizations, members, invitations and reports) is recorded in `threatlint_private.events`; changes you make in the SQL editor (settings, quotas, suspensions, a redaction) are not:
+Every change made through the desktop app or the web gateway (to organizations, members, invitations, reports, connections and settings) is recorded in `threatlint_private.events`; changes you make in the SQL editor (settings, quotas, suspensions, a redaction) are not:
 
 ```sql
 select at, actor, org_id, kind, subject_github_id, role, reason

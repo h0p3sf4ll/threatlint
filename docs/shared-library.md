@@ -157,6 +157,18 @@ A report belongs to the organization that was open when its work **started** (a 
 - **Administrators and analysts** start work, and see and delete every report.
 - **Viewers** see and download everything, and start and delete nothing.
 
+### Connections and settings of an organization
+
+When the library has migration 0005, **Settings → Integrations** shows the connections and settings of the open organization. Every member sees the same.
+
+- **Administrators** add, change and remove connections, choose the default of each provider, and change the settings. If somebody else changed a connection or a setting after you opened it, Threatlint saves nothing and says who changed it.
+- **Analysts and viewers** see the same page, read-only: each connection's address and fields, who changed it and when, and its **History**.
+- **A token, password or key** is never shown to anyone. The page says who saved it and when. If the address or account it belongs to changes, it must be entered again.
+- **A tracker, source or model connection that somebody adds, or that goes to another address**, is announced to every other member the next time they open Threatlint, with the address and the name of the person who did it.
+- **Your own connections**, saved on this computer, stay for work without an organization. They are not listed while an organization is open.
+
+This version cannot save tokens, passwords or keys for an organization yet, and does not test, import or use its connections.
+
 ### Switch organizations
 
 Choose another organization in the menu at the top right. The page loads again with its reports. If a review runs in the window, it loads again when the review ends.
@@ -191,6 +203,10 @@ Signed out, or after **Work without an organization** or **Not now**, both secti
 - A changed role, or a suspension, shows within about a minute while a Threatlint window is visible. Otherwise it shows at the next sync, at most 10 minutes later, or when the library refuses something.
 - Open workspaces, their report lists and running work on this computer are not yet kept apart by organization or person. Use separate operating-system accounts for people who share a computer.
 - **Metrics** counts only your own work so far, also while an organization is open: no report made for an organization is in its numbers.
+- **Metrics**, scans and models still use the keys and sign-ins of this computer, also while an organization is open. So does **Connect source**, but not with saved connections: neither yours nor the organization's can be used there, so enter a token for the session.
+- **History** is on the card of a connection, so the page does not show the history of one that was removed.
+- If the library does not have migration 0005, **Integrations** says so while an organization is open, and shows no connections.
+- **Findings** shows no tickets of an organization yet.
 - Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
 - Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.
 - Two Workbenches that use the same storage folder at the same time each remember the open organization. The one that saves last wins.

@@ -64,13 +64,16 @@
  * Nothing here is saved, and log lines carry no username, number or token. Never call a function of
  * this module from inside session.exclusive(): each waits for that queue.
  */
-const { HttpError } = require('../http.cjs');
 const { line } = require('../data/library-model.cjs');
 const { SupabaseError } = require('./client.cjs');
-const { TEXTS, UNAVAILABLE } = require('./session.cjs');
 const { LOGIN, GITHUB_ID } = require('./github-sign-in.cjs');
 const { ORG_ID, ROLES } = require('./organization-state.cjs');
-const { organizationFailure } = require('./organizations.cjs');
+const {
+  createOrganizationTurns,
+  raisedCode,
+  refusal,
+  signedOut,
+} = require('./organization-turns.cjs');
 
 const FOUND_MS = 10 * 60_000;
 const MAX_FOUND = 20;
@@ -82,31 +85,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** How a membership came about; the first two are pins, of an account number. */
 const PINS = new Set(['github_account', 'email_invitation']);
 const VIAS = new Set([...PINS, 'github_login', 'creator']);
-/** Refusals that end the membership or the sign-in, as far as one call can tell. */
-const ACCESS_OVER = new Set(['not_member', 'not_accepted']);
-/** PostgreSQL gave the call up (a lock wait, the statement timeout) and undid all of it. */
-const ROLLED_BACK = new Set(['55P03', '57014']);
-
-function refusal(message, status, code) {
-  return Object.assign(new HttpError(message, status), { code });
-}
-
-const signedOut = () => new SupabaseError('unavailable', 'signed_out', 'Not signed in');
-const isSignedOut = error => error instanceof SupabaseError && error.code === 'signed_out';
-
-/** The code of a refusal that the project's functions raised, or ''. */
-const raisedCode = error =>
-  error?.kind === 'forbidden' || error?.kind === 'refused' ? error.code : '';
-
-/** Whether the project may have done what was asked although no answer says so. */
-const unclear = error =>
-  error instanceof SupabaseError &&
-  error.kind === 'unavailable' &&
-  !isSignedOut(error) &&
-  !ROLLED_BACK.has(error.code);
-
-const reasonOf = error => [error?.kind, error?.code].filter(Boolean).join(' ') || 'error';
-
 // ── The project's rows ──────────────────────────────────────────────────────────────────────────
 
 const objectOf = value =>
@@ -312,13 +290,10 @@ function createOrganizationMembers({
   if (typeof organizations?.lostAccess !== 'function')
     throw new TypeError('The members need the organizations');
   if (typeof lookup?.find !== 'function') throw new TypeError('The members need the GitHub lookup');
-  const running = new Set();
-  let closed = false;
+  const turns = createOrganizationTurns({ session, client, organizations, what: 'members', log });
+  const { requirePerson } = turns;
   /** What this sign-in found and added: { epoch, org, found, added }, or null. */
   let memory = null;
-
-  const sayFailed = (what, error) =>
-    log(`Shared library: ${what} for members failed (${reasonOf(error)}).`);
 
   // ── What is remembered ────────────────────────────────────────────────────────────────────────
 
@@ -364,26 +339,6 @@ function createOrganizationMembers({
 
   // ── One call of the page ──────────────────────────────────────────────────────────────────────
 
-  function track(work) {
-    running.add(work);
-    const done = () => running.delete(work);
-    work.then(done, done);
-    return work;
-  }
-
-  /** The sign-in a call is for, or the refusal every organization step has in common. */
-  async function requirePerson() {
-    if (session.method !== 'github')
-      throw refusal(TEXTS.wrong_method(session.method), 409, 'wrong_method');
-    await session.load();
-    if (closed) throw refusal(UNAVAILABLE, 503, 'library_unavailable');
-    const who = session.pin();
-    if (!who) throw refusal('Sign in to the shared library first.', 409, 'not_signed_in');
-    if (session.schema() !== '0004')
-      throw refusal('This team library has no organizations.', 409, 'no_organizations');
-    return who;
-  }
-
   /** The members and, for an administrator, the invitations of org as the project has them now. */
   async function readList(call, { who, open }) {
     const answer = await call('threatlint_members');
@@ -398,104 +353,22 @@ function createOrganizationMembers({
   }
 
   /**
-   * Runs work(turn) in who's queue while org is the open organization. turn is
-   *   { who, org, open, call(function, args), sync(), list(), administered() }
-   * sync() never fails; administered() is list(), refused forbidden when the project does not show
-   * the caller as an administrator.
+   * organization-turns.cjs run(), whose turn here also has list(), and administered(): the list,
+   * refused forbidden when the project does not show the caller as an administrator.
    */
-  function run(who, org, { step, login = null }, work) {
-    let name = null;
-    const queued = session.exclusive(who, async ({ sync }) => {
-      const open = organizations.active();
-      if (open?.id !== org)
-        throw refusal(
-          'Another organization is open now. Load the page again.',
-          409,
-          'organization_changed',
-        );
-      name = open.name;
-      const call = (method, args = {}) =>
-        session.withTokenFor(who, token => client.rpc(method, { p_org: org, ...args }, { token }));
-      const list = () => readList(call, { who, open });
-      const turn = {
-        who,
-        org,
-        open,
-        call,
-        list,
-        sync: () => sync().catch(error => sayFailed(`the sync after ${step}`, error)),
-        administered: async () => {
-          const answer = await list();
-          if (!answer.invitations)
-            throw new SupabaseError('forbidden', 'forbidden', 'Not an administrator');
-          return answer;
-        },
-      };
-      try {
-        const answer = await work(turn);
-        if (!session.isCurrent(who)) throw signedOut();
+  const run = (who, org, about, work) =>
+    turns.run(who, org, about, turn => {
+      const list = () => readList(turn.call, turn);
+      const administered = async () => {
+        const answer = await list();
+        if (!answer.invitations)
+          throw new SupabaseError('forbidden', 'forbidden', 'Not an administrator');
         return answer;
-      } catch (error) {
-        const code = raisedCode(error);
-        // The record here says otherwise, or the project ends the sign-in: a sync settles both.
-        if (code === 'not_signed_in' || (code === 'forbidden' && open.role === 'administrator'))
-          await turn.sync();
-        if (!session.isCurrent(who)) throw signedOut();
-        throw error;
-      }
+      };
+      return work({ ...turn, list, administered });
     });
-    return track(
-      queued.catch(async error => {
-        const failure = organizationFailure(await confirmed(who, org, error), {
-          step,
-          name,
-          login,
-        });
-        if (failure.code === 'library_unavailable') sayFailed(step, error);
-        throw failure;
-      }),
-    );
-  }
 
-  /** error, or what it is when it speaks of a lost access that the project does not confirm. */
-  async function confirmed(who, org, error) {
-    if (!ACCESS_OVER.has(raisedCode(error))) return error;
-    // Outside the queue: it waits for its own turn there.
-    if ((await organizations.lostAccess(org, who)) === 'lost') return error;
-    return session.isCurrent(who)
-      ? new SupabaseError('unavailable', 'not_confirmed', 'The project could not confirm it')
-      : signedOut();
-  }
-
-  /**
-   * Sends a change and answers the list after it. When the project's answer was lost, that is the
-   * answer only if shown(list) finds that the change was made all the same. own: the change is of
-   * the caller's own role, so a sync brings the status along.
-   */
-  async function change(turn, { send, shown, own = false }) {
-    try {
-      await send();
-    } catch (error) {
-      if (!unclear(error)) throw error;
-      const list = await turn.list().catch(() => null);
-      if (!list || !shown(list)) throw error;
-      if (own) await turn.sync();
-      return list;
-    }
-    if (own) await turn.sync();
-    try {
-      return await turn.list();
-    } catch (error) {
-      const code = raisedCode(error);
-      if (ACCESS_OVER.has(code) || code === 'not_signed_in' || isSignedOut(error)) throw error;
-      sayFailed('reading the list after a change', error);
-      throw refusal(
-        'The change was made, but the list could not be read again. Load the list again shortly.',
-        503,
-        'list_not_read',
-      );
-    }
-  }
+  const change = (turn, { send, shown, own }) => turn.change({ send, read: turn.list, shown, own });
 
   const answerOf = ({ open }, { role, members, invitations }, notice = null) => ({
     organization: { id: open.id, name: open.name },
@@ -720,16 +593,13 @@ function createOrganizationMembers({
     memory = null;
   });
 
-  /** Resolves once the calls that run now have ended; never rejects. */
-  const settle = () => Promise.allSettled([...running]).then(() => undefined);
-
   /** No further call. One already running goes on: settle() waits for it. */
   function close() {
-    closed = true;
+    turns.close();
     memory = null;
   }
 
-  return { list, find, add, invite, revoke, setRole, remove, settle, close };
+  return { list, find, add, invite, revoke, setRole, remove, settle: turns.settle, close };
 }
 
 module.exports = { createOrganizationMembers };

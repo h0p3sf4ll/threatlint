@@ -75,10 +75,13 @@ function secretValue(format, secret) {
  * `pending` (a Parameter Store reference Connect has not read yet) holds its place unchecked; Connect
  * validates the read value again.
  */
-function validateConnection(raw, previous = null, { pending = [] } = {}) {
+function validateConnection(raw, previous = null, options = {}) {
+  return validateWith(adapterById(raw?.provider), raw, previous, options);
+}
+/** validateConnection for a given adapter: only its descriptor and validate() are read. */
+function validateWith(adapter, raw, previous, { pending = [] } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new HttpError('Enter connection settings');
-  const adapter = adapterById(raw.provider);
   const provider = adapter?.descriptor;
   if (!provider || raw.kind !== provider.kind)
     throw new HttpError('Choose a supported connection type and provider');
@@ -253,6 +256,7 @@ module.exports = {
   isPullOnly,
   descriptorFor,
   validateConnection,
+  validateWith,
   externalId,
   testConnection,
   getIssue,

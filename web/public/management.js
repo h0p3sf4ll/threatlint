@@ -23,6 +23,9 @@
   const profile = window.ThreatlintProfile;
   const state = {
     connections: [],
+    // The open organization as the server answered it with the connections, or null. Before the first
+    // answer it is the profile's, marked unread (management-organization.js).
+    organization: null,
     providers: [],
     findings: [],
     access: null,
@@ -945,6 +948,20 @@
     }
     if (category === 'access') void loadAccess();
   }
+  const organization = parts.createOrganizationPanel({
+    $,
+    document,
+    profile,
+    state,
+    api,
+    node,
+    button,
+    option,
+    toast,
+    can,
+    providerFor,
+    renderConnections: () => renderConnections(),
+  });
   const {
     renderConnections,
     openSection,
@@ -961,6 +978,7 @@
     node,
     toast,
     can,
+    mayChange: organization.mayChange,
     automaticServiceNow,
     openConnection: (...args) => openConnection(...args),
     connectionCard: connection => connectionCard(connection),
@@ -986,6 +1004,7 @@
     fillTrackerFilters,
     renderConnections,
     wireSecretSource,
+    organization,
   });
   function fillTrackerFilters() {
     const select = $('management-tracker-filter');
@@ -1278,6 +1297,9 @@
     chooseCategory(state.category);
     if (!$('view-management').hidden) {
       await Promise.all([loadConnections(), loadFindings(), loadIssueSources()]);
+    } else if (profile?.organization) {
+      // Every member is told of a connection that goes to a new place, on whatever page.
+      await loadConnections();
     }
   }
   // boot runs the page; the rest is what web/tests/management-pull-ui.test.cjs drives directly.
@@ -1323,6 +1345,7 @@
   };
   const missing = [
     'createAccessPanel',
+    'createOrganizationPanel',
     'createConnections',
     'createIntegrations',
     'createTicketDialogs',

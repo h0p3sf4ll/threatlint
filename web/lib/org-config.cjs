@@ -143,6 +143,7 @@ function saveOrgSettings(settings) {
 
 module.exports = {
   ENV,
+  SETTINGS,
   orgPath,
   orgValue,
   orgParameters,

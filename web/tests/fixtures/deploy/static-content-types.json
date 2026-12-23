@@ -31,6 +31,7 @@
     "/operations.js": "text/javascript; charset=utf-8",
     "/review-source.js": "text/javascript; charset=utf-8",
     "/management-access.js": "text/javascript; charset=utf-8",
+    "/management-organization.js": "text/javascript; charset=utf-8",
     "/management-connections.js": "text/javascript; charset=utf-8",
     "/management-integrations.js": "text/javascript; charset=utf-8",
     "/management-tickets.js": "text/javascript; charset=utf-8",

@@ -46,6 +46,7 @@
     <script src="/operations.js" defer></script>
     <script src="/review-source.js" defer></script>
     <script src="/management-access.js" defer></script>
+    <script src="/management-organization.js" defer></script>
     <script src="/management-connections.js" defer></script>
     <script src="/management-integrations.js" defer></script>
     <script src="/management-tickets.js" defer></script>
@@ -283,6 +284,10 @@
           <button class="button secondary" id="organization-held-load" type="button">
             Stop the review and load now
           </button>
+        </div>
+        <div class="aws-banner" id="organization-moved" role="status" hidden>
+          <span id="organization-moved-text"></span>
+          <button class="button primary" id="organization-moved-close" type="button">OK</button>
         </div>
         <div class="aws-banner" id="organization-joined" role="status" hidden>
           <span id="organization-joined-text"></span>
@@ -3826,7 +3831,7 @@
                 <div class="management-card-heading">
                   <div>
                     <h2 id="integration-settings-title">Integrations</h2>
-                    <p class="subtle">
+                    <p class="subtle" id="integration-settings-about">
                       Connect the tools your organization uses. Threatlint checks each connection
                       before it is saved, and a saved secret is never shown again.
                     </p>
@@ -3835,10 +3840,19 @@
                 <div class="management-scope" id="management-scope">
                   Connections are saved to this workspace. Secrets are never displayed.
                 </div>
+                <p class="management-scope" id="organization-note" hidden></p>
                 <div id="management-connections" class="integration-groups" aria-live="polite">
                   <p class="subtle">Loading integrations…</p>
                 </div>
                 <p class="form-error" id="management-connections-error" role="alert"></p>
+                <section
+                  id="organization-settings"
+                  aria-labelledby="organization-settings-title"
+                  hidden
+                >
+                  <h3 id="organization-settings-title">Settings of the organization</h3>
+                  <div id="organization-settings-list"></div>
+                </section>
                 <details class="aws-company" id="aws-company" hidden>
                   <summary>Company AWS sign-in</summary>
                   <p class="field-note small subtle">
@@ -4389,6 +4403,7 @@
           </button>
         </div>
         <input type="hidden" id="management-connection-id" />
+        <input type="hidden" id="management-connection-revision" />
         <div id="management-connection-name-row">
           <label for="management-connection-name">Connection name</label
           ><input
@@ -4489,6 +4504,17 @@
           </button>
         </div>
       </form>
+    </dialog>
+    <dialog
+      id="management-history-dialog"
+      class="dialog management-dialog"
+      aria-labelledby="management-history-title"
+    >
+      <div class="dialog-heading">
+        <h2 id="management-history-title">History</h2>
+        <button class="icon-button close-dialog" type="button" aria-label="Close history">×</button>
+      </div>
+      <ol id="management-history-list" class="organization-history"></ol>
     </dialog>
     <dialog
       id="integration-connect-dialog"

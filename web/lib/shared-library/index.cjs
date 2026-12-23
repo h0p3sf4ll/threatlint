@@ -32,6 +32,10 @@
  *     members: { list(id), find, add, invite, revoke, setRole, remove }: the people of the open
  *                 organization (organization-members.cjs), what the /api/shared-library/members routes
  *                 (lib/routes/shared-members.cjs) answer: the members answer, not the status
+ *     configuration: { open(), read, save, remove, setDefault, history, setSetting }: the connections
+ *                 and settings of the open organization (organization-configuration.cjs), what
+ *                 lib/routes/organization-integrations.cjs answers. integrations.sharedLibrary.sealer
+ *                 encrypts its secrets; without one they cannot be saved
  *     workContext(named): the organization and person that work started now is for (organizations.cjs),
  *                 asked by the report writer (lib/report-writer.cjs); null before start() and with no
  *                 organization open. Synchronous, and never asks the project. Throws for a viewer, and
@@ -119,6 +123,7 @@ function createSharedLibrary({
     const { createOrganizations } = require('./organizations.cjs');
     const { createOrganizationRepository } = require('./organization-repository.cjs');
     const { createOrganizationMembers } = require('./organization-members.cjs');
+    const { createOrganizationConfiguration } = require('./organization-configuration.cjs');
     const { createGitHubLookup } = require('../github-lookup.cjs');
     const now = typeof options.now === 'function' ? options.now : Date.now;
     const { requestMs, ...timings } = options.timings || {};
@@ -177,7 +182,14 @@ function createSharedLibrary({
       now,
       log,
     });
-    parts = { client, session, publisher, organizations, members };
+    const configuration = createOrganizationConfiguration({
+      session,
+      client,
+      organizations,
+      sealer: options.sealer ?? null,
+      log,
+    });
+    parts = { client, session, publisher, organizations, members, configuration };
     return parts;
   }
 
@@ -280,9 +292,14 @@ function createSharedLibrary({
     if (!parts) return;
     parts.organizations.close();
     parts.members.close();
+    parts.configuration.close();
     await parts.publisher.close();
     await atMost(
-      Promise.all([parts.session.settle(), parts.organizations.settle(), parts.members.settle()]),
+      Promise.all(
+        [parts.session, parts.organizations, parts.members, parts.configuration].map(part =>
+          part.settle(),
+        ),
+      ),
       SESSION_WAIT_MS,
     );
     // A request still in flight (a hung refresh or download) is aborted, not left to its time limit.
@@ -347,6 +364,15 @@ function createSharedLibrary({
       revoke: async options => build().members.revoke(options),
       setRole: async options => build().members.setRole(options),
       remove: async options => build().members.remove(options),
+    },
+    configuration: {
+      open: async () => build().configuration.open(),
+      read: async org => build().configuration.read(org),
+      save: async (org, form) => build().configuration.save(org, form),
+      remove: async (org, id) => build().configuration.remove(org, id),
+      setDefault: async (org, id) => build().configuration.setDefault(org, id),
+      history: async (org, id) => build().configuration.history(org, id),
+      setSetting: async (org, setting) => build().configuration.setSetting(org, setting),
     },
   };
   return api;
