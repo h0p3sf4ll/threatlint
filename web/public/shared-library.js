@@ -18,6 +18,10 @@
 // stored; its Continue takes no click or key for the first second. The page follows a sign-in in
 // progress by reading the status every 1.5 seconds until it moves on or expires. On a store someone else has used (status.restricted) the consent question
 // offers only new reports, in both methods.
+//
+// On a project with organizations (schema '0004') the section says what status.organization means for
+// this computer's reports; choosing, creating, joining and leaving them is shared-organizations.js,
+// which works through window.ThreatlintSharedLibrary (publish below), there only with GitHub.
 (async () => {
   const $ = id => document.getElementById(id);
   const form = $('shared-library-form');
@@ -63,8 +67,9 @@
   const RESTRICTED =
     'Reports already on this computer were saved before you signed in here and stay on this computer.';
   const CHECKING_ACCOUNT = 'Checking your account…';
-  const ORGANIZATIONS_LATER =
-    'Shared organization libraries arrive in a later update. Your reports stay on this computer.';
+  // The same once the project is known to have organizations.
+  const ORGANIZATION_LEAD =
+    'Sign in with GitHub to share your findings and reports with everyone in your organization, and to see theirs. Without signing in, everything stays on this computer.';
   const WAITING = 'Finish signing in with GitHub in your browser…';
   const FINISHING = 'Finishing your sign-in…';
   const COPIED = 'Sign-in link copied.';
@@ -127,6 +132,9 @@
   // Continue is held for CONTINUE_HOLD_MS after the confirmation opens; holdTurn ends an older hold.
   let continueHeld = false;
   let holdTurn = 0;
+  // Who is told each status that is shown (the seam's onStatus), and whether the seam is there.
+  const listeners = new Set();
+  let published = false;
 
   /**
    * A GET, or a POST of `body`, to the local server. Rejects with the server's error text, carrying
@@ -200,7 +208,7 @@
   /**
    * Signed in, but the library could not confirm the membership yet (its read failed), or, for a
    * GitHub sign-in, which library the project runs is not known yet. A GitHub sign-in on a 0004
-   * project has no library membership to confirm in this version, so it is never checked again here.
+   * project has organizations instead of a library membership, which shared-organizations.js checks.
    */
   const unconfirmed = value =>
     stateOf(value) === 'signed_in' &&
@@ -251,8 +259,12 @@
     const signIn = !github && (state === 'signed_out' || state === 'code_sent');
     const signedIn = state === 'signed_in' && !consent;
     // Signing in is not possible here until a project is configured: only the setup help shows.
-    $('shared-library-lead').hidden = state === 'off';
-    if (github) $('shared-library-lead').textContent = GITHUB_LEAD;
+    // Signed in on a project with organizations, the identity line says what is shared.
+    $('shared-library-lead').hidden =
+      state === 'off' || (github && signedIn && status.schema === '0004');
+    if (github)
+      $('shared-library-lead').textContent =
+        status.schema === '0004' ? ORGANIZATION_LEAD : GITHUB_LEAD;
     $('shared-library-setup').hidden = state !== 'off';
     $('shared-library-config-error').textContent = text(status?.configError);
     $('shared-library-sign-in').hidden = !signIn;
@@ -290,9 +302,9 @@
         $('shared-library-identity').textContent = user
           ? `Signed in as ${user.name}${user.email && user.email !== user.name ? ` (${user.email})` : ''}`
           : `Signed in. ${CHECKING}`;
-      // Nothing syncs before the membership is confirmed (nor at all on a 0004 project yet).
+      // Nothing syncs before the membership is confirmed, nor in an organization without sharing.
       $('shared-library-last-sync').textContent =
-        checking || (github && !user) ? '' : lastSyncLine(status);
+        checking || (github && !user) || !publishing(status) ? '' : lastSyncLine(status);
     }
     // Reports saved before signing in with "Share only new reports": not shared, so not listed.
     const unshared = status?.active === true ? whole(status.unshared) : 0;
@@ -314,7 +326,7 @@
         `Shared reports are stored in the Supabase project ${project}. Deleting one removes it from the library for every member, but copies may remain in that project’s backups.`;
     // A GitHub sign-in stored here can be ended even while another one is in progress.
     $('shared-library-account').hidden = !(state === 'signed_in' || remedy || person);
-    $('shared-library-sync').hidden = status?.active !== true;
+    $('shared-library-sync').hidden = !publishing(status);
     const notice = text(status?.notice);
     // The identity line already says the membership (or the GitHub account) is being checked.
     if (notice && !(checking && notice === CHECKING) && !(signedIn && saidAbove(notice, person)))
@@ -331,24 +343,84 @@
       renderFlow();
       renderWelcome();
       showPerson();
+      publish();
+      for (const listener of [...listeners]) listener(status);
     }
   }
 
   /** The identity line of a GitHub sign-in: the account, and what the library makes of it. */
   function githubIdentity(person, user) {
     const line = person ? `Signed in as ${handleWithId(person)}` : 'Signed in';
-    if (status.schema === '0004') return `${line}. ${ORGANIZATIONS_LATER}`;
+    if (status.schema === '0004')
+      return `Signed in as ${person ? handleOf(person) : 'this GitHub account'}. ${organizationLine(status.organization)}`;
     if (status.schema !== '0001') return `${line}. ${CHECKING_ACCOUNT}`;
     return user ? line : `${line}. ${CHECKING}`;
   }
 
+  /**
+   * What the open organization, or none, means for the reports of this computer (0004, the status's
+   * organization: lib/shared-library/organizations.cjs block()).
+   */
+  function organizationLine(organization) {
+    const active = organization?.active;
+    const name = text(active?.name);
+    if (!name) {
+      if (organization?.state === 'checking') return 'Checking your organizations…';
+      const list = Array.isArray(organization?.list) ? organization.list : [];
+      return organization?.state === 'ready' && !list.length && organization.canCreate !== true
+        ? 'You are not in an organization yet. Ask an administrator to add you. Your reports stay on this computer.'
+        : 'You are not using an organization, so your reports stay on this computer.';
+    }
+    const lines = {
+      later: `${name} is open. Sharing reports with ${name} arrives in a later update. Your reports stay on this computer.`,
+      ask: `Choose whether to share the reports you save on this computer with ${name}.`,
+      on: `New reports from this computer are shared with everyone in ${name}.`,
+      off: `Reports from this computer are not shared with ${name}. You can read what others share. Reports shared before stay there.`,
+      viewer: `You are a viewer in ${name}: you can read its reports. Your own reports stay on this computer.`,
+      suspended: `${name} is suspended by the library owner. You can read its reports; new reports stay on this computer.`,
+    };
+    const line = Object.hasOwn(lines, organization.sharing)
+      ? lines[organization.sharing]
+      : `${name} is open.`;
+    return organization.state === 'offline' ? `${line} ${name} cannot be reached right now.` : line;
+  }
+
+  /** Whether this computer publishes reports: a member, and in an organization, with sharing on. */
+  const publishing = value =>
+    value?.active === true && (value.schema !== '0004' || value.organization?.sharing === 'on');
+
   /** Whether a GitHub status notice only repeats what the identity line says. */
   const saidAbove = (notice, person) =>
-    Boolean(person) &&
-    (notice === CHECKING ||
-      notice === CHECKING_ACCOUNT ||
-      notice ===
-        `Signed in as ${handleOf(person)}. Shared organization libraries arrive in a later update; your reports stay on this computer.`);
+    Boolean(person) && (notice === CHECKING || notice === CHECKING_ACCOUNT);
+
+  /**
+   * The seam for shared-organizations.js, only in the GitHub method: api(url, body) as here, but an
+   * answer that is a status is shown first (and told to onStatus's listeners); status() is the one
+   * shown now, and signIn starts a GitHub sign-in. A script that loads later finds the object; one
+   * that is already there hears the event.
+   */
+  function publish() {
+    if (published) return;
+    published = true;
+    window.ThreatlintSharedLibrary = Object.freeze({
+      api: async (url, body) => {
+        const data = await api(url, body);
+        const next = statusOf(data);
+        if (next) render(next);
+        return data;
+      },
+      status: () => status,
+      onStatus: listener => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      openDialog,
+      closeDialog,
+      reload: () => location.reload(),
+      signIn: startSignIn,
+    });
+    document.dispatchEvent(new CustomEvent('threatlint:shared-library-ready'));
+  }
 
   /**
    * The banner: the sign-in offer to a configured, signed-out desktop that has not dismissed it
@@ -411,10 +483,12 @@
   /** How many of the member's own reports the team library has not taken, from the Report library. */
   async function countUnpublished() {
     const note = $('shared-library-unpublished');
-    if (status?.active !== true) {
+    if (!publishing(status)) {
       note.hidden = true;
       return;
     }
+    const organization = status.schema === '0004' ? text(status.organization?.active?.name) : '';
+    const place = organization ? `${organization}’s library` : 'the team library';
     let page;
     try {
       page = await api('/api/library/reports?mine=1&limit=1');
@@ -431,11 +505,11 @@
     const subject = n => (n === 1 ? '1 of your reports is' : `${n} of your reports are`);
     let line;
     if (entries.length >= UNPUBLISHED_MAX)
-      line = `At least ${entries.length} of your reports are not in the team library or not up to date there.`;
+      line = `At least ${entries.length} of your reports are not in ${place} or not up to date there.`;
     else if (missing && stale)
-      line = `${subject(missing)} not in the team library and ${stale} ${stale === 1 ? 'is' : 'are'} not up to date there.`;
-    else if (stale) line = `${subject(stale)} not up to date in the team library.`;
-    else line = `${subject(missing)} not in the team library.`;
+      line = `${subject(missing)} not in ${place} and ${stale} ${stale === 1 ? 'is' : 'are'} not up to date there.`;
+    else if (stale) line = `${subject(stale)} not up to date in ${place}.`;
+    else line = `${subject(missing)} not in ${place}.`;
     note.textContent = `${line} Findings › Report library says why.`;
   }
 

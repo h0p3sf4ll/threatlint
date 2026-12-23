@@ -8,7 +8,7 @@
   window.ThreatlintWorkbenchReports = Object.freeze({ createReports });
 })(function createReports(env, shell) {
   const { el, renderReportMarkdown: safeMarkdown } = env.window.ThreatlintKernel;
-  const { document, window, setTimeout, clearTimeout } = env;
+  const { document, window, location, setTimeout, clearTimeout } = env;
   const {
     $,
     state,
@@ -123,6 +123,14 @@
     notice: '',
     // The same from the findings answer, shown in the Findings section.
     findingsNotice: '',
+    // Whether each answer says that this computer holds reports the open organization's library does
+    // not (its notHere), so its notice offers them; and whether the findings shown are this
+    // computer's own copy of a report that library does not have (onlyHere).
+    notHere: false,
+    findingsNotHere: false,
+    findingsOnlyHere: false,
+    // The This computer view of a desktop with an organization open, until the page loads again.
+    computer: false,
     facets: null,
     facetsSequence: 0,
     facetsPending: null,
@@ -141,12 +149,22 @@
   // Whether the library is shared with others: the web portal's, or a desktop Workbench signed in
   // to a team's library (shared-library.js). Owners, Only mine, Yours and the unpublished notice
   // follow it; deleting another member's report stays web-only (canDelete).
-  const shared = () => web() || profile?.shared === true;
+  // With an organization open, the This computer view is a local library: nothing in it is shared.
+  const shared = () => web() || (profile?.shared === true && !library.computer);
+  // The organization this page was loaded with ({ id, slug, name, role }), whose library the page
+  // shows, or null: none is open, or the team library has no organizations.
+  const organization = () =>
+    !web() && profile?.shared === true && text(profile.organization?.id)
+      ? profile.organization
+      : null;
+  // What every library request carries in the This computer view.
+  const place = () => (organization() && library.computer ? { on: 'computer' } : {});
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;
   const text = value => (typeof value === 'string' ? value.trim() : '');
   const reportTitle = report => text(report?.title) || text(report?.label) || 'Untitled report';
-  const libraryReaderUrl = id => `/api/library/reports/${encodeURIComponent(id)}`;
+  const libraryReaderUrl = (id, where = place()) =>
+    query(`/api/library/reports/${encodeURIComponent(id)}`, where);
   const clip = (value, max) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
   // What tells a row of a list from its neighbours. A report is its id, which no other report has.
   // A finding's report and id are not enough (a report may repeat a finding id, and the library
@@ -246,11 +264,13 @@
 
   /**
    * The owner line of a library report in a shared library: the owner's name and, when it is the
-   * viewer, Yours. A report of the viewer's own that names no owner (a desktop answered from this
+   * viewer, Yours. This computer's own copy of a report the open organization does not have names
+   * nobody (onlyHere). A report of the viewer's own that names no owner (a desktop answered from this
    * computer after the library signed it out) carries the viewer's name (else "You"), never
    * "Unknown owner".
    */
-  function ownerNodes(report) {
+  function ownerNodes(report, onlyHere = false) {
+    if (onlyHere) return [el('span', 'library-owner', 'On this computer only')];
     const name =
       text(report?.owner?.name) ||
       (report?.mine === true
@@ -372,6 +392,66 @@
   // ── The library: counts, findings table and report list ──
 
   /**
+   * A request to the library (GET /api/library/*). With an organization open its answers name the
+   * organization they are for; one for another organization, or none, is never shown as the open
+   * one's (another tab switched, or access was lost). The status then decides: when it names
+   * another organization than this page was loaded with, the page loads again with that one, so this
+   * cannot repeat for the same difference. Otherwise the request is sent once more. An answer
+   * without the key (no organizations, This computer) is taken as it is.
+   */
+  async function libraryRequest(url) {
+    const open = organization();
+    if (!open) return request(url);
+    const differs = answer =>
+      Boolean(answer) &&
+      typeof answer === 'object' &&
+      answer.organization !== undefined &&
+      (answer.organization?.id ?? null) !== open.id;
+    let refused = null;
+    const ask = async () => {
+      try {
+        return await request(url);
+      } catch (error) {
+        // The local server refuses (409) what it asked for one organization when another opened.
+        if (error?.status !== 409) throw error;
+        refused = error;
+        return { organization: null };
+      }
+    };
+    const answer = await ask();
+    if (!differs(answer)) return answer;
+    await confirmOpen(open);
+    refused = null;
+    const again = await ask();
+    if (!differs(again)) return again;
+    throw (
+      refused ||
+      new Error(
+        `The answer was not for ${open.name}, so it is not shown. Load the page again, or try again in a minute.`,
+      )
+    );
+  }
+
+  /**
+   * Returns while the status still names the organization this page was loaded with. Else the page
+   * loads again (a review that runs in this window would be stopped by that, so the page waits for
+   * its end: shared-organizations.js) and this throws.
+   */
+  let reloading = false;
+  async function confirmOpen(open) {
+    const status = await request('/api/shared-library', { cache: 'no-store' });
+    if ((status?.organization?.active?.id ?? null) === open.id) return;
+    if (state.running)
+      throw new Error(
+        `${open.name} is no longer open on this computer. The page loads again when the review that is running here ends.`,
+      );
+    // The page's lists ask together: one of them loads it again.
+    if (!reloading) location.reload();
+    reloading = true;
+    throw new Error(`${open.name} is no longer open on this computer. Loading the page again…`);
+  }
+
+  /**
    * After a change elsewhere (a review, an agent or a scan import finished): reloads the findings
    * count (the nav count and the page summary) and, while the Findings page is shown, checks its
    * two lists without moving the rows, pages or focus the reader has (checkList). Never rejects.
@@ -399,7 +479,7 @@
     const sequence = ++library.facetsSequence;
     const pending = (async () => {
       try {
-        const facets = await request('/api/library/facets');
+        const facets = await libraryRequest(query('/api/library/facets', place()));
         if (sequence !== library.facetsSequence) return;
         if (!facets || typeof facets !== 'object' || !Number.isInteger(facets.findings))
           throw new Error('the server answered without a findings count');
@@ -423,9 +503,21 @@
     return pending;
   }
 
+  /**
+   * Whether the open organization's library is shown on a computer that does not share with it (a
+   * viewer, no answer yet, sharing off, or suspended): a review run here never appears there.
+   */
+  const notSharing = () =>
+    Boolean(organization()) &&
+    !library.computer &&
+    profile.sharedLibrary?.organization?.sharing !== 'on';
+  const nothingShared = () =>
+    `There are no reports from ${organization().name} to show. Your own reports are under This computer.`;
+
   /** Where the library's findings and reports come from, as the page says it. */
   function libraryScope() {
     if (!shared()) return 'saved on this computer, from every workspace';
+    if (organization()) return `shared with everyone in ${organization().name}`;
     if (!web()) return 'shared with every member of your team’s library';
     const company = text(profile.user?.company?.name);
     return company ? `shared with everyone at ${company}` : 'saved to your personal profile';
@@ -471,10 +563,13 @@
     noun: 'finding',
     rowOf: findingIdentity,
     unique: false,
-    url: (offset, limit) => query('/api/library/findings', { ...findingFilters(), offset, limit }),
+    url: (offset, limit) =>
+      query('/api/library/findings', { ...findingFilters(), ...place(), offset, limit }),
     render: options => renderFindingsTable(options),
     received: page => {
       library.findingsNotice = clip(text(page.notice), UNPUBLISHED_REASON_MAX);
+      library.findingsNotHere = whole(page.notHere?.count) > 0;
+      library.findingsOnlyHere = page.onlyHere === true;
     },
     status: 'findings-status',
     refresh: 'findings-refresh',
@@ -486,11 +581,13 @@
     noun: 'report',
     rowOf: reportKey,
     unique: true,
-    url: (offset, limit) => query('/api/library/reports', { ...reportFilters(), offset, limit }),
+    url: (offset, limit) =>
+      query('/api/library/reports', { ...reportFilters(), ...place(), offset, limit }),
     render: options => renderReports(options),
     received: page => {
       library.unpublished = unpublishedFrom(page.unpublished);
       library.notice = clip(text(page.notice), UNPUBLISHED_REASON_MAX);
+      library.notHere = whole(page.notHere?.count) > 0;
     },
     status: 'library-status',
     refresh: 'library-refresh',
@@ -499,7 +596,7 @@
 
   /** One page of a list: the answer, which must hold an array under the list's key. */
   async function fetchPage(spec, offset, limit = PAGE_SIZE) {
-    const page = await request(spec.url(offset, limit));
+    const page = await libraryRequest(spec.url(offset, limit));
     if (!page || !Array.isArray(page[spec.key]))
       throw new Error(
         `the server answered without a ${spec.key} list. Reload the page; if this persists, the Workbench server is older than this page.`,
@@ -709,11 +806,75 @@
     void load();
   }
 
-  /** Mode-dependent controls: Only mine and the Owner column exist in a shared library only. */
+  /**
+   * Mode-dependent controls: Only mine and the Owner column exist in a shared library only, and the
+   * choice between the open organization's library and This computer only with one open.
+   */
   function applyMode() {
     $('findings-mine-filter').hidden = !shared();
     $('library-mine-filter').hidden = !shared();
     $('findings-owner-heading').hidden = !shared();
+    const open = organization();
+    $('library-place').hidden = !open;
+    if (!open) return;
+    for (const [id, pressed] of [
+      ['library-place-organization', !library.computer],
+      ['library-place-computer', library.computer],
+    ]) {
+      $(id).setAttribute('aria-pressed', String(pressed));
+      $(id).classList.toggle('active', pressed);
+    }
+    $('library-place-organization').textContent = open.name;
+    $('library-place-organization').title = open.name;
+  }
+
+  /**
+   * Shows the open organization's library, or the reports saved on this computer, on the whole
+   * Findings page. The rows of the one never stay under the other's name.
+   */
+  function showPlace(computer) {
+    if (!organization() || library.computer === computer) return;
+    library.computer = computer;
+    library.scope = null;
+    library.spotlight = '';
+    library.facets = null;
+    library.unpublished = [];
+    Object.assign(library, {
+      notice: '',
+      findingsNotice: '',
+      notHere: false,
+      findingsNotHere: false,
+      findingsOnlyHere: false,
+    });
+    for (const list of [library.findings, library.reports])
+      Object.assign(list, { items: [], total: 0, reported: 0, pages: 0, loaded: false });
+    renderLibrarySummary();
+    void reloadLibrary({ force: true });
+  }
+
+  /**
+   * An answer's notice in the element id, with the way to this computer's reports when the answer
+   * says that the organization's library lacks some. Unchanged, it is not written (nor read out)
+   * again.
+   */
+  const shownNotices = new Map();
+  function showNotice(id, notice, offer) {
+    const line = $(id);
+    const shown = `${offer ? 'offer' : 'only'} ${notice}`;
+    if (shownNotices.get(id) !== shown) {
+      shownNotices.set(id, shown);
+      line.textContent = notice;
+      if (offer)
+        line.append(
+          ' ',
+          button('Show this computer’s reports', 'text-button', () => {
+            showPlace(true);
+            // The button goes with its notice: the choice it made takes the focus.
+            $('library-place-computer').focus?.();
+          }),
+        );
+    }
+    line.hidden = !notice;
   }
 
   /**
@@ -778,6 +939,10 @@
       return;
     }
     const someReports = whole(library.facets?.reports) > 0 || library.reports.items.length > 0;
+    if (!someReports && notSharing()) {
+      empty.append(el('h3', '', 'No findings yet.'), el('p', '', nothingShared()));
+      return;
+    }
     empty.append(
       el('h3', '', someReports ? 'No structured findings yet.' : 'No findings yet.'),
       el(
@@ -827,7 +992,7 @@
     );
     if (shared()) {
       const owner = el('td');
-      owner.append(...ownerNodes(report));
+      owner.append(...ownerNodes(report, library.findingsOnlyHere));
       row.append(owner);
     }
     row.append(el('td', '', formatDate(report.createdAt)));
@@ -923,8 +1088,7 @@
     );
     $('library-unpublished').hidden = !entries.length;
     const notice = shared() ? library.notice : '';
-    if ($('library-notice').textContent !== notice) $('library-notice').textContent = notice;
-    $('library-notice').hidden = !notice;
+    showNotice('library-notice', notice, Boolean(notice && organization() && library.notHere));
   }
 
   /**
@@ -933,8 +1097,11 @@
    */
   function renderFindingsNotice() {
     const notice = shared() ? library.findingsNotice : '';
-    if ($('findings-notice').textContent !== notice) $('findings-notice').textContent = notice;
-    $('findings-notice').hidden = !notice;
+    showNotice(
+      'findings-notice',
+      notice,
+      Boolean(notice && organization() && library.findingsNotHere),
+    );
   }
 
   /** A report card's Read report button: its first. */
@@ -991,6 +1158,12 @@
         el('h3', '', 'No reports match these filters.'),
         el('p', '', 'Clear the search or choose All sources to see every saved report.'),
         button('Clear filters', 'button secondary', clearReportFilters),
+      );
+    } else if (notSharing()) {
+      empty.append(
+        el('span', 'empty-symbol', '▤'),
+        el('h3', '', 'No reports yet.'),
+        el('p', '', nothingShared()),
       );
     } else {
       empty.append(
@@ -1121,37 +1294,60 @@
     return card;
   }
 
-  /** Owners delete their own reports; in web mode, members who manage findings delete any. */
+  /**
+   * Owners delete their own reports; in web mode, members who manage findings delete any, and in an
+   * organization its administrators and analysts do. In the This computer view, and for a copy that
+   * is only here, whoever uses this computer deletes that copy.
+   */
   function canDelete(report) {
-    return report.mine === true || (web() && profile?.permissions?.manageFindings === true);
+    if (organization() && (library.computer || report.onlyHere === true)) return true;
+    return (
+      report.mine === true ||
+      (web() && profile?.permissions?.manageFindings === true) ||
+      (Boolean(organization()) && ['administrator', 'analyst'].includes(organization().role))
+    );
   }
 
   async function deleteReport(report, control) {
     const title = reportTitle(report);
     const company = web() && text(profile.user?.company?.name);
+    const open = organization();
+    // This computer's copy only: the organization's library is not asked.
+    const copyOnly = Boolean(open) && (library.computer || report.onlyHere === true);
     const owner =
       report.mine === false
         ? ` It was saved by ${text(report.owner?.name) || 'another member'}.`
         : '';
     const audience = company
       ? ` Everyone at ${company} loses access to it.`
-      : shared() && !web()
-        ? ' Every member of your team’s library loses access to it.'
-        : '';
+      : open
+        ? ` Everyone in ${open.name} loses access to it.`
+        : shared() && !web()
+          ? ' Every member of your team’s library loses access to it.'
+          : '';
     // A desktop with a team library it is not signed in to deletes only this computer's copy.
     const away =
       !shared() && profile?.sharedLibrary?.configured === true
-        ? ' If you shared it with your team library, it stays there until you sign in and delete it in the Report library.'
+        ? profile.sharedLibrary.schema === '0004'
+          ? ' If you shared it with an organization, it stays there until you open that organization and delete it in the Report library.'
+          : ' If you shared it with your team library, it stays there until you sign in and delete it in the Report library.'
         : '';
     if (
       !window.confirm(
-        `Delete "${title}" from the report library?${owner}${audience} Downloaded copies and tracker attachments will remain.${away}`,
+        copyOnly
+          ? `Delete "${title}"? This deletes the copy on this computer. If it was shared, ${open.name} keeps its copy. Downloaded copies and tracker attachments will remain.`
+          : `Delete "${title}" from the report library?${owner}${audience} Downloaded copies and tracker attachments will remain.${away}`,
       )
     )
       return;
     control.disabled = true;
     try {
-      await request(`/api/library/reports/${encodeURIComponent(report.id)}`, { method: 'DELETE' });
+      // The question named the organization: a page left open after a switch or a sign-out would
+      // delete something else (another library's report, or only this computer's copy).
+      if (open && !copyOnly) await confirmOpen(open);
+      await request(libraryReaderUrl(report.id, copyOnly ? { on: 'computer' } : {}), {
+        method: 'DELETE',
+      });
     } catch (error) {
       toast(`Could not delete "${title}": ${error.message}`, true);
       control.disabled = false;
@@ -1165,7 +1361,7 @@
       new CustomEvent('threatlint:report-deleted', { detail: { reportId: report.id } }),
     );
     forgetRunReport(report.id);
-    toast('Report deleted from the library.');
+    toast(copyOnly ? 'Report deleted from this computer.' : 'Report deleted from the library.');
     // The card goes with its Delete button: the next card (else the one before) takes the focus.
     const items = library.reports.items;
     const index = items.findIndex(item => item.id === report.id);
@@ -1246,7 +1442,7 @@
   }
 
   async function openReportUrl(url, options) {
-    const report = await request(url);
+    const report = await (url.startsWith('/api/library/') ? libraryRequest(url) : request(url));
     openReport(report, options);
   }
   /**
@@ -1329,6 +1525,22 @@
           : 'Automated format checks are not a security approval. Proposed fixes and tests require engineering review.',
       ),
     );
+    // An organization's library: why this computer's own copy is shown (onlyHere, or offline).
+    const notice = organization() ? clip(text(report.notice), UNPUBLISHED_REASON_MAX) : '';
+    if (notice) {
+      const note = el('p', 'report-shared-note', notice);
+      if (report.onlyHere === true)
+        note.append(
+          ' ',
+          button(
+            'Delete this copy…',
+            'text-button',
+            event => deleteReport(report, event.currentTarget),
+            `Delete this computer’s copy of ${reportTitle(report)}`,
+          ),
+        );
+      quality.append(note);
+    }
     if (foreign(report))
       quality.append(
         el(
@@ -1736,6 +1948,8 @@
       $(id).addEventListener('change', () => searchNow('reports', loadLibraryReports));
     $('library-more').addEventListener('click', () => void loadLibraryReports({ more: true }));
     $('library-refresh').addEventListener('click', () => refreshList(REPORTS, 'library-heading'));
+    $('library-place-organization').addEventListener('click', () => showPlace(false));
+    $('library-place-computer').addEventListener('click', () => showPlace(true));
     // Each visit to the Findings page reloads it: other members (web) and other views add reports.
     document.addEventListener('threatlint:view', event => {
       if (event.detail?.view === 'reports') void reloadLibrary();

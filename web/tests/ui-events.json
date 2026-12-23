@@ -146,6 +146,7 @@
         "scan-import.js",
         "scanners.js",
         "security-platform.js",
+        "shared-organizations.js",
         "specialist-workflows.js",
         "two-shell.js",
         "unified-workflows.js",
@@ -197,7 +198,11 @@
     "threatlint:integration-connected": {
       "kind": "notice",
       "summary": "An integration connected from its connect sub-card in Settings → Integrations: the server tested and saved it. The Integrations page closes the sub-card, marks the row Connected (a saved-connection provider also shows its connections) and shows a toast naming the integration.",
-      "dispatchers": ["management-connections.js", "scanners.js", "workbench-integration-settings.js"],
+      "dispatchers": [
+        "management-connections.js",
+        "scanners.js",
+        "workbench-integration-settings.js"
+      ],
       "listeners": ["management.js"],
       "detail": {
         "integration": "The integration id of the row, for example servicenow, semgrep, defectdojo or jira, or a saved-connection provider id, which names the row that holds it (bitbucket-server is the Bitbucket row).",
@@ -587,6 +592,16 @@
         "ui-shell-invariants.test.cjs"
       ]
     },
+    "threatlint:shared-library-ready": {
+      "kind": "notice",
+      "summary": "shared-library.js has shown the first status of a team library whose sign-in is GitHub's, and window.ThreatlintSharedLibrary (its requests, status and dialogs) is there for shared-organizations.js. Never sent with the email code, nor in the web portal.",
+      "dispatchers": ["shared-library.js"],
+      "listeners": ["shared-organizations.js"],
+      "detail": null,
+      "bubbles": false,
+      "repeats": "Once per page load at most.",
+      "pinnedBy": ["shared-library-ui.test.cjs", "shared-organizations-ui.test.cjs"]
+    },
     "threatlint:show-findings": {
       "kind": "command",
       "summary": "Shows the Findings page for a saved report: its findings, or its entry in the Report library. The scan import result and the DefectDojo / SonarQube review set cards send it instead of opening or downloading the report on the triage page.",
@@ -652,10 +667,7 @@
         "sessionId": "The report's workspace, else the open one."
       },
       "bubbles": false,
-      "pinnedBy": [
-        "ui-management-flows-invariants.test.cjs",
-        "ui-shell-invariants.test.cjs"
-      ]
+      "pinnedBy": ["ui-management-flows-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
     },
     "threatlint:toast": {
       "kind": "command",

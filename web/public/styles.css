@@ -7775,6 +7775,199 @@
   border: 0;
 }
 
+/* The organizations of a team library (shared-organizations.js): the header's menu and the dialog. */
+.organization-menu {
+  position: relative;
+  display: flex;
+  min-width: 70px;
+  max-width: 200px;
+}
+.organization-menu[hidden] {
+  display: none;
+}
+/* It shrinks with its place in the header, never over the next control. */
+.organization-menu-button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.organization-menu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.organization-menu-offline,
+.organization-menu-caret {
+  flex: none;
+  white-space: pre;
+}
+.organization-menu-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  width: max-content;
+  min-width: 240px;
+  max-width: min(340px, calc(100vw - 30px));
+  max-height: min(70vh, 480px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 18px 50px #0009;
+}
+.organization-menu-list[hidden] {
+  display: none;
+}
+.organization-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  padding: 9px 10px 9px 28px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.organization-menu-item:hover,
+.organization-menu-item:focus-visible {
+  background: var(--surface2);
+}
+.organization-menu-item[aria-checked="true"] {
+  position: relative;
+}
+.organization-menu-item[aria-checked="true"]::before {
+  content: "✓";
+  position: absolute;
+  left: 10px;
+  color: var(--accent);
+}
+.organization-menu-note,
+.organization-choice-note {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.organization-menu-separator {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--border);
+}
+/* The header with the organization in it: what says least makes room for it. */
+.topbar-actions:has(#organization-header:not([hidden])) {
+  gap: 12px;
+  min-width: 0;
+}
+.topbar-actions:has(#organization-header:not([hidden])) .workspace-button {
+  min-width: 0;
+}
+.topbar-actions:has(#organization-header:not([hidden])) .web-profile,
+.topbar-actions:has(#organization-header:not([hidden])) .avatar {
+  flex: none;
+}
+.topbar-actions:has(#organization-header:not([hidden])) .web-profile-name {
+  max-width: 130px;
+}
+@media (max-width: 1500px) {
+  .topbar-actions:has(#organization-header:not([hidden])) .mode-badge {
+    display: none;
+  }
+}
+@media (max-width: 1400px) {
+  .topbar-actions:has(#organization-header:not([hidden])) .web-profile-name {
+    display: none;
+  }
+  .organization-menu {
+    max-width: 160px;
+  }
+}
+@media (max-width: 1100px) {
+  .topbar:has(#organization-header:not([hidden])) {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+}
+/* The button can stand anywhere in the wrapped row, so the menu keeps to the window's edge. */
+@media (max-width: 740px) {
+  .topbar:has(#organization-header:not([hidden])) {
+    position: relative;
+  }
+  .organization-menu {
+    position: static;
+  }
+  .organization-menu-list {
+    top: calc(100% + 4px);
+    right: 15px;
+  }
+}
+#organization-title {
+  overflow-wrap: anywhere;
+}
+/* The page focuses it when the dialog opens, so that no key presses a button of it. */
+#organization-title:focus {
+  outline: none;
+}
+.organization-text {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.organization-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0;
+}
+.organization-list,
+.organization-choices {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+.organization-choices {
+  margin-top: 18px;
+}
+.organization-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: left;
+  white-space: normal;
+}
+.organization-choice-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#organization-lost-text,
+#organization-held-text,
+#organization-share-banner-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#organization-message:empty,
+#shared-library-lost:empty {
+  display: none;
+}
+.library-place {
+  margin-right: auto;
+}
+.library-place button {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── Scan import upload status ── */
 .scanimport-upload {
   margin: 0 21px 18px;

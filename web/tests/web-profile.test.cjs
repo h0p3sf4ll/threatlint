@@ -595,6 +595,47 @@ describe('Feature: a local Workbench learns at start whether it is signed in to 
       assert.equal(client.profile.sharedLibrary.schema, '0004');
     });
 
+    it('Scenario: Given a member of an open organization, whose user has a GitHub number and an empty email, when the profile is ready, then it is shared and names the organization', async () => {
+      const active = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
+      const user = { id: '583231', name: 'The Octocat', email: '' };
+      const { client } = local(
+        response(200, github({ schema: '0004', user, organization: { active } })),
+        { desktop: true },
+      );
+      await client.profile.ready;
+      assert.equal(client.profile.shared, true);
+      assert.deepEqual({ ...client.profile.user }, user);
+      assert.deepEqual({ ...client.profile.organization }, active);
+    });
+
+    it('Scenario: Given an organization that is open before its library is there, when the profile is ready, then it names the organization and is not shared', async () => {
+      const active = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
+      const answer = github({
+        schema: '0004',
+        user: null,
+        active: false,
+        organization: { active, sharing: 'later' },
+      });
+      const { client } = local(response(200, answer), { desktop: true });
+      await client.profile.ready;
+      assert.equal(client.profile.shared, false);
+      assert.equal(client.profile.organization.id, 'org_acme');
+    });
+
+    it('Scenario: Given a user with no email key, or no open organization, when the profile is ready, then the one is still refused and the other names none', async () => {
+      const { client } = local(
+        response(200, github({ schema: '0004', user: { id: '583231', name: 'The Octocat' } })),
+        { desktop: true },
+      );
+      await client.profile.ready;
+      assert.equal(client.profile.shared, false);
+      assert.equal(client.profile.user, null);
+      assert.equal(client.profile.organization, null);
+      const member = local(response(200, github({})), { desktop: true });
+      await member.client.profile.ready;
+      assert.equal(member.client.profile.organization, null, '0001 has no organization');
+    });
+
     it('Scenario: Given GitHub mode signed out, a sign-in in progress, or an email status that carries a person, when the profile is ready, then there is no person', async () => {
       for (const answer of [
         github({ state: 'signed_out', person: null, user: null, active: false, welcome: true }),

@@ -353,16 +353,13 @@ describe('Feature: a member signs in with GitHub through the Workbench', () => {
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).welcomedProject, HOST);
   });
 
-  it('Scenario: Given a project that runs the organizations schema, when octocat confirms, then they are signed in with the later-update notice, no membership is waited for, and nothing is published', async t => {
+  it('Scenario: Given a project that runs the organizations schema, when octocat confirms, then they are signed in with no notice of a later update, no membership is waited for, and nothing is published', async t => {
     const { harness, stub } = await githubWorkbench(t);
     const { confirmed } = await githubSignIn({ harness, stub }, OCTOCAT);
     assert.equal(confirmed.state, 'signed_in');
     assert.equal(confirmed.schema, '0004');
     assert.equal(confirmed.membership, 'none');
-    assert.equal(
-      confirmed.notice,
-      'Signed in as @octocat. Shared organization libraries arrive in a later update; your reports stay on this computer.',
-    );
+    assert.equal(confirmed.notice, undefined);
     assert.equal(confirmed.active, false);
     assert.equal(confirmed.consent, undefined);
     assertNoToken(stub, confirmed);

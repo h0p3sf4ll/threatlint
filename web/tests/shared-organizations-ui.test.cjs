@@ -1,0 +1,1199 @@
+'use strict';
+
+// The organizations of a team library on the page (web/public/shared-organizations.js): the
+// header's menu, the one dialog with its four parts, the notices in the page and in Settings, and
+// the checks the page makes by itself. Every scenario runs the real kernel, shared-library.js and
+// shared-organizations.js against the fake DOM, with the statuses GET /api/shared-library answers
+// (lib/shared-library/organizations.cjs block()) and the local server answered from a table.
+
+const assert = require('node:assert/strict');
+const { describe, it } = require('node:test');
+const {
+  DetailEvent,
+  createDocument,
+  descendants,
+  idsFromIndexHtml,
+  loadPublicScript,
+  publicSource,
+  response,
+  settle,
+} = require('./helpers/dom.cjs');
+
+const IDS = idsFromIndexHtml();
+const PROJECT = 'abcdefghijklmnopqrst.supabase.co';
+const STATUS = 'GET /api/shared-library';
+const ROUTE = name => `POST /api/shared-library/organizations/${name}`;
+const NOW = Date.parse('2026-12-20T10:00:00.000Z');
+const MINUTE = 60_000;
+
+const entry = (name, overrides = {}) => ({
+  id: `org_${name.toLowerCase()}`,
+  slug: name.toLowerCase(),
+  name,
+  role: 'analyst',
+  accepted: true,
+  opened: true,
+  createdAt: '2026-12-01T09:00:00Z',
+  addedAt: '2026-12-02T09:00:00Z',
+  addedBy: { githubId: '583231', login: 'octocat' },
+  ...overrides,
+});
+const ACME = entry('Acme');
+const BETA = entry('Beta', { role: 'administrator' });
+const INVITED = entry('Acme', { accepted: false, opened: false });
+const activeOf = ({ id, slug, name, role }) => ({ id, slug, name, role });
+
+/** A status on a project with organizations: signed in, none open, nothing to show by itself. */
+function status(organization = {}, overrides = {}) {
+  const open = organization.active;
+  return {
+    configured: true,
+    method: 'github',
+    schema: '0004',
+    project: PROJECT,
+    state: 'signed_in',
+    membership: 'none',
+    person: { githubId: '1', login: 'alice-acme', name: 'Alice' },
+    user: null,
+    active: false,
+    restricted: false,
+    organization: {
+      state: 'ready',
+      screen: null,
+      list: [],
+      canCreate: true,
+      notNow: false,
+      lost: null,
+      sharing: open ? 'later' : null,
+      earlier: 0,
+      waiting: 0,
+      stranded: 0,
+      syncedAt: NOW,
+      ...organization,
+      active: open ? activeOf(open) : null,
+    },
+    ...overrides,
+  };
+}
+const OPEN = (organization = {}) => status({ active: ACME, list: [ACME, BETA], ...organization });
+
+/**
+ * The page loaded with `first` as its status. `table` answers "METHOD url" (a reply, or a function
+ * of the request). Unless the table says otherwise a refresh answers as the local server does: it
+ * asks the project (state.status) for { check: true } or when its last answer is over 5 minutes old,
+ * else it gives that answer again. store is the window's sessionStorage; other the id of another
+ * dialog that is open; early runs shared-organizations.js before shared-library.js; unread is a
+ * page whose own first read of the status (web-profile.js) failed.
+ */
+async function page(
+  first,
+  { table = {}, store = new Map(), other = '', web = false, early = false, unread = false } = {},
+) {
+  const document = createDocument({ ids: IDS, focusRules: true });
+  document.hidden = false;
+  const node = id => document.getElementById(id);
+  // The dialog's own elements, joined to it as in the markup.
+  const markup = publicSource('index.html');
+  const dialogMarkup = markup.slice(
+    markup.indexOf('id="organization-dialog"'),
+    markup.indexOf('</dialog>', markup.indexOf('id="organization-dialog"')),
+  );
+  for (const [, id] of dialogMarkup.matchAll(/<button[^>]*\bid="([^"]+)"/gu))
+    node('organization-dialog').append(node(id));
+  for (const id of ['organization-menu', 'organization-header', 'organization-lost'])
+    node(id).hidden = true;
+  document.querySelector = selector =>
+    selector === 'dialog[open]'
+      ? node('organization-dialog').open
+        ? node('organization-dialog')
+        : other
+          ? node(other)
+          : null
+      : null;
+  const state = { status: first, now: NOW };
+  let served = first;
+  const refreshed = body => {
+    const at = served?.organization?.syncedAt;
+    if (body?.check === true) served = state.status;
+    else if (!at || state.now - at > 5 * MINUTE)
+      served = {
+        ...state.status,
+        organization: state.status.organization && {
+          ...state.status.organization,
+          syncedAt: state.now,
+        },
+      };
+    return response(served);
+  };
+  const toasts = [];
+  document.addEventListener('threatlint:toast', event => toasts.push(event.detail.message));
+  const requests = [];
+  const timers = [];
+  const confirmations = [];
+  let reloads = 0;
+  let uuids = 0;
+  const fetch = async (url, init = {}) => {
+    const request = {
+      name: `${init.method || 'GET'} ${url}`,
+      body: init.body === undefined ? undefined : JSON.parse(init.body),
+    };
+    requests.push(request);
+    const own = table[request.name];
+    if (own !== undefined) return typeof own === 'function' ? own(request) : own;
+    if (request.name === ROUTE('refresh')) return refreshed(request.body);
+    if (request.name === STATUS) {
+      served = state.status;
+      return response(served);
+    }
+    return response({ error: `unexpected ${request.name}` }, { status: 404 });
+  };
+  const window = Object.assign(new EventTarget(), {
+    ThreatlintProfile: {
+      web,
+      ready: Promise.resolve(),
+      sharedLibrary: unread ? null : first,
+      person: unread ? null : (first?.person ?? null),
+      organization: unread ? null : (first?.organization?.active ?? null),
+      fetch,
+    },
+    navigator: {},
+    crypto: { randomUUID: () => `00000000-0000-4000-8000-00000000000${(uuids += 1)}` },
+    sessionStorage: {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, String(value)),
+      removeItem: key => store.delete(key),
+    },
+    confirm: message => {
+      confirmations.push(message);
+      return state.confirm !== false;
+    },
+  });
+  const globals = {
+    document,
+    window,
+    fetch: () => assert.fail('the unbound global fetch was used'),
+    CustomEvent: DetailEvent,
+    Date: class extends Date {
+      static now() {
+        return state.now;
+      }
+    },
+    location: {
+      reload: () => {
+        reloads += 1;
+      },
+    },
+    setTimeout: (callback, ms) => {
+      const timer = { callback, ms };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: timer => {
+      if (timers.includes(timer)) timers.splice(timers.indexOf(timer), 1);
+    },
+  };
+  const scripts = ['shared-library.js', 'shared-organizations.js'];
+  for (const script of ['ui-kernel.js', ...(early ? scripts.toReversed() : scripts)])
+    loadPublicScript(script, globals);
+  await settle(8);
+  const p = {
+    state,
+    document,
+    window,
+    node,
+    requests,
+    timers,
+    confirmations,
+    toasts,
+    store,
+    reloads: () => reloads,
+    names: () => requests.map(request => request.name),
+    sent: name => requests.filter(request => request.name === name).map(request => request.body),
+    text: id => node(id).textContent,
+    shown: id => node(id).hidden === false,
+    open: () => node('organization-dialog').open === true,
+    parts: () =>
+      ['invitation', 'choose', 'create', 'share'].filter(
+        name => node(`organization-${name}`).hidden === false,
+      ),
+    click: async id => {
+      node(id).click();
+      await settle(8);
+    },
+    submit: async id => {
+      node(id).dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle(8);
+    },
+    key: async (key, target = document.activeElement) => {
+      const event = Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), {
+        key,
+      });
+      target.dispatchEvent(event);
+      await settle(3);
+      return event;
+    },
+    items: () => descendants(node('organization-menu'), item => item.localName === 'button'),
+    item: label =>
+      p.items().find(item => item.textContent.startsWith(label)) ||
+      assert.fail(`no menu item ${label}`),
+    choices: () => node('organization-list').children,
+    focus: async () => {
+      window.dispatchEvent(new Event('focus'));
+      await settle(8);
+    },
+    /** The shell says whether a review runs in this window. */
+    review: async running => {
+      document.dispatchEvent(new DetailEvent('threatlint:context', { detail: { running } }));
+      await settle(8);
+    },
+    /** Opens the menu and chooses the line that starts with label. */
+    choose: async label => {
+      await p.click('organization-menu-button');
+      p.item(label).click();
+      await settle(8);
+    },
+    /** Runs the page's next check of the membership. */
+    minute: async () => {
+      const due = timers.filter(timer => timer.ms === MINUTE);
+      for (const timer of due) timers.splice(timers.indexOf(timer), 1);
+      for (const timer of due) await timer.callback();
+      await settle(8);
+      return due.length;
+    },
+  };
+  return p;
+}
+const refused = (error, code, httpStatus = 409) =>
+  response({ error, code }, { status: httpStatus });
+
+describe('Feature: nothing of the organizations shows without them', () => {
+  for (const [what, first, options] of [
+    ['not configured', { configured: false, state: 'off' }],
+    [
+      'the email code',
+      {
+        configured: true,
+        project: PROJECT,
+        state: 'signed_in',
+        active: true,
+        user: { id: 'u', name: 'Alice', email: 'alice@example.com' },
+        organization: { active: ACME, list: [ACME] },
+      },
+    ],
+    ['a 0001 library', status({}, { schema: '0001', organization: undefined })],
+    ['signed out', status({}, { state: 'signed_out', person: null, organization: undefined })],
+    ['the web portal', OPEN(), { web: true }],
+  ])
+    it(`Scenario: Given ${what}, when the page loads, then there is no menu, dialog or notice, and nothing is asked`, async () => {
+      const p = await page(first, options);
+      assert.equal(p.shown('organization-header'), false);
+      assert.equal(p.open(), false);
+      assert.equal(p.node('organization-lost-text').textContent, '');
+      await p.focus();
+      assert.equal(await p.minute(), 0);
+      assert.deepEqual(
+        p.names().filter(name => name.includes('/organizations/')),
+        [],
+      );
+      assert.equal(p.reloads(), 0);
+    });
+
+  it('Scenario: Given the markup, when a page without organizations loads, then the header’s item is hidden as a whole, so it takes no room there', () => {
+    assert.match(
+      publicSource('index.html'),
+      /<span class="organization-menu" id="organization-header" hidden/u,
+    );
+  });
+});
+
+describe('Feature: it waits for shared-library.js to announce its status', () => {
+  it('Scenario: Given this script runs first, when threatlint:shared-library-ready comes, then the menu shows, and a second announcement changes nothing', async () => {
+    const p = await page(OPEN(), { early: true });
+    assert.equal(p.text('organization-menu-button'), 'Acme ▾');
+    p.document.dispatchEvent(new DetailEvent('threatlint:shared-library-ready'));
+    await p.click('organization-menu-button');
+    assert.equal(p.shown('organization-menu'), true, 'one click listener, so it stays open');
+  });
+});
+
+describe('Feature: the header names the open organization and holds its menu', () => {
+  for (const [what, first, label] of [
+    ['Acme open', OPEN(), 'Acme ▾'],
+    ['Acme open and the project not reachable', OPEN({ state: 'offline' }), 'Acme (offline) ▾'],
+    ['"Not now"', status({ notNow: true, list: [ACME] }), 'No organization ▾'],
+    ['a name with markup', OPEN({ active: { ...ACME, name: '<img onerror>' } }), '<img onerror> ▾'],
+  ])
+    it(`Scenario: Given ${what}, when the page loads, then the button says "${label}" as text`, async () => {
+      const p = await page(first);
+      const button = p.node('organization-menu-button');
+      assert.equal(p.shown('organization-header'), true);
+      assert.equal(button.textContent, label);
+      assert.equal(
+        button.children[0].textContent,
+        label.replace(/ \(offline\)| ▾/gu, ''),
+        'only the name is shortened',
+      );
+      assert.equal(descendants(button, item => item.localName === 'img').length, 0);
+    });
+
+  it('Scenario: Given Acme open and an invitation, when the menu opens, then it lists the organizations with the open one checked, and what can be done', async () => {
+    const gamma = entry('Gamma', { accepted: false });
+    const p = await page(OPEN({ list: [ACME, BETA, gamma], sharing: 'ask' }), {
+      store: new Map([['threatlint.organization-share-asked', ACME.id]]),
+    });
+    await p.click('organization-menu-button');
+    assert.deepEqual(
+      p.items().map(item => item.textContent),
+      [
+        'AcmeAnalyst',
+        'BetaAdministrator',
+        'GammaInvitation',
+        'Create organization…',
+        'Check for invitations…',
+        'Share reports from this computer…',
+        'Leave Acme…',
+        'Sign out',
+      ],
+    );
+    assert.deepEqual(
+      p.items().map(item => [item.getAttribute('role'), item.getAttribute('aria-checked')]),
+      [
+        ['menuitemradio', 'true'],
+        ['menuitemradio', 'false'],
+        ...Array.from({ length: 6 }, () => ['menuitem', null]),
+      ],
+    );
+    assert.equal(p.node('organization-menu-button').getAttribute('aria-expanded'), 'true');
+  });
+
+  it('Scenario: Given no organization to create, open or share with, when the menu opens, then those lines are not there', async () => {
+    const none = await page(status({ canCreate: false }));
+    await none.click('organization-menu-button');
+    assert.deepEqual(
+      none.items().map(item => item.textContent),
+      ['Check for invitations…', 'Sign out'],
+    );
+    for (const sharing of ['later', 'viewer', 'suspended']) {
+      const p = await page(OPEN({ sharing }));
+      await p.click('organization-menu-button');
+      assert.equal(
+        p.items().some(item => item.textContent.startsWith('Share')),
+        false,
+        sharing,
+      );
+    }
+  });
+
+  it('Scenario: Given the keyboard, when the menu is used, then the arrows move and wrap, Home and End jump, and Escape and Tab close it', async () => {
+    const p = await page(OPEN());
+    const button = p.node('organization-menu-button');
+    button.focus();
+    await p.key('ArrowDown');
+    const focused = () => p.items().indexOf(p.document.activeElement);
+    const last = p.items().length - 1;
+    assert.equal(focused(), 0);
+    for (const [key, at] of [
+      ['ArrowDown', 1],
+      ['ArrowUp', 0],
+      ['ArrowUp', last],
+      ['ArrowDown', 0],
+      ['End', last],
+      ['Home', 0],
+    ]) {
+      await p.key(key);
+      assert.equal(focused(), at, key);
+    }
+    await p.key('Escape');
+    assert.equal(p.shown('organization-menu'), false);
+    assert.equal(p.document.activeElement, button);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    await p.key('ArrowUp');
+    assert.equal(focused(), last, 'opened from the end');
+    const tab = await p.key('Tab');
+    assert.equal(p.shown('organization-menu'), false);
+    assert.equal(tab.defaultPrevented, false, 'the focus moves on as always');
+  });
+
+  it('Scenario: Given the menu open, when something else is clicked, then it closes', async () => {
+    const p = await page(OPEN());
+    await p.click('organization-menu-button');
+    p.node('main').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    p.document.dispatchEvent(new Event('pointerdown'));
+    assert.equal(p.shown('organization-menu'), false);
+  });
+
+  it('Scenario: Given Acme open, when Beta is chosen, then it is opened and the page loads again; when Acme is, then nothing is sent', async () => {
+    const p = await page(OPEN(), { table: { [ROUTE('open')]: response(OPEN({ active: BETA })) } });
+    await p.click('organization-menu-button');
+    p.item('Acme').click();
+    await settle(5);
+    assert.deepEqual(p.sent(ROUTE('open')), []);
+    await p.click('organization-menu-button');
+    p.item('Beta').click();
+    p.item('Beta').click();
+    await settle(8);
+    assert.deepEqual(p.sent(ROUTE('open')), [{ organization: BETA.id }], 'one request');
+    assert.equal(p.reloads(), 1);
+  });
+
+  it('Scenario: Given Leave Acme, when it is confirmed, then the question says what stays, it is sent, and the page loads again; when not, then nothing is sent', async () => {
+    const p = await page(OPEN(), { table: { [ROUTE('leave')]: response(status()) } });
+    p.state.confirm = false;
+    await p.click('organization-menu-button');
+    p.item('Leave Acme…').click();
+    await settle(5);
+    assert.equal(
+      p.confirmations[0],
+      'Leave Acme? Reports you shared stay there, and count towards your limit. Delete those you do not want there first. Reports saved on this computer stay here.',
+    );
+    assert.deepEqual(p.sent(ROUTE('leave')), []);
+    p.state.confirm = true;
+    await p.click('organization-menu-button');
+    p.item('Leave Acme…').click();
+    await settle(8);
+    assert.deepEqual(p.sent(ROUTE('leave')), [{ organization: ACME.id }]);
+    assert.equal(p.reloads(), 1);
+  });
+
+  it('Scenario: Given the only administrator, when leaving is refused, then the dialog says why, the status is read again, and nothing loads again', async () => {
+    const reason = 'You are Acme’s only administrator. Make someone else an administrator first.';
+    const p = await page(OPEN(), { table: { [ROUTE('leave')]: refused(reason, 'last_admin') } });
+    await p.click('organization-menu-button');
+    p.item('Leave Acme…').click();
+    await settle(8);
+    assert.equal(p.open(), true);
+    assert.equal(p.text('organization-title'), 'You did not leave Acme');
+    assert.equal(p.text('organization-error'), reason);
+    assert.deepEqual(p.parts(), []);
+    assert.equal(p.names().at(-1), STATUS);
+    assert.equal(p.reloads(), 0);
+    assert.equal(p.node('organization-menu-button').disabled, false);
+  });
+
+  it('Scenario: Given a refusal of a choice in the menu, when its dialog closes, then the header button has the focus again', async () => {
+    const p = await page(OPEN(), { table: { [ROUTE('open')]: refused('No.', 'not_member', 403) } });
+    let before;
+    const opened = p.node('organization-dialog').showModal;
+    p.node('organization-dialog').showModal = function showModal() {
+      // A browser gives the focus back to what had it when the dialog opened.
+      before = p.document.activeElement;
+      return opened.call(this);
+    };
+    await p.choose('Beta');
+    assert.equal(p.text('organization-title'), 'Beta was not opened');
+    assert.equal(
+      p.node('organization-dialog').getAttribute('aria-describedby'),
+      'organization-error',
+    );
+    assert.equal(before?.id, 'organization-menu-button');
+  });
+
+  it('Scenario: Given a choice in the menu, when it takes a while, then a message says what is happening', async () => {
+    const p = await page(OPEN(), { table: { [ROUTE('open')]: () => new Promise(() => {}) } });
+    await p.choose('Beta');
+    assert.deepEqual(p.toasts, ['Opening Beta…']);
+    assert.equal(p.open(), false);
+  });
+
+  it('Scenario: Given the menu open, when the organizations go (a sign-in started in another window), then it closes', async () => {
+    const p = await page(OPEN());
+    await p.click('organization-menu-button');
+    p.state.status = status({}, { state: 'signing_in', organization: undefined });
+    await p.minute();
+    assert.equal(p.shown('organization-menu'), false);
+    assert.equal(p.shown('organization-header'), false);
+    assert.equal(p.reloads(), 0, 'nothing is decided during a sign-in');
+  });
+
+  it('Scenario: Given Sign out, when it is chosen, then the sign-in ends and the page loads again', async () => {
+    const out = status({}, { state: 'signed_out', person: null, organization: undefined });
+    const p = await page(OPEN(), {
+      table: { 'POST /api/shared-library/sign-out': response(out) },
+    });
+    await p.click('organization-menu-button');
+    p.item('Sign out').click();
+    await settle(8);
+    assert.deepEqual(p.sent('POST /api/shared-library/sign-out'), [{}]);
+    assert.equal(p.reloads(), 1);
+  });
+});
+
+describe('Feature: the dialog opens by itself on what the status asks for', () => {
+  for (const [screen, list, title] of [
+    ['invitation', [INVITED], 'Join Acme?'],
+    ['choose', [ACME, BETA], 'Choose your organization'],
+    ['create', [], 'Create your organization'],
+  ])
+    it(`Scenario: Given the screen ${screen}, when the page loads, then only that part shows, and no key can press its buttons`, async () => {
+      const p = await page(status({ screen, list }));
+      assert.equal(p.open(), true);
+      assert.deepEqual(p.parts(), [screen]);
+      assert.equal(p.text('organization-title'), title);
+      assert.equal(p.text('organization-not-now'), 'Not now');
+      assert.equal(p.document.activeElement?.id, 'organization-title');
+      assert.equal(
+        p.node('organization-dialog').getAttribute('aria-describedby'),
+        screen === 'invitation' ? 'organization-invitation-text' : null,
+      );
+    });
+
+  it('Scenario: Given Create organization, when it is chosen from the menu, then the name can be typed at once', async () => {
+    const p = await page(OPEN());
+    await p.choose('Create organization…');
+    assert.deepEqual(p.parts(), ['create']);
+    assert.equal(p.document.activeElement?.id, 'organization-name');
+  });
+
+  it('Scenario: Given the dialog open, when the status has no organizations any more, then it closes', async () => {
+    const p = await page(status({ screen: 'choose', list: [ACME] }));
+    p.state.status = status({}, { state: 'signing_in', organization: undefined });
+    p.state.now += 6 * MINUTE;
+    await p.focus();
+    assert.equal(p.open(), false);
+  });
+
+  it('Scenario: Given a page that was loaded signed out, when a sign-in ends on it, then nothing opens before it loads again', async () => {
+    const p = await page(
+      status({}, { state: 'signed_out', person: null, organization: undefined }),
+    );
+    p.state.status = status({ screen: 'choose', list: [ACME] });
+    await p.window.ThreatlintSharedLibrary.api('/api/shared-library');
+    await settle(8);
+    assert.equal(p.shown('organization-header'), true);
+    assert.equal(p.open(), false);
+  });
+
+  it('Scenario: Given "Not now" was chosen before, when the list is opened from Settings, then the button only closes it', async () => {
+    const p = await page(status({ notNow: true, list: [ACME] }));
+    await p.click('shared-library-choose-organization');
+    assert.deepEqual(p.parts(), ['choose']);
+    assert.equal(p.text('organization-not-now'), 'Close');
+    await p.click('organization-not-now');
+    assert.equal(p.open(), false);
+    assert.deepEqual(p.sent(ROUTE('not-now')), []);
+  });
+
+  it('Scenario: Given the person closed it with Escape, when statuses keep coming, then it stays closed on this page and nothing was answered', async () => {
+    const p = await page(status({ screen: 'choose', list: [ACME] }));
+    p.node('organization-dialog').close();
+    p.state.now += 6 * MINUTE;
+    await p.focus();
+    assert.equal(p.open(), false);
+    assert.deepEqual(p.sent(ROUTE('not-now')), []);
+    assert.equal(p.reloads(), 0);
+  });
+
+  it('Scenario: Given a GitHub sign-in dialog open, when the status asks for a screen, then nothing opens over it', async () => {
+    const p = await page(status({ screen: 'choose', list: [ACME] }), {
+      other: 'github-confirm-dialog',
+    });
+    assert.equal(p.open(), false);
+  });
+
+  it('Scenario: Given no screen, an organization open or a lost one, when the page loads, then nothing opens', async () => {
+    for (const first of [
+      OPEN(),
+      status({ notNow: true, list: [ACME] }),
+      status({ lost: { id: BETA.id, name: 'Beta' }, list: [ACME] }),
+      status({ state: 'checking', syncedAt: null }),
+    ]) {
+      const p = await page(first);
+      assert.equal(p.open(), false);
+    }
+  });
+
+  it('Scenario: Given an invitation found while the page is open, when the window takes the focus, then it shows', async () => {
+    const p = await page(status({ notNow: true }));
+    p.state.status = status({ notNow: true, screen: 'invitation', list: [INVITED] });
+    p.state.now += 6 * MINUTE;
+    await p.focus();
+    assert.deepEqual(p.parts(), ['invitation']);
+    assert.equal(p.open(), true);
+    assert.equal(p.text('organization-not-now'), 'Not now', 'a new invitation is answered');
+  });
+});
+
+describe('Feature: an invitation is accepted, declined or left for later', () => {
+  const first = (invitation = INVITED, more = {}) =>
+    status({ screen: 'invitation', list: [invitation], ...more });
+  const created = new Date('2026-12-01T09:00:00Z').toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  for (const [what, invitation, said] of [
+    [
+      'who added the person',
+      INVITED,
+      `@octocat added you to Acme as Analyst. Acme was created on ${created} (acme).`,
+    ],
+    [
+      'nobody known',
+      { ...INVITED, addedBy: null, role: 'viewer' },
+      `You were added to Acme as Viewer. Acme was created on ${created} (acme).`,
+    ],
+    [
+      'a person without a username',
+      { ...INVITED, addedBy: { githubId: '583231', login: '' }, createdAt: null, slug: null },
+      'GitHub account 583231 added you to Acme as Analyst.',
+    ],
+    [
+      'a name with markup',
+      { ...INVITED, name: '<img onerror>', createdAt: null, role: 'administrator' },
+      '@octocat added you to <img onerror> as Administrator.',
+    ],
+  ])
+    it(`Scenario: Given ${what}, when the invitation shows, then it says so as text`, async () => {
+      const p = await page(first(invitation));
+      const line = p.node('organization-invitation-text');
+      assert.equal(line.textContent, said);
+      assert.equal(descendants(line, item => item.localName === 'img').length, 0);
+    });
+
+  it('Scenario: Given an invitation, when Accept is clicked twice, then one request is sent, every button is off meanwhile, and the page loads again', async () => {
+    let answer;
+    const p = await page(first(), {
+      table: { [ROUTE('accept')]: () => new Promise(resolve => (answer = resolve)) },
+    });
+    p.node('organization-accept').click();
+    p.node('organization-accept').click();
+    await settle(3);
+    for (const id of ['organization-accept', 'organization-decline', 'organization-not-now'])
+      assert.equal(p.node(id).disabled, true, id);
+    assert.equal(p.node('organization-menu-button').disabled, true);
+    assert.equal(p.text('organization-message'), 'Joining Acme…');
+    assert.equal(p.document.activeElement?.id, 'organization-title', 'the focus stays inside');
+    const cancel = new Event('cancel', { cancelable: true });
+    p.node('organization-dialog').dispatchEvent(cancel);
+    assert.equal(cancel.defaultPrevented, true, 'Escape waits for the answer');
+    answer(response(OPEN()));
+    await settle(8);
+    assert.deepEqual(p.sent(ROUTE('accept')), [{ organization: ACME.id }]);
+    assert.equal(p.reloads(), 1);
+  });
+
+  it('Scenario: Given a refused step, when it is answered, then the reason shows, the status is read again and the buttons work', async () => {
+    const p = await page(first(), {
+      table: { [ROUTE('accept')]: refused('This invitation has ended.', 'not_member') },
+    });
+    await p.click('organization-accept');
+    assert.equal(p.text('organization-error'), 'This invitation has ended.');
+    assert.equal(p.text('organization-message'), '', 'nothing is in progress');
+    assert.equal(p.names().at(-1), STATUS);
+    assert.equal(p.node('organization-accept').disabled, false);
+    assert.equal(p.reloads(), 0);
+    // It ended for good: the dialog goes on, and still says why.
+    p.state.status = status({ screen: 'create' });
+    await p.click('organization-accept');
+    assert.deepEqual(p.parts(), ['create']);
+    assert.equal(p.text('organization-error'), 'This invitation has ended.');
+  });
+
+  it('Scenario: Given Decline, when it is confirmed, then it is sent, nothing loads again, and the next screen shows', async () => {
+    const p = await page(first(), {
+      table: { [ROUTE('decline')]: response(status({ screen: 'choose', list: [BETA] })) },
+    });
+    p.state.confirm = false;
+    await p.click('organization-decline');
+    assert.match(p.confirmations[0], /^Decline the invitation to Acme\?/);
+    assert.deepEqual(p.sent(ROUTE('decline')), []);
+    p.state.confirm = true;
+    await p.click('organization-decline');
+    assert.deepEqual(p.sent(ROUTE('decline')), [{ organization: ACME.id }]);
+    assert.equal(p.reloads(), 0);
+    assert.deepEqual(p.parts(), ['choose']);
+  });
+
+  it('Scenario: Given two invitations, when one is picked from the list, then that one is accepted', async () => {
+    const gamma = entry('Gamma', { accepted: false, addedAt: '2026-12-05T09:00:00Z' });
+    const p = await page(first(INVITED, { list: [INVITED, gamma] }), {
+      table: { [ROUTE('accept')]: response(OPEN()) },
+    });
+    assert.equal(p.text('organization-title'), 'Join Gamma?', 'the last one first');
+    await p.click('organization-invitation-others');
+    assert.deepEqual(
+      p.choices().map(item => item.textContent),
+      ['AcmeInvitation', 'GammaInvitation'],
+    );
+    p.choices()[0].click();
+    await settle(3);
+    assert.equal(p.text('organization-title'), 'Join Acme?');
+    await p.click('organization-accept');
+    assert.deepEqual(p.sent(ROUTE('accept')), [{ organization: ACME.id }]);
+  });
+
+  it('Scenario: Given Not now, when it is chosen, then it is saved and the page loads again', async () => {
+    const p = await page(first(), {
+      table: { [ROUTE('not-now')]: response(status({ notNow: true })) },
+    });
+    await p.click('organization-not-now');
+    assert.deepEqual(p.sent(ROUTE('not-now')), [{}]);
+    assert.equal(p.reloads(), 1);
+  });
+
+  it('Scenario: Given an organization open, when an invitation is looked at from the menu, then the button only closes it: it never closes the open organization', async () => {
+    const gamma = entry('Gamma', { accepted: false });
+    const p = await page(OPEN({ list: [ACME, gamma] }));
+    await p.click('organization-menu-button');
+    p.item('Gamma').click();
+    await settle(3);
+    assert.deepEqual(p.parts(), ['invitation']);
+    assert.equal(p.text('organization-not-now'), 'Close');
+    await p.click('organization-not-now');
+    assert.equal(p.open(), false);
+    assert.deepEqual(p.sent(ROUTE('not-now')), []);
+  });
+});
+
+describe('Feature: an organization is created once, however often it is tried', () => {
+  it('Scenario: Given a failure, when the same name is sent again, then the request id is the same, and another name gets a new one', async () => {
+    let answer = refused('The team library cannot be reached.', 'library_unavailable', 503);
+    const p = await page(status({ screen: 'create' }), {
+      table: { [ROUTE('create')]: () => answer },
+    });
+    const name = p.node('organization-name');
+    name.value = ' Acme ';
+    await p.submit('organization-create');
+    assert.equal(p.text('organization-error'), 'The team library cannot be reached.');
+    assert.equal(p.document.activeElement, name);
+    assert.equal(name.value, ' Acme ', 'what was typed stays');
+    await p.submit('organization-create');
+    name.value = 'Beta';
+    answer = response(status({ active: BETA, list: [BETA] }));
+    await p.submit('organization-create');
+    const [one, two, three] = p.sent(ROUTE('create'));
+    assert.deepEqual([one.name, two.name, three.name], ['Acme', 'Acme', 'Beta']);
+    assert.equal(one.request, two.request);
+    assert.notEqual(two.request, three.request);
+    assert.equal(p.reloads(), 1);
+  });
+
+  it('Scenario: Given no name or one that is too long, when Create is pressed, then it says so and nothing is sent', async () => {
+    const p = await page(status({ screen: 'create' }));
+    await p.submit('organization-create');
+    assert.equal(p.text('organization-error'), 'Enter a name for your organization.');
+    p.node('organization-name').value = 'x'.repeat(81);
+    await p.submit('organization-create');
+    assert.equal(p.text('organization-error'), 'Use a name of at most 80 characters.');
+    // A woman technologist: two emoji and an invisible joiner between them.
+    for (const name of ['Acme \u{1F469}\u200D\u{1F4BB}', 'Ac\u202Eme']) {
+      p.node('organization-name').value = name;
+      await p.submit('organization-create');
+      assert.match(p.text('organization-error'), /^This name contains a character that cannot/);
+    }
+    assert.deepEqual(p.sent(ROUTE('create')), []);
+  });
+});
+
+describe('Feature: the share question', () => {
+  const ask = (more = {}, overrides = {}) => ({
+    ...OPEN({ sharing: 'ask', ...more }),
+    ...overrides,
+  });
+
+  it('Scenario: Given an organization just opened, when the page loads, then the question shows once in this window, and later in a banner', async () => {
+    const p = await page(ask({ earlier: 3 }));
+    assert.deepEqual(p.parts(), ['share']);
+    assert.equal(p.text('organization-title'), 'Share reports with Acme?');
+    assert.equal(
+      p.text('organization-share-text'),
+      `Reports of the work you start on this computer from now on can be shared with everyone in Acme. They are stored in the Supabase project ${PROJECT}.`,
+    );
+    assert.equal(p.text('organization-share-earlier'), 'Share new reports and the 3 earlier ones');
+    const again = await page(ask(), { store: p.store });
+    assert.equal(again.open(), false);
+    assert.equal(again.shown('organization-share-banner'), true);
+    assert.equal(
+      again.text('organization-share-banner-text'),
+      'Choose whether to share the reports you save on this computer with Acme.',
+    );
+    await again.click('organization-share-banner-choose');
+    assert.deepEqual(again.parts(), ['share']);
+    again.node('organization-dialog').close();
+    await again.click('organization-share-banner-dismiss');
+    assert.equal(again.shown('organization-share-banner'), false);
+    assert.deepEqual(again.sent(ROUTE('share')), [], 'closing it is no answer');
+  });
+
+  for (const [id, share, earlier] of [
+    ['organization-share-new', true, false],
+    ['organization-share-earlier', true, true],
+    ['organization-share-none', false, false],
+  ])
+    it(`Scenario: Given the question, when ${id} is chosen, then that answer is sent for Acme and the page loads again`, async () => {
+      const p = await page(ask({ earlier: 1 }), {
+        table: { [ROUTE('share')]: response(OPEN({ sharing: share ? 'on' : 'off' })) },
+      });
+      assert.equal(p.text('organization-share-earlier'), 'Share new reports and the earlier one');
+      await p.click(id);
+      assert.deepEqual(p.sent(ROUTE('share')), [{ organization: ACME.id, share, earlier }]);
+      assert.equal(p.reloads(), 1);
+    });
+
+  it('Scenario: Given an answer already given, when it is changed, then the dialog says the one in force and offers only what differs', async () => {
+    const said = async more => {
+      const p = await page(OPEN(more));
+      await p.click('shared-library-choose-sharing');
+      assert.equal(p.document.activeElement?.id, 'organization-title');
+      assert.equal(
+        p.node('organization-dialog').getAttribute('aria-describedby'),
+        'organization-share-text',
+      );
+      return {
+        title: p.text('organization-title'),
+        text: p.text('organization-share-text'),
+        choices: ['new', 'earlier', 'none']
+          .filter(name => p.shown(`organization-share-${name}`))
+          .map(name => p.text(`organization-share-${name}`)),
+      };
+    };
+    const on = await said({ sharing: 'on', earlier: 3 });
+    assert.equal(on.title, 'Sharing reports with Acme');
+    assert.equal(
+      on.text,
+      `New reports from this computer are shared now with everyone in Acme. They are stored in the Supabase project ${PROJECT}. If you stop, reports shared before stay there.`,
+    );
+    assert.deepEqual(on.choices, [
+      'Also share the 3 earlier ones',
+      'Stop sharing from this computer',
+    ]);
+    const off = await said({ sharing: 'off', earlier: 1 });
+    assert.equal(off.title, 'Share reports with Acme?');
+    assert.match(off.text, /^Reports from this computer are not shared now\. Reports of the work/);
+    assert.equal(off.choices.length, 2);
+    assert.equal(off.choices.at(-1), 'Share new reports and the earlier one');
+  });
+
+  it('Scenario: Given the question open, when it can no longer be answered, then the dialog closes', async () => {
+    const p = await page(ask());
+    assert.equal(p.open(), true);
+    p.state.status = OPEN({ sharing: 'viewer' });
+    await p.minute();
+    assert.equal(p.open(), false);
+    assert.equal(p.reloads(), 0);
+  });
+
+  it('Scenario: Given no earlier report, or a computer someone else has used, when the question shows, then earlier reports are not offered', async () => {
+    const none = await page(ask());
+    assert.equal(none.shown('organization-share-earlier'), false);
+    assert.equal(none.shown('organization-share-restricted'), false);
+    const restricted = await page(ask({ earlier: 3 }, { restricted: true }));
+    assert.equal(restricted.shown('organization-share-earlier'), false);
+    assert.equal(restricted.shown('organization-share-restricted'), true);
+  });
+
+  it('Scenario: Given each answer, when the page loads, then Settings offers to choose, or to change it, only where it can be answered', async () => {
+    for (const [sharing, label] of [
+      ['ask', 'Choose…'],
+      ['on', 'Change…'],
+      ['off', 'Change…'],
+      ['later', ''],
+      ['viewer', ''],
+      ['suspended', ''],
+    ]) {
+      const p = await page(OPEN({ sharing }));
+      assert.equal(p.shown('shared-library-choose-sharing'), Boolean(label), sharing);
+      if (label) assert.equal(p.text('shared-library-choose-sharing'), label);
+      assert.equal(p.shown('organization-share-banner'), sharing === 'ask', sharing);
+    }
+  });
+
+  it('Scenario: Given reports made for other organizations, when the page loads, then Settings counts those that wait and those that cannot be shared', async () => {
+    const many = await page(OPEN({ waiting: 4, stranded: 2 }));
+    assert.equal(
+      many.text('shared-library-waiting'),
+      '4 reports made for your other organizations wait until you switch back to them.',
+    );
+    assert.equal(
+      many.text('shared-library-stranded'),
+      '2 reports made for an organization you are no longer in, or for another project, stay on this computer and cannot be shared.',
+    );
+    const one = await page(OPEN({ waiting: 1, stranded: 1 }));
+    assert.match(one.text('shared-library-waiting'), /^1 report .* waits until/);
+    assert.match(one.text('shared-library-stranded'), /^1 report .* stays on this computer/);
+    const none = await page(OPEN());
+    assert.equal(none.shown('shared-library-waiting'), false);
+    assert.equal(none.shown('shared-library-stranded'), false);
+  });
+});
+
+describe('Feature: lost access is said, and nothing opens by itself', () => {
+  it('Scenario: Given a lost organization, when the page loads, then the page and Settings say so and offer the others', async () => {
+    const p = await page(status({ lost: { id: ACME.id, name: 'Acme' }, list: [BETA] }));
+    const said = 'You no longer have access to Acme. Reports saved on this computer are unchanged.';
+    assert.equal(p.shown('organization-lost'), true);
+    assert.equal(p.text('organization-lost-text'), said);
+    assert.equal(p.text('shared-library-lost'), said);
+    assert.equal(p.open(), false);
+    await p.click('organization-lost-choose');
+    assert.deepEqual(p.parts(), ['choose']);
+    assert.equal(p.text('organization-lost-not-now'), 'Not now');
+  });
+
+  it('Scenario: Given a lost organization without a name, and nothing else to choose, when the page loads, then it says "this organization", whom to ask, and only Close is offered', async () => {
+    const p = await page(status({ lost: { id: ACME.id, name: null }, canCreate: false }), {
+      table: { [ROUTE('not-now')]: response(status({ notNow: true })) },
+    });
+    assert.match(p.text('organization-lost-text'), /access to this organization\./);
+    assert.match(
+      p.text('organization-lost-text'),
+      /To get access again, ask an administrator of this organization\.$/,
+    );
+    assert.equal(p.shown('organization-lost-choose'), false);
+    assert.equal(p.text('organization-lost-not-now'), 'Close');
+    await p.click('organization-lost-not-now');
+    assert.deepEqual(p.sent(ROUTE('not-now')), [{}]);
+    assert.equal(p.reloads(), 1);
+  });
+});
+
+describe('Feature: Check for invitations', () => {
+  it('Scenario: Given nothing new, when it is checked, then it says that a new sign-in may find one, and Sign in again starts it', async () => {
+    const started = status({}, { state: 'signing_in', organization: undefined });
+    const p = await page(OPEN(), {
+      table: { 'POST /api/shared-library/sign-in': response(started) },
+    });
+    p.state.now += 6 * MINUTE;
+    await p.choose('Check for invitations…');
+    assert.equal(p.text('organization-title'), 'Check for invitations');
+    assert.deepEqual(p.sent(ROUTE('refresh')), [{}]);
+    assert.equal(
+      p.text('organization-message'),
+      'Nothing new yet. If someone invited your GitHub username, sign in with GitHub again to pick it up.',
+    );
+    assert.equal(p.shown('organization-sign-in-again'), true);
+    await p.click('organization-sign-in-again');
+    assert.equal(p.open(), false);
+    assert.equal(p.sent('POST /api/shared-library/sign-in').length, 1);
+    assert.equal(p.reloads(), 0);
+  });
+
+  it('Scenario: Given an answer under 5 minutes old, when it is checked, then the page does not claim that it asked: it says when the list was read', async () => {
+    const p = await page(OPEN());
+    p.state.status = OPEN({ list: [ACME, entry('Gamma', { accepted: false })] });
+    p.state.now += 2 * MINUTE;
+    await p.choose('Check for invitations…');
+    const at = new Date(NOW).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    assert.equal(
+      p.text('organization-message'),
+      `Your invitations were last read at ${at}, and they are read at most every 5 minutes. Try again in a few minutes, or sign in with GitHub again to check now.`,
+    );
+    assert.equal(p.shown('organization-sign-in-again'), true);
+    p.state.now += 4 * MINUTE;
+    await p.choose('Check for invitations…');
+    assert.equal(p.text('organization-title'), 'Join Gamma?');
+  });
+
+  it('Scenario: Given an invitation, when it is checked from the create screen, then it shows', async () => {
+    const p = await page(status({ screen: 'create' }));
+    p.state.now += 6 * MINUTE;
+    p.state.status = status({ screen: 'invitation', list: [INVITED] });
+    await p.click('organization-create-check');
+    assert.deepEqual(p.parts(), ['invitation']);
+    assert.equal(p.text('organization-title'), 'Join Acme?');
+  });
+
+  it('Scenario: Given a project that cannot be reached, when it is checked, then it says so', async () => {
+    const p = await page(status({ screen: 'create' }));
+    p.state.status = status({ state: 'offline' });
+    p.state.now += 6 * MINUTE;
+    await p.click('organization-create-check');
+    assert.match(p.text('organization-message'), /cannot be reached right now/);
+    assert.equal(p.shown('organization-sign-in-again'), false);
+  });
+});
+
+describe('Feature: the page checks by itself, and loads again only for another organization', () => {
+  it('Scenario: Given a sync 4 or 6 minutes ago, when the window takes the focus, then only the older one asks again', async () => {
+    const p = await page(OPEN());
+    p.state.now += 4 * MINUTE;
+    await p.focus();
+    assert.deepEqual(p.sent(ROUTE('refresh')), []);
+    p.state.now += 2 * MINUTE;
+    await p.focus();
+    assert.deepEqual(p.sent(ROUTE('refresh')), [{}]);
+  });
+
+  it('Scenario: Given a page loaded before the project answered, when it loads, then it asks at once', async () => {
+    const p = await page(status({ state: 'checking', syncedAt: null }));
+    assert.deepEqual(p.sent(ROUTE('refresh')), [{}]);
+  });
+
+  it('Scenario: Given Acme open, when minutes pass, then the membership is checked while the page is visible, and not while it is hidden', async () => {
+    const p = await page(OPEN());
+    assert.equal(await p.minute(), 1);
+    assert.equal(await p.minute(), 1);
+    assert.deepEqual(p.sent(ROUTE('refresh')), [{ check: true }, { check: true }]);
+    p.document.hidden = true;
+    p.document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(await p.minute(), 0);
+    p.document.hidden = false;
+    p.document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(await p.minute(), 1);
+  });
+
+  it('Scenario: Given no organization open, when minutes pass, then nothing is checked', async () => {
+    const p = await page(status({ notNow: true, list: [ACME] }));
+    assert.equal(await p.minute(), 0);
+  });
+
+  it('Scenario: Given two tabs, when Beta is opened in one, then the other loads again at its next check, and the page it becomes does not', async () => {
+    const other = await page(OPEN());
+    other.state.status = OPEN({ active: BETA });
+    await other.minute();
+    assert.equal(other.reloads(), 1);
+    await other.focus();
+    assert.equal(other.reloads(), 1, 'once');
+    const next = await page(OPEN({ active: BETA }));
+    await next.minute();
+    assert.equal(next.reloads(), 0);
+  });
+
+  it('Scenario: Given access lost, when the check finds it, then the page loads again and the new page says so', async () => {
+    const p = await page(OPEN());
+    const lost = status({ lost: { id: ACME.id, name: 'Acme' }, list: [BETA] });
+    p.state.status = lost;
+    await p.minute();
+    assert.equal(p.reloads(), 1);
+    const next = await page(lost);
+    assert.equal(next.shown('organization-lost'), true);
+    assert.equal(next.reloads(), 0);
+  });
+
+  it('Scenario: Given any other change of the status, when a check answers, then the page does not load again', async () => {
+    const p = await page(OPEN());
+    for (const change of [
+      { state: 'offline' },
+      { sharing: 'on', earlier: 2 },
+      { active: { ...ACME, role: 'viewer', name: 'Acme Ltd' } },
+      { list: [ACME] },
+    ]) {
+      p.state.status = OPEN(change);
+      await p.minute();
+    }
+    assert.equal(p.reloads(), 0);
+    assert.equal(p.text('organization-menu-button'), 'Acme ▾');
+  });
+
+  it('Scenario: Given a check that fails, when the next minute comes, then it is tried again and nothing is said', async () => {
+    const p = await page(OPEN(), { table: { [ROUTE('refresh')]: refused('No.', 'x', 500) } });
+    await p.minute();
+    assert.equal(await p.minute(), 1);
+    assert.equal(p.open(), false);
+    assert.equal(p.reloads(), 0);
+  });
+
+  it('Scenario: Given two tabs, when the person signs out in one, then the other’s refused check reads the status and the page loads again', async () => {
+    const out = status({}, { state: 'signed_out', person: null, organization: undefined });
+    for (const ask of ['minute', 'focus']) {
+      const p = await page(OPEN(), {
+        table: { [ROUTE('refresh')]: refused('Signed out: sign in again.', 'not_signed_in') },
+      });
+      p.state.status = out;
+      p.state.now += 6 * MINUTE;
+      await p[ask]();
+      assert.equal(p.names().at(-1), STATUS);
+      assert.equal(p.reloads(), 1, ask);
+    }
+    const next = await page(out);
+    assert.equal(next.reloads(), 0);
+  });
+
+  it('Scenario: Given an old answer, or no organization open, when the page loads, then it asks at once; a fresh answer with one open is enough', async () => {
+    for (const [first, asked] of [
+      [OPEN({ syncedAt: NOW - 6 * MINUTE }), 1],
+      [status({ notNow: true, list: [ACME] }), 1],
+      [OPEN(), 0],
+    ]) {
+      const p = await page(first);
+      assert.equal(p.sent(ROUTE('refresh')).length, asked);
+    }
+  });
+
+  it('Scenario: Given a refresh that is not answered yet, when the window takes the focus again, then no second one is sent', async () => {
+    const p = await page(OPEN(), { table: { [ROUTE('refresh')]: () => new Promise(() => {}) } });
+    p.state.now += 6 * MINUTE;
+    await p.focus();
+    await p.focus();
+    assert.equal(p.sent(ROUTE('refresh')).length, 1);
+  });
+
+  it('Scenario: Given another person signed in elsewhere with the same organization open, when the check finds it, then the page loads again once', async () => {
+    const p = await page(OPEN());
+    const bob = { ...OPEN(), person: { githubId: '2', login: 'bob-acme', name: 'Bob' } };
+    p.state.status = bob;
+    await p.minute();
+    assert.equal(p.reloads(), 1);
+    const next = await page(bob);
+    await next.minute();
+    assert.equal(next.reloads(), 0);
+  });
+
+  it('Scenario: Given a page that could not read its status, when the status names Acme, then it loads again once in this window, and again only after a page that could', async () => {
+    const store = new Map();
+    assert.equal((await page(OPEN(), { store, unread: true })).reloads(), 1);
+    const again = await page(OPEN(), { store, unread: true });
+    await again.minute();
+    assert.equal(again.reloads(), 0, 'no loop');
+    assert.equal((await page(OPEN(), { store })).reloads(), 0);
+    assert.equal((await page(OPEN(), { store, unread: true })).reloads(), 1);
+    assert.equal((await page(status(), { unread: true })).reloads(), 0, 'nothing is missing');
+  });
+});
+
+describe('Feature: a page that loads again never stops a review that runs in it', () => {
+  const HELD = 'A review is running in this window, so the page loads again when the review ends.';
+
+  it('Scenario: Given a review running, when another window opens Beta, then the page says so and loads again once the review ends', async () => {
+    const p = await page(OPEN());
+    await p.review(true);
+    p.state.status = OPEN({ active: BETA, sharing: 'ask' });
+    await p.minute();
+    await p.minute();
+    assert.equal(p.reloads(), 0);
+    assert.equal(p.shown('organization-held'), true);
+    assert.equal(p.text('organization-held-text'), `Beta is open now. ${HELD}`);
+    assert.equal(p.open(), false, 'nothing opens over the review');
+    await p.review(true);
+    assert.equal(p.reloads(), 0);
+    await p.review(false);
+    await p.review(false);
+    assert.equal(p.reloads(), 1);
+  });
+
+  it('Scenario: Given a review running, when the person switches, signs out or leaves, then it is done, the page works on, and it loads again at the end', async () => {
+    const out = status({}, { state: 'signed_out', person: null, organization: undefined });
+    for (const [label, name, answer, now] of [
+      ['Beta', ROUTE('open'), OPEN({ active: BETA }), 'Beta is open now. '],
+      ['Leave Acme…', ROUTE('leave'), status(), 'No organization is open now. '],
+      ['Sign out', 'POST /api/shared-library/sign-out', out, 'You are signed out now. '],
+    ]) {
+      const p = await page(OPEN(), { table: { [name]: response(answer) } });
+      assert.equal(p.shown('organization-held'), false);
+      await p.review(true);
+      await p.choose(label);
+      assert.equal(p.sent(name).length, 1);
+      assert.equal(p.reloads(), 0, label);
+      assert.equal(p.text('organization-held-text'), now + HELD);
+      assert.equal(p.node('organization-menu-button').disabled, false);
+      await p.review(false);
+      assert.equal(p.reloads(), 1, label);
+    }
+  });
+
+  it('Scenario: Given an answer in the dialog while a review runs, when it is saved, then the dialog closes; and the page can be loaded at once', async () => {
+    const p = await page(OPEN({ sharing: 'ask' }), {
+      table: { [ROUTE('share')]: response(OPEN({ sharing: 'on' })) },
+    });
+    await p.review(true);
+    await p.click('organization-share-new');
+    assert.equal(p.open(), false);
+    assert.equal(p.text('organization-held-text'), HELD);
+    await p.choose('Create organization…');
+    assert.equal(p.open(), true, 'the page works on');
+    p.node('organization-dialog').close();
+    await p.click('organization-held-load');
+    assert.equal(p.reloads(), 1);
+  });
+});

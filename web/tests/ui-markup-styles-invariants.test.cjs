@@ -184,6 +184,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/aws-sign-in.js',
         '/codex-login.js',
         '/shared-library.js',
+        '/shared-organizations.js',
         '/scan-import.js',
         '/charts.js',
         '/insights.js',
@@ -420,8 +421,9 @@ describe('Feature: only the default view is visible when the page loads', () => 
 
   it('Scenario: Given every dialog when read then none is open', () => {
     const dialogs = INDEX.elements.filter(element => element.name === 'dialog');
-    // 15 with the GitHub sign-in's welcome, waiting and confirmation dialogs.
-    assert.equal(dialogs.length, 15);
+    // 16 with the GitHub sign-in's welcome, waiting and confirmation dialogs and the one of the
+    // organizations.
+    assert.equal(dialogs.length, 16);
     for (const dialog of dialogs) assert.equal(has(dialog, 'open'), false, attr(dialog, 'id'));
   });
 

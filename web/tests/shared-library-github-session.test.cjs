@@ -857,19 +857,15 @@ describe('Feature: an exchanged sign-in waits for the person to confirm it is th
 });
 
 describe('Feature: Continue stores the sign-in and asks the project which library it runs', () => {
-  it('Scenario: Given a 0004 project, when the person continues, then they are signed in with no library membership to check, the 0004 note, and the library stays on this computer', async t => {
+  it('Scenario: Given a 0004 project, when the person continues, then they are signed in with no library membership to check and nothing said about it (the page says what the organizations mean), and the library stays on this computer', async t => {
     const context = await setup(t);
     const status = await signedIn(context);
     const { stub, file } = context;
     assert.equal(status.state, 'signed_in');
     assert.equal(status.schema, '0004');
     assert.equal(status.membership, 'none');
-    assert.equal(status.notice, NOTICES.organizationsLater('@octocat'));
-    assert.equal(
-      status.notice,
-      'Signed in as @octocat. Shared organization libraries arrive in a later update; your reports stay on this computer.',
-    );
-    assert.notEqual(status.notice, NOTICES.checking);
+    assert.equal(status.notice, undefined);
+    assert.equal(NOTICES.organizationsLater, undefined);
     assert.deepEqual(status.person, { githubId: '583231', login: 'octocat', name: 'The Octocat' });
     assert.equal(status.organizations, 0);
     assert.equal(status.user, null);
@@ -1251,7 +1247,7 @@ describe('Feature: a 0004 project has no library membership to wait for', () => 
     await publisher.close();
     assert.equal(context.session.status().membership, 'none');
     assert.equal(notices.includes(NOTICES.checking), false);
-    assert.equal(context.session.status().notice, NOTICES.organizationsLater('@octocat'));
+    assert.equal(context.session.status().notice, undefined);
   });
 });
 

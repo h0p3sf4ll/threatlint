@@ -205,9 +205,6 @@ const NOTICES = Object.freeze({
   signedOut: 'Signed out: sign in again.',
   checking: 'Checking your membership of the library…',
   checkingAccount: 'Checking your account…',
-  /** A 0004 project: organizations come with a later version, so reports stay local. */
-  organizationsLater: who =>
-    `Signed in as ${who}. Shared organization libraries arrive in a later update; your reports stay on this computer.`,
 });
 /** After a sign-in whose membership read failed, it is read once more after this long. */
 const MEMBERSHIP_RETRY_MS = 1000;
@@ -1186,14 +1183,14 @@ function createSharedSession({
     };
   }
 
-  /** How the person is named in a text: @login, else their GitHub account number. */
-  const who = record => (record.login ? `@${record.login}` : `GitHub account ${record.githubId}`);
-
-  /** What the status says about a stored GitHub sign-in: the schema check, or the 0004 note. */
+  /**
+   * What the status says about a stored GitHub sign-in that is still being checked. On a 0004 project
+   * nothing: the page says what the status's organization means.
+   */
   function accountNotice(record, stored) {
     if (stored !== 'signed_in') return '';
     if (record.schema === null) return NOTICES.checkingAccount;
-    if (record.schema === '0004') return NOTICES.organizationsLater(who(record));
+    if (record.schema === '0004') return '';
     return record.member === null ? NOTICES.checking : '';
   }
 

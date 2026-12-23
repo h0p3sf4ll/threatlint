@@ -98,13 +98,17 @@ async function page({
     return typeof reply === 'function' ? reply(request) : reply;
   };
   const profile = { web, shared: first?.active === true, sharedLibrary: first, ready, fetch };
+  const window = {
+    ThreatlintProfile: profile,
+    ...(desktop ? { threatlintDesktop: {} } : {}),
+    navigator: clipboard ? { clipboard } : {},
+  };
+  // The seam's announcement for shared-organizations.js, which is not loaded here.
+  const announced = [];
+  document.addEventListener('threatlint:shared-library-ready', event => announced.push(event.type));
   loadPublicScript('shared-library.js', {
     document,
-    window: {
-      ThreatlintProfile: profile,
-      ...(desktop ? { threatlintDesktop: {} } : {}),
-      navigator: clipboard ? { clipboard } : {},
-    },
+    window,
     fetch: () => assert.fail('the unbound global fetch was used'),
     ...(now
       ? {
@@ -128,6 +132,8 @@ async function page({
   const node = id => document.getElementById(id);
   return {
     document,
+    window,
+    announced,
     node,
     requests,
     timers,
@@ -1283,8 +1289,6 @@ const OCTOCAT_MEMBER = {
 const WAITING = 'Finish signing in with GitHub in your browser…';
 const RESTRICTED =
   'Reports already on this computer were saved before you signed in here and stay on this computer.';
-const ORGANIZATIONS_LATER = (who = '@octocat') =>
-  `Signed in as ${who}. Shared organization libraries arrive in a later update; your reports stay on this computer.`;
 
 /** A GitHub-mode status: signed out, welcomed, nobody stored, by default. */
 function github(overrides = {}) {
@@ -2083,7 +2087,6 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         membership: 'none',
         person: OCTOCAT,
         user: null,
-        notice: ORGANIZATIONS_LATER(),
       });
       const p = await page({
         first: confirming(),
@@ -2410,7 +2413,6 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
               membership: 'none',
               person: OCTOCAT,
               user: null,
-              notice: ORGANIZATIONS_LATER(),
             }),
           ),
         },
@@ -2586,27 +2588,187 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
   });
 
   describe('Rule: Settings › Team library says what the library makes of the GitHub account', () => {
-    it('Scenario: Given a GitHub sign-in on a 0004 project, when the page loads, then it says organization libraries come later, once, with no sync and no membership checks', async () => {
-      const p = await page({
-        first: github({
-          state: 'signed_in',
-          schema: '0004',
-          membership: 'none',
-          person: OCTOCAT,
-          user: null,
-          notice: ORGANIZATIONS_LATER(),
-        }),
+    /** A status on a project with organizations; `organization` as organizations.cjs block() gives it. */
+    const onOrganizations = (organization, overrides = {}) =>
+      github({
+        state: 'signed_in',
+        schema: '0004',
+        membership: 'none',
+        person: OCTOCAT,
+        user: null,
+        ...(organization
+          ? {
+              organization: {
+                state: 'ready',
+                screen: null,
+                active: null,
+                list: [],
+                canCreate: true,
+                notNow: false,
+                lost: null,
+                sharing: null,
+                ...organization,
+              },
+            }
+          : {}),
+        ...overrides,
       });
+    const ACME = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
+
+    it('Scenario: Given a GitHub sign-in on a 0004 project, when the page loads, then it says where the reports stay, once, with no sync and no membership checks', async () => {
+      const p = await page({ first: onOrganizations(null) });
       assert.equal(
         p.node('shared-library-identity').textContent,
-        'Signed in as @octocat (GitHub account 583231). Shared organization libraries arrive in a later update. Your reports stay on this computer.',
+        'Signed in as @octocat. You are not using an organization, so your reports stay on this computer.',
       );
+      assert.equal(p.shown('shared-library-lead'), false, 'nobody signed in is asked to sign in');
       assert.equal(p.node('shared-library-status').textContent, '', 'not said twice');
       assert.equal(p.node('shared-library-last-sync').textContent, '');
       assert.equal(p.shown('shared-library-sync'), false);
       assert.equal(p.shown('shared-library-account'), true);
       assert.equal(p.timers.length, 0, 'no membership checks');
       assert.equal(p.node('web-profile-name').textContent, '@octocat');
+    });
+
+    for (const [what, organization, said] of [
+      [
+        'no organization and none to create',
+        { canCreate: false },
+        'You are not in an organization yet. Ask an administrator to add you. Your reports stay on this computer.',
+      ],
+      [
+        '"Not now"',
+        { notNow: true, list: [{ ...ACME, accepted: true }] },
+        'You are not using an organization, so your reports stay on this computer.',
+      ],
+      ['no answer of the project yet', { state: 'checking' }, 'Checking your organizations…'],
+      [
+        'Acme open before sharing exists',
+        { active: ACME, sharing: 'later' },
+        'Acme is open. Sharing reports with Acme arrives in a later update. Your reports stay on this computer.',
+      ],
+      [
+        'Acme open and no answer about sharing',
+        { active: ACME, sharing: 'ask' },
+        'Choose whether to share the reports you save on this computer with Acme.',
+      ],
+      [
+        'sharing on',
+        { active: ACME, sharing: 'on' },
+        'New reports from this computer are shared with everyone in Acme.',
+      ],
+      [
+        'sharing off',
+        { active: ACME, sharing: 'off' },
+        'Reports from this computer are not shared with Acme. You can read what others share. Reports shared before stay there.',
+      ],
+      [
+        'a viewer',
+        { active: { ...ACME, role: 'viewer' }, sharing: 'viewer' },
+        'You are a viewer in Acme: you can read its reports. Your own reports stay on this computer.',
+      ],
+      [
+        'a suspended organization',
+        { active: ACME, sharing: 'suspended' },
+        'Acme is suspended by the library owner. You can read its reports; new reports stay on this computer.',
+      ],
+      [
+        'an organization that cannot be reached',
+        { active: ACME, sharing: 'on', state: 'offline' },
+        'New reports from this computer are shared with everyone in Acme. Acme cannot be reached right now.',
+      ],
+      [
+        'a name with markup',
+        { active: { ...ACME, name: '<img onerror>' }, sharing: 'on' },
+        'New reports from this computer are shared with everyone in <img onerror>.',
+      ],
+    ])
+      it(`Scenario: Given ${what}, when the page loads, then Settings says what it means for this computer's reports, as text`, async () => {
+        const p = await page({ first: onOrganizations(organization) });
+        const line = p.node('shared-library-identity');
+        assert.equal(line.textContent, `Signed in as @octocat. ${said}`);
+        assert.equal(line.children.length, 0);
+      });
+
+    it('Scenario: Given an open organization, when the page loads, then Sync now, the last sync and the unpublished count show only while sharing is on', async () => {
+      for (const [sharing, publishes] of [
+        ['on', true],
+        ['ask', false],
+        ['off', false],
+        ['viewer', false],
+        ['suspended', false],
+      ]) {
+        const p = await page({
+          first: onOrganizations(
+            { active: ACME, sharing },
+            {
+              active: true,
+              user: { id: '583231', name: 'The Octocat', email: '' },
+              lastSync: MEMBER.lastSync,
+            },
+          ),
+          table: {
+            'GET /api/library/reports?mine=1&limit=1': response({
+              reports: [],
+              unpublished: [{ id: 'r1', title: 'One', reason: 'Too large' }],
+            }),
+          },
+        });
+        assert.equal(p.shown('shared-library-sync'), publishes, sharing);
+        assert.equal(p.node('shared-library-last-sync').textContent !== '', publishes, sharing);
+        assert.equal(p.shown('shared-library-unpublished'), publishes, sharing);
+        if (publishes)
+          assert.equal(
+            p.node('shared-library-unpublished').textContent,
+            '1 of your reports is not in Acme’s library. Findings › Report library says why.',
+          );
+      }
+    });
+
+    it('Scenario: Given the GitHub method, when the page loads, then the seam for shared-organizations.js is there and announced once, and with the email code it is not', async () => {
+      const first = onOrganizations({ active: ACME, sharing: 'on' });
+      const later = onOrganizations({ active: null, notNow: true });
+      const p = await page({
+        first,
+        table: {
+          'POST /api/shared-library/organizations/not-now': response(later),
+          'POST /api/shared-library/organizations/open': response(
+            { error: 'Acme is not one of your organizations.', code: 'not_member' },
+            { status: 409 },
+          ),
+        },
+      });
+      const seam = p.window.ThreatlintSharedLibrary;
+      assert.equal(Object.isFrozen(seam), true);
+      assert.deepEqual(Object.keys(seam).toSorted(), [
+        'api',
+        'closeDialog',
+        'onStatus',
+        'openDialog',
+        'reload',
+        'signIn',
+        'status',
+      ]);
+      assert.deepEqual(plain(seam.status()), plain(first));
+      assert.deepEqual(p.announced, ['threatlint:shared-library-ready']);
+      const told = [];
+      const stop = seam.onStatus(value => told.push(value.organization.notNow));
+      await seam.api('/api/shared-library/organizations/not-now', {});
+      assert.equal(seam.status().organization.notNow, true, 'an answered status is shown');
+      assert.match(p.node('shared-library-identity').textContent, /not using an organization/);
+      assert.deepEqual(told, [true]);
+      await assert.rejects(
+        () => seam.api('/api/shared-library/organizations/open', { organization: 'org_acme' }),
+        { message: 'Acme is not one of your organizations.', code: 'not_member', status: 409 },
+      );
+      stop();
+      await seam.api('/api/shared-library/organizations/not-now', {});
+      assert.deepEqual(told, [true]);
+      assert.deepEqual(p.announced, ['threatlint:shared-library-ready']);
+
+      const email = await page({ first: MEMBER });
+      assert.equal(email.window.ThreatlintSharedLibrary, undefined);
+      assert.deepEqual(email.announced, []);
     });
 
     it('Scenario: Given a GitHub sign-in whose project is not known yet, when the page loads, then it says the account is being checked', async () => {

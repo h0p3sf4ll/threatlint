@@ -11,7 +11,9 @@
  *      Open GitHub sign-in; "Continue as @octocat?"; Not me; Continue without signing in, after
  *      which the welcome does not come back.
  *   2. The desktop window (the preload's bridge, and no opener here, so the page shows the start
- *      link to copy): the header's Sign in; Continue; the header names @octocat; Sign out.
+ *      link to copy): the header's Sign in; Continue; the header names @octocat; the offer to create
+ *      an organization, closed with Escape; the header, the organization menu, the chooser and the
+ *      share notice with short and long names, from 320 to 1600 pixels wide; Sign out.
  *   3. The desktop window where the browser opened: "Continue as @octocat?" replaces the waiting
  *      dialog when the page next reads the status. A click aimed at Cancel just as that happens
  *      lands on Not me, and Continue takes no click in its first second, so neither stores the
@@ -26,8 +28,8 @@ const { browserLaunchOptions } = require('./helpers/browser.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { startSupabaseAuthStub, OCTOCAT, HOST } = require('./helpers/supabase-auth-stub.cjs');
 
-const ORGANIZATIONS_LATER =
-  'Signed in as @octocat (GitHub account 583231). Shared organization libraries arrive in a later update. Your reports stay on this computer.';
+// The stub's project has organizations, but answers none of them: the page says where reports stay.
+const NO_ORGANIZATION = /^Signed in as @octocat\. .*[Yy]our reports stay on this computer\.$/;
 
 /** A browser context whose requests reach only this Workbench (anything else is aborted). */
 async function localContext(browser, origin, { desktop = false } = {}) {
@@ -65,6 +67,103 @@ const dialog = (page, id, open = true) =>
   page.waitForFunction(([name, want]) => document.getElementById(name)?.open === want, [id, open], {
     timeout: 15_000,
   });
+
+/**
+ * Lays out what shared-organizations.js shows with `name` open, at every width: no two controls of
+ * the header overlap, the menu is on screen, and no name pushes anything out of its box.
+ */
+async function organizationLayout(page, origin, name) {
+  const entry = (number, more) => ({
+    id: `org_${number}`,
+    slug: `org-${number}`,
+    role: 'analyst',
+    accepted: true,
+    ...more,
+  });
+  const open = entry(1, { name });
+  const list = [open, entry(2, { name: 'Beta', accepted: false })];
+  const routes = [`${origin}/api/shared-library`, `${origin}/api/shared-library/organizations/*`];
+  const answer = async route => {
+    const response = await route.fetch({ url: routes[0], method: 'GET', postData: undefined });
+    const status = await response.json();
+    status.organization = {
+      state: 'ready',
+      screen: null,
+      active: open,
+      list,
+      canCreate: true,
+      notNow: false,
+      lost: null,
+      sharing: 'ask',
+      earlier: 0,
+      waiting: 0,
+      stranded: 0,
+      syncedAt: Date.now(),
+    };
+    return route.fulfill({ response, json: status });
+  };
+  for (const url of routes) await page.route(url, answer);
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await page.reload();
+  await dialog(page, 'organization-dialog');
+  await page.keyboard.press('Escape');
+  await page.locator('#organization-share-banner').waitFor({ state: 'visible' });
+  for (const width of [
+    1600, 1501, 1360, 1280, 1200, 1101, 1100, 1024, 960, 800, 741, 740, 640, 400, 320,
+  ]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.locator('#organization-menu-button').click();
+    const wrong = await page.evaluate(() => {
+      const box = node => node.getBoundingClientRect();
+      const node = id => document.getElementById(id);
+      const found = [];
+      const controls = [
+        ...document.querySelectorAll('.topbar-actions button, .web-profile-name, .topbar .avatar'),
+      ].filter(item => !node('organization-menu').contains(item) && item.getClientRects().length);
+      for (const [at, one] of controls.entries())
+        for (const two of controls.slice(at + 1)) {
+          const [a, b] = [box(one), box(two)];
+          if (
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+          )
+            found.push(`${one.id || one.className} over ${two.id || two.className}`);
+        }
+      const menu = node('organization-menu');
+      if (box(menu).left < 0 || box(menu).right > innerWidth) found.push('menu off screen');
+      if (menu.scrollWidth > menu.clientWidth) found.push('menu wider than its box');
+      const banner = node('organization-share-banner');
+      if (banner.scrollWidth > banner.clientWidth) found.push('notice wider than its box');
+      return found;
+    });
+    assert.deepEqual(wrong, [], `${name.slice(0, 20)} at ${width}`);
+    await page.keyboard.press('Escape');
+  }
+  // The chooser, from the invitation of the list.
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await page.locator('#organization-menu-button').click();
+  await page.locator('#organization-menu button', { hasText: 'Beta' }).click();
+  await page.locator('#organization-invitation-others').click();
+  const [frame, ...notes] = await page.evaluate(() =>
+    [
+      document.getElementById('organization-dialog'),
+      ...document.querySelectorAll('.organization-choice-note'),
+    ].map(item => item.getBoundingClientRect().right),
+  );
+  assert.equal(notes.length, 2);
+  assert.ok(Math.max(...notes) < frame, `the roles are inside the dialog: ${notes} < ${frame}`);
+  assert.equal(
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.organization-choice-name')].every(
+        item => item.scrollWidth <= item.clientWidth,
+      ),
+    ),
+    true,
+    'no name runs over its role',
+  );
+  await page.keyboard.press('Escape');
+  for (const url of routes) await page.unroute(url, answer);
+}
 
 (async () => {
   const stub = await startSupabaseAuthStub(null, { syncMe: '0004' });
@@ -174,10 +273,26 @@ const dialog = (page, id, open = true) =>
         `The Octocat · GitHub account 583231 · Supabase project ${HOST}`,
       );
       assert.equal(await page.locator('#web-signin').isVisible(), false);
-      assert.equal(
-        await page.locator('#shared-library-identity').textContent(),
-        ORGANIZATIONS_LATER,
-      );
+      assert.match(await page.locator('#shared-library-identity').textContent(), NO_ORGANIZATION);
+      assert.equal(await textOf(page, '#organization-menu-button'), 'No organization ▾');
+      // No organization yet: the page offers to create one, and Escape leaves that for later.
+      await dialog(page, 'organization-dialog');
+      assert.equal(await textOf(page, '#organization-title'), 'Create your organization');
+      await page.keyboard.press('Escape');
+      await dialog(page, 'organization-dialog', false);
+      for (const name of [
+        'Acme',
+        'Acme Security Team',
+        'Acme Research and Development Platform Security Engineering Group of the North',
+        'Acme'.repeat(20),
+      ]) {
+        await page.evaluate(() => sessionStorage.removeItem('threatlint.organization-share-asked'));
+        await organizationLayout(page, origin, name);
+      }
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.reload();
+      await dialog(page, 'organization-dialog');
+      await page.keyboard.press('Escape');
       await Promise.all([page.waitForEvent('load'), page.locator('#web-signout').click()]);
       await page.locator('#web-signin').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#web-profile').isVisible(), false);
