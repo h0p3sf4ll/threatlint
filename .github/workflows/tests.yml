@@ -115,6 +115,9 @@ jobs:
             files: >-
               tests/documents-postgres.test.cjs
               tests/shared-library-e2e.test.cjs
+          - part: connections and settings
+            files: >-
+              tests/shared-library-org-data-rls.test.cjs
     services:
       postgres:
         image: postgres:17.6

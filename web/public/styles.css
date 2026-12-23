@@ -7064,6 +7064,43 @@
 .management-connection .management-actions {
   margin-top: 16px;
 }
+.organization-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.organization-facts dt {
+  color: var(--muted);
+}
+.organization-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.organization-setting {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.organization-setting p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.organization-history {
+  display: grid;
+  gap: 12px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.organization-history p {
+  margin: 0;
+}
+.organization-history li {
+  overflow-wrap: anywhere;
+}
 .management-badge {
   display: inline-flex;
   align-items: center;

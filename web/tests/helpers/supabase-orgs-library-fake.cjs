@@ -303,6 +303,7 @@ async function startOrganizationsLibrary(t, options) {
       kind,
       subject_github_id: null,
       membership_id: null,
+      integration_id: null,
       invitation_id: null,
       report_id: null,
       role: null,

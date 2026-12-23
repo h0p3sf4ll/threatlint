@@ -7,6 +7,9 @@ const path = require('node:path');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const permissions = require('../lib/permissions.cjs');
 const rbac = require('../lib/rbac.cjs');
+const {
+  registerOrganizationIntegrationRoutes,
+} = require('../lib/routes/organization-integrations.cjs');
 
 /**
  * Every /api route of the Workbench by the permission it needs. A * marks a route that uses a
@@ -219,21 +222,32 @@ const ROUTES = {
     POST /api/shared-library/members/remove
   `,
 };
-const LISTED = Object.entries(ROUTES).flatMap(([permission, text]) =>
-  text
-    .trim()
-    .split('\n')
-    .map(line => {
-      const [method, route, credential] = line.trim().split(' ');
-      return { method, route, permission, credential: credential === '*' };
-    }),
-);
+/** Registered only on a computer with a shared library, for the open organization. */
+const ORGANIZATION_ROUTES = {
+  read: `
+    GET /api/management/connections/:id/history
+  `,
+  manageSettings: `
+    POST /api/management/connections/settings
+  `,
+};
+const listed = routes =>
+  Object.entries(routes).flatMap(([permission, text]) =>
+    text
+      .trim()
+      .split('\n')
+      .map(line => {
+        const [method, route, credential] = line.trim().split(' ');
+        return { method, route, permission, credential: credential === '*' };
+      }),
+  );
+const LISTED = listed(ROUTES);
 const key = ({ method, route }) => `${method} ${route}`;
 
 /** A route registered for every method answers all the rest with 405. */
 const EVERY_METHOD = 20;
 
-function registered(app) {
+function registered(stack, mount = '') {
   const found = new Set();
   const walk = stack => {
     for (const layer of stack) {
@@ -241,12 +255,12 @@ function registered(app) {
         const methods = Object.keys(layer.route.methods).map(name => name.toUpperCase());
         const named = methods.length > EVERY_METHOD ? ['GET', 'POST', 'DELETE'] : methods;
         for (const route of [layer.route.path].flat())
-          if (String(route).startsWith('/api'))
-            for (const method of named) found.add(`${method} ${route}`);
+          if (`${mount}${route}`.startsWith('/api'))
+            for (const method of named) found.add(`${method} ${mount}${route}`);
       } else if (layer.handle?.stack) walk(layer.handle.stack);
     }
   };
-  walk(app.router.stack);
+  walk(stack);
   return found;
 }
 
@@ -254,7 +268,7 @@ describe('Feature: one permission table for the desktop and the web', () => {
   it('Scenario: Given every /api route the Workbench registers, when compared with the list, then each is listed once with the permission the table answers', async t => {
     const { workbench } = await startWorkbench(t);
     assert.deepEqual(
-      [...registered(workbench.app)].toSorted(),
+      [...registered(workbench.app.router.stack)].toSorted(),
       LISTED.map(key).toSorted(),
       'a new route needs a line in ROUTES: its permission, and whether it uses a credential',
     );
@@ -265,6 +279,24 @@ describe('Feature: one permission table for the desktop and the web', () => {
           entry.permission,
           `${entry.method} ${route}`,
         );
+  });
+
+  it('Scenario: Given the routes for the connections and settings of the open organization, when compared with the lists, then each is there with the permission the table answers', () => {
+    const mounted = [];
+    registerOrganizationIntegrationRoutes(
+      { use: (mount, router) => mounted.push(...registered(router.stack, mount)) },
+      { configuration: {}, localConnections: async () => 0 },
+    );
+    const every = [...LISTED, ...listed(ORGANIZATION_ROUTES)];
+    assert.notEqual(mounted.length, 0);
+    assert.deepEqual(
+      mounted.filter(route => !every.some(entry => key(entry) === route)),
+      [],
+    );
+    for (const entry of listed(ORGANIZATION_ROUTES)) {
+      assert.ok(mounted.includes(key(entry)), key(entry));
+      assert.equal(permissions.requiredPermission(entry.method, entry.route), entry.permission);
+    }
   });
 
   it('Scenario: Given a read route, when the list says it uses a credential, then this fails', () => {

@@ -20,7 +20,8 @@
  *
  * It answers threatlint_sync_me, create_, accept_, decline_, open_, leave_ and delete_organization,
  * members, add_member, invite, revoke_invitation, set_role, remove_member, organization_state and
- * id_taken (false: the fake keeps no reports). A well-formed call of another library function is left to the next
+ * id_taken (false: the fake keeps no reports), and the functions of 0005 (its connections and
+ * settings: helpers/supabase-orgs-data-fake.cjs). A well-formed call of another library function is left to the next
  * stub.extend handler, or to the stub's 404. 0001's threatlint_members table is archived: 404 PGRST205.
  *
  * stub.syncMe keeps its meaning. '0004' (the default) is this project; 'missing' is the project
@@ -32,6 +33,7 @@
  */
 const crypto = require('node:crypto');
 const { startSupabaseAuthStub, githubIdentity, ALICE_GITHUB } = require('./supabase-auth-stub.cjs');
+const { organizationData, DATA_FUNCTIONS } = require('./supabase-orgs-data-fake.cjs');
 
 const RPC_PATH = '/rest/v1/rpc/';
 const LOGIN = /^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$/;
@@ -81,7 +83,7 @@ const MEMBER_EVENTS = new Set([
   'membership_dropped',
 ]);
 
-/** The desktop functions this fake answers: their named arguments (all required) and types. */
+/** The desktop functions this fake answers: their named arguments and types ('?': with a default). */
 const FUNCTIONS = Object.freeze({
   threatlint_sync_me: {},
   threatlint_create_organization: { p_name: 'text', p_request: 'uuid' },
@@ -104,6 +106,7 @@ const FUNCTIONS = Object.freeze({
   threatlint_remove_member: { p_org: 'text', p_github_id: 'bigint' },
   threatlint_id_taken: { p_org: 'text', p_id: 'text' },
   threatlint_organization_state: { p_org: 'text' },
+  ...DATA_FUNCTIONS,
 });
 
 /** 0004's other library functions: only their argument names are checked here. */
@@ -188,6 +191,13 @@ function cast(value, type) {
   const bad = () => {
     throw new SqlError(400, '22P02', `invalid input syntax for type ${type}: "${text}"`);
   };
+  if (type === 'jsonb') return structuredClone(value);
+  if (type === 'integer') {
+    if (!/^\s*[+-]?[0-9]+\s*$/.test(text)) bad();
+    if (Number(text) !== (Number(text) | 0))
+      throw new SqlError(400, '22003', `value "${text}" is out of range for type integer`);
+    return Number(text);
+  }
   if (type === 'bigint') {
     if (!/^\s*[+-]?[0-9]+\s*$/.test(text)) bad();
     const number = BigInt(text.trim().replace(/^\+/, ''));
@@ -212,10 +222,19 @@ function timestamp(micros) {
   return `${seconds}${fraction ? `.${fraction}` : ''}+00:00`;
 }
 
-/** threatlint_private.person_name (with clean_text): the name to store, or null. */
-function personName(value) {
+/** The microseconds of a timestamp() text. */
+const microsOf = text =>
+  Math.floor(Date.parse(text) / 1000) * SECOND +
+  Number((/\.(\d+)/.exec(text)?.[1] ?? '').padEnd(6, '0'));
+
+/** threatlint_private.clean_text */
+function cleanText(value, max) {
   const shown = [...btrim((value ?? '').replace(new RegExp(HIDDEN.source, 'g'), ''))];
-  const name = btrim(shown.slice(0, 255).join(''));
+  return btrim(shown.slice(0, max).join('')) || null;
+}
+/** threatlint_private.person_name: the name to store, or null. */
+function personName(value) {
+  const name = cleanText(value, 255);
   return name && !name.normalize('NFKC').includes('@') ? name : null;
 }
 
@@ -360,6 +379,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       role: null,
       reason: null,
       count: null,
+      integration_id: null,
       ...columns,
     });
     if (MEMBER_EVENTS.has(kind)) project.recordChange(orgId, 'members');
@@ -861,6 +881,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     const { actor, now } = context;
     requireAdministrator(actor, orgId);
     Object.assign(organizations.get(orgId), { deleted_at: now, deleted_by: actor });
+    project.endOrganizationSecrets(context, orgId);
     for (const githubId of people.keys()) forgetLast(orgId, githubId);
     logEvent(context, orgId, 'organization_deleted', { count: 0 });
   }
@@ -1090,6 +1111,17 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     threatlint_remove_member: removeMember,
     threatlint_id_taken: idTaken,
     threatlint_organization_state: organizationState,
+    ...organizationData(project, {
+      deny,
+      refuse,
+      memberRole,
+      requireAdministrator,
+      logEvent,
+      personRef,
+      cleanText,
+      timestamp,
+      micros: event => microsOf(event.at),
+    }),
   };
 
   // ── PostgREST ──
@@ -1107,12 +1139,14 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     const types = Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name] : null;
     if (
       !types ||
-      keys.length !== Object.keys(types).length ||
+      !Object.keys(types).every(key => keys.includes(key) || types[key].endsWith('?')) ||
       !keys.every(key => Object.hasOwn(types, key))
     )
       return noFunction(name, keys);
     try {
-      const args = Object.fromEntries(keys.map(key => [key, cast(body[key], types[key])]));
+      const args = Object.fromEntries(
+        keys.map(key => [key, cast(body[key], types[key].replace('?', ''))]),
+      );
       const claims = claimsOf(account);
       if (!claims) deny(...NOT_SIGNED_IN);
       const context = { actor: claims.githubId, now: tick(), claims, account };
@@ -1302,7 +1336,9 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
 
   project.remove = org => {
     const row = rowOf(org);
-    Object.assign(row, { deleted_at: tick(), deleted_by: administratorOf(row.id) });
+    const context = { actor: administratorOf(row.id), now: tick() };
+    Object.assign(row, { deleted_at: context.now, deleted_by: context.actor });
+    project.endOrganizationSecrets(context, row.id);
     for (const githubId of people.keys()) forgetLast(row.id, githubId);
   };
 

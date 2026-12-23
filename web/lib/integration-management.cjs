@@ -33,6 +33,7 @@ const {
   reviewReference,
 } = require('./issue-trackers.cjs');
 const { adapterById, SECRET_COLUMNS } = require('./trackers/registry.cjs');
+const { frozen } = require('./trackers/shared.cjs');
 
 const MAX_CONNECTIONS = 100,
   MAX_ROWS = 1000,
@@ -93,6 +94,24 @@ const SECRET_BINDING = Object.freeze({
   privateKey: Object.freeze(['baseUrl', 'appId']),
 });
 /**
+ * What an organization's connections are bound to beyond that (organization-data/integration-providers.cjs):
+ * the providers that have no saved connection on a computer, and DefectDojo, whose one connection also
+ * serves the reviews, so its token goes with the server and not with a test. The other providers use
+ * SECRET_BINDING. An address field belongs in the row of each secret of its provider.
+ */
+const ORGANIZATION_SECRET_BINDING = frozen({
+  defectdojo: { token: ['baseUrl'] },
+  servicenow: { clientSecret: ['instance', 'clientId'] },
+  semgrep: { token: ['baseUrl', 'deployment'] },
+  sonarqube: { token: ['baseUrl', 'repositoryUrl'] },
+  claude: { apiKey: ['baseUrl'] },
+  bedrock: { apiKey: ['region'] },
+  foundry: { apiKey: ['resource'] },
+  openai: { apiKey: [] },
+  gemini: { apiKey: [] },
+  grok: { apiKey: [] },
+});
+/**
  * Per secret, the fields whose change sends a connection somewhere new or signs in as someone else, so an
  * edit may not keep the saved secret: the ticket destination and the secret's own binding. checkUpsert
  * applies it, so every writer (save, Connect, import) refuses the same edit.
@@ -151,6 +170,17 @@ function tokenBinding(connection) {
   );
 }
 const live = connection => connection.deletedAt === undefined;
+/** An Azure DevOps organization has one connection: others are those it is saved beside. */
+function refuseConnectedTwice({ provider, organization = '' }, others) {
+  const same = item =>
+    item.provider === provider &&
+    String(item.organization || '').toLowerCase() === organization.toLowerCase();
+  if (provider === 'azure-devops' && others.some(same))
+    throw new HttpError(
+      `Azure DevOps organization ${organization} is already connected. Edit that connection to change its sign-in.`,
+      409,
+    );
+}
 function publicConnection(connection) {
   // descriptorFor never throws, so an unknown saved row is still listed (without field keys).
   const provider = descriptorFor(connection.provider);
@@ -397,21 +427,10 @@ function createManagementStore(directory = null, { documents: documentsAdapter }
     const previous = raw?.id ? connection(raw.id, { enabled: false }) : null;
     if (!previous) roomFor(1);
     const candidate = validateConnection(raw, previous, { pending });
-    if (candidate.provider === 'azure-devops') {
-      const organization = candidate.organization.toLowerCase();
-      if (
-        liveConnections().some(
-          item =>
-            item !== previous &&
-            item.provider === 'azure-devops' &&
-            String(item.organization || '').toLowerCase() === organization,
-        )
-      )
-        throw new HttpError(
-          `Azure DevOps organization ${candidate.organization} is already connected. Edit that connection to change its sign-in.`,
-          409,
-        );
-    }
+    refuseConnectedTwice(
+      candidate,
+      liveConnections().filter(item => item !== previous),
+    );
     if (
       previous &&
       (state.findings.some(item => item.connectionId === previous.id) ||
@@ -657,6 +676,7 @@ module.exports = {
   createManagementStore,
   publicConnection,
   publicFinding,
+  refuseConnectedTwice,
   reviewReference,
   DESTINATION_FIELDS,
   REBIND,
@@ -665,6 +685,7 @@ module.exports = {
   TOKEN_BINDING_FIELDS,
   SECRET_COLUMNS,
   SECRET_BINDING,
+  ORGANIZATION_SECRET_BINDING,
   MAX_CONNECTIONS,
   MAX_ROWS,
   MAX_FINDINGS,

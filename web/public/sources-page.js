@@ -360,15 +360,16 @@
       ),
     );
     info.append(providerMark(item.provider), copy);
-    row.append(
-      info,
-      button(
-        'Reconnect',
-        'text-button scm-reconnect',
-        () => reconnectSaved(item),
-        `Reconnect ${item.label || item.account || 'saved source'}`,
-      ),
-    );
+    row.append(info);
+    if (!item.unusable)
+      row.append(
+        button(
+          'Reconnect',
+          'text-button scm-reconnect',
+          () => reconnectSaved(item),
+          `Reconnect ${item.label || item.account || 'saved source'}`,
+        ),
+      );
     return row;
   }
   async function reconnectSaved(item) {
@@ -427,6 +428,8 @@
     if (!Array.isArray(saved.connections)) throw new Error('Invalid saved connections.');
     const sources = saved.connections.filter(item => item.kind === 'scm' && item.enabled !== false);
     sources.sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
+    // While an organization is open these are its connections, and the server uses none of them yet.
+    const unusable = Boolean(saved.organization);
     const results = [];
     for (const item of sources) {
       const metadata = {
@@ -434,6 +437,22 @@
         isDefault: item.isDefault === true,
         source: 'Saved in Settings',
       };
+      const notConnected = {
+        ...metadata,
+        id: `settings:${item.id}`,
+        provider: item.provider,
+        account: item.organization || '',
+        label: item.name,
+        connected: false,
+        unusable,
+        reason: unusable
+          ? `Threatlint cannot use the connections of ${saved.organization.name} yet. To connect for this session, enter a token.`
+          : 'Could not connect. Check this connection’s token and permissions in Settings, then retry.',
+      };
+      if (unusable) {
+        results.push(notConnected);
+        continue;
+      }
       try {
         // The server resolves the encrypted token; browser code only supplies the saved record ID.
         const activated = await api(
@@ -444,16 +463,7 @@
         if (!live) throw new Error('Invalid saved source.');
         results.push({ ...live, ...metadata, label: item.name || live.label });
       } catch {
-        results.push({
-          ...metadata,
-          id: `settings:${item.id}`,
-          provider: item.provider,
-          account: item.organization || '',
-          label: item.name,
-          connected: false,
-          reason:
-            'Could not connect. Check this connection’s token and permissions in Settings, then retry.',
-        });
+        results.push(notConnected);
       }
     }
     return results;

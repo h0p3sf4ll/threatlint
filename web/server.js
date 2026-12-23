@@ -62,6 +62,9 @@ const {
 const { createScannerBatch } = require('./lib/scanner-batch.cjs');
 const { registerScannerRoutes } = require('./lib/routes/scanners.cjs');
 const { registerManagementRoutes } = require('./lib/routes/management.cjs');
+const {
+  registerOrganizationIntegrationRoutes,
+} = require('./lib/routes/organization-integrations.cjs');
 const { createSavedSourceActivator, pickActivation } = require('./lib/saved-sources.cjs');
 const { activationInput, activationAuth } = require('./lib/connection-activation.cjs');
 const {
@@ -507,6 +510,11 @@ function createWorkbench(options = {}) {
 
   // On the web the gateway answers this before a request reaches a profile worker.
   app.get('/api/access', access.answer);
+  if (shared)
+    registerOrganizationIntegrationRoutes(app, {
+      configuration: shared.configuration,
+      localConnections: async () => (await management.storeFor({})).listConnections().length,
+    });
   management = registerManagementRoutes(app, {
     directory: store.directory,
     reports: shownReports,

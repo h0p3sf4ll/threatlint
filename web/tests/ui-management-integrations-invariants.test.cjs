@@ -11,15 +11,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { DetailEvent, createDocument, plain, response, settle } = require('./helpers/dom.cjs');
 const {
-  DetailEvent,
-  FakeElement,
-  createDocument,
-  plain,
-  response,
-  settle,
-} = require('./helpers/dom.cjs');
-const { loadManagementPage } = require('./helpers/management.cjs');
+  FormAwareElement,
+  aggregateForm,
+  child,
+  loadManagementPage,
+} = require('./helpers/management.cjs');
 
 const DOCS = path.join(__dirname, '..', '..', 'docs');
 const ADMIN = { manageFindings: true, manageSettings: true, review: true, manageMembers: true };
@@ -36,43 +34,6 @@ async function until(predicate, turns = 60) {
     await settle();
   }
   assert.fail('the expected state was never reached');
-}
-
-class FormAwareElement extends FakeElement {
-  get elements() {
-    return { namedItem: name => this.querySelector(`[name="${name}"]`) };
-  }
-
-  reset() {}
-}
-
-function child(document, parent, tag, attributes = {}, text) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
-  if (text !== undefined) element.textContent = text;
-  parent.append(element);
-  return element;
-}
-
-/** The Metrics AVIT filter form that management.js clones when it boots. */
-function aggregateForm(document) {
-  const form = document.register('avit-aggregate-form', 'form');
-  const scm = child(document, child(document, form, 'label'), 'select', { name: 'scm' });
-  child(document, scm, 'option', { value: 'github' }, 'GitHub');
-  child(document, scm, 'option', { value: 'ado' }, 'Azure DevOps');
-  for (const field of ['organization', 'project', 'repository', 'branch']) {
-    child(document, child(document, form, 'label'), 'input', {
-      name: field,
-      id: `avit-${field}`,
-      list: `avit-sg-${field}`,
-    });
-    child(document, form, 'datalist', { id: `avit-sg-${field}` });
-  }
-  child(document, child(document, form, 'label'), 'input', { name: 'state' });
-  child(document, form, 'button', { type: 'submit' }, 'Load summary');
-  child(document, form, 'p', { id: 'avit-aggregate-dirty' });
-  child(document, form, 'button', { id: 'avit-aggregate-configure' });
-  return form;
 }
 
 /** A secret input with its Secret source control, shaped as index.html has them. */

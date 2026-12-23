@@ -161,7 +161,7 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     assert.deepEqual(await counted(), { workspaces: 0, reports: 0, findings: 0 });
   });
 
-  it('Scenario: Given a reviewed finding of Acme, when Beta attaches it to a ticket, posts it to DefectDojo or files an issue for it, then the report is not found; in Acme each goes on', async t => {
+  it('Scenario: Given a reviewed finding of Acme, when it is attached to a ticket, posted to DefectDojo or filed as an issue from elsewhere, then the report is not found; in Acme the first two go on, and no ticket is filed with a connection of this computer', async t => {
     fakeSummaries(t);
     const reached = [];
     const c = await inAcme(
@@ -183,6 +183,7 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
       ALICE_GITHUB,
     );
     const report = await reviewed(c);
+    await c.closeOrganization();
     const saved = await c.harness.api('/api/management/connections', {
       provider: 'github-issues',
       kind: 'tracker',
@@ -191,29 +192,32 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
       token: 'synthetic-github-token',
     });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    const asks = [
+    const posts = [
       [
         '/api/servicenow/attach-review',
         { reportId: report.id, number: 'ISST0012345', confirm: true, servicenow: SERVICENOW },
       ],
       ['/api/scanners/dojo/resolve', { reportId: report.id, reference: 'DOJO-1', confirm: true }],
-      [
-        '/api/management/findings/create',
-        {
-          reportId: report.id,
-          findingId: 'FR-001',
-          connectionId: saved.body.connection.id,
-          confirm: true,
-        },
-      ],
     ];
+    const issue = [
+      '/api/management/findings/create',
+      {
+        reportId: report.id,
+        findingId: 'FR-001',
+        connectionId: saved.body.connection.id,
+        confirm: true,
+      },
+    ];
+    for (const ask of [...posts, issue])
+      refusedAs(await c.harness.api(...ask), 404, /^Report not found/, ask[0]);
     await c.open(c.beta);
-    for (const [route, body] of asks)
-      refusedAs(await c.harness.api(route, body), 404, /^Report not found/, route);
+    for (const ask of posts)
+      refusedAs(await c.harness.api(...ask), 404, /^Report not found/, ask[0]);
     assert.deepEqual(reached, []);
     await c.open(c.acme);
-    for (const [route, body] of asks) await c.harness.api(route, body);
-    assert.deepEqual(new Set(reached), new Set(['acme.service-now.com', 'dojo', 'api.github.com']));
+    for (const ask of posts) await c.harness.api(...ask);
+    assert.equal((await c.harness.api(...issue)).body.code, 'not_available');
+    assert.deepEqual(new Set(reached), new Set(['acme.service-now.com', 'dojo']));
   });
 
   it('Scenario: Given a workspace of Acme, when Beta asks about it or builds it for a runtime scan, then it is not there', async t => {

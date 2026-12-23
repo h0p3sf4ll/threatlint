@@ -8,7 +8,7 @@
  */
 
 const vm = require('node:vm');
-const { loadPublicScript, publicSource } = require('./dom.cjs');
+const { FakeElement, loadPublicScript, publicSource } = require('./dom.cjs');
 
 const KERNEL = 'ui-kernel.js';
 
@@ -30,4 +30,47 @@ function loadManagementPage(globals = {}) {
   return context;
 }
 
-module.exports = { managementScripts, loadManagementPage };
+class FormAwareElement extends FakeElement {
+  get elements() {
+    return { namedItem: name => this.querySelector(`[name="${name}"]`) };
+  }
+
+  reset() {}
+}
+
+function child(document, parent, tag, attributes = {}, text) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  if (text !== undefined) element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+/** The Metrics AVIT filter form that management.js clones when it boots. */
+function aggregateForm(document) {
+  const form = document.register('avit-aggregate-form', 'form');
+  const scm = child(document, child(document, form, 'label'), 'select', { name: 'scm' });
+  child(document, scm, 'option', { value: 'github' }, 'GitHub');
+  child(document, scm, 'option', { value: 'ado' }, 'Azure DevOps');
+  for (const field of ['organization', 'project', 'repository', 'branch']) {
+    child(document, child(document, form, 'label'), 'input', {
+      name: field,
+      id: `avit-${field}`,
+      list: `avit-sg-${field}`,
+    });
+    child(document, form, 'datalist', { id: `avit-sg-${field}` });
+  }
+  child(document, child(document, form, 'label'), 'input', { name: 'state' });
+  child(document, form, 'button', { type: 'submit' }, 'Load summary');
+  child(document, form, 'p', { id: 'avit-aggregate-dirty' });
+  child(document, form, 'button', { id: 'avit-aggregate-configure' });
+  return form;
+}
+
+module.exports = {
+  FormAwareElement,
+  aggregateForm,
+  child,
+  managementScripts,
+  loadManagementPage,
+};

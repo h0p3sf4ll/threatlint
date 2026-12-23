@@ -26,6 +26,7 @@
     "button.icon-button.close-dialog:0 click": ["<anonymous cba65ab8>"],
     "button.icon-button.close-dialog:1 click": ["<anonymous cba65ab8>"],
     "#management-connection-dialog click": ["<anonymous 311dd1e3>"],
+    "#management-history-dialog click": ["<anonymous 311dd1e3>"],
     "#integration-connect-dialog click": ["<anonymous 311dd1e3>"],
     "#management-ticket-dialog click": ["<anonymous 311dd1e3>"],
     "#management-import-dialog click": ["<anonymous 311dd1e3>"],

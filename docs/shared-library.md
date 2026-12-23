@@ -160,6 +160,18 @@ A report belongs to the organization that was open when its work **started** (a 
 
 The role applies in Threatlint Desktop as in the browser, while the organization is open. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
 
+### Connections and settings of an organization
+
+When the library has migration 0005, **Settings → Integrations** shows the connections and settings of the open organization. Every member sees the same.
+
+- **Administrators** add, change and remove connections, choose the default of each provider, and change the settings. If somebody else changed a connection or a setting after you opened it, Threatlint saves nothing and says who changed it.
+- **Analysts and viewers** see the same page, read-only: each connection's address and fields, who changed it and when, and its **History**.
+- **A token, password or key** is never shown to anyone. The page says who saved it and when. If the address or account it belongs to changes, it must be entered again.
+- **A tracker, source or model connection that somebody adds, or that goes to another address**, is announced to every other member the next time they open Threatlint, with the address and the name of the person who did it.
+- **Your own connections**, saved on this computer, stay for work without an organization. They are not listed while an organization is open.
+
+This version cannot save tokens, passwords or keys for an organization yet, and does not test, import or use its connections.
+
 ### Switch organizations
 
 Choose another organization in the menu at the top right. The page loads again with its reports. If a review runs in the window, it loads again when the review ends.
@@ -207,6 +219,10 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
 - The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
 - **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
+- Scans, reviews and models still use the keys and sign-ins of this computer, also while an organization is open. So does **Connect source**, but not with saved connections: neither yours nor the organization's can be used there, so enter a token for the session.
+- **History** is on the card of a connection, so the page does not show the history of one that was removed.
+- If the library does not have migration 0005, **Integrations** says so while an organization is open, and shows no connections.
+- **Findings** shows no tickets of an organization yet.
 - Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
 - Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.
 - Two Workbenches that use the same storage folder at the same time each remember the open organization. The one that saves last wins.
