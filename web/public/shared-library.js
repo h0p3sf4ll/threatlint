@@ -384,11 +384,9 @@
     const active = organization?.active;
     const name = text(active?.name) || 'this organization';
     if (!text(active?.id)) return '';
-    if (active.role === 'viewer')
-      return `You are a viewer in ${name}. Viewers see everything there, but do not start work.`;
-    return isSuspended(organization)
-      ? `${name} is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.`
-      : `Results go to ${name}. Everyone in ${name} sees them.`;
+    return (
+      text(organization.startRefused) || `Results go to ${name}. Everyone in ${name} sees them.`
+    );
   }
 
   const isSuspended = ({ active, list }) =>

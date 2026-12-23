@@ -453,7 +453,7 @@ describe('Feature: The member worker is handed the organization source-control c
         json: { ...SOURCE, token: 'fixture-source-token' },
       });
       f.seen.length = 0;
-      await f.call('/api/sidekick/owner?repository=app&project=p&organization=acme', {
+      await f.call('/api/sidekick/loadouts', {
         cookie: viewer.cookie,
       });
       assert.deepEqual(f.seen[0], { url: '/internal/management/scm', body: { connections: [] } });

@@ -23,6 +23,7 @@ isolateEnvironment(after);
 
 const { createAvitRuns } = require('../lib/avit-runs.cjs');
 const { HttpError } = require('../lib/http.cjs');
+const { createWorkScope } = require('../lib/work-scope.cjs');
 const { WRITE_BACK_INCOMPLETE } = require('../lib/avit-review.cjs');
 
 const KEPT = '11111111-1111-4111-8111-111111111111';
@@ -256,6 +257,64 @@ describe('Feature: one ServiceNow update retry at a time, beside running sets', 
     assert.equal(runs.retrying, null);
     assert.deepEqual(batch.calls.retry, []);
     assert.deepEqual(watcher.events, []);
+  });
+});
+
+describe('Feature: a retry belongs to the organization its review was kept for', () => {
+  const ACME = { project: 'project-1', githubId: '1', org: 'org_acme' };
+  const BETA = { ...ACME, org: 'org_beta' };
+
+  /** A kept review of Acme, with Acme open; at.now is what is open, at.refused what a start is refused with. */
+  function kept() {
+    const at = { now: ACME, refused: null, ended: false };
+    const work = createWorkScope({
+      current: () => at.now,
+      start: named => {
+        if (at.refused) throw at.refused;
+        assert.equal(named, 'org_acme');
+        return at.now;
+      },
+      endsWork: () => at.ended,
+    });
+    const batch = fakeBatch();
+    batch.kept.get(KEPT).organization = ACME;
+    const runs = createAvitRuns(batch, { work, slots: 2 });
+    const retry = listen => runs.retryWriteback({ id: KEPT, organization: 'org_acme' }, listen);
+    return { at, work, batch, runs, retry };
+  }
+
+  it('Scenario: Given work may not start in Acme, when a retry is asked for, then it is refused before it is prepared', () => {
+    const { at, batch, runs, retry } = kept();
+    at.refused = new HttpError('Acme is suspended', 409);
+    assert.throws(() => retry(() => {}), at.refused);
+    assert.deepEqual([batch.calls.prepare, runs.retrying], [[], null]);
+  });
+
+  it('Scenario: Given a retry of Acme, when Beta opens while it runs, then no page there hears of it or sees it; back in Acme it is seen', async () => {
+    const { at, batch, runs, retry } = kept();
+    const [asked, watching] = [subscriber(), subscriber()];
+    runs.watch(watching);
+    retry(asked);
+    assert.equal(runs.retrying, KEPT);
+    assert.deepEqual([asked.events.length, watching.events.length], [2, 2]);
+    at.now = BETA;
+    assert.equal(runs.retrying, null);
+    batch.retryGate.release();
+    await until(() => !runs.active);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([asked.events.length, watching.events.length], [2, 2]);
+  });
+
+  it('Scenario: Given a retry of Acme that waits, when the role in Acme ends, then it is stopped', async () => {
+    const { at, work, batch, retry } = kept();
+    retry(() => {});
+    const { signal } = batch.calls.retry[0];
+    work.stopEnded();
+    assert.equal(signal.aborted, false);
+    at.ended = true;
+    work.stopEnded();
+    assert.equal(signal.aborted, true);
+    batch.retryGate.release();
   });
 });
 

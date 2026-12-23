@@ -29,6 +29,7 @@ const { SESSION_KEY_FIELDS } = require('./model-providers.cjs');
 const { superviseChild } = require('./child-lifecycle.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 const { redactor } = require('./redaction.cjs');
+const { OWN_WORK, sameScope } = require('./work-scope.cjs');
 const { HANDOFF_PROVIDER } = require('./scm-handoff.cjs');
 
 const AGENT_ID = 'appsec-xshell-detector';
@@ -244,7 +245,13 @@ function reviewScope(job, index) {
   return lines.join('\n').slice(0, 11_900);
 }
 
-function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {}) {
+function createTwoShellFleet({
+  sources,
+  store,
+  pipeline,
+  integrations = {},
+  work = OWN_WORK,
+} = {}) {
   const jobs = new Map();
   const controllers = new Map();
   const pending = new Set();
@@ -265,19 +272,19 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
         : (integrations.createRepositoryDirectory || createRepositoryDirectory)(
             'threatlint-xshell-',
           ));
-  const jobFor = id =>
-    jobs.get(id) ||
-    (() => {
-      throw new HttpError('Scan not found', 404);
-    })();
+  function jobFor(id) {
+    const job = jobs.get(id);
+    if (!work.owns(job)) throw new HttpError('Scan not found', 404);
+    return job;
+  }
   const running = () => [...jobs.values()].filter(job => job.status === 'running').length;
 
-  function trim() {
-    while (jobs.size > RETAINED) {
-      const oldest = [...jobs.values()].find(job => job.status !== 'running');
-      if (!oldest) break;
+  /** The limit counts one scope at a time: work in one organization never pushes out another's scans. */
+  function trim(organization) {
+    const kept = [...jobs.values()].filter(job => sameScope(job.organization, organization));
+    const ended = kept.filter(job => job.status !== 'running');
+    for (const oldest of ended.slice(0, Math.max(0, kept.length - RETAINED)))
       jobs.delete(oldest.id);
-    }
   }
 
   /** Provider request for the pipeline; validated up front so a missing model or key fails before collection. */
@@ -504,7 +511,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
   }
 
   async function analyse(job, settings, controller, inputs, directory, index) {
-    const sessionId = store.create(inputs, true, directory);
+    const sessionId = store.create(inputs, true, directory, job.organization);
     const session = store.sessions.get(sessionId);
     session.provenance = {
       kind: 'xshell-collection',
@@ -628,7 +635,7 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
     const controller = new AbortController();
     // Before the first wait: the report is for the organization open now, not for the one that is open
     // when the inputs, which can take an hour to collect, reach the model.
-    pipeline?.startWork?.(controller, named);
+    const organization = pipeline?.startWork?.(controller, named) ?? null;
     const settings = await plan(body);
     if (running() >= CONCURRENT)
       throw new HttpError(
@@ -663,18 +670,23 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
       note: null,
       error: null,
       lastError: null,
+      ...(organization ? { organization } : {}),
     };
     jobs.set(id, job);
     controllers.set(id, controller);
-    trim();
-    const work = execute(job, settings, controller);
-    pending.add(work);
-    work.finally(() => pending.delete(work));
+    trim(organization);
+    const ended = work.track(organization, () => controller.abort());
+    const run = execute(job, settings, controller);
+    pending.add(run);
+    run.finally(() => {
+      ended();
+      pending.delete(run);
+    });
     return { id, status: job.status, phase: job.phase };
   }
 
   function view(job, { results = false } = {}) {
-    const { collection, lastError, redact, ...rest } = job;
+    const { collection, lastError, redact, organization, ...rest } = job;
     const reportSeverity = job.reports
       .map(item => item.topSeverity)
       .filter(Boolean)
@@ -694,7 +706,11 @@ function createTwoShellFleet({ sources, store, pipeline, integrations = {} } = {
 
   return {
     start,
-    list: () => [...jobs.values()].reverse().map(job => view(job)),
+    list: () =>
+      [...jobs.values()]
+        .filter(work.owns)
+        .reverse()
+        .map(job => view(job)),
     get: (id, options = {}) => view(jobFor(id), { results: options.results !== false }),
     /** The collection index (what was gathered for the model); the review itself is a saved workspace report. */
     report(id, format = 'json') {

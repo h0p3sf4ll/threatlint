@@ -35,6 +35,7 @@ const { createScanImports } = require('../lib/scan-import.cjs');
 const { createStore } = require('../lib/store.cjs');
 const { registerIssueTrackerRoutes } = require('../lib/ticket-ingestion.cjs');
 const { createTwoShellFleet, COLLECTION_SCHEMA } = require('../lib/two-shell-fleet.cjs');
+const { OWN_WORK } = require('../lib/work-scope.cjs');
 const { avit, bounded, fixture: avitFixture } = require('./helpers/avit-batch-fixture.cjs');
 const { scanners } = require('./helpers/scanner-batch-fixture.cjs');
 const { convertToPdf } = require('./helpers/pdf.cjs');
@@ -98,7 +99,12 @@ function fixture(t, { convert = convertToPdf } = {}) {
     workContext: who.workContext,
   });
   const sessionId = store.create(root);
-  return { root, store, reports, sessionId, ...who };
+  /** A workspace opened now: it belongs to who is signed in and what is open (work-scope.cjs). */
+  const workspace = (folder = root) => {
+    const { githubId, org } = who.state;
+    return store.create(folder, false, null, githubId && org ? started(org, githubId) : null);
+  };
+  return { root, store, reports, sessionId, workspace, ...who };
 }
 
 const saved = store => [...store.sessions.values()].flatMap(session => session.reports);
@@ -237,7 +243,7 @@ function reviewRun(t, f, hold) {
     },
   });
   return pipeline.run(
-    { sessionId: f.sessionId, agentIds: [AGENT, 'appsec-auth-reviewer'], ...MODEL },
+    { sessionId: f.workspace(), agentIds: [AGENT, 'appsec-auth-reviewer'], ...MODEL },
     () => {},
     new AbortController(),
   );
@@ -277,6 +283,8 @@ async function fleetReview(t, f, hold) {
     sources,
     store: f.store,
     pipeline,
+    // The test follows the review from outside, also after its person switched.
+    work: { ...OWN_WORK, owns: () => true },
     integrations: {
       tmpdir: f.root,
       twoShellCli: async args => {
@@ -476,6 +484,12 @@ describe('Feature: every path that saves a report takes its organization when th
       const { f, reviews, said } = await twoSets(t, before, after);
       assert.equal(reviews, 2);
       assert.deepEqual(organizations(f.store), stamps);
+      const shared = [...f.store.sessions.values()].filter(session => session.reports.length);
+      assert.deepEqual(
+        shared.map(session => session.organization ?? null),
+        stamps,
+        'each has a workspace of its own',
+      );
       assert.match(said, /Waiting for another review of the same record to end/);
       assert.doesNotMatch(said, /Set 1|sharedFrom|waitingOn/);
     });
@@ -504,7 +518,7 @@ describe('Feature: every path that saves a report takes its organization when th
 
   it('Scenario: Given a page that reviews two repositories one after the other, when the person switches to Beta after the first, then both are for Acme, which was open when the run started', async t => {
     const f = fixture(t);
-    const second = f.store.create(fs.mkdtempSync(path.join(SANDBOX, 'repo-')));
+    const second = f.workspace(fs.mkdtempSync(path.join(SANDBOX, 'repo-')));
     const pipeline = createPipeline({
       sessions: f.store.sessions,
       reports: f.reports,
@@ -513,35 +527,37 @@ describe('Feature: every path that saves a report takes its organization when th
     const controller = new AbortController();
     const run = (sessionId, using) =>
       pipeline.run({ sessionId, agentIds: [AGENT], ...MODEL }, () => {}, using);
-    await run(f.sessionId, controller);
+    await run(f.workspace(), controller);
     f.state.org = BETA;
     await run(second, controller);
     assert.deepEqual(organizations(f.store), [started(ACME), started(ACME)]);
-    // A new start is new work.
-    await run(second, new AbortController());
+    // A new start is new work, for Beta, in a workspace of Beta.
+    await assert.rejects(run(second, new AbortController()), /Choose an existing repository/);
+    await run(f.workspace(), new AbortController());
     assert.deepEqual(organizations(f.store), [started(ACME), started(ACME), started(BETA)]);
   });
 
-  it('Scenario: Given a *-Shell collection kept as a workspace, when it is reviewed again, then that is new work for the organization open then; a run whose caller fixed it earlier keeps that', async t => {
+  it('Scenario: Given a *-Shell collection kept as a workspace, when it is reviewed again, then it is for Acme, whose workspace it is, also when Beta opened after the start; from Beta it cannot be started', async t => {
     const f = fixture(t);
-    f.store.sessions.get(f.sessionId).provenance = { kind: 'xshell-collection' };
+    const sessionId = f.workspace();
+    f.store.sessions.get(sessionId).provenance = { kind: 'xshell-collection' };
     const pipeline = createPipeline({
       sessions: f.store.sessions,
       reports: f.reports,
       override: async () => REVIEW,
     });
     const run = controller =>
-      pipeline.run({ sessionId: f.sessionId, agentIds: [AGENT], ...MODEL }, () => {}, controller);
+      pipeline.run({ sessionId, agentIds: [AGENT], ...MODEL }, () => {}, controller);
     await run(new AbortController());
     const kept = new AbortController();
     pipeline.startWork(kept);
     f.state.org = BETA;
     await run(kept);
-    await run(new AbortController());
-    assert.deepEqual(organizations(f.store), [started(ACME), started(ACME), started(BETA)]);
+    await assert.rejects(run(new AbortController()), /Choose an existing repository/);
+    assert.deepEqual(organizations(f.store), [started(ACME), started(ACME)]);
   });
 
-  it('Scenario: Given an import that waits before its job exists, when the person switches during that wait, then the report is for the one open at its start, and scan-imports.json never names an organization', async t => {
+  it('Scenario: Given an import that waits before its job exists, when the person switches during that wait, then the report and the import are for the one open at its start', async t => {
     const f = fixture(t);
     const imports = createScanImports({ store: f.store, reports: f.reports });
     t.after(() => imports.close());
@@ -556,7 +572,10 @@ describe('Feature: every path that saves a report takes its organization when th
     ).done;
     assert.deepEqual(organizations(f.store), [started(ACME), started(BETA)]);
     const index = fs.readFileSync(path.join(f.root, 'scan-imports.json'), 'utf8');
-    assert.doesNotMatch(index, /org_|supabase|epoch|583231/);
+    assert.deepEqual(
+      JSON.parse(index).map(job => job.organization),
+      [started(ACME), started(BETA)],
+    );
   });
 
   it('Scenario: Given tracker tickets that were fetched before the import, when they are imported, then the report is for the context taken before the fetch, also when that was none', async t => {
@@ -607,20 +626,34 @@ describe('Feature: every path that saves a report takes its organization when th
     assert.deepEqual(organizations(f.store), [started(ACME), started(BETA)]);
   });
 
-  it('Scenario: Given an AVIT review while Alice has Acme open, when it is saved, then the provider is never asked and the report has no stamp', async t => {
-    const f = fixture(t);
-    const base = avitFixture(t);
-    let report = null;
-    const reports = {
-      ...f.reports,
-      save: async (...args) => (report = await f.reports.save(...args)),
-    };
-    const batch = createAvitBatch({ ...base, store: f.store, reports });
-    await bounded(
-      base.track(batch.run({ ...base.message, avits: avit(1) }, base.send, new AbortController())),
-    );
-    assert.ok(report);
-    assert.equal(Object.hasOwn(report, 'organization'), false);
-    assert.equal(f.asked.length, 0);
+  it('Scenario: Given an AVIT set that was started for Acme, or for nobody, when Beta opened since, then its report and its review workspace are for what it was started for', async t => {
+    for (const organization of [started(ACME), null]) {
+      const f = fixture(t);
+      f.state.org = BETA;
+      const base = avitFixture(t);
+      const workspaces = [];
+      const reports = {
+        ...f.reports,
+        save: (agentId, markdown, sessionId, options) => {
+          workspaces.push(f.store.sessions.get(sessionId).organization ?? null);
+          return f.reports.save(agentId, markdown, sessionId, options);
+        },
+      };
+      let report = null;
+      const batch = createAvitBatch({
+        ...base,
+        store: f.store,
+        reports: { ...reports, save: async (...args) => (report = await reports.save(...args)) },
+      });
+      const set = { runId: 'r-1', name: 'Set 1', organization };
+      await bounded(
+        base.track(
+          batch.run({ ...base.message, avits: avit(1) }, base.send, new AbortController(), set),
+        ),
+      );
+      assert.deepEqual(workspaces, [organization]);
+      const { at: _at, ...stamp } = report.organization ?? {};
+      assert.deepEqual(stamp, organization ?? {});
+    }
   });
 });

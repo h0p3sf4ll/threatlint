@@ -7714,6 +7714,18 @@
   border-color: #7a4a32;
 }
 
+/* What the role may not do is not offered (role-controls.js). */
+.without-review [data-needs="review"],
+.without-manageFindings [data-needs="manageFindings"],
+.without-manageSettings [data-needs="manageSettings"] {
+  display: none !important;
+}
+.role-line {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
 .aws-banner {
   display: flex;
   flex-wrap: wrap;

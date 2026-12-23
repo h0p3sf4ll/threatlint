@@ -155,19 +155,32 @@ function createClaims() {
     };
   }
 
+  /** The set that holds a claim, as someone of `scope` is told: a set of another scope is never named. */
+  const ownerFor = (held, scope) =>
+    held.scope === scope ? held.owner : { runId: null, name: UNNAMED_SET };
+
   /**
    * For writers outside review sets (manual-writes.cjs): the set reviewing or updating the record now, or null. Only
-   * a claim still held counts: once a set has decided a record, a person may update it.
+   * a claim still held counts: once a set has decided a record, a person may update it. `scope` is the writer's.
    */
-  function holder(key) {
-    return records.get(key)?.held?.owner ?? null;
+  function holder(key, scope = '') {
+    const held = records.get(key)?.held;
+    return held ? ownerFor(held, scope) : null;
   }
 
-  /** The first record a set holds now whose key `match` accepts, as { key, owner }, or null. */
-  function heldWhere(match) {
-    for (const [key, record] of records)
-      if (record.held && match(key)) return { key, owner: record.held.owner };
-    return null;
+  /**
+   * The first record a set holds now whose key `match` accepts, as { key, owner }, or null. The key is null for a
+   * record a set of another scope holds: which one that is says what the set reviews.
+   */
+  function heldWhere(match, scope = '') {
+    let foreign = null;
+    for (const [key, { held }] of records) {
+      if (!held || !match(key)) continue;
+      const owner = ownerFor(held, scope);
+      if (held.scope === scope) return { key, owner };
+      foreign ??= { key: null, owner };
+    }
+    return foreign;
   }
 
   return { join, holder, heldWhere };

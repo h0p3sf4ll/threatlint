@@ -570,8 +570,7 @@ describe('Feature: access shapes the Sources entry, the role notices and the pul
     'You can choose your review model. Ask an administrator to change shared integrations or ' +
     'saved service credentials.';
   const VIEWER_NOTICE =
-    'Viewer access can read these settings. Ask an administrator to change organization ' +
-    'configuration.';
+    'You can choose your own preferences. Ask an administrator to change the rest of these settings.';
   const SOURCE_NOTICE =
     'Viewer access allows reading saved findings and reports. Ask an administrator to enable ' +
     'reviews or source access.';

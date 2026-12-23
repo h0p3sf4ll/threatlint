@@ -127,6 +127,11 @@
     result.addEventListener('click', action);
     return result;
   }
+  /** A control for work on findings: not offered to a viewer (role-controls.js). */
+  function forTriage(node) {
+    node.dataset.needs = 'manageFindings';
+    return node;
+  }
   function field(parent, label, kind = 'input', options = {}) {
     const wrapper = node('label', label),
       input = node(kind);
@@ -595,12 +600,14 @@
         evidence.append(node('p', 'No evidence location was recorded.', 'subtle'));
       const review = reviewForm(finding);
       card.append(
-        button('Triage finding', () => {
-          review.open = true;
-          review.scrollIntoView?.({ block: 'nearest' });
-        }),
+        forTriage(
+          button('Triage finding', () => {
+            review.open = true;
+            review.scrollIntoView?.({ block: 'nearest' });
+          }),
+        ),
         evidence,
-        review,
+        forTriage(review),
       );
       container.append(card);
     }

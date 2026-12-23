@@ -12,6 +12,7 @@ const {
   normalizeEvidence,
   effectiveDisposition,
 } = require('./finding-intelligence-model.cjs');
+const { sameScope } = require('./work-scope.cjs');
 const { overview } = require('./finding-intelligence-overview.cjs');
 const {
   normalizeIngestion,
@@ -26,13 +27,19 @@ const clone = value => structuredClone(value);
 // What the store hands out: a copy in which a record saved before an agent rename shows the
 // current agent id. The ledger file keeps what was written; ids were hashed with the retired id.
 const shown = value => currentAgentIds(clone(value));
-function createFindingIntelligenceStore({ directory } = {}) {
-  const file = directory ? path.join(directory, 'finding-intelligence.json') : null;
+/** organization: whose ledger it is, kept in the file; null for own work (scoped-intelligence.cjs). */
+function createFindingIntelligenceStore({
+  directory,
+  name = 'finding-intelligence.json',
+  organization = null,
+} = {}) {
+  const file = directory ? path.join(directory, name) : null;
   let state = { version: 1, ingestions: [], findings: [], composites: [] };
   if (file && fs.existsSync(file)) {
-    const loaded = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { organization: owner, ...loaded } = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (
       loaded.version !== 1 ||
+      !sameScope(owner, organization) ||
       !['ingestions', 'findings', 'composites'].every(key => Array.isArray(loaded[key]))
     )
       throw new Error('Invalid finding intelligence ledger');
@@ -41,7 +48,11 @@ function createFindingIntelligenceStore({ directory } = {}) {
   function save(next) {
     if (file) {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      writeFileAtomic(file, JSON.stringify(next), { ifModeRefused: 'continue' });
+      writeFileAtomic(
+        file,
+        JSON.stringify({ ...next, ...(organization ? { organization } : {}) }),
+        { ifModeRefused: 'continue' },
+      );
     }
     state = next;
   }

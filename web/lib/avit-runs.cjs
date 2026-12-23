@@ -18,19 +18,23 @@
  * avit_writeback_error. The steps join the log of the set whose own final event kept the review, as that set's
  * events (with its runId), so a returning page replays them on that card and the set's counts follow the result; a
  * set that no longer lists it gets none of them.
+ *
+ * A set and a kept review belong to an organization or to the person alone (work-scope.cjs): the registry shows the
+ * sets of the scope open now, and a retry of another scope is not heard of here either.
  */
 
 const { HttpError } = require('./http.cjs');
 const { parseBatchInput, avitExecution } = require('./avit-batch.cjs');
 const { createReviewSetRegistry } = require('./review-set-registry.cjs');
+const { OWN_WORK } = require('./work-scope.cjs');
 
 /**
  * `registry` is the Workbench's review-set registry; without one (tests, older callers) the sets get their own,
  * built from the other options (`maxSets`, `maxFinished`, `finishedEventBudget`, `activeEventBudget`).
  */
-function createAvitRuns(avitBatch, { registry, ...options } = {}) {
+function createAvitRuns(avitBatch, { registry, work = OWN_WORK, ...options } = {}) {
   const family = (
-    registry || createReviewSetRegistry({ ...options, slots: avitBatch.slots ?? null })
+    registry || createReviewSetRegistry({ ...options, work, slots: avitBatch.slots ?? null })
   ).family({
     messages: {
       update: 'avit_run_update',
@@ -47,6 +51,7 @@ function createAvitRuns(avitBatch, { registry, ...options } = {}) {
           'RITM numbers are recognized but cannot be expanded into AVITs yet; remove them or enter their AVIT, SCTASK, or ISST numbers instead.',
         );
       const execution = avitExecution(message.execution);
+      const organization = work.start(message.organization);
       return {
         kind: 'servicenow',
         status: sctasks.length || issts.length ? 'expanding' : 'running',
@@ -57,11 +62,12 @@ function createAvitRuns(avitBatch, { registry, ...options } = {}) {
           groups: { total: sctasks.length + issts.length, done: 0 },
           execution: { maxConcurrency: execution.maxConcurrency },
         },
+        organization,
         // The final result of each SCTASK and ISST.
         state: new Map(),
         event: { type: 'fp_run_start', avits, sctasks, issts, execution },
         execute: (send, controller, context) =>
-          avitBatch.run({ ...message, execution }, send, controller, context),
+          avitBatch.run({ ...message, execution }, send, controller, { ...context, organization }),
       };
     },
     account(event, summary, groups) {
@@ -83,7 +89,7 @@ function createAvitRuns(avitBatch, { registry, ...options } = {}) {
 
   // Pages that watch the ServiceNow sets: each hears every kept-review retry, whichever page asked for it.
   const watchers = new Set();
-  // While a kept review's ServiceNow update is retried: { id, controller, promise }. One at a time.
+  // While a kept review's ServiceNow update is retried: { id, organization, controller, promise }. One at a time.
   let retrying = null,
     closing = false;
 
@@ -123,25 +129,29 @@ function createAvitRuns(avitBatch, { registry, ...options } = {}) {
         ),
         { code: 'retry_active' },
       );
-    const { id, avit } = avitBatch.keptReview(message?.id);
+    const { id, avit, organization = null } = avitBatch.keptReview(message?.id);
+    work.start(message.organization);
     const kept = final => final.writeback?.id === id;
     const keptBy = family.find(avit, kept);
     const prepared = avitBatch.prepareRetry(message, {
       runId: keptBy?.runId ?? null,
       ...(keptBy ? { name: `the ServiceNow update retry of ${keptBy.name}` } : {}),
     });
-    const everyone = () => [subscriber, ...watchers];
+    // Nobody hears of it while another scope is shown than the review's.
+    const everyone = () => (work.owns(job) ? [subscriber, ...watchers] : []);
     const controller = new AbortController();
-    const job = { id, controller, promise: null };
+    const job = { id, organization, controller, promise: null };
     retrying = job;
     deliver(everyone(), { type: 'avit_writeback_started', at: new Date().toISOString(), id, avit });
     const step = event => {
       // A step joins the set's log while that set still shows the review as kept, and reaches the watching pages
       // from there; the page that asked hears it here unless it watches too.
       if (!keptBy || !family.note(keptBy.runId, event, kept)) deliver(everyone(), event);
-      else if (!watchers.has(subscriber)) deliver([subscriber], { ...event, runId: keptBy.runId });
+      else if (work.owns(job) && !watchers.has(subscriber))
+        deliver([subscriber], { ...event, runId: keptBy.runId });
     };
     job.promise = (async () => {
+      const ended = work.track(organization, () => controller.abort());
       let done;
       try {
         const result = await avitBatch.retryWriteback(prepared, step, {
@@ -162,6 +172,7 @@ function createAvitRuns(avitBatch, { registry, ...options } = {}) {
       } catch (error) {
         done = { type: 'avit_writeback_error', id, avit, code: error.code, message: error.message };
       } finally {
+        ended();
         retrying = null;
       }
       deliver(everyone(), { at: new Date().toISOString(), ...done });
@@ -169,9 +180,12 @@ function createAvitRuns(avitBatch, { registry, ...options } = {}) {
     return id;
   }
 
+  /** The id of the kept review whose update is being retried, or null; never one of another scope. */
+  const shownRetry = () => (retrying && work.owns(retrying) ? retrying.id : null);
+
   /** Deletes a kept review without updating ServiceNow; not while its update is being retried. */
   function discardWriteback(id, subscriber) {
-    if (retrying?.id === id)
+    if (shownRetry() === id)
       throw Object.assign(
         new HttpError(
           'This review’s ServiceNow update is being retried; wait for it to finish.',
@@ -230,9 +244,8 @@ function createAvitRuns(avitBatch, { registry, ...options } = {}) {
     get activeCount() {
       return family.activeCount;
     },
-    /** The id of the kept review whose update is being retried, or null. */
     get retrying() {
-      return retrying?.id || null;
+      return shownRetry();
     },
   };
 }

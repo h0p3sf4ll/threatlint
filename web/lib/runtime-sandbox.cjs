@@ -302,7 +302,8 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
     get active() {
       return starting > 0 || children.size > 0 || live.active === true;
     },
-    async start(config) {
+    /** organization: whose workspace a checkout made for this scan is (work-scope.cjs). */
+    async start(config, organization = null) {
       if (!config?.source?.workspaceId && !config?.source?.url) return live.start(config);
       if (config.source.confirmBuild !== true)
         throw new HttpError('Authorize building the supplied source in an ephemeral environment');
@@ -358,7 +359,12 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
           if (!session || !fs.existsSync(session.repoPath))
             throw new HttpError('Source workspace not found', 404);
           workspace = { id: session.id, repoPath: session.repoPath };
-        } else workspace = await resolveSource(config.source.url, config.source.branch || '');
+        } else
+          workspace = await resolveSource(
+            config.source.url,
+            config.source.branch || '',
+            organization,
+          );
         const scan = {
           id: crypto.randomUUID(),
           status: 'running',

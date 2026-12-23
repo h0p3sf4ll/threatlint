@@ -154,8 +154,11 @@ A report belongs to the organization that was open when its work **started** (a 
 
 ### What each role can do
 
-- **Administrators and analysts** start work, and see and delete every report.
-- **Viewers** see and download everything, and start and delete nothing.
+- **Administrators** do everything.
+- **Analysts** start work, decide findings, and see and delete every report. They can read the configuration, but not change it.
+- **Viewers** see and download everything, and start, change and delete nothing. They can still switch organizations, leave, sign out and change their own preferences.
+
+The role applies in Threatlint Desktop as in the browser, while the organization is open. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
 
 ### Switch organizations
 
@@ -182,14 +185,16 @@ Signed out, or after **Work without an organization** or **Not now**, both secti
 ### Offline, suspended, or no longer a member
 
 - **Offline:** Threatlint says that the organization cannot be reached, and shows only your reports that wait on this computer to be delivered to it. Other people's reports are not kept on your computer.
-- **Suspended:** the library owner can suspend an organization. Its reports can still be read, and new ones wait on this computer.
+- **Suspended:** the library owner can suspend an organization. Its reports can still be read. Work that runs for it stops, nothing new can be started there, and finished reports wait on this computer until that ends.
 - **No longer a member:** Threatlint says **You no longer have access to Acme. What you made for it stays there.** If you leave or are removed, you can no longer see or delete its reports.
 
 ### Limits of organizations
 
 - A report that someone has downloaded cannot be recalled.
 - A changed role, or a suspension, shows within about a minute while a Threatlint window is visible. Otherwise it shows at the next sync, at most 10 minutes later, or when the library refuses something.
-- Open workspaces, their report lists and running work on this computer are not yet kept apart by organization or person. Use separate operating-system accounts for people who share a computer.
+- Workspaces, conversations, scans, imports, review sets and findings on this computer show only to the person, and in the organization, they were made for. Anyone who uses the same operating-system account can still read the files on its disk: use separate accounts for people who share a computer.
+- Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
+- The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
 - **Metrics** counts only your own work so far, also while an organization is open: no report made for an organization is in its numbers.
 - Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
 - Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.

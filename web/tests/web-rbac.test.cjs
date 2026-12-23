@@ -193,7 +193,7 @@ it('enforces company roles before forwarding API calls and rejects forged header
   assert.equal(
     (await app.call('/API/MODEL-PREFERENCES/', { cookie: viewer.cookie, method: 'PUT', json: {} }))
       .status,
-    403,
+    200,
   );
   assert.equal(
     (await app.call('/API/MODEL-PREFERENCES/', { cookie: analyst.cookie, method: 'PUT', json: {} }))
@@ -241,6 +241,7 @@ it('enforces company roles before forwarding API calls and rejects forged header
   assert.equal(await deniedSocket(app.origin, viewer.cookie), 403);
   assert.deepEqual(app.received, [
     '/api/agents',
+    '/API/MODEL-PREFERENCES/',
     '/API/MODEL-PREFERENCES/',
     '/api/scm/connections',
     '/api/codex/login',

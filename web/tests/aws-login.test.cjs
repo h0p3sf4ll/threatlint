@@ -148,7 +148,7 @@ describe('Feature: AWS sign-in lets a connect form read its Parameter Store refe
       e => e.status === 403,
     );
     for (const verb of ['GET', 'POST', 'DELETE'])
-      assert.equal(requiredPermission(verb, '/api/aws/login'), 'manageSettings');
+      assert.equal(requiredPermission(verb, '/api/aws/login'), 'review');
     assert.equal(requiredPermission('GET', '/api/aws/profiles'), 'manageSettings');
     assert.equal(requiredPermission('POST', '/api/aws/setup'), 'manageSettings');
   });

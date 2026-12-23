@@ -61,6 +61,7 @@
   // What this page was loaded with (web-profile.js): the open organization, or null, and the
   // person's GitHub account number. unread: that read failed, so the page shows no organization.
   let loaded = null;
+  let loadedRole = '';
   let loadedPerson = '';
   let unread = false;
   let busy = false;
@@ -115,6 +116,9 @@
 
   /** Where the results of work started now go, or ''. */
   const resultsLine = () => (block() ? library.resultsLine() : '');
+
+  /** The same where work is started, but '' when the line at the top of the page says why it is not (role-controls.js). */
+  const startLine = () => (window.ThreatlintProfile?.explanation ? '' : resultsLine());
 
   /** The reports that wait here to be delivered: how many, and a sentence for each organization. */
   function waitingReports() {
@@ -234,7 +238,7 @@
 
   /**
    * The one rule for a reload nobody asked for: the status names another open organization (or
-   * none), or another person, than this page was loaded with. The page then loads with those, so it
+   * none), another role in it, or another person, than this page was loaded with. The page then loads with those, so it
    * never repeats for the same difference. Signed out in another window is none; while a sign-in is
    * in progress nothing is decided.
    */
@@ -244,7 +248,9 @@
     if (!block() && !signedOut) return;
     const person = block() ? String(status().person?.githubId ?? '') : '';
     const same =
-      (active()?.id ?? null) === loaded && (!person || !loadedPerson || person === loadedPerson);
+      (active()?.id ?? null) === loaded &&
+      text(active()?.role) === loadedRole &&
+      (!person || !loadedPerson || person === loadedPerson);
     // A page that could not read its status may fail to again, so it loads again only once.
     if (!same && (!unread || firstTry())) reload();
   }
@@ -580,7 +586,7 @@
       : 'Stop the review and load now';
 
     // The notice of lost access says more than that nothing is open now.
-    const news = joined && open?.id === joined ? resultsLine() : gone ? '' : changed;
+    const news = joined && open?.id === joined ? startLine() : gone ? '' : changed;
     $('organization-joined').hidden = !news;
     write('organization-joined-text', news);
     $('organization-joined-without').hidden = !open;
@@ -599,7 +605,7 @@
 
   /** Says at every start control where the results go, and in the running view where they will. */
   function renderLines() {
-    const line = resultsLine();
+    const line = startLine();
     for (const place of document.querySelectorAll('[data-organization-results]'))
       renderLine(place, line);
     writeBack();
@@ -990,6 +996,7 @@
     // this computer's reports only, whatever the status says since: it was loaded with none.
     unread = !window.ThreatlintProfile?.sharedLibrary;
     loaded = window.ThreatlintProfile?.organization?.id ?? null;
+    loadedRole = text(window.ThreatlintProfile?.organization?.role);
     loadedPerson = text(window.ThreatlintProfile?.person?.githubId);
     if (!unread) forgetTry();
     joined = take(JOINED);

@@ -1,16 +1,22 @@
 'use strict';
 
-/** Session-scoped scans and server-owned fix plans. The client never supplies source edits. */
+/**
+ * Session-scoped scans and server-owned fix plans. The client never supplies source edits. A scan
+ * belongs to the organization that was open when it started (work-scope.cjs) and is found only there.
+ */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { HttpError } = require('./http.cjs');
 const { runCli } = require('./python-cli.cjs');
+const { OWN_WORK, sameScope } = require('./work-scope.cjs');
 
 const LIMIT = 25;
 const FIX_RULES = new Set(['TL-DEBUG-ENABLED', 'TL-PY-YAML', 'TL-TLS-VERIFY-OFF']);
 const copy = value => structuredClone(value);
+/** A scan as callers and the CLI see it, without whose it is. */
+const shown = ({ organization: _organization, ...scan }) => copy(scan);
 
 function createSecurityScanner({
   store,
@@ -18,6 +24,7 @@ function createSecurityScanner({
   integrations = {},
   onScanComplete = () => {},
   isSessionBusy = () => false,
+  work = OWN_WORK,
 }) {
   const scans = new Map();
   const plans = new Map();
@@ -26,11 +33,12 @@ function createSecurityScanner({
   const pending = new Set();
   let closed = false;
   const cli = integrations.securityScannerCli || integrations.threatlintCli || runCli;
-  const sessionFor = id =>
-    store.sessions.get(id) ||
-    (() => {
+  function sessionFor(id, organization) {
+    const session = store.sessions.get(id);
+    if (!session || !sameScope(session.organization, organization))
       throw new HttpError('Session not found', 404);
-    })();
+    return session;
+  }
   const repoFor = session => fs.realpathSync(session.repoPath);
   const checkIdle = session => {
     if (closed) throw new HttpError('Security scanner is closing', 503);
@@ -40,11 +48,11 @@ function createSecurityScanner({
         409,
       );
   };
-  const scanFor = id =>
-    scans.get(id) ||
-    (() => {
-      throw new HttpError('Scan not found', 404);
-    })();
+  function scanFor(id) {
+    const scan = scans.get(id);
+    if (!work.owns(scan)) throw new HttpError('Scan not found', 404);
+    return scan;
+  }
   async function invoke(args, input, signal, session) {
     const policies = scannerPolicies?.forSession(session) || [];
     let directory,
@@ -87,10 +95,11 @@ function createSecurityScanner({
     );
     return promise;
   }
-  function trim() {
-    while (scans.size > LIMIT) {
-      const oldest = [...scans.values()].find(item => item.status !== 'running');
-      if (!oldest) break;
+  /** The limit counts one scope at a time: work in one organization never pushes out another's scans. */
+  function trim(organization) {
+    const kept = [...scans.values()].filter(scan => sameScope(scan.organization, organization));
+    const ended = kept.filter(scan => scan.status !== 'running');
+    for (const oldest of ended.slice(0, Math.max(0, kept.length - LIMIT))) {
       scans.delete(oldest.id);
       for (const [id, plan] of plans) if (plan.scanId === oldest.id) plans.delete(id);
     }
@@ -103,8 +112,10 @@ function createSecurityScanner({
       scan.ingestionError = 'Scan finished but findings history could not be updated';
     }
   }
-  function start(body = {}) {
-    const session = sessionFor(body.sessionId);
+  /** named: the organization the starting page shows, null when it did not say (report-writer.cjs startWork()). */
+  function start(body = {}, { named } = {}) {
+    const organization = work.start(named);
+    const session = sessionFor(body.sessionId, organization);
     checkIdle(session);
     const engines = body.engines ?? [];
     if (
@@ -127,11 +138,13 @@ function createSecurityScanner({
       engines: [],
       requestedEngines: [...new Set(engines)],
       coverage: { status: 'unknown' },
+      ...(organization ? { organization } : {}),
     };
     scans.set(id, scan);
     controllers.set(id, controller);
     active.add(repo);
-    trim();
+    trim(organization);
+    const ended = work.track(organization, () => controller.abort());
     void track(
       (async () => {
         try {
@@ -149,6 +162,7 @@ function createSecurityScanner({
           scan.status = controller.signal.aborted ? 'cancelled' : 'failed';
           scan.error = error.message;
         } finally {
+          ended();
           scan.finishedAt = Date.now();
           controllers.delete(id);
           active.delete(repo);
@@ -158,8 +172,9 @@ function createSecurityScanner({
     return { id };
   }
   async function propose(id, body = {}) {
+    const organization = work.start();
     const scan = scanFor(id);
-    const session = sessionFor(scan.sessionId);
+    const session = sessionFor(scan.sessionId, organization);
     checkIdle(session);
     if (!['completed', 'partial'].includes(scan.status))
       throw new HttpError('Wait for a completed scan before proposing a fix');
@@ -170,10 +185,11 @@ function createSecurityScanner({
     const controller = new AbortController();
     const operationId = crypto.randomUUID();
     controllers.set(operationId, controller);
+    const ended = work.track(organization, () => controller.abort());
     try {
       const plan = await invoke(
         ['propose'],
-        { scan, findingId: body.findingId },
+        { scan: shown(scan), findingId: body.findingId },
         controller.signal,
       );
       const planId = crypto.randomUUID();
@@ -181,13 +197,16 @@ function createSecurityScanner({
       while (plans.size > 100) plans.delete(plans.keys().next().value);
       return { ...copy(plan), id: planId, scanId: id, sessionId: session.id };
     } finally {
+      ended();
       active.delete(repo);
       controllers.delete(operationId);
     }
   }
   async function apply(id, body = {}) {
+    const organization = work.start();
     const record = plans.get(id);
-    if (!record) throw new HttpError('Fix proposal not found', 404);
+    if (!record || !work.owns(scans.get(record.scanId)))
+      throw new HttpError('Fix proposal not found', 404);
     if (body.sessionId !== undefined && record.sessionId !== body.sessionId)
       throw new HttpError('Fix proposal not found in this workspace', 404);
     if (record.applied) throw new HttpError('This fix has already been applied', 409);
@@ -196,7 +215,7 @@ function createSecurityScanner({
         record.plan.applyUnavailableReason ||
           'Local application is unavailable; apply the reviewed diff manually and scan again. No files were changed.',
       );
-    const session = sessionFor(record.sessionId);
+    const session = sessionFor(record.sessionId, organization);
     checkIdle(session);
     const repo = repoFor(session);
     if (record.plan.binding.repository !== repo)
@@ -215,8 +234,9 @@ function createSecurityScanner({
     const controller = new AbortController();
     const operationId = crypto.randomUUID();
     controllers.set(operationId, controller);
+    const ended = work.track(organization, () => controller.abort());
     try {
-      const previous = scanFor(record.scanId);
+      const previous = scans.get(record.scanId);
       const result = await invoke(
         [
           'apply',
@@ -236,12 +256,13 @@ function createSecurityScanner({
         finishedAt: Date.now(),
         requestedEngines: previous.requestedEngines || [],
         parentScanId: previous.id,
+        ...(organization ? { organization } : {}),
       };
       scans.set(scanId, scan);
       record.applied = true;
-      trim();
+      trim(organization);
       await completed(scan, session);
-      return { ...result, scan: copy(scan), scanId };
+      return { ...result, scan: shown(scan), scanId };
     } catch (error) {
       if (controller.signal.aborted)
         throw new HttpError(
@@ -249,6 +270,7 @@ function createSecurityScanner({
         );
       throw error;
     } finally {
+      ended();
       active.delete(repo);
       controllers.delete(operationId);
     }
@@ -257,12 +279,12 @@ function createSecurityScanner({
     start,
     propose: (...args) => track(propose(...args)),
     apply: (...args) => track(apply(...args)),
-    get: id => copy(scanFor(id)),
+    get: id => shown(scanFor(id)),
     list: sessionId =>
       [...scans.values()]
-        .filter(scan => !sessionId || scan.sessionId === sessionId)
+        .filter(scan => work.owns(scan) && (!sessionId || scan.sessionId === sessionId))
         .reverse()
-        .map(copy),
+        .map(shown),
     isBusy: sessionId => {
       const session = store.sessions.get(sessionId);
       return !!session && active.has(repoFor(session));

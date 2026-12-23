@@ -10,6 +10,7 @@ const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; media-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 let activeHandlers = 0;
+let changingHandlers = 0;
 
 /**
  * Same-origin loopback only: the runner is a single-user local service, not a web server. `launch`
@@ -109,7 +110,9 @@ function sendError(res, error, fallback = 'Request could not be processed') {
  */
 function handle(work, { status = 200, fallback } = {}) {
   return async (req, res) => {
+    const changes = req.changes === true;
     activeHandlers++;
+    if (changes) changingHandlers++;
     try {
       const payload = await work(req, res);
       if (res.headersSent) return;
@@ -119,6 +122,7 @@ function handle(work, { status = 200, fallback } = {}) {
       sendError(res, error, fallback);
     } finally {
       activeHandlers--;
+      if (changes) changingHandlers--;
     }
   };
 }
@@ -158,4 +162,6 @@ module.exports = {
   loadOnFirstUse,
   LOOPBACK_HOSTS,
   activeRequestCount: () => activeHandlers,
+  /** Of those, the ones that start or change something: desktop-access.cjs marks them (req.changes). */
+  changingRequestCount: () => changingHandlers,
 };

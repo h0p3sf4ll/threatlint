@@ -2643,14 +2643,9 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
       ['no answer of the project yet', { state: 'checking' }, 'Checking your organizations…'],
       ['Acme open', { active: ACME }, 'Results go to Acme. Everyone in Acme sees them.'],
       [
-        'a viewer',
-        { active: { ...ACME, role: 'viewer' } },
-        'You are a viewer in Acme. Viewers see everything there, but do not start work.',
-      ],
-      [
-        'a suspended organization',
-        { active: ACME, list: [{ ...ACME, accepted: true, suspended: true }] },
-        'Acme is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.',
+        'an organization where nothing may be started',
+        { active: ACME, startRefused: 'You may not start anything in Acme.' },
+        'You may not start anything in Acme.',
       ],
       [
         'an organization that cannot be reached',

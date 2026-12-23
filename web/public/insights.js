@@ -297,6 +297,8 @@
   async function fetchSuggestions(field, q) {
     if (!state.avitConfigured) return;
     if (field === 'project' && ($('avit-scm')?.value || '') !== 'ado') return;
+    // Suggestions are read from ServiceNow with its credential.
+    if (window.ThreatlintProfile?.permissions?.review === false) return;
     const context = suggestionContext(field);
     // Unnarrowed, a group-by spans every AVIT, so wait for two characters unless a parent filter is set.
     if (
@@ -595,6 +597,7 @@
       const sync = button('Sync now', 'button primary small-button', () =>
         syncTracker(tracker.id, sync),
       );
+      sync.dataset.needs = 'review';
       sync.disabled =
         !tracker.connected || (tracker.id === 'servicenow-avit' && !currentAvitScope());
       actions.append(configure, sync);

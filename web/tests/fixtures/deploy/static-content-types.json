@@ -9,6 +9,7 @@
     "/launch-secret.js": "text/javascript; charset=utf-8",
     "/auth0-client.js": "text/javascript; charset=utf-8",
     "/web-profile.js": "text/javascript; charset=utf-8",
+    "/role-controls.js": "text/javascript; charset=utf-8",
     "/vendor/marked.js": "text/javascript; charset=utf-8",
     "/vendor/purify.js": "text/javascript; charset=utf-8",
     "/ui-kernel.js": "text/javascript; charset=utf-8",

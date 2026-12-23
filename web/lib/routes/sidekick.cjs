@@ -29,6 +29,7 @@ const {
   serviceNowRecord,
   serviceNowInstance,
 } = require('../manual-writes.cjs');
+const { OWN_WORK } = require('../work-scope.cjs');
 
 const NAME = /^[\w .@+-]{3,80}$/;
 const ID = /^[0-9a-f]{32}$/;
@@ -43,10 +44,13 @@ const MATCHING_HINT =
 const REVERSAL_HINT =
   'A reversal reopens AVITs by record ID, so it could reach any AVIT on the instance.';
 
-/** `manualWrites` (manual-writes.cjs) is the Workbench's; without it the routes get a lane and claims of their own. */
+/**
+ * `work` (work-scope.cjs) says whose jobs are shown and stops them when the person lost the role.
+ * `manualWrites` (manual-writes.cjs) is the Workbench's; without it the routes get a lane and claims of their own.
+ */
 function registerSidekickRoutes(
   app,
-  { integrations = {}, manualWrites = createManualWrites() } = {},
+  { integrations = {}, manualWrites = createManualWrites(), work = OWN_WORK } = {},
 ) {
   const pythonCli = require('../python-cli.cjs');
   const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
@@ -139,20 +143,36 @@ function registerSidekickRoutes(
     return result.json;
   }
 
+  /** A job of the scope shown now (work-scope.cjs). */
+  function jobFor(id) {
+    const job = jobs.get(String(id));
+    if (!work.owns(job)) throw new HttpError('Job not found', 404);
+    return job;
+  }
+
+  function cancel(job) {
+    if (job.state !== 'running') return;
+    job.state = 'cancelling';
+    fs.writeFileSync(job.cancelFile, 'cancel');
+    job.waiting.abort();
+  }
+
   /**
+   * `organization` is what the job is for (work-scope.cjs), null for own work.
    * `writes` (records for manualWrites, possibly none) makes the job a write outside review sets: refused now while
    * a set holds one of them, else run in the update lane, saying so while it waits for its turn.
    */
-  function startJob(kind, args, input, { writes } = {}) {
+  function startJob(organization, kind, args, input, { writes } = {}) {
     if ([...jobs.values()].some(job => job.kind === kind && job.state === 'running'))
       throw new HttpError(`A ${kind} job is already running`, 409);
-    if (writes) manualWrites.check(writes);
+    if (writes) manualWrites.check(writes, organization);
     const id = crypto.randomUUID();
     // Cancelling writes this file; the CLI polls it, so cancel works the same on Windows and macOS.
     const cancelFile = path.join(require('node:os').tmpdir(), `threatlint-sidekick-cancel-${id}`);
     const job = {
       id,
       kind,
+      organization,
       state: 'running',
       progress: null,
       log: [],
@@ -179,6 +199,7 @@ function registerSidekickRoutes(
     const jobArgs = [...args, '--cancel-file', cancelFile];
     const execute = () => run(jobArgs, input, onLine);
     runningJobs++;
+    const ended = work.track(organization, () => cancel(job));
     Promise.resolve()
       .then(() => {
         if (!writes) return execute();
@@ -189,7 +210,7 @@ function registerSidekickRoutes(
             job.progress = null;
             return execute();
           },
-          { signal: job.waiting.signal },
+          { signal: job.waiting.signal, organization },
         );
       })
       .then(
@@ -210,6 +231,7 @@ function registerSidekickRoutes(
         },
       )
       .finally(() => {
+        ended();
         runningJobs--;
       });
     while (jobs.size > MAX_JOBS_KEPT) jobs.delete(jobs.keys().next().value);
@@ -448,8 +470,10 @@ function registerSidekickRoutes(
       const kind = String(req.body?.kind || '');
       if (!JOB_KINDS.has(kind)) throw new HttpError('Unknown job');
       const b = req.body || {};
+      // The organization the starting page shows, null when it did not say (report-writer.cjs startWork()).
+      const organization = work.start(b.organization ?? null);
       if (kind === 'report')
-        return startJob(kind, [
+        return startJob(organization, kind, [
           'report',
           need(text(b.loadout, 80), NAME, 'loadout'),
           '--stale-days',
@@ -462,6 +486,7 @@ function registerSidekickRoutes(
         ]);
       if (kind === 'find')
         return startJob(
+          organization,
           kind,
           ['find'],
           (Array.isArray(b.names) ? b.names : String(b.names || '').split(/\r?\n/))
@@ -471,7 +496,7 @@ function registerSidekickRoutes(
             .join('\n'),
         );
       if (kind === 'powered')
-        return startJob(kind, [
+        return startJob(organization, kind, [
           'powered',
           need(String(b.id || ''), /^[a-z0-9-]{3,40}$/, 'powered loadout'),
         ]);
@@ -487,13 +512,20 @@ function registerSidekickRoutes(
               })),
             }
           : { conditions: Array.isArray(b.conditions) ? b.conditions.slice(0, 30) : [] };
-        return startJob(kind, ['avit-close', '--reason', reason, '--yes'], JSON.stringify(spec), {
-          writes: closureWrites(selected),
-        });
+        return startJob(
+          organization,
+          kind,
+          ['avit-close', '--reason', reason, '--yes'],
+          JSON.stringify(spec),
+          {
+            writes: closureWrites(selected),
+          },
+        );
       }
       if (kind === 'avit-reverse') {
         const instance = configuredInstance();
         return startJob(
+          organization,
           kind,
           [
             'avit-reverse',
@@ -508,6 +540,7 @@ function registerSidekickRoutes(
       }
       // Bulk Semgrep triage names a project and rule, not a record a set claims: it only waits for its turn.
       return startJob(
+        organization,
         kind,
         [
           'triage',
@@ -532,8 +565,7 @@ function registerSidekickRoutes(
   app.get(
     '/api/sidekick/jobs/:id',
     handle(req => {
-      const job = jobs.get(String(req.params.id));
-      if (!job) throw new HttpError('Job not found', 404);
+      const job = jobFor(req.params.id);
       return {
         id: job.id,
         kind: job.kind,
@@ -548,13 +580,8 @@ function registerSidekickRoutes(
   app.post(
     '/api/sidekick/jobs/:id/cancel',
     handle(req => {
-      const job = jobs.get(String(req.params.id));
-      if (!job) throw new HttpError('Job not found', 404);
-      if (job.state === 'running') {
-        job.state = 'cancelling';
-        fs.writeFileSync(job.cancelFile, 'cancel');
-        job.waiting.abort();
-      }
+      const job = jobFor(req.params.id);
+      cancel(job);
       return { state: job.state };
     }),
   );

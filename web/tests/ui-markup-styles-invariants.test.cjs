@@ -154,6 +154,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/launch-secret.js',
         '/auth0-client.js',
         '/web-profile.js',
+        '/role-controls.js',
         '/vendor/marked.js',
         '/vendor/purify.js',
         '/ui-kernel.js',

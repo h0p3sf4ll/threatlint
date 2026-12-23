@@ -231,7 +231,7 @@ describe('Feature: permission gating fails closed', () => {
     'Scenario: Given an analyst when access loads then only review and finding controls ' +
       'unlock',
     async () => {
-      const permissions = { review: true, manageFindings: true, manageSettings: false };
+      const permissions = { read: true, review: true, manageFindings: true, manageSettings: false };
       const page = management({ access: { role: 'analyst', permissions } });
       await page.ready();
       assert.equal(page.$('fixture-admin').disabled, true);

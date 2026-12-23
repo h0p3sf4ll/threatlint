@@ -17,6 +17,9 @@
  * finished first is evicted first), so a returning page can still show their outcome. Quitting the Workbench stops
  * every set and drains updates and cleanup that have already started.
  *
+ * A set belongs to the organization that was open when it started (work-scope.cjs). It runs on whichever is open, but
+ * a page lists, follows, stops and dismisses only the sets of the scope shown now, and hears of no other.
+ *
  * Events hold only what the page already receives (stages, details, outcomes); a set's start message, with its
  * provider and integration credentials, is never recorded, and the registry lets go of it when the set ends.
  */
@@ -24,6 +27,7 @@
 const { randomUUID } = require('node:crypto');
 const { HttpError } = require('./http.cjs');
 const { environmentLimit, positiveLimit } = require('./concurrency.cjs');
+const { OWN_WORK } = require('./work-scope.cjs');
 
 // A set can take thousands of records, so the logs of running sets are bounded instead, by one budget they share:
 // past this many events across every running set, intermediate stages of records are dropped while every final
@@ -51,7 +55,8 @@ function setLabel(value) {
 /**
  * `maxSets` defaults to THREATLINT_REVIEW_SETS; `maxFinished` and `finishedEventBudget` bound what finished sets of
  * every kind keep (the set that finished first goes first); `activeEventBudget` bounds what running sets keep
- * together; `slots` is the shared review-slot count, reported in `limits`. Tests pass them.
+ * together; `slots` is the shared review-slot count, reported in `limits`. Tests pass them. `work` says whose sets
+ * are shown (work-scope.cjs).
  */
 function createReviewSetRegistry({
   maxSets,
@@ -59,6 +64,7 @@ function createReviewSetRegistry({
   finishedEventBudget = 400_000,
   activeEventBudget = ACTIVE_EVENT_BUDGET,
   slots = null,
+  work = OWN_WORK,
 } = {}) {
   const limits = Object.freeze({
     sets: positiveLimit(
@@ -94,8 +100,10 @@ function createReviewSetRegistry({
       /* one closed page never affects a set or the other pages */
     }
   }
-  function broadcast(family, message) {
-    for (const watcher of family.watchers) deliver(watcher, message);
+  /** Tells every page that watches the family; none while another scope than the set's is shown. */
+  function broadcast(run, message) {
+    if (!work.owns(run)) return;
+    for (const watcher of run.family.watchers) deliver(watcher, message);
   }
 
   function publish(run) {
@@ -103,7 +111,7 @@ function createReviewSetRegistry({
     run.timer = null;
     const { family } = run;
     if (family.watchers.size)
-      broadcast(family, { type: family.messages.update, run: structuredClone(run.summary) });
+      broadcast(run, { type: family.messages.update, run: structuredClone(run.summary) });
   }
   // Trailing and unref'd: progress coalesces, and a pending update never keeps the process alive.
   function publishSoon(run) {
@@ -164,9 +172,10 @@ function createReviewSetRegistry({
       if (run.active) activeEvents++;
     }
     // A page that watches the family gets each event once, through the watch.
-    for (const subscriber of run.subscribers)
-      if (!family.watchers.has(subscriber)) deliver(subscriber, stored);
-    for (const watcher of family.watchers) deliver(watcher, stored);
+    if (work.owns(run))
+      for (const subscriber of run.subscribers)
+        if (!family.watchers.has(subscriber)) deliver(subscriber, stored);
+    broadcast(run, stored);
     const change = account(run, stored);
     if (change === 'status') publish(run);
     else if (change === 'counts') publishSoon(run);
@@ -176,7 +185,7 @@ function createReviewSetRegistry({
     clearTimeout(run.timer);
     runs.delete(run.id);
     finishedRuns.delete(run);
-    broadcast(run.family, { type: run.family.messages.removed, runId: run.id });
+    broadcast(run, { type: run.family.messages.removed, runId: run.id });
   }
 
   /**
@@ -228,17 +237,18 @@ function createReviewSetRegistry({
    *   call ({ call }), and result(finalEvent), the summary bucket a final event counts in;
    * - results: the buckets, each counted in summary.results;
    * - plan(message): checks a start synchronously (throwing before any set exists) and returns { kind, status,
-   *   fields (the kind's summary fields), state (the kind's own accounting state), event (the first event, which the
+   *   fields (the kind's summary fields), organization (what the set is for, null for own work), state (the kind's own accounting state), event (the first event, which the
    *   registry stamps with the set's identity), endFields (added to the event the registry ends a set with when its
    *   runner throws), execute(send, controller, context) };
    * - account(event, summary, state): folds the kind's other events into the summary; true when it changed.
    */
   function register({ messages, item, results, plan, account: fold }) {
     const family = { messages, item, account: fold, watchers: new Set(), activeCount: 0 };
-    const members = () => [...runs.values()].filter(run => run.family === family);
+    const every = () => [...runs.values()].filter(run => run.family === family);
+    const members = () => every().filter(work.owns);
     const own = runId => {
       const run = runs.get(runId);
-      return run?.family === family ? run : undefined;
+      return run?.family === family && work.owns(run) ? run : undefined;
     };
 
     /**
@@ -246,7 +256,16 @@ function createReviewSetRegistry({
      * shutdown and the set limit throw, in that order, before any set exists.
      */
     function start(message, subscriber) {
-      const { kind, status, fields, state = null, event, endFields = {}, execute } = plan(message);
+      const {
+        kind,
+        status,
+        fields,
+        organization = null,
+        state = null,
+        event,
+        endFields = {},
+        execute,
+      } = plan(message);
       if (closing) throw new HttpError('The Workbench is shutting down', 503);
       if (activeCount >= limits.sets)
         throw Object.assign(
@@ -268,6 +287,7 @@ function createReviewSetRegistry({
       const run = {
         id,
         family,
+        organization,
         active: true,
         events: [],
         controller: new AbortController(),
@@ -373,7 +393,7 @@ function createReviewSetRegistry({
 
     function detach(subscriber) {
       family.watchers.delete(subscriber);
-      for (const run of members()) run.subscribers.delete(subscriber);
+      for (const run of every()) run.subscribers.delete(subscriber);
     }
 
     /** Summaries of the family's retained sets, newest first. */
@@ -419,17 +439,23 @@ function createReviewSetRegistry({
     /**
      * Adds to a set's log, active or finished, what was done afterwards with one of its decided records (a confirmed
      * post of a reviewed finding): pages watching the family get it now, and every later replay has it. Only a
-     * retained set holding a final event for that record that `matches(final)` accepts takes it; true when it did.
+     * retained set holding a final event for that record that `matches(final, summary)` accepts takes it; true when it did.
+     * It is work of the set, so it is noted whichever scope is shown now.
      */
     function note(runId, event, matches = () => true) {
-      const run = own(runId);
+      const run = every().find(candidate => candidate.id === runId);
       const { type, key } = family.item;
       const final = run?.events.findLast(
         stored => stored.type === type && stored.done && stored[key] === event[key],
       );
-      if (!final || !matches(final)) return false;
+      if (!final || !matches(final, run.summary)) return false;
       record(run, { at: new Date().toISOString(), ...event });
       return true;
+    }
+
+    /** note() in every retained set but runId's that `matches` accepts: the ones that show the same result. */
+    function noteOthers(runId, event, matches) {
+      for (const run of every()) if (run.id !== runId) note(run.id, event, matches);
     }
 
     /**
@@ -457,6 +483,7 @@ function createReviewSetRegistry({
       cancel,
       dismiss,
       note,
+      noteOthers,
       find,
       /** The Workbench is quitting: stops every set of every kind and waits for them. */
       close,

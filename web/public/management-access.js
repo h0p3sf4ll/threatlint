@@ -19,6 +19,11 @@
   toast,
   refreshPullControls,
 }) {
+  const ROLE_NAMES = {
+    administrator: 'an administrator',
+    analyst: 'an analyst',
+    viewer: 'a viewer',
+  };
   function can(permission) {
     return state.access?.permissions?.[permission] === true;
   }
@@ -30,7 +35,7 @@
     for (const form of document.querySelectorAll(
       '.settings-sections > form, #integration-connect-body > form',
     )) {
-      const allowed = form.id === 'settings-form' ? can('review') : can('manageSettings');
+      const allowed = form.id === 'settings-form' ? can('read') : can('manageSettings');
       form.inert = !allowed;
       form.classList.toggle('management-readonly', !allowed);
     }
@@ -59,14 +64,17 @@
     notice.hidden = can('manageSettings');
     notice.textContent = can('review')
       ? 'You can choose your review model. Ask an administrator to change shared integrations or saved service credentials.'
-      : 'Viewer access can read these settings. Ask an administrator to change organization configuration.';
+      : 'You can choose your own preferences. Ask an administrator to change the rest of these settings.';
     const company = profile?.user?.company;
+    const organization = profile?.organization;
     $('management-scope').textContent = company
       ? `Shared with ${company.name}. Administrators manage connections; analysts can work with findings.`
       : 'Connections are saved in your workspace. Add separate named connections for each team or account.';
     $('management-access-scope').textContent = company
       ? `Roles apply within ${company.name}. Access is enforced by the server.`
-      : 'This is your personal workspace. You have administrator access.';
+      : organization
+        ? `You are ${ROLE_NAMES[state.access?.role] || 'a member'} in ${organization.name}. Your role is the same in the app and on the web.`
+        : 'This is your personal workspace. You have administrator access.';
     refreshPullControls();
   }
   async function loadAccess() {
@@ -83,8 +91,9 @@
     const list = $('management-members');
     list.replaceChildren();
     if (!profile?.user?.company) {
-      $('management-members-note').textContent =
-        'Your personal workspace belongs to you. Use Workspaces to open an organization.';
+      $('management-members-note').textContent = profile?.organization
+        ? `The administrators of ${profile.organization.name} decide who is a member and what each may do.`
+        : 'Your personal workspace belongs to you. Use Workspaces to open an organization.';
       return;
     }
     if (!can('manageMembers')) {

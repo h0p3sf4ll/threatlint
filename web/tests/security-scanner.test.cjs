@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createSecurityScanner } = require('../lib/security-scanner.cjs');
+const { createWorkScope } = require('../lib/work-scope.cjs');
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture(t, options = {}) {
@@ -208,4 +209,32 @@ test('unsupported local application remains a reviewable proposal and never invo
     /apply the reviewed diff manually/,
   );
   assert.equal(calls.filter(call => call.args[1] === 'apply').length, 0);
+});
+
+test('a scan and its fix proposal belong to the organization they were made in', async t => {
+  const acme = { project: 'project-1', githubId: '1', org: 'org_acme' };
+  let open = acme;
+  const work = createWorkScope({ current: () => open, start: () => open, endsWork: () => false });
+  const { scanner, calls, store } = fixture(t, { work });
+  store.sessions.get('session').organization = acme;
+  const { id } = scanner.start({ sessionId: 'session' });
+  await tick();
+  const plan = await scanner.propose(id, { findingId: 'finding' });
+  assert.equal(scanner.list().length, 1);
+  assert.equal(scanner.get(id).organization, undefined);
+  const before = calls.length;
+  for (const other of [null, { ...acme, org: 'org_beta' }, { ...acme, githubId: '2' }]) {
+    open = other;
+    assert.deepEqual(scanner.list(), []);
+    assert.throws(() => scanner.get(id), { status: 404 });
+    assert.throws(() => scanner.start({ sessionId: 'session' }), /Session not found/);
+    await assert.rejects(scanner.propose(id, { findingId: 'finding' }), { status: 404 });
+    await assert.rejects(scanner.apply(plan.id, { confirm: true }), {
+      message: 'Fix proposal not found',
+    });
+  }
+  assert.equal(calls.length, before, 'nothing ran');
+  open = acme;
+  await scanner.apply(plan.id, { confirm: true });
+  assert.equal(scanner.list().length, 2, 'the scan after the fix is the same organization’s');
 });

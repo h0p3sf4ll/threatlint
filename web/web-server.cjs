@@ -293,7 +293,7 @@ function createWebApp(options = {}) {
     expireTunnels,
     stopSweep,
     closeTunnels,
-  } = createLiveSessions({ auth, companies, organizations, access, isClosing });
+  } = createLiveSessions({ auth, companies, organizations, access, workers, isClosing });
 
   const allowed = (req, mutation) => originAllowed(origin, req, mutation);
   app.use((req, res, next) => {

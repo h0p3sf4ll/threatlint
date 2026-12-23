@@ -811,6 +811,15 @@ function createProfileWorkers({
       .map(entry => entry.id);
   }
   /**
+   * Whether work runs in one profile's worker that a member who may only view could not have started
+   * (/internal/activity). A worker that does not say is taken for one without.
+   */
+  async function isWorking(id) {
+    const entry = workers.get(id);
+    if (!entry?.worker) return false;
+    return (await activityProbe(entry.worker))?.working === true;
+  }
+  /**
    * Stops one profile's worker now, busy or not, and with it every review set, import and job running there: for a
    * company member whose access was removed or no longer includes review, whose work must not run on with the
    * company's saved connections. Eviction never stops a busy worker, so nothing else would. True when it stopped;
@@ -886,7 +895,7 @@ function createProfileWorkers({
     });
     return closing;
   }
-  return { get, acquire, leaseIfReady, runningIds, sweep, stopProfile, close };
+  return { get, acquire, leaseIfReady, runningIds, isWorking, sweep, stopProfile, close };
 }
 
 /** A frozen copy of the gateway's session user for a worker entry: id, name and company only. */

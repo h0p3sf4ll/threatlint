@@ -122,6 +122,7 @@
   const shared = { connections: null, loading: null };
   /** Live and saved connections, loaded once per page and on demand; Settings' saved records are activated here. */
   function loadConnections(force = false) {
+    if (window.ThreatlintProfile?.permissions?.review === false) return Promise.resolve([]);
     if (shared.loading && !force) return shared.loading;
     shared.loading = (async () => {
       let named = [];

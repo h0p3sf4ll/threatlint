@@ -464,6 +464,8 @@
   async function refreshConnections(preferredId) {
     if (typeof preferredId === 'string') scm.preferredConnectionId = preferredId;
     if (scm.refreshing || sourceLocked()) return;
+    // Listing them asks each source with its credential.
+    if (window.ThreatlintProfile?.permissions?.review === false) return;
     scm.refreshing = true;
     syncSourceControls();
     status('scm-status', 'Loading session connections…', 'busy');

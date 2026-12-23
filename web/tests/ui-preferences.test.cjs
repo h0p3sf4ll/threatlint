@@ -363,7 +363,8 @@ it('isolates real personal/company workers, preserves Experience on a new gatewa
         json: MODEL_PREFERENCES,
       })
     ).status,
-    403,
+    200,
+    'a viewer keeps preferences of their own',
   );
   assert.equal(
     (

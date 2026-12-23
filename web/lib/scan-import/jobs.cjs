@@ -7,7 +7,8 @@
  * live import on request, attaches the saved report to the ServiceNow record the upload names once
  * triage is done (record-upload.cjs; the outcome is job.upload, and an upload failure never fails the
  * import), and posts verdicts to ServiceNow, DefectDojo or SonarQube only on an explicit, confirmed
- * second call.
+ * second call. A job belongs to the organization that was open when it started (work-scope.cjs):
+ * every list, read, stop and post finds only the jobs of the scope shown now.
  */
 
 const crypto = require('node:crypto');
@@ -16,6 +17,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { providerRequest, redact } = require('../pipeline.cjs');
+const { ACCESS_ENDED, OWN_WORK, sameScope } = require('../work-scope.cjs');
 const servicenow = require('../servicenow.cjs');
 const {
   environmentLimit,
@@ -165,6 +167,7 @@ function interruptedUpload(job, now = Date.now()) {
  * @property {Object<string, object>} scanners
  * @property {number} createdAt
  * @property {number} updatedAt
+ * @property {{project: string, githubId: string, org: string}} [organization] whose job it is; never answered
  * @property {number} [reviewedCount]
  * @property {string} [error]
  */
@@ -188,7 +191,14 @@ const PROVIDER_FIELDS = [
  * manualWrites (manual-writes.cjs) is the Workbench's, so posts respect review sets and take the update lane.
  * Job summaries (never the upload or provider credentials) persist in <store>/scan-imports.json.
  */
-function createScanImports({ store, reports, override, integrations = {}, manualWrites }) {
+function createScanImports({
+  store,
+  reports,
+  override,
+  integrations = {},
+  manualWrites,
+  work = OWN_WORK,
+}) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
   const jobs = new Map();
   const listeners = new Set();
@@ -237,7 +247,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
 
   function persist() {
     if (!index) return;
-    writeFileAtomic(index, JSON.stringify([...jobs.values()].slice(-MAX_JOBS), null, 2), {
+    writeFileAtomic(index, JSON.stringify([...jobs.values()], null, 2), {
       ifModeRefused: 'continue',
     });
   }
@@ -250,7 +260,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
    */
   function summary(job, withFindings = true) {
     const located = job.reportId ? reports.find(job.reportId) : null;
-    const { findings, ...rest } = job;
+    const { findings, organization: _organization, ...rest } = job;
     return {
       ...rest,
       upload: rest.upload
@@ -279,26 +289,30 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     };
     for (const listener of listeners) {
       try {
-        listener(event);
+        listener(event, job);
       } catch {
         /* a closed socket must not stop the job */
       }
     }
   }
 
-  function importSession() {
+  /** The workspace that holds the reports of organization's imports that name none. */
+  function importSession(organization) {
     const existing = [...store.sessions.values()].find(
-      session => session.provenance?.kind === 'scan-import' && fs.existsSync(session.repoPath),
+      session =>
+        session.provenance?.kind === 'scan-import' &&
+        sameScope(session.organization, organization) &&
+        fs.existsSync(session.repoPath),
     );
     if (existing) return existing.id;
     const directory = store.directory
       ? path.join(store.directory, 'scan-imports')
       : fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-scan-imports-'));
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const id = store.create(directory);
-    store.sessions.get(id).provenance = { kind: 'scan-import', repository: 'Scan imports' };
-    store.save();
-    return id;
+    return store.create(directory, false, null, organization, {
+      kind: 'scan-import',
+      repository: 'Scan imports',
+    });
   }
 
   function resolveSettings(fields) {
@@ -321,15 +335,8 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     );
   }
 
-  async function runJob(
-    job,
-    detected,
-    settings,
-    workspace,
-    supportingEvidence,
-    signal,
-    organization,
-  ) {
+  async function runJob(job, detected, settings, workspace, supportingEvidence, signal) {
+    const { organization = null } = job;
     const uploadedAt = new Date(job.createdAt);
     try {
       checkAbort(signal);
@@ -366,7 +373,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
         workspace,
         signal,
         execution,
-        emptyRepo: workspace ? null : store.sessions.get(importSession())?.repoPath,
+        emptyRepo: workspace ? null : store.sessions.get(importSession(organization))?.repoPath,
         filename: job.filename,
         supportingEvidence,
         warning: job.warning,
@@ -388,7 +395,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
         warning,
         uploadedAt,
       });
-      const sessionId = workspace?.id || importSession();
+      const sessionId = workspace?.id || importSession(organization);
       const report = await reports.save(AGENT_ID, markdown, sessionId, {
         title,
         source: {
@@ -482,7 +489,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
   /**
    * Validates and structurally parses the upload now (bad input is a 400); extraction and triage run in the background.
    *
-   * context is what the report is for, kept only in the job's closure. An upload takes it here, before the first await.
+   * context is what the job and its report are for. An upload takes it here, before the first await.
    * A caller that fetches first (tracker tickets) takes startWork() before the fetch and passes it.
    */
   async function create({ filename, content, fields = {}, context = startWork() }) {
@@ -523,7 +530,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     let workspace = null;
     if (fields.workspaceId) {
       const session = store.sessions.get(String(fields.workspaceId));
-      if (!session || !fs.existsSync(session.repoPath))
+      if (!session || !sameScope(session.organization, context) || !fs.existsSync(session.repoPath))
         fail('Workspace not found; open the repository in the Workbench first', 404);
       workspace = { id: session.id, repoPath: session.repoPath, provenance: session.provenance };
     }
@@ -535,7 +542,11 @@ function createScanImports({ store, reports, override, integrations = {}, manual
       if (workspace)
         fail('Choose either a workspace or a source link, so the reviewed revision is unambiguous');
       if (!integrations.resolveSource) fail('Source checkout is unavailable', 503);
-      workspace = await integrations.resolveSource(fields.sourceUrl, fields.sourceBranch || '');
+      workspace = await integrations.resolveSource(
+        fields.sourceUrl,
+        fields.sourceBranch || '',
+        context,
+      );
     }
     const { settings, warning } = resolveSettings(fields);
     const supportingEvidence =
@@ -571,16 +582,19 @@ function createScanImports({ store, reports, override, integrations = {}, manual
       scanners: {},
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      ...(context ? { organization: context } : {}),
     };
     jobs.set(id, job);
-    while (jobs.size > MAX_JOBS) jobs.delete(jobs.keys().next().value);
+    // The limit counts one scope at a time: a full organization never pushes out own imports.
+    const kept = [...jobs.values()].filter(item => sameScope(item.organization, context));
+    for (const old of kept.slice(0, -MAX_JOBS)) jobs.delete(old.id);
     persist();
     // The caller's answer describes the job as accepted; the background run starts mutating `job` immediately.
     const accepted = { id: job.id, status: job.status };
     // Independent uploads may overlap. Supporting evidence and session keys remain only in this closure; admission is bounded.
     const controller = new AbortController();
     const done = startImport(job, controller, () =>
-      runJob(job, detected, settings, workspace, supportingEvidence, controller.signal, context),
+      runJob(job, detected, settings, workspace, supportingEvidence, controller.signal),
     );
     return { job, accepted, done };
   }
@@ -593,16 +607,39 @@ function createScanImports({ store, reports, override, integrations = {}, manual
    */
   function startImport(job, controller, triage) {
     const { id } = job;
+    const ended = stopWithRole(job, controller);
     const done = admitImport(triage, { signal: controller.signal })
       .then(triaged => (triaged ? uploadAfterTriage(job, controller.signal) : undefined))
       .catch(error => failed(job, error, controller.signal))
-      .finally(() => pending.delete(id));
+      .finally(() => {
+        ended();
+        pending.delete(id);
+      });
     pending.set(id, { controller, done });
     return done;
   }
 
+  /**
+   * Stops job's running work when the person may not write in its organization any more. Answers what
+   * to call when that work has ended: an upload it cut off then says so, instead of looking live.
+   */
+  function stopWithRole(job, controller) {
+    let cut = false;
+    const ended = work.track(job.organization, () => {
+      cut = true;
+      stopped.add(controller.signal);
+      controller.abort();
+    });
+    return () => {
+      ended();
+      if (cut && liveUpload(job.upload))
+        update(job, { upload: endedUpload(job.upload, ACCESS_ENDED) });
+    };
+  }
+
   function jobFor(id) {
-    return jobs.get(id) || fail('Scan import not found', 404);
+    const job = jobs.get(id);
+    return work.owns(job) ? job : fail('Scan import not found', 404);
   }
 
   /**
@@ -614,11 +651,9 @@ function createScanImports({ store, reports, override, integrations = {}, manual
    * pending): that upload is not stopped here, as a retried one is not.
    */
   function cancel(id) {
+    const job = jobFor(id);
     const live = pending.get(id);
-    if (!live || TERMINAL.includes(jobs.get(id)?.status)) {
-      jobFor(id);
-      return { id, accepted: false };
-    }
+    if (!live || TERMINAL.includes(job.status)) return { id, accepted: false };
     stopped.add(live.controller.signal);
     live.controller.abort();
     return { id, accepted: true };
@@ -644,6 +679,7 @@ function createScanImports({ store, reports, override, integrations = {}, manual
    */
   async function retryUpload(id, body = {}) {
     if (closed) fail('The import runner is shutting down', 503);
+    startWork();
     const stage = loadUploads();
     const job = jobFor(id);
     const tracker = stage.prepareRetry(job, body);
@@ -651,13 +687,20 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     const accepted = summary(job);
     const controller = new AbortController();
     const key = `upload:${id}`;
+    const ended = stopWithRole(job, controller);
     const done = stage
       .run(job, tracker, controller.signal)
       .catch(error => uploadBroke(job, 'retry', error))
-      .finally(() => pending.delete(key));
+      .finally(() => {
+        ended();
+        pending.delete(key);
+      });
     pending.set(key, { controller, done });
     return accepted;
   }
+
+  const summaries = found =>
+    found.sort((a, b) => b.createdAt - a.createdAt).map(job => summary(job, false));
 
   const idle = async () => {
     while (pending.size) await Promise.all([...pending.values()].map(item => item.done));
@@ -674,12 +717,19 @@ function createScanImports({ store, reports, override, integrations = {}, manual
     create,
     startWork,
     cancel,
-    post: async (id, body) => loadPosting().post(id, body),
-    postScanner: async (id, body) => loadPosting().postScanner(id, body),
+    post: async (id, body) => {
+      startWork();
+      return loadPosting().post(id, body);
+    },
+    postScanner: async (id, body) => {
+      startWork();
+      return loadPosting().postScanner(id, body);
+    },
     upload: retryUpload,
     get: id => summary(jobFor(id)),
-    list: () =>
-      [...jobs.values()].sort((a, b) => b.createdAt - a.createdAt).map(job => summary(job, false)),
+    list: () => summaries([...jobs.values()].filter(work.owns)),
+    /** Every job of this computer, for the report library, which decides itself what it shows. */
+    listAll: () => summaries([...jobs.values()]),
     subscribe: listener => {
       listeners.add(listener);
       return () => listeners.delete(listener);

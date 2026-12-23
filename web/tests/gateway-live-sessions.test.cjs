@@ -450,3 +450,92 @@ describe('Feature: the tunnel sweep closes sockets that lost their session or ro
     assert.equal('sweep' in sessions || 'tunnels' in sessions, false);
   });
 });
+
+describe('Feature: work stops when its member may not work in the company any more', () => {
+  /** Workers that run for the given users, work in those `working` names, and the ids that were stopped. */
+  function running(...users) {
+    const entries = new Map(users.map(user => [user.id, user]));
+    const stopped = [];
+    const working = new Set();
+    let leases = 0;
+    return {
+      stopped,
+      working,
+      openLeases: () => leases,
+      workers: {
+        runningIds: () => [...entries.keys()],
+        leaseIfReady(id) {
+          if (!entries.has(id)) return null;
+          leases++;
+          return { worker: {}, user: entries.get(id), release: () => leases-- };
+        },
+        isWorking: async id => working.has(id),
+        async stopProfile(id) {
+          stopped.push(id);
+          return entries.delete(id);
+        },
+      },
+    };
+  }
+  const member = (id, organizationId = ACME.organizationId) => ({
+    id,
+    company: { organizationId },
+  });
+
+  it('Scenario: Given running workers when the check runs then those of a removed member, a lost membership and a company that is gone stop, that of a viewer only while work runs in it, and nobody else’s', async t => {
+    const world = fakes({ member: async identity => identity.subject !== 'github|left' });
+    world.state.roles.set('viewer', 'viewer');
+    world.state.roles.set('reader', 'viewer');
+    const { permissionsFor } = world.deps.access;
+    world.deps.access.permissionsFor = user => {
+      if (user.id === 'removed') throw Object.assign(new Error('removed'), { status: 403 });
+      return permissionsFor(user);
+    };
+    const work = running(
+      member('analyst'),
+      member('viewer'),
+      member('reader'),
+      member('removed'),
+      member('left'),
+      member('elsewhere', 'org_Gone'),
+      { id: 'personal' },
+    );
+    for (const id of ['analyst', 'viewer', 'personal']) work.working.add(id);
+    const sessions = live(t, { ...world.deps, workers: work.workers });
+    await sessions.stopLostWork();
+    assert.deepEqual(work.stopped, ['viewer', 'removed', 'left', 'elsewhere']);
+    assert.equal(work.openLeases(), 0);
+  });
+
+  it('Scenario: Given a role store that cannot be read or a membership check that fails when the check runs then no work stops', async t => {
+    const world = fakes({
+      member: async () => {
+        throw new Error('unavailable');
+      },
+    });
+    world.state.roles.set('broken', 'broken');
+    const work = running(member('broken'), member('analyst'));
+    const sessions = live(t, { ...world.deps, workers: work.workers });
+    await sessions.stopLostWork();
+    assert.deepEqual(work.stopped, []);
+    assert.equal(work.openLeases(), 0);
+  });
+
+  it('Scenario: Given a member who becomes a viewer elsewhere when the period passes then their worker stops by itself, and none after stopSweep()', async t => {
+    const world = fakes();
+    const work = running(member('bob'), member('carol'));
+    work.working.add('bob').add('carol');
+    const sessions = live(t, { ...world.deps, workers: work.workers, workCheckMs: 10 });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.deepEqual(work.stopped, []);
+    world.state.roles.set('bob', 'viewer');
+    const started = Date.now();
+    while (!work.stopped.length && Date.now() - started < 1000)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(work.stopped, ['bob']);
+    sessions.stopSweep();
+    world.state.roles.set('carol', 'viewer');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(work.stopped, ['bob']);
+  });
+});

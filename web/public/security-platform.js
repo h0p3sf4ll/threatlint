@@ -55,6 +55,11 @@
     element.addEventListener('click', action);
     return element;
   }
+  /** A control that changes the workspace: not offered to a viewer (role-controls.js). */
+  function forReview(element) {
+    element.dataset.needs = 'review';
+    return element;
+  }
   function detail(label, content) {
     const block = node('div', undefined, 'platform-detail');
     block.append(node('strong', label), node('p', content || 'Not supplied by this engine.'));
@@ -150,7 +155,9 @@
       article.append(detail('Suggested fix', finding.recommendation));
       const proposal = node('div', undefined, 'platform-fix-proposal');
       if (finding.fixAvailable)
-        article.append(button('Review suggested change', () => showProposal(finding, proposal)));
+        article.append(
+          forReview(button('Review suggested change', () => showProposal(finding, proposal))),
+        );
       else
         article.append(
           node(
@@ -189,9 +196,11 @@
             'This changes the selected workspace. The server verifies the original snapshot and rescans. Application tests remain your responsibility.',
             'small subtle',
           ),
-          button('Apply this change & rescan', () => {
-            void applyPlan(plan, generation).catch(() => {});
-          }),
+          forReview(
+            button('Apply this change & rescan', () => {
+              void applyPlan(plan, generation).catch(() => {});
+            }),
+          ),
         );
     } catch (error) {
       if (generation === state.generation) status(error.message, true);
@@ -274,6 +283,7 @@
     try {
       const engines = ['semgrep', 'trivy', 'mobsf'].filter(id => $(`security-${id}`)?.checked);
       const started = await request('/api/security-scanner/scans', {
+        ...window.ThreatlintProfile?.startsFor?.(),
         sessionId: state.session.id,
         engines,
       });

@@ -131,12 +131,10 @@ it('covers existing settings, integration writes and reviews with route-specific
     assert.equal(requiredPermission('DELETE', route), 'review', route);
     assert.equal(requiredPermission('GET', route), 'read', route);
   }
-  for (const route of [
-    '/api/model-preferences',
-    '/API/MODEL-PREFERENCES/',
-    '/api/scm/connections',
-    '/API/SCM/CONNECTIONS/one/',
-  ]) {
+  // A person's own preferences concern nobody else, so a viewer has them too.
+  for (const route of ['/api/model-preferences', '/API/MODEL-PREFERENCES/'])
+    assert.equal(requiredPermission('PUT', route), 'read', route);
+  for (const route of ['/api/scm/connections', '/API/SCM/CONNECTIONS/one/']) {
     assert.equal(requiredPermission('PUT', route), 'review', route);
     assert.equal(requiredPermission('DELETE', route), 'review', route);
   }
@@ -150,7 +148,7 @@ it('covers existing settings, integration writes and reviews with route-specific
   assert.equal(requiredPermission('POST', '/api/runtime/scans'), 'review');
   assert.equal(requiredPermission('DELETE', '/api/session/one/reports/two'), 'review');
   assert.equal(requiredPermission('POST', '/api/metrics/query'), 'read');
-  assert.equal(requiredPermission('POST', '/api/trackers/servicenow-avit/items'), 'read');
+  assert.equal(requiredPermission('POST', '/api/trackers/servicenow-avit/items'), 'review');
   assert.equal(requiredPermission('POST', '/api/mcp'), 'review');
   assert.equal(requiredPermission('POST', '/api/intelligence/findings/resolve'), 'review');
 });

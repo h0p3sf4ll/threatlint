@@ -60,6 +60,7 @@ function status(organization = {}, overrides = {}) {
     organization: {
       state: 'ready',
       screen: null,
+      startRefused: null,
       list: [],
       canCreate: true,
       notNow: false,
@@ -84,7 +85,15 @@ const OPEN = (organization = {}) => status({ active: ACME, list: [ACME, BETA], .
  */
 async function page(
   first,
-  { table = {}, store = new Map(), other = '', web = false, early = false, unread = false } = {},
+  {
+    table = {},
+    store = new Map(),
+    other = '',
+    web = false,
+    early = false,
+    unread = false,
+    explanation = '',
+  } = {},
 ) {
   const document = createDocument({ ids: IDS, focusRules: true });
   document.hidden = false;
@@ -172,6 +181,7 @@ async function page(
       sharedLibrary: unread ? null : first,
       person: unread ? null : (first?.person ?? null),
       organization: unread ? null : (first?.organization?.active ?? null),
+      explanation,
       fetch,
     },
     navigator: {},
@@ -880,18 +890,13 @@ describe('Feature: the page says where results go, and asks nothing', () => {
     }
   });
 
-  it('Scenario: Given no organization open, a viewer, and a name with markup, a suspended organization, when the page loads, then there is no line, each one’s own, and text', async () => {
+  it('Scenario: Given no organization open, one where nothing may be started, one the line at the top speaks of, and a name with markup, when the page loads, then there is no line, the server’s own, none again, and text', async () => {
     assert.deepEqual(lines(await page(status({ notNow: true, list: [ACME] }))), [null, null]);
-    const viewer = await page(OPEN({ active: { ...ACME, role: 'viewer' } }));
-    assert.equal(
-      lines(viewer)[0],
-      `You are a viewer in Acme. Viewers see everything there, but do not start work. ${WITHOUT}`,
-    );
-    const suspended = await page(OPEN({ list: [{ ...ACME, suspended: true }, BETA] }));
-    assert.equal(
-      lines(suspended)[0],
-      `Acme is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends. ${WITHOUT}`,
-    );
+    const startRefused = 'You may not start anything in Acme.';
+    const refused = await page(OPEN({ startRefused }));
+    assert.equal(lines(refused)[0], `${startRefused} ${WITHOUT}`);
+    const viewer = await page(OPEN({ startRefused }), { explanation: startRefused });
+    assert.deepEqual(lines(viewer), [null, null], 'role-controls.js says it once, at the top');
     const markup = await page(OPEN({ active: { ...ACME, name: '<img onerror>' } }));
     assert.match(lines(markup)[0], /^Results go to <img onerror>\. Everyone in <img onerror> sees/);
     assert.equal(descendants(markup.places[0], item => item.localName === 'img').length, 0);
@@ -1230,7 +1235,7 @@ describe('Feature: the page checks by itself, and loads again only for another o
     for (const change of [
       { state: 'offline' },
       { waiting: [{ id: ACME.id, name: 'Acme', count: 2, reason: 'offline' }] },
-      { active: { ...ACME, role: 'viewer', name: 'Acme Ltd' } },
+      { active: { ...ACME, name: 'Acme Ltd' } },
       { list: [ACME] },
     ]) {
       p.state.status = OPEN(change);
@@ -1238,6 +1243,13 @@ describe('Feature: the page checks by itself, and loads again only for another o
     }
     assert.equal(p.reloads(), 0);
     assert.equal(p.text('organization-menu-button'), 'Acme ▾');
+  });
+
+  it('Scenario: Given another role in the open organization, when a check answers, then the page loads again, once, so that it offers what the role may do', async () => {
+    const p = await page(OPEN());
+    p.state.status = OPEN({ active: { ...ACME, role: 'viewer' } });
+    await p.minute();
+    assert.equal(p.reloads(), 1);
   });
 
   it('Scenario: Given a check that fails, when the next minute comes, then it is tried again and nothing is said', async () => {

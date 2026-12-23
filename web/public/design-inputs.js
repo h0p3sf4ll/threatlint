@@ -43,6 +43,7 @@
         );
         const remove = el('button', 'icon-button', '×');
         remove.type = 'button';
+        remove.dataset.needs = 'review';
         remove.setAttribute('aria-label', `Remove ${file.name}`);
         remove.disabled = state.busy || state.locked;
         remove.addEventListener('click', () =>

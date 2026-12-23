@@ -36,6 +36,7 @@ const { createStore } = require('../lib/store.cjs');
 const onePager = require('../lib/one-pager.cjs');
 const { registerScanImportRoutes } = require('../lib/routes/scan-import.cjs');
 const { createClaims, claimKey } = require('../lib/review-claims.cjs');
+const { createWorkScope, scopeKey } = require('../lib/work-scope.cjs');
 const { createUpdateLane } = require('../lib/concurrency.cjs');
 const { until, holdLane } = require('./helpers/wait.cjs');
 const { createManualWrites } = require('../lib/manual-writes.cjs');
@@ -172,7 +173,7 @@ function savedReview(root) {
  * gives a report store that no longer finds the saved report; `manualWrites` is the Workbench's
  * (manual-writes.cjs), its review-set claims and update lane, when a scenario needs them.
  */
-function runner(t, { report = true, manualWrites } = {}) {
+function runner(t, { report = true, manualWrites, work } = {}) {
   const root = fs.mkdtempSync(path.join(SANDBOX, 'store-'));
   const review = savedReview(root);
   const reports = {
@@ -186,6 +187,7 @@ function runner(t, { report = true, manualWrites } = {}) {
     reports,
     integrations: { fetchImpl: snow.fetchImpl },
     manualWrites,
+    work,
   });
   const events = [];
   imports.subscribe(event => events.push(event));
@@ -1185,8 +1187,8 @@ describe('Feature: a stop never leaves the automatic upload running or stuck', (
 });
 
 /** Set 3 (a review set) reviewing and updating `numbers` on the fake instance. */
-function holding(claims, numbers) {
-  const member = claims.join({ runId: 'set-3', name: 'Set 3' });
+function holding(claims, numbers, scope = '') {
+  const member = claims.join({ runId: 'set-3', name: 'Set 3', scope });
   for (const number of numbers) assert.equal(member.claim(claimKey(INSTANCE, number)).owned, true);
   return member;
 }
@@ -1212,6 +1214,41 @@ describe('Feature: an upload to a record respects review sets and the update lan
     await imports.idle();
     const retried = imports.get(job.id);
     assert.deepEqual([retried.upload.state, retried.upload.attempts], ['succeeded', 2]);
+  });
+
+  it('Scenario: Given an import of Acme and Beta opened meanwhile, when a set holds its ISST, then the upload names a set of Acme, and only “another review set” for one of Beta', async t => {
+    const acme = { project: 'project-1', githubId: '1', org: 'org_acme' };
+    const beta = { ...acme, org: 'org_beta' };
+    for (const [holder, name] of [
+      [acme, 'Set 3'],
+      [beta, 'Another review set'],
+    ]) {
+      let open = acme;
+      const work = createWorkScope({
+        current: () => open,
+        start: () => open,
+        endsWork: () => false,
+      });
+      const claims = createClaims();
+      const manualWrites = createManualWrites({
+        claims,
+        lane: createUpdateLane(),
+        scope: () => scopeKey(work.current()),
+      });
+      holding(claims, [ISST], scopeKey(holder));
+      const { imports } = runner(t, { manualWrites, work });
+      const created = await imports.create({
+        filename: 'invicti.json',
+        content: INVICTI,
+        fields: { number: ISST },
+        context: work.start(),
+      });
+      open = beta;
+      await created.done;
+      open = acme;
+      const { message } = imports.get(created.job.id).upload.records[0];
+      assert.equal(message, `${name} is updating ${ISST}; try again when it finishes.`);
+    }
   });
 
   it('Scenario: Given a mapping to two AVITs and Set 3 holds one, when the import finishes, then the other is uploaded and the held one fails naming Set 3', async t => {
