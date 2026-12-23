@@ -1665,7 +1665,7 @@
     interrupted: 'Connection lost before the review started',
     error: 'The review did not start',
   };
-  function finishRun(status, message) {
+  function finishRun(status, message, { refused = false } = {}) {
     const result = RUN_OUTCOMES.includes(status) ? status : 'error';
     state.running = false;
     if (state.run && result !== 'complete') {
@@ -1717,7 +1717,9 @@
     log(label, logKind);
     renderPipelineViews();
     refreshReports().catch(error => toast(error.message, true));
-    void refreshLibrary();
+    // A refused start saved nothing, and the library of another organization would load the page
+    // again before the person has read why.
+    if (!refused) void refreshLibrary();
     refreshSessions().catch(() => {});
   }
   // ── Finding triage (ServiceNow review sets) ──
@@ -2202,11 +2204,15 @@
       case 'chat_error':
         document.dispatchEvent(new CustomEvent('threatlint:chat-event', { detail: event }));
         break;
-      case 'error':
+      case 'error': {
+        // This page does not name the organization that is open now (shared-organizations.js).
+        const refused = event.code === 'organization_changed';
         log(event.message, 'error');
         toast(event.message, true);
-        if (state.running) finishRun('error', event.message);
+        if (state.running) finishRun('error', event.message, { refused });
+        if (refused) document.dispatchEvent(new CustomEvent('threatlint:start-refused'));
         break;
+      }
       default:
         break;
     }

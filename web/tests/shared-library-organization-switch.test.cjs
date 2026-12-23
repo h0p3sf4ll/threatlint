@@ -71,8 +71,10 @@ describe('Feature: the open organization’s library', () => {
     const own = list.reports.find(report => report.id === mine.id);
     assert.equal(own.mine, true);
     assert.equal(list.reports.find(report => report.id === hers.id).mine, false);
-    for (const answer of [await here.library.findings({}), await here.library.facets({})])
+    for (const answer of [await here.library.findings({}), await here.library.facets({})]) {
       assert.deepEqual(answer.organization, named(here.acme));
+      assert.equal('waiting' in answer, false);
+    }
     assert.equal((await here.library.get(hers.id)).title, 'From Alice');
     assert.ok((await here.library.file(hers.id, 'md')).content.length > 0);
   });
@@ -157,6 +159,7 @@ describe('Feature: reports that wait here to be delivered', () => {
     const facets = await here.library.facets({});
     assert.equal(facets.notice, OFFLINE);
     assert.equal(facets.reports, 1);
+    assert.equal(facets.waiting, true, 'it counts only what waits, not what Acme has');
     assert.deepEqual(await readings(here, forAcme.id), all({ waiting: true }));
     for (const { id } of [own, delivered, elsewhere, another])
       assert.deepEqual(await readings(here, id), all({ status: 503 }));
@@ -447,6 +450,35 @@ describe('Feature: deleting', () => {
       assert.deepEqual(here.publishedIn(here.acme), []);
       assert.deepEqual(here.block().waiting, []);
     });
+
+  it('Scenario: Given many reports are being delivered, when a colleague’s report is deleted, or one that still waits for its turn, then neither waits for the others, and the second is never delivered', async t => {
+    const here = await workingInAcme(t);
+    const hers = fromAlice(here, here.acme);
+    here.offline = true;
+    const reports = [];
+    for (const title of ['One', 'Two', 'Three']) reports.push(await here.save(title));
+    await quiet();
+    here.offline = false;
+    const hold = here.stub.hold('storage:upload');
+    here.shared.changed();
+    await until(() => here.callsOf('storage:upload').length > 0, 'the first delivery');
+    const [{ path: first }] = here.callsOf('storage:upload');
+    const [onItsWay] = reports.filter(report => first.includes(report.id));
+    const [deleted, delivered] = reports.filter(report => report !== onItsWay);
+    for (const { id } of [hers, deleted]) {
+      let answer = null;
+      const removing = removeFromAcme(here, id).then(value => (answer = value));
+      await until(() => answer, 'a delete that waits for no other report', 3000);
+      assert.deepEqual(await removing, { ok: true, organization: named(here.acme) });
+    }
+    assert.equal(here.saved(deleted), undefined);
+    assert.deepEqual(here.publishedIn(here.acme), [], 'the first upload still runs');
+    hold.release();
+    await here.published(here.acme, onItsWay, delivered);
+    await quiet();
+    assert.deepEqual(here.publishedIn(here.acme), [onItsWay.id, delivered.id].sort());
+    assert.deepEqual(here.block().waiting, []);
+  });
 
   it('Scenario: Given a viewer, or someone who was removed, when they delete, then it is 403 and nothing is deleted', async t => {
     const here = await workingInAcme(t);

@@ -99,13 +99,22 @@ async function page(
     node('organization-dialog').append(node(id));
   for (const id of ['organization-menu', 'organization-header', 'organization-lost'])
     node(id).hidden = true;
-  // Two start controls of the page: each has a place for the line that says where results go.
-  const places = [0, 1].map(() => {
+  // Two start forms of the page: each has a place for the line that says where results go.
+  const fields = {};
+  const places = ['scope', 'names'].map(name => {
     const place = document.createElement('p');
     place.className = 'results-line';
     place.setAttribute('data-organization-results', '');
     place.hidden = true;
-    document.body.append(place);
+    const form = document.createElement('form');
+    for (const type of ['text', 'password']) {
+      const field = Object.assign(document.createElement('input'), { type, value: '' });
+      field.id = `${name}-${type}`;
+      fields[field.id] = field;
+      form.append(field);
+    }
+    form.append(place);
+    document.body.append(form);
     return place;
   });
   document.querySelector = selector =>
@@ -182,6 +191,7 @@ async function page(
     window,
     fetch: () => assert.fail('the unbound global fetch was used'),
     CustomEvent: DetailEvent,
+    Event,
     Date: class extends Date {
       static now() {
         return state.now;
@@ -216,6 +226,7 @@ async function page(
     toasts,
     store,
     places,
+    fields,
     reloads: () => reloads,
     names: () => requests.map(request => request.name),
     sent: name => requests.filter(request => request.name === name).map(request => request.body),
@@ -853,6 +864,22 @@ describe('Feature: the page says where results go, and asks nothing', () => {
     assert.equal(p.reloads(), 1);
   });
 
+  it('Scenario: Given text in a start form, when "Work without an organization" is chosen in the menu or in the notice after an invitation, then it asks first there too', async () => {
+    for (const joined of [false, true]) {
+      const store = new Map(joined ? [['threatlint.organization-joined', ACME.id]] : []);
+      const p = await page(OPEN(), { store });
+      const choose = () => (joined ? p.click('organization-joined-without') : p.choose(WITHOUT));
+      p.fields['scope-text'].value = 'the refund flow';
+      p.state.confirm = false;
+      await choose();
+      assert.equal(p.confirmations.length, 1);
+      assert.deepEqual(p.sent(ROUTE('not-now')), []);
+      p.state.confirm = true;
+      await choose();
+      assert.deepEqual(p.sent(ROUTE('not-now')), [{}]);
+    }
+  });
+
   it('Scenario: Given no organization open, a viewer, and a name with markup, a suspended organization, when the page loads, then there is no line, each one’s own, and text', async () => {
     assert.deepEqual(lines(await page(status({ notNow: true, list: [ACME] }))), [null, null]);
     const viewer = await page(OPEN({ active: { ...ACME, role: 'viewer' } }));
@@ -1106,14 +1133,95 @@ describe('Feature: the page checks by itself, and loads again only for another o
     assert.equal(next.reloads(), 0);
   });
 
+  it('Scenario: Given text in a start form, when the page loads again by itself, then the next page has the text again, once, and says what is open now; a password is not kept', async () => {
+    for (const [first, then, said] of [
+      [OPEN(), OPEN({ active: BETA }), 'Beta is open now'],
+      [OPEN(), status({ notNow: true, list: [ACME] }), 'No organization is open now'],
+      [status({ notNow: true, list: [ACME] }), OPEN(), 'Acme is open now'],
+    ]) {
+      const store = new Map();
+      const p = await page(first, { store });
+      p.fields['scope-text'].value = 'the refund flow';
+      p.fields['scope-password'].value = 'synthetic-secret';
+      p.state.status = then;
+      await p.focus();
+      assert.equal(p.reloads(), 1);
+      assert.doesNotMatch(JSON.stringify([...store]), /synthetic-secret/);
+      const next = await page(then, { store });
+      assert.equal(next.fields['scope-text'].value, 'the refund flow');
+      assert.equal(next.shown('organization-joined'), true);
+      assert.equal(
+        next.text('organization-joined-text'),
+        `${said}, so this page has loaded again. What you had typed is still here.`,
+      );
+      assert.equal(next.shown('organization-joined-without'), Boolean(then.organization.active));
+      await next.click('organization-joined-close');
+      assert.equal(next.shown('organization-joined'), false);
+      next.fields['scope-text'].value = '';
+      await next.review(false);
+      assert.equal(next.fields['scope-text'].value, '', 'what the person clears stays cleared');
+      const later = await page(then, { store });
+      assert.equal(later.fields['scope-text'].value, '');
+      assert.equal(later.shown('organization-joined'), false, 'only once');
+    }
+  });
+
+  it('Scenario: Given text in a form that a script builds after the page has loaded, when the shell says anything, then the text is written back then', async () => {
+    const note = { typed: { 'late-text': '123, 124' }, changed: true };
+    const p = await page(OPEN(), {
+      store: new Map([['threatlint.organization-changed', JSON.stringify(note)]]),
+    });
+    const late = Object.assign(p.document.createElement('input'), { type: 'text', value: '' });
+    late.id = 'late-text';
+    p.places[0].parentNode.append(late);
+    await p.review(false);
+    assert.equal(late.value, '123, 124');
+  });
+
+  it('Scenario: Given text in a start form, when another person signed in elsewhere, or the person switches here, then the next page has nothing of it', async () => {
+    const bob = { ...OPEN({ active: BETA }), person: { githubId: '2', login: 'bob', name: '' } };
+    for (const step of [
+      async p => {
+        p.state.status = bob;
+        await p.minute();
+      },
+      p => p.choose('Sign out'),
+    ]) {
+      const out = status({}, { state: 'signed_out', person: null, organization: undefined });
+      const p = await page(OPEN(), {
+        table: { 'POST /api/shared-library/sign-out': response(out) },
+      });
+      p.fields['scope-text'].value = 'the refund flow';
+      await step(p);
+      assert.equal(p.reloads(), 1);
+      assert.deepEqual([...p.store], []);
+    }
+  });
+
+  it('Scenario: Given the project had not answered when the page was loaded, when it says that it has organizations, then the page finds out at its next check or focus, without a reload', async () => {
+    const unknown = status({}, { schema: null, organization: undefined });
+    for (const ask of ['minute', 'focus']) {
+      const p = await page(unknown);
+      await p[ask]();
+      assert.equal(p.shown('organization-header'), false);
+      p.state.status = status({ notNow: true, list: [ACME] });
+      await p[ask]();
+      assert.deepEqual(p.names(), [STATUS, STATUS], ask);
+      assert.equal(p.window.ThreatlintSharedLibrary.status().schema, '0004', ask);
+      assert.equal(p.shown('organization-header'), true, ask);
+      assert.equal(p.reloads(), 0, ask);
+    }
+  });
+
   it('Scenario: Given access lost, when the check finds it, then the page loads again and the new page says so', async () => {
     const p = await page(OPEN());
     const lost = status({ lost: { id: ACME.id, name: 'Acme' }, list: [BETA] });
     p.state.status = lost;
     await p.minute();
     assert.equal(p.reloads(), 1);
-    const next = await page(lost);
+    const next = await page(lost, { store: p.store });
     assert.equal(next.shown('organization-lost'), true);
+    assert.equal(next.shown('organization-joined'), false, 'said once');
     assert.equal(next.reloads(), 0);
   });
 
@@ -1251,5 +1359,65 @@ describe('Feature: a page that loads again never stops a review that runs in it'
     p.node('organization-dialog').close();
     await p.click('organization-held-load');
     assert.equal(p.reloads(), 1);
+  });
+});
+
+describe('Feature: a refused start is read before the page loads again', () => {
+  const refuse = async p => {
+    p.document.dispatchEvent(new DetailEvent('threatlint:start-refused'));
+    await settle(8);
+  };
+
+  it('Scenario: Given Beta was opened in another window, when a start is refused here, then the page says so and waits for the person, and the next page has the text', async () => {
+    const store = new Map();
+    const p = await page(OPEN(), { store });
+    p.fields['scope-text'].value = 'the refund flow';
+    p.state.status = OPEN({ active: BETA });
+    await refuse(p);
+    await p.focus();
+    await p.minute();
+    await p.review(false);
+    assert.equal(p.reloads(), 0);
+    assert.equal(p.shown('organization-held'), true);
+    assert.equal(
+      p.text('organization-held-text'),
+      'Beta is open now. Nothing was started. What you typed stays when the page loads again.',
+    );
+    assert.equal(p.text('organization-held-load'), 'Load the page again');
+    await p.click('organization-held-load');
+    assert.equal(p.reloads(), 1);
+    const next = await page(OPEN({ active: BETA }), { store });
+    assert.equal(next.fields['scope-text'].value, 'the refund flow');
+    assert.match(next.text('organization-joined-text'), /^Beta is open now, so this page/);
+  });
+
+  it('Scenario: Given the page waits after a refused start, when a review runs in it or the person switches in it, then it loads again at the end of that', async () => {
+    const p = await page(OPEN());
+    p.state.status = OPEN({ active: BETA });
+    await refuse(p);
+    await p.review(true);
+    assert.match(p.text('organization-held-text'), /^Beta is open now\. A review is running/);
+    assert.equal(p.text('organization-held-load'), 'Stop the review and load now');
+    await p.review(false);
+    assert.equal(p.reloads(), 1);
+    const other = await page(OPEN(), { table: { [ROUTE('open')]: response(OPEN()) } });
+    other.state.status = OPEN({ active: BETA });
+    await refuse(other);
+    await other.choose('Acme');
+    assert.equal(other.reloads(), 1);
+  });
+
+  it('Scenario: Given nothing else is open, when a start is refused, then the status is read once and nothing is held', async () => {
+    const unknown = status({}, { schema: null, organization: undefined });
+    const p = await page(unknown);
+    p.state.status = status({ notNow: true, list: [ACME] });
+    const asked = p.requests.length;
+    await refuse(p);
+    assert.deepEqual(p.names().slice(asked), [STATUS]);
+    assert.equal(p.shown('organization-held'), false);
+    assert.equal(p.reloads(), 0);
+    p.state.status = OPEN();
+    await p.focus();
+    assert.equal(p.reloads(), 1, 'a later change is one like any other');
   });
 });

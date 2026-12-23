@@ -197,11 +197,8 @@ describe('Feature: which organization a report is published to', () => {
       await until(() => here.callsOf('storage:upload').length > 0, 'the failed upload');
       assert.equal(here.stampOf(report).org, here.beta.id);
       await here.open(here.acme);
-      await quiet();
-      delete here.stub.failures['storage:upload'];
       const saved = here.saved(report);
       saved.organization = { ...saved.organization, ...change(here) };
-      const uploads = here.callsOf('storage:upload').length;
       let listed = 0;
       // The stand-in lists it for Acme whatever its stamp says, as a wrong manifest would.
       here.local.hasUndelivered = ({ org }) => org === here.acme.id;
@@ -212,9 +209,12 @@ describe('Feature: which organization a report is published to', () => {
       here.shared.changed();
       await until(() => listed > 0, 'the pass');
       await quiet();
-      assert.equal(here.callsOf('storage:upload').length, uploads);
+      // Beta may still be sent its own report meanwhile.
+      const toAcme = here
+        .callsOf('storage:upload')
+        .filter(({ object }) => object.startsWith(`${here.acme.id}/`));
+      assert.deepEqual(toAcme, []);
       assert.deepEqual(here.publishedIn(here.acme), []);
-      assert.deepEqual(here.filesOf(report), []);
     });
 });
 

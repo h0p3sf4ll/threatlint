@@ -310,6 +310,13 @@ function createOrganizations({
   /** named is what the page that starts the work names, null when it names nothing; undefined without a page. */
   function workContext(named) {
     const open = active();
+    // A script, or a page loaded before the project said that it has organizations.
+    if (named === null && person())
+      throw refusal(
+        'This request does not say which organization its results are for. Nothing was started. Load the page again, or send the id of the open organization, or "none", as organization.',
+        409,
+        'organization_changed',
+      );
     if (named !== undefined && !isNamed(named, person() ? (open?.id ?? null) : undefined))
       throw refusal(
         'The open organization has changed. Nothing was started. Load the page again.',

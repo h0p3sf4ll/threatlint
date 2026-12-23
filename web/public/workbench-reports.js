@@ -190,6 +190,12 @@
     return requested.startsWith(prefix) ? value : '';
   }
 
+  /**
+   * The reader URL a listed report names, or '' for one that waits to be delivered: that opens from the
+   * library's own address, whose answer says whether it still waits. Its saved copy does not know.
+   */
+  const listedUrl = report => (report?.waiting === true ? '' : readerUrl(report?.previewUrl));
+
   /** A report id a handoff may name: a non-empty string of at most MAX_REPORT_ID characters. */
   function reportIdFrom(value) {
     return typeof value === 'string' && value.trim() && value.length <= MAX_REPORT_ID ? value : '';
@@ -423,18 +429,24 @@
 
   /**
    * Returns while the status still names the organization this page was loaded with (open, null for
-   * none). Else the page loads again (a review that runs in this window would be stopped by that, so
-   * the page waits for its end: shared-organizations.js) and this throws.
+   * none). Else this throws, and the page loads again: shared-organizations.js, which hears the
+   * status too, does that by its own rule (a review that runs in this window would be stopped by it,
+   * and what is typed in the start forms is kept). Only without that script this does.
    */
   let reloading = false;
   async function confirmOpen(open) {
-    const status = await request('/api/shared-library', { cache: 'no-store' });
+    const url = '/api/shared-library';
+    const organizations = window.ThreatlintSharedLibrary;
+    const status = await (organizations
+      ? organizations.api(url)
+      : request(url, { cache: 'no-store' }));
     if ((status?.organization?.active?.id ?? null) === (open?.id ?? null)) return;
     const changed = open
       ? `${open.name} is no longer open on this computer.`
       : 'An organization was opened on this computer.';
     if (state.running)
       throw new Error(`${changed} The page loads again when the review that is running here ends.`);
+    if (organizations) throw new Error(`${changed} Load the page again.`);
     // The page's lists ask together: one of them loads it again.
     if (!reloading) location.reload();
     reloading = true;
@@ -499,7 +511,10 @@
     `There are no reports from ${organization().name} yet. Its analysts and administrators start the reviews.`;
 
   /** Where the library's findings and reports come from, as the page says it. */
-  function libraryScope() {
+  function libraryScope(facets) {
+    // Not the library: it cannot be reached, and these are the person's own.
+    if (organization() && facets?.waiting === true)
+      return `that ${whole(facets.reports) === 1 ? 'waits' : 'wait'} on this computer to be delivered to ${organization().name}`;
     if (!shared()) return 'saved on this computer, from every workspace';
     if (organization()) return `that everyone in ${organization().name} sees`;
     if (!web()) return 'shared with every member of your team’s library';
@@ -511,8 +526,8 @@
     const facets = library.facets;
     let summary = `Findings and reports ${libraryScope()}.`;
     if (facets) {
-      summary = `${count(whole(facets.findings), 'finding')} in ${count(whole(facets.reports), 'report')} ${libraryScope()}`;
-      if (shared() && facets.mine && typeof facets.mine === 'object')
+      summary = `${count(whole(facets.findings), 'finding')} in ${count(whole(facets.reports), 'report')} ${libraryScope(facets)}`;
+      if (shared() && facets.waiting !== true && facets.mine && typeof facets.mine === 'object')
         summary += ` · yours: ${count(whole(facets.mine.findings), 'finding')} in ${count(whole(facets.mine.reports), 'report')}`;
       summary += '.';
     }
@@ -926,7 +941,7 @@
   /** Opens the report a row of the findings table came from, at that finding. */
   async function openFinding(finding) {
     const url =
-      readerUrl(finding?.report?.previewUrl) ||
+      listedUrl(finding?.report) ||
       (reportIdFrom(finding?.reportId) ? libraryReaderUrl(finding.reportId) : '');
     if (!url) {
       toast('This finding names no report to open. Refresh the Findings page and try again.', true);
@@ -1173,7 +1188,7 @@
         'Read report ↗',
         'button primary small-button',
         () => {
-          const url = readerUrl(report.previewUrl) || libraryReaderUrl(report.id);
+          const url = listedUrl(report) || libraryReaderUrl(report.id);
           openLibraryUrl(url, report.id).catch(error => toast(error.message, true));
         },
         `Read report: ${title}`,

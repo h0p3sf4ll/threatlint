@@ -192,7 +192,7 @@ function createSharedLibrary({
     organization,
     waitingFor: org => parts.publisher.waiting().find(({ id }) => id === org) ?? null,
     lostAccess: ({ context }) => parts.organizations.lostAccess(context.org, context.pin),
-    exclusive: (target, work) => parts.publisher.exclusive(target, work),
+    whileNotDelivered: (id, work) => parts.publisher.whileNotDelivered(id, work),
     user: () => parts.publisher.user(),
     viewer: () => parts.publisher.viewer(),
     get repository() {

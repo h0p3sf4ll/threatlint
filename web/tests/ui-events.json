@@ -640,6 +640,15 @@
       "bubbles": false,
       "pinnedBy": ["ui-management-flows-invariants.test.cjs", "ui-operations-invariants.test.cjs"]
     },
+    "threatlint:start-refused": {
+      "kind": "notice",
+      "summary": "Run pipeline was refused because this page does not name the organization that is open now. shared-organizations.js reads the status and, when another one is open, says so and waits for the person to load the page again.",
+      "dispatchers": ["app.js"],
+      "listeners": ["shared-organizations.js"],
+      "detail": null,
+      "bubbles": false,
+      "pinnedBy": ["organization-reports-ui.test.cjs", "shared-organizations-ui.test.cjs"]
+    },
     "threatlint:ticket-create": {
       "kind": "handoff",
       "summary": "The report reader's ticket button hands a finding to management.js, which loads connections and opens the create-ticket dialog.",

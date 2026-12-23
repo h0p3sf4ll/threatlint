@@ -1308,9 +1308,13 @@ describe('Feature: a page starts work only for the organization it shows', () =>
     const check = (open, right, wrong) => {
       for (const named of [undefined, right])
         assert.equal(organizations.workContext(named)?.org ?? null, open);
-      // null: a page that did not say.
-      for (const named of [...wrong, null, '', 'org_unknown', {}, [right]])
+      for (const named of [...wrong, '', 'org_unknown', {}, [right]])
         assert.throws(() => organizations.workContext(named), CHANGED, JSON.stringify(named));
+      // A script, or a page, that did not say: nothing has changed for it.
+      assert.throws(() => organizations.workContext(null), {
+        ...CHANGED,
+        message: /^This request does not say which organization its results are for\. Nothing was/,
+      });
     };
     check(acme.id, acme.id, [beta.id, 'none']);
     await organizations.open(beta.id);

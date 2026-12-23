@@ -38,7 +38,7 @@
  * Organizations (a 0004 project). shared.organization(), when it is there, answers undefined while the
  * above applies (0001, the email code, signed out), null while no organization is open, or the open
  * one's target (publish-target.cjs). shared then also has waitingFor(org), lostAccess(target) and
- * exclusive(target, work), which runs work while nothing is delivered to that organization.
+ * whileNotDelivered(id, work), which runs work while that report is not on its way there.
  * - Every answer carries organization: { id, name } of the library it is for, or null for a local one.
  *   With none open the local library answers, without a notice: the person's own work, never a report
  *   that was made for an organization.
@@ -51,14 +51,15 @@
  *   say) is an outage.
  * - This computer adds only the person's own reports for this organization that its library does not
  *   have yet, each marked waiting: true. All of them when the project cannot be reached, with a notice
- *   that this is not the whole library; one of them when the library does not have the report asked for.
+ *   that this is not the whole library (facets() counts only these then, and is waiting: true itself);
+ *   one of them when the library does not have the report asked for.
  *   list() and findings() say in a notice when some wait because the library does not take them now.
  *   While the project is not reached, any other report is 503.
  * - remove() follows the role (any report for an administrator or analyst), and removes this computer's
  *   copy only when it is stamped for this person and organization, also when the library answers that
- *   it does not have the report: one that still waits, or one whose deletion was not answered. It waits for
- *   a delivery that runs, and the next one starts after it: a report on its way when it is deleted would
- *   otherwise arrive afterwards and stay.
+ *   it does not have the report: one that still waits, or one whose deletion was not answered. It waits
+ *   while that very report is on its way, which would otherwise arrive afterwards and stay, and never for
+ *   the delivery of others.
  * - DELETE has to name the library the page means: organization=<id>, or organization=none for a page
  *   that was loaded with none open. When that is not so (any more), or nothing is named, it is 409
  *   organization_changed, and nothing is deleted. Only where no organization can be open (0001, the
@@ -426,6 +427,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       },
       offline: () => ({
         ...local.facets(waitingFor(open)),
+        waiting: true,
         notice: offlineNotice(open.name),
         ...named(open),
       }),
@@ -641,7 +643,9 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       );
     if (open) {
       const reportId = model.reportIdOf(id);
-      const answer = await shared.exclusive(open, () => organizationRemove(open, reportId));
+      const answer = await shared.whileNotDelivered(reportId, () =>
+        organizationRemove(open, reportId),
+      );
       // Nothing runs any more once the app closes.
       if (answer.skipped) throw unavailable();
       return answer;

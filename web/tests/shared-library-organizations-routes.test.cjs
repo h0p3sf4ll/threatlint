@@ -451,7 +451,14 @@ describe('Feature: a page starts work only for the organization it shows', () =>
     for (const [name, start] of Object.entries(starts))
       for (const named of [{ organization: acme.id }, { organization: 'none' }, {}]) {
         const refused = await start(named);
-        assert.match(refused.message, /^The open organization has changed\. Nothing was/, name);
+        assert.equal(refused.code, 'organization_changed', name);
+        assert.match(
+          refused.message,
+          named.organization
+            ? /^The open organization has changed\. Nothing was/
+            : /^This request does not say which organization its results are for\. Nothing was/,
+          name,
+        );
       }
     assert.equal(reviews, 0);
     assert.deepEqual(kept(), []);

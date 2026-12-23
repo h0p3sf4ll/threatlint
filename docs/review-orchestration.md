@@ -35,6 +35,7 @@ For API clients, the existing WebSocket `run_pipeline` message accepts these con
   "provider": "lmstudio",
   "model": "your-installed-model",
   "target": "Review authentication and authorization in the selected source",
+  "organization": "none",
   "execution": {
     "mode": "auto",
     "maxConcurrency": 3,
@@ -44,6 +45,14 @@ For API clients, the existing WebSocket `run_pipeline` message accepts these con
   }
 }
 ```
+
+`organization` says which organization the results are for: its id, or `none`. It is required
+while the Workbench is signed in to a team library with organizations, on `run_pipeline`,
+`run_scanner_batch` and `POST /api/scan-import` alike. It has to name the organization that is
+open then (`none` with none open): `GET /api/shared-library` answers its id as
+`organization.active.id`. A request that names another one, or nothing, is refused with the
+code `organization_changed` and starts nothing. Signed out, or with a team library that has
+no organizations, leave it out or send `none`.
 
 The authentication role receives two disjoint primary source assignments when at least
 four files are available. The test planner waits for that role's consolidated report and
@@ -291,11 +300,13 @@ its **Parallel reviewers** bounds that set, and its finding reviews also wait fo
 Workbench's shared review slots. For JSON API requests, supply:
 
 ```json
-{"execution": {"maxConcurrency": 2, "maxModelRuns": 12}}
+{"organization": "none", "execution": {"maxConcurrency": 2, "maxModelRuns": 12}}
 ```
 
 The `execution` field works on `run_scanner_batch` and `POST /api/scan-import`; multipart
-imports may encode it as a JSON string. A script that calls a local Workbench's API sends its
+imports may encode it as a JSON string. `organization` is the same as on `run_pipeline`
+([Start with a bounded review](#start-with-a-bounded-review)); a multipart import sends it as
+a field. A script that calls a local Workbench's API sends its
 launch secret with each request ([Export and API](dashboards.md#export-and-api)). `mode: "sequential"` forces one active reviewer.
 Concurrency defaults to `THREATLINT_BATCH_CONCURRENCY` (3) and accepts 1–8; the model-run
 budget defaults to 64 and accepts 1–64. A scanner reference costs one planned model run;
@@ -455,7 +466,7 @@ name a set by `runId`:
 | Client sends | Server replies |
 | --- | --- |
 | `{"action":"scanner_runs_attach"}` | `scanner_runs` with `runs`, `limits`, and `instance`, then one `scanner_batch_replay` per active DefectDojo or SonarQube set. Afterwards the socket receives every such set's events, plus `scanner_run_update` (a changed summary) and `scanner_run_removed` (`runId`). Sending it again re-sends the snapshot without a second subscription |
-| `run_scanner_batch` with `tool` (`dojo` or `sonar`), explicit `references`, a `filter`, or both, `execution`, the settings, an optional `label`, and an optional `requestId` (both as for `run_avit_batch`) | `scanner_run_created` with `requestId`, `runId`, and `tool`; or `scanner_batch_error` with `requestId`, `tool`, `code`, and `message`, and no `runId` |
+| `run_scanner_batch` with `tool` (`dojo` or `sonar`), explicit `references`, a `filter`, or both, `execution`, the `organization` (as on `run_pipeline`), the settings, an optional `label`, and an optional `requestId` (both as for `run_avit_batch`) | `scanner_run_created` with `requestId`, `runId`, and `tool`; or `scanner_batch_error` with `requestId`, `tool`, `code`, and `message`, and no `runId` |
 | `{"action":"scanner_batch_attach","runId":"…"}` | `scanner_batch_replay` with that set's `runId`, `active`, and `events`; `missing:true` when the set is no longer retained |
 | `{"action":"scanner_batch_cancel","runId":"…"}` | `scanner_batch_cancel_ack` with `runId` and `accepted` |
 | `{"action":"scanner_run_dismiss","runId":"…"}` | `scanner_run_dismiss_ack` with `runId` and `accepted`; only a finished set can be dismissed |

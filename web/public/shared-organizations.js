@@ -12,7 +12,9 @@
 // A step that changes the open organization ends with a reload, so no page ever shows one
 // organization's reports under another's name. A reload nobody asked for happens only when the
 // status names another open organization (or none), or another person, than this page was loaded
-// with. A reload would stop a review that runs in this window, so it waits until the review ends.
+// with. It keeps the text typed in the start forms, and the next page says what is open now. A reload
+// would stop a review that runs in this window, so it waits until the review ends; after a refused
+// start (threatlint:start-refused) it waits for the person.
 (() => {
   const { el, button, toast } = window.ThreatlintKernel;
   const $ = id => document.getElementById(id);
@@ -32,6 +34,10 @@
   const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
   // The organization whose invitation was accepted last, until the page that loads for it has said so.
   const JOINED = 'threatlint.organization-joined';
+  // What a page that loads again by itself leaves for the next one: { typed, changed } (leaveNote()).
+  const NOTE = 'threatlint.organization-changed';
+  // The fields whose text it keeps, by their type: never a password.
+  const TEXT = ['text', 'url', 'textarea'];
   // Set while a page whose first read of the status failed has loaded again for it: once is enough.
   const AGAIN = 'threatlint.organization-loaded-again';
   const NOTHING_NEW =
@@ -62,6 +68,9 @@
   // A review runs in this window (the shell's threatlint:context), and a reload waits for its end.
   let reviewing = false;
   let held = false;
+  // A start was refused because another organization is open now: a reload waits until the person,
+  // who reads that first, asks for it.
+  let refused = false;
   let refreshing = false;
   let checkTimer;
   // The dialog: its part, the invitation it shows, whether it has opened by itself on this page,
@@ -74,6 +83,10 @@
   let listed = '';
   // The organization this page was loaded for by an accepted invitation, until its notice is closed.
   let joined = '';
+  // Why this page has loaded again by itself, until that notice is closed, and the text that the page
+  // before it left for fields that are not there yet.
+  let changed = '';
+  let typed = new Map();
   // Where the results of the review that runs in this window go: the line as it was at its start.
   let runningLine = '';
   // The attempt to create an organization: the same request for the same name, so trying again
@@ -91,6 +104,8 @@
       ? organization
       : null;
   }
+  /** Signed in with GitHub while the project has not said yet whether it has organizations. */
+  const isUnknown = () => status()?.state === 'signed_in' && !status().schema;
   const active = (value = block()) => (text(value?.active?.id) ? value.active : null);
   const entries = (value = block()) =>
     (Array.isArray(value?.list) ? value.list : []).filter(entry => text(entry?.id));
@@ -127,17 +142,80 @@
       : '';
   }
 
-  /** Loads the page again: now, or when the review that runs in this window has ended. */
-  function reload() {
+  /**
+   * Loads the page again: now, or when the review that runs in this window has ended. asked: the
+   * person chose a step that ends with it.
+   */
+  function reload({ asked = false } = {}) {
     if (reloading) return;
-    if (reviewing) {
+    if (reviewing || (refused && !asked)) {
       held = true;
       library.closeDialog(dialog());
       renderNotices();
       return;
     }
+    if (!asked) leaveNote();
     reloading = true;
     library.reload();
+  }
+
+  /** The text fields of the start forms: each has a line that says where its results go. */
+  const startFields = () =>
+    [...document.querySelectorAll('[data-organization-results]')]
+      .flatMap(place => [
+        ...(place.closest('form, section')?.querySelectorAll('input, textarea') ?? []),
+      ])
+      .filter(field => field.id && TEXT.includes(field.type));
+
+  /** What the page that loads next shows again and says; nothing of it for another person. */
+  function leaveNote() {
+    if (block() && loadedPerson && String(status().person?.githubId ?? '') !== loadedPerson) return;
+    const entered = startFields()
+      .filter(field => field.value?.trim())
+      .map(field => [field.id, field.value]);
+    keep(
+      NOTE,
+      JSON.stringify({
+        typed: Object.fromEntries([...typed, ...entered]),
+        changed: !unread && (active()?.id ?? null) !== loaded,
+      }),
+    );
+  }
+
+  /** Takes what the page before this one left, and says why this one has loaded. */
+  function takeNote() {
+    let note;
+    try {
+      note = JSON.parse(take(NOTE));
+    } catch {
+      return;
+    }
+    typed = new Map(Object.entries(note.typed));
+    if (note.changed)
+      changed = `${openNow(active())}, so this page has loaded again.${typed.size ? ' What you had typed is still here.' : ''}`;
+  }
+
+  /** Writes the text the page before this one left into its fields: some forms are built later. */
+  function writeBack() {
+    if (!typed.size) return;
+    for (const field of startFields()) {
+      const value = typed.get(field.id);
+      // Once for each field: writing it tells the shell, which renders this again.
+      if (!typed.delete(field.id) || field.value) continue;
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  /**
+   * Run pipeline was refused, because this page does not name the organization that is open: the
+   * status says which one is.
+   */
+  async function followRefusal() {
+    if (!library || reloading) return;
+    refused = true;
+    await library.api('/api/shared-library').catch(() => null);
+    if (!held) refused = false;
   }
 
   /** The shell's state: the end of a review is what a held reload waits for. */
@@ -145,9 +223,11 @@
     const running = event.detail?.running === true;
     // Another organization may open while it runs; its results go where they went at the start.
     if (running !== reviewing) runningLine = running ? resultsLine() : '';
+    if (running) refused = false;
     reviewing = running;
-    renderLines();
-    if (reviewing || !held) return;
+    if (held) renderNotices();
+    else renderLines();
+    if (reviewing || refused || !held) return;
     held = false;
     reload();
   }
@@ -257,7 +337,7 @@
       items.push(menuItem('Create organization…', () => showPart('create')));
     items.push(menuItem('Check for invitations…', checkFromMenu));
     if (waitingReports().total) items.push(menuItem(`${waitingReports().title}…`, showWaiting));
-    if (open) items.push(menuItem(WITHOUT, notNow));
+    if (open) items.push(menuItem(WITHOUT, workWithout));
     if (open) items.push(menuItem(`Leave ${nameOf(open)}…`, () => leave(open)));
     items.push(separator(), menuItem('Sign out', signOut));
     $('organization-menu').replaceChildren(...items);
@@ -451,12 +531,20 @@
     showPart(value.screen, { byItself: true });
   }
   const windowStore = () => window.ThreatlintProfile?.sessionStorage || window.sessionStorage;
-  /** The mark accept() left for the page that loads after it, once. */
-  function takeJoined() {
+  /** Leaves value for the page that loads next; without a window store that page says less. */
+  function keep(key, value) {
     try {
-      const id = windowStore().getItem(JOINED) || '';
-      windowStore().removeItem(JOINED);
-      return id;
+      windowStore().setItem(key, value);
+    } catch {
+      // Nothing depends on it.
+    }
+  }
+  /** What the page before this one left, once, or ''. */
+  function take(key) {
+    try {
+      const value = windowStore().getItem(key) || '';
+      windowStore().removeItem(key);
+      return value;
     } catch {
       return '';
     }
@@ -487,10 +575,15 @@
 
     $('organization-held').hidden = !held;
     write('organization-held-text', held ? heldLine(open) : '');
+    $('organization-held-load').textContent = refused
+      ? 'Load the page again'
+      : 'Stop the review and load now';
 
-    const welcome = Boolean(joined) && open?.id === joined;
-    $('organization-joined').hidden = !welcome;
-    write('organization-joined-text', welcome ? resultsLine() : '');
+    // The notice of lost access says more than that nothing is open now.
+    const news = joined && open?.id === joined ? resultsLine() : gone ? '' : changed;
+    $('organization-joined').hidden = !news;
+    write('organization-joined-text', news);
+    $('organization-joined-without').hidden = !open;
 
     const waiting = waitingReports();
     $('shared-library-organization').hidden = !value;
@@ -509,6 +602,7 @@
     const line = resultsLine();
     for (const place of document.querySelectorAll('[data-organization-results]'))
       renderLine(place, line);
+    writeBack();
     // No way out here: closing the organization changes nothing for work that runs.
     $('organization-running').hidden = !runningLine;
     write('organization-running', runningLine);
@@ -519,10 +613,7 @@
     place.hidden = !line;
     if (place.dataset.line === line) return;
     place.dataset.line = line;
-    const without = button(WITHOUT, 'text-button', () => {
-      if (window.confirm(`${WITHOUT}? The page loads again, and what you entered in it is lost.`))
-        void notNow();
-    });
+    const without = button(WITHOUT, 'text-button', workWithout);
     without.disabled = busy;
     place.replaceChildren(...(line ? [line, ' ', without] : []));
   }
@@ -532,15 +623,17 @@
     say(waitingReports().lines.join(' '));
   }
 
-  /** Why the page will load again, while it waits for the review. */
+  /** "Beta is open now", without its full stop. */
+  function openNow(open) {
+    if (!block()) return 'You are signed out now';
+    return open ? `${nameOf(open)} is open now` : 'No organization is open now';
+  }
+
+  /** Why the page will load again, while it waits for the review, or for the person. */
   function heldLine(open) {
-    const now = !block()
-      ? 'You are signed out now. '
-      : (open?.id ?? null) === loaded
-        ? ''
-        : open
-          ? `${nameOf(open)} is open now. `
-          : 'No organization is open now. ';
+    const now = block() && (open?.id ?? null) === loaded ? '' : `${openNow(open)}. `;
+    if (refused)
+      return `${now}Nothing was started. What you typed stays when the page loads again.`;
     return `${now}A review is running in this window, so the page loads again when the review ends.`;
   }
 
@@ -579,7 +672,7 @@
     let refusal = '';
     try {
       if (await work()) {
-        reload();
+        reload({ asked: true });
         if (reloading) return;
       }
     } catch (error) {
@@ -636,11 +729,7 @@
     if (!entry) return undefined;
     return step(`Joining ${nameOf(entry)}…`, async () => {
       await send('accept', { organization: entry.id });
-      try {
-        windowStore().setItem(JOINED, entry.id);
-      } catch {
-        // Without a window store the page that loads next does not say it once more.
-      }
+      keep(JOINED, entry.id);
       return true;
     });
   }
@@ -714,6 +803,15 @@
       },
       { title: 'Your answer was not saved' },
     );
+  }
+
+  /** The same from the page itself, where the person may have entered something: it asks first. */
+  function workWithout() {
+    if (
+      !busy &&
+      window.confirm(`${WITHOUT}? The page loads again, and what you entered in it is lost.`)
+    )
+      void notNow();
   }
 
   /** The dialog's own Not now or Close. */
@@ -793,10 +891,10 @@
 
   /**
    * Reads the status of the local server, which asks the project nothing: another window may have
-   * opened another organization.
+   * opened another organization, or the project may have said by now that it has them.
    */
   async function readStatus() {
-    if (busy || reloading || refreshing || !block()) return;
+    if (busy || reloading || refreshing || !(block() || isUnknown())) return;
     await library.api('/api/shared-library').catch(() => null);
   }
 
@@ -805,7 +903,7 @@
    * or, with none open, reads whether another window opened one.
    */
   function scheduleCheck() {
-    if (document.hidden || !block() || reloading) {
+    if (document.hidden || !(block() || isUnknown()) || reloading) {
       clearTimeout(checkTimer);
       checkTimer = undefined;
       return;
@@ -866,20 +964,21 @@
       if (busy) event.preventDefault();
     });
     $('organization-held-load').addEventListener('click', () => {
-      reloading = true;
-      library.reload();
+      reviewing = false;
+      refused = false;
+      reload();
     });
     $('organization-lost-choose').addEventListener('click', () => showPart(nextPart()));
     $('organization-lost-not-now').addEventListener('click', () => void notNow());
-    $('organization-joined-without').addEventListener('click', () => void notNow());
+    $('organization-joined-without').addEventListener('click', workWithout);
     $('organization-joined-close').addEventListener('click', () => {
-      joined = '';
+      joined = changed = '';
       renderNotices();
       $('main')?.focus();
     });
     $('shared-library-choose-organization').addEventListener('click', () => showPart(nextPart()));
     window.addEventListener('focus', () => {
-      void (isStale() ? refresh({}) : readStatus());
+      void (block() && isStale() ? refresh({}) : readStatus());
     });
     document.addEventListener('visibilitychange', scheduleCheck);
   }
@@ -893,7 +992,8 @@
     loaded = window.ThreatlintProfile?.organization?.id ?? null;
     loadedPerson = text(window.ThreatlintProfile?.person?.githubId);
     if (!unread) forgetTry();
-    joined = takeJoined();
+    joined = take(JOINED);
+    takeNote();
     signedInHere = status()?.state === 'signed_in';
     wire();
     library.onStatus(update);
@@ -903,6 +1003,7 @@
     if (value && (value.state !== 'ready' || isStale() || !active(value))) void refresh({});
   }
   document.addEventListener('threatlint:context', followReview);
+  document.addEventListener('threatlint:start-refused', () => void followRefusal());
   document.addEventListener('threatlint:shared-library-ready', start);
   start();
 })();

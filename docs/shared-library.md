@@ -148,7 +148,7 @@ While an organization is open, what you start is its work, and everyone in it se
 A report belongs to the organization that was open when its work **started** (a review, a scan import, an import of tickets, a *-Shell fleet review):
 
 - If you open another organization, choose **Work without an organization** or sign out while the work runs, its report still goes to the organization it was started in, and only there.
-- A window that still shows another organization than the one open now starts nothing: it says that the open organization has changed. Load the page again.
+- A window that still shows another organization than the one open now starts nothing: it says that the open organization has changed. Load the page again. When a window finds the change by itself, it loads again and says which organization is open now. Both keep the text you had typed in the forms that start work; choose files and other options again.
 - Work you start with no organization open is your own, even if you open one before the work ends. Threatlint never uploads it, and neither does it upload reports you made before you joined an organization. To give an organization such a result, open it and run the review again.
 - A report is delivered only by the GitHub account that started its work. Someone else who signs in to Threatlint on this computer does not see it in the **Report library** or **Findings**, and does not deliver it.
 
@@ -177,7 +177,7 @@ Signed out, or after **Work without an organization** or **Not now**, both secti
 
 ### Delete from an organization
 
-**Delete…** removes a report for everyone in the organization, and the copy on this computer if you made it here. It is never delivered again. A report that still waits is only removed from this computer. While a report is being delivered, the delete waits for that and then removes it.
+**Delete…** removes a report for everyone in the organization, and the copy on this computer if you made it here. It is never delivered again. A report that still waits is only removed from this computer. While that very report is being delivered, the delete waits for that and then removes it; the delivery of other reports does not hold it up.
 
 ### Offline, suspended, or no longer a member
 

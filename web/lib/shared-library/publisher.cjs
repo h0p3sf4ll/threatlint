@@ -59,6 +59,9 @@
  *   and the stamp of each is read again right before its upload. A switch changes nothing for it; a
  *   new sign-in, a lost membership, a viewer's role or a suspension ends it with worker_aborted, and
  *   nothing is held against a report.
+ * - A report is never delivered and deleted at once (inTurn()): one that is on its way when it is
+ *   deleted would otherwise arrive afterwards and stay. Only that report waits, never its pass: the
+ *   upload finds it gone from this computer, and the pass goes on with the next one.
  * - What a library holds, as each pass reads and publishes it, is kept in the reports
  *   (report-library.cjs markDelivered()), so what waits here is known without asking the project.
  *   waiting() answers it for the page: [{ id, name|null, count, reason }], one for each organization
@@ -215,6 +218,8 @@ function createSharedPublisher({
   const swept = new Map();
   /** Work beside the passes that runs now (a sweep, a question), each at most once, by its name. */
   const beside = new Map();
+  /** The last delivery or deletion of each report that has one now, by report id (inTurn()). */
+  const turns = new Map();
 
   /** Who reads the library the page shows, as library-sync.cjs's session user, or null. */
   const user = () => targets.reading()?.user ?? null;
@@ -385,31 +390,47 @@ function createSharedPublisher({
     return beside.get(key);
   }
 
+  /** Runs work on report id after its delivery or deletion that runs now, whatever its outcome. */
+  function inTurn(id, work) {
+    const run = (turns.get(id) ?? Promise.resolve()).then(work);
+    const tail = run
+      .catch(() => {})
+      .then(() => {
+        if (turns.get(id) === tail) turns.delete(id);
+      });
+    turns.set(id, tail);
+    return run;
+  }
+
+  /** Publishes one report of a pass, and keeps what its library has then. */
+  async function deliver(scope, owner, report, artifacts) {
+    const target = passTarget(scope, owner?.id);
+    // The last lock: whatever listed it, a report goes only where its own stamp says.
+    if (!target.allows(report.id)) {
+      log(`Shared library: report ${report.id} is not for this organization: not published.`);
+      throw notFound();
+    }
+    let result;
+    try {
+      result = await target.upsert(scope, owner, report, artifacts);
+    } catch (error) {
+      noteRefusal(target, report.id, error);
+      throw error;
+    }
+    if (target.kind === 'organization') {
+      refusals.delete(report.id);
+      const version = result.status === 'deleted' ? 'deleted' : report.version;
+      noteDelivered(target, new Map([[report.id, version]]));
+    }
+    // The pass read the versions before it published: the library holds this one now too.
+    else if (held && held.memberId === owner?.id) held.ids.add(report.id);
+    return result;
+  }
+
   /** The repository as library-sync.cjs uses it, noting what each read of the versions says. */
   const library = {
-    async upsert(scope, owner, report, artifacts) {
-      const target = passTarget(scope, owner?.id);
-      // The last lock: whatever listed it, a report goes only where its own stamp says.
-      if (!target.allows(report.id)) {
-        log(`Shared library: report ${report.id} is not for this organization: not published.`);
-        throw notFound();
-      }
-      let result;
-      try {
-        result = await target.upsert(scope, owner, report, artifacts);
-      } catch (error) {
-        noteRefusal(target, report.id, error);
-        throw error;
-      }
-      if (target.kind === 'organization') {
-        refusals.delete(report.id);
-        const version = result.status === 'deleted' ? 'deleted' : report.version;
-        noteDelivered(target, new Map([[report.id, version]]));
-      }
-      // The pass read the versions before it published: the library holds this one now too.
-      else if (held && held.memberId === owner?.id) held.ids.add(report.id);
-      return result;
-    },
+    upsert: (scope, owner, report, artifacts) =>
+      inTurn(report.id, () => deliver(scope, owner, report, artifacts)),
     async versions(scope, ownerId) {
       const early = prefetched;
       prefetched = null;
@@ -706,7 +727,7 @@ function createSharedPublisher({
 
   /**
    * Stops the timers, then waits (each at most closeWaitMs) for the work in flight: start()'s, a
-   * membership check, a catch-up with its sweep, and library-sync's chains.
+   * membership check, a catch-up with its sweep, the turns of reports, and library-sync's chains.
    */
   async function close() {
     if (closed) return;
@@ -716,7 +737,13 @@ function createSharedPublisher({
     debounce = interval = null;
     unsubscribe?.();
     unsubscribeOrganizations?.();
-    const inFlight = [starting, membershipCheck, catchingUp, ...beside.values()].filter(Boolean);
+    const inFlight = [
+      starting,
+      membershipCheck,
+      catchingUp,
+      ...beside.values(),
+      ...turns.values(),
+    ].filter(Boolean);
     await Promise.all([atMost(Promise.allSettled(inFlight), settings.closeWaitMs), sync.close()]);
   }
 
@@ -738,8 +765,8 @@ function createSharedPublisher({
     },
     /** Whether the shared library holds a live report with this id. */
     holds: id => repository.exists(SCOPE, id),
-    /** Runs work on target's queue: after a pass to it that runs, and before the next one. */
-    exclusive: (target, work) => sync.exclusive(target.user.id, work),
+    /** Runs work, which deletes report id, while it is not delivered. Not run once this is closed. */
+    whileNotDelivered: (id, work) => inTurn(id, () => (closed ? { skipped: 'closed' } : work())),
     unshared,
     unpublished: () => sync.unpublished(user()),
     released: (scope = SCOPE) => sync.released(scope),

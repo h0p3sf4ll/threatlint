@@ -9,6 +9,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { descendants, publicSource } = require('./helpers/dom.cjs');
 const { bootShell, buttonIn, reply } = require('./helpers/shell-fixture.cjs');
+const { parseCss } = require('./helpers/css-reader.cjs');
 
 const ACME = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
 const BETA = { id: 'org_beta', slug: 'beta', name: 'Beta', role: 'analyst' };
@@ -354,6 +355,50 @@ describe('Feature: an answer for another organization is never shown as the open
     assert.equal(page.reloads(), 1);
   });
 
+  it('Scenario: Given shared-organizations.js is there, when an answer is for another organization, then the page leaves the reload to it: it hears the status', async () => {
+    const page = await open();
+    const read = [];
+    page.window.ThreatlintSharedLibrary = {
+      status: () => page.live.status,
+      api: async url => {
+        read.push(url);
+        return page.live.status;
+      },
+    };
+    page.live.answer = { organization: HERE(BETA) };
+    page.live.status = { state: 'signed_in', organization: { active: BETA } };
+    await press(page, 'refresh-reports');
+    assert.ok(read.length > 0 && read.every(url => url === '/api/shared-library'));
+    assert.equal(page.reloads(), 0);
+    assert.match(
+      page.node('report-list').textContent,
+      /Acme is no longer open on this computer\. Load the page again\./,
+    );
+  });
+
+  it('Scenario: Given Run pipeline, when it is refused because another organization is open, then the reason stays: the library is not read, which would load the page again', async () => {
+    for (const [code, reads] of [
+      ['organization_changed', 0],
+      [undefined, 1],
+    ]) {
+      const page = await open();
+      let refusals = 0;
+      page.document.addEventListener('threatlint:start-refused', () => (refusals += 1));
+      page.sockets[0].open();
+      page.node('start-run').click();
+      await page.flush();
+      page.live.answer = { organization: HERE(BETA) };
+      page.live.status = { state: 'signed_in', organization: { active: BETA } };
+      const since = page.requests.length;
+      page.sockets[0].receive({ type: 'error', code, message: 'Nothing was started.' });
+      await page.flush();
+      assert.equal(asked(page, '/api/library/facets', since).length, reads);
+      assert.equal(page.reloads(), reads);
+      assert.equal(refusals, 1 - reads);
+      assert.match(page.node('activity-log').textContent, /Nothing was started\./);
+    }
+  });
+
   it('Scenario: Given one report opened from a list after a switch, when its answer names another organization, then the reader does not open', async () => {
     const page = await open();
     page.live.route = request =>
@@ -467,6 +512,59 @@ describe('Feature: a report that waits to be delivered is shown as that', () => 
       page.confirmations.at(-1),
       'Delete "MobSF import" from the report library? Downloaded copies and tracker attachments will remain.',
     );
+  });
+
+  it('Scenario: Given Acme cannot be reached, when the page says what it shows, then it is what waits here, never what everyone in Acme sees', async () => {
+    const answer = { organization: HERE(ACME), waiting: true, mine: { reports: 1, findings: 1 } };
+    const one = await open({ reports: [WAITING], findings: [finding(WAITING)], answer });
+    assert.equal(
+      summary(one),
+      '1 finding in 1 report that waits on this computer to be delivered to Acme.',
+    );
+    const two = await open({ answer });
+    assert.match(
+      summary(two),
+      /in 2 reports that wait on this computer to be delivered to Acme\.$/,
+    );
+  });
+
+  it('Scenario: Given a report that waits is listed with its saved copy’s address, when it is opened from its card or from a finding, then the library is asked, which knows that it waits, and the reader says so', async () => {
+    const saved = { ...WAITING, previewUrl: '/api/report/s1/appsec-threat-modeler/9/json' };
+    const page = await open({
+      reports: [saved],
+      findings: [finding(saved)],
+      route: request =>
+        request.method === 'GET' && request.url === '/api/library/reports/r9'
+          ? reply({ ...saved, markdown: '# Report', findings: [], organization: HERE(ACME) })
+          : undefined,
+    });
+    for (const [place, label] of [
+      ['report-list', 'Read report ↗'],
+      ['findings-rows', 'Unauthenticated refund endpoint'],
+    ]) {
+      page.node('report-dialog').open = false;
+      page.node('report-quality').replaceChildren();
+      buttonIn(page.node(place), label).click();
+      await page.flush();
+      assert.match(
+        page.node('report-quality').textContent,
+        /Not delivered yet: this report/,
+        label,
+      );
+    }
+    assert.deepEqual(asked(page, '/api/report/'), []);
+  });
+
+  it('Scenario: Given the labels of a finding and the line under a start button, when they are drawn, then the labels do not touch, and the focus ring of the line’s button stays off the text above', () => {
+    const { rules } = parseCss(publicSource('styles.css'));
+    const valueOf = (selector, property) =>
+      rules
+        .filter(rule => rule.selector.split(',').includes(selector))
+        .flatMap(rule => rule.declarations)
+        .findLast(declaration => declaration.property === property)?.value;
+    for (const label of ['.library-yours', '.library-elsewhere'])
+      assert.equal(valueOf(`.library-table ${label}`, 'margin-left'), '6px', label);
+    assert.equal(valueOf('.results-line .text-button:focus-visible', 'outline-offset'), '0');
   });
 
   it('Scenario: Given the reader opens such a report, when it shows, then it says so and has the actions of a saved copy', async () => {
