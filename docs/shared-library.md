@@ -178,6 +178,17 @@ With the organization open, the **Report library** and **Findings** also say so.
 
 Signed out, or after **Work without an organization** or **Not now**, both sections show your own reports on this computer: those of work you started with no organization open. Reports made for an organization are not among them.
 
+### Metrics of an organization
+
+With an organization open, **Metrics** counts every report in its library, whoever made it, and every member sees the same numbers. Its workspaces are the repositories named in the reports. Your own work and other organizations are not in the numbers, and a report that still waits to be delivered is counted once it has arrived.
+
+- The page looks for changes every minute while you see it, and when you return to it. It reads the numbers again only when the library has changed.
+- When newer numbers cannot be read, the last complete ones stay, with their time. Without any, the page says why. It never shows a part of the numbers.
+- **Export CSV** downloads the findings of the organization, whose name is in the file name.
+- Findings synced from defect trackers, runtime scans, repository risk over time and dashboards of your own are marked as not yet available. What you have of these stays on this computer, and is there with no organization open.
+
+The numbers are kept in memory only. Threatlint drops them when you open another organization, sign out, or lose access.
+
 ### Delete from an organization
 
 **Delete…** removes a report for everyone in the organization, and the copy on this computer if you made it here. It is never delivered again. A report that still waits is only removed from this computer. While that very report is being delivered, the delete waits for that and then removes it; the delivery of other reports does not hold it up.
@@ -195,7 +206,7 @@ Signed out, or after **Work without an organization** or **Not now**, both secti
 - Workspaces, conversations, scans, imports, review sets and findings on this computer show only to the person, and in the organization, they were made for. Anyone who uses the same operating-system account can still read the files on its disk: use separate accounts for people who share a computer.
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
 - The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
-- **Metrics** counts only your own work so far, also while an organization is open: no report made for an organization is in its numbers.
+- **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
 - Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
 - Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.
 - Two Workbenches that use the same storage folder at the same time each remember the open organization. The one that saves last wins.

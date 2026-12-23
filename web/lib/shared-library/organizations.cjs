@@ -66,6 +66,7 @@
  * steps, refresh() and lostAccess() wait for that queue.
  */
 const { HttpError } = require('../http.cjs');
+const { NOT_A_MEMBER } = require('../organization-data/refusals.cjs');
 const { SupabaseError } = require('./client.cjs');
 const { TEXTS, UNAVAILABLE } = require('./session.cjs');
 const state = require('./organization-state.cjs');
@@ -98,7 +99,6 @@ const OLD_LIST = new Set([
 ]);
 /** Refusals of a leave or a delete that say that no earlier try has ended the organization either. */
 const STILL_THERE = new Set(['last_admin', 'forbidden']);
-const NOT_A_MEMBER = new Set(['not_member', 'not_accepted']);
 
 const acceptedIn = (kept, org) =>
   kept?.entries.find(entry => entry.id === org && entry.accepted) || null;

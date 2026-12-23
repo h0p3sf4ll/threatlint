@@ -21,6 +21,9 @@ detailed tracker snapshots. A raw scanner result, uploaded file, or **Issue mana
 record is not automatically a Metrics record. Save a review report or explicitly sync a supported
 Metrics source when you need that evidence represented here. See [Reports and exports](reports.md).
 
+With an organization open, Metrics counts the organization's reports instead, and not everything on this
+page is available there yet. See [Metrics of an organization](shared-library.md#metrics-of-an-organization).
+
 [Watch the walkthrough](../web/public/media/dashboards.mp4), or use **Learn & videos** in the app.
 
 ![Metrics dashboard](media/dashboards.png)

@@ -67,6 +67,7 @@
  */
 const model = require('../data/library-model.cjs');
 const { HttpError } = require('../http.cjs');
+const { NOT_A_MEMBER, organizationChanged } = require('../organization-data/refusals.cjs');
 const { SupabaseError } = require('./client.cjs');
 const { organizationFailure, isNamed } = require('./organizations.cjs');
 
@@ -80,7 +81,7 @@ const SIGNED_OUT =
 const NOT_FOUND = 'Report not found in the library';
 const LOCAL_READER = /^\/api\/report\//;
 /** The refusals that one sync has to confirm: the membership or the sign-in may be over. */
-const ACCESS_OVER = new Set(['not_member', 'not_accepted', 'not_signed_in']);
+const ACCESS_OVER = new Set([...NOT_A_MEMBER, 'not_signed_in']);
 /**
  * Why reports wait (publisher.cjs waiting()) when more than the next pass is needed. A refused report
  * is not among them: list() names it, with its own reason, as unpublished.
@@ -307,12 +308,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
   ) {
     const closedMeanwhile = () => {
       // Another organization, "Not now" or another person: what was read is not for this page.
-      if (organization() !== undefined)
-        throw refused(
-          'Another organization was opened meanwhile. Load the page again.',
-          409,
-          'organization_changed',
-        );
+      if (organization() !== undefined) throw organizationChanged();
       log('Shared library: signed out during a request; answering from this computer.');
       return dress(ended(), { ...signedOutNotice(), organization: null });
     };

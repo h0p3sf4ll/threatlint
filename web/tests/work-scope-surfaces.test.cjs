@@ -248,9 +248,12 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     assert.ok(fleet.status < 300, JSON.stringify(fleet.body));
     const find = organization =>
       c.harness.api('/api/sidekick/jobs', { kind: 'find', names: 'app', organization });
-    for (const other of [undefined, c.beta.id]) {
+    for (const [other, why] of [
+      [undefined, /^This request does not say which organization/],
+      [c.beta.id, /^The open organization has changed\. Nothing was started\./],
+    ]) {
       const refused = await find(other);
-      refusedAs(refused, 409, /^The open organization has changed\. Nothing was started\./, other);
+      refusedAs(refused, 409, why, other);
       assert.equal(refused.body.code, 'organization_changed');
     }
     const job = await find(c.acme.id);

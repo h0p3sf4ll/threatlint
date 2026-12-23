@@ -195,11 +195,13 @@ const RESPONSE_CALLS = {
     'await mailer.send({':
       'not a response: the invitation email goes to the mail provider (lib/mailer.cjs), never to a browser',
   },
-  'lib/routes/insights.cjs': {
+  'lib/routes/metrics.cjs': {
     "res.setHeader('Content-Type', 'text/csv; charset=utf-8');":
       'own type: text/csv, for the send below',
     "res.send([CSV_COLUMNS.join(','), ...rows].join('\\n'));": 'own type: text/csv',
     'res.status(dashboards.remove(req.params.id) ? 204 : 404).end(),': 'empty body: 204 or 404',
+  },
+  'lib/routes/insights.cjs': {
     'res.status(conversations.remove(req.params.id) ? 204 : 404).end(),': 'empty body: 204 or 404',
   },
   'lib/routes/sources.cjs': {
