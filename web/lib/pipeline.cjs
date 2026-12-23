@@ -13,6 +13,7 @@ const { runClaude, runOpenAi, runResponses, validateBaseUrl } = require('./provi
 const { runClaudeCode } = require('./claude-code.cjs');
 const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
+const { OWN_WORK, sameScope } = require('./work-scope.cjs');
 const servicenow = require('./servicenow.cjs');
 const tickets = require('./ticket-ingestion.cjs');
 const scanners = require('./scanners.cjs');
@@ -374,6 +375,7 @@ function createPipeline({
   integrations = {},
   designInputs = null,
   isSessionBusy: externalBusy = () => false,
+  work = OWN_WORK,
 }) {
   const active = new Map();
   const pending = new Set();
@@ -407,11 +409,15 @@ function createPipeline({
     });
   }
 
-  function validate(message) {
+  function validate(message, organization) {
     if (closed)
       throw new HttpError('The review pipeline is closing; new runs are not accepted', 503);
     const session = sessions.get(message.sessionId);
-    if (!session || !fs.existsSync(session.repoPath))
+    if (
+      !session ||
+      !sameScope(session.organization, organization) ||
+      !fs.existsSync(session.repoPath)
+    )
       throw new HttpError('Choose an existing repository before starting');
     if (isSessionBusy(session.id) || externalBusy(session.id))
       throw new HttpError('This repository already has an active review, scan, or fix operation');
@@ -628,8 +634,9 @@ function createPipeline({
       plan,
       ensemble,
       scopes,
-    } = validate(message);
+    } = validate(message, organization);
     active.set(session.id, controller);
+    const ended = work.track(organization, () => controller.abort());
     let attachment = attached,
       eventError = null;
     // A failing socket/event sink must stop admission without escaping the scheduler's drain.
@@ -761,6 +768,7 @@ function createPipeline({
       if (controller.signal.aborted) return 'cancelled';
       throw error;
     } finally {
+      ended();
       active.delete(session.id);
     }
   }

@@ -4,33 +4,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { documentsOption } = require('./data/documents.cjs');
 const { permittedSubject, recordedSubject } = require('./auth0-config.cjs');
+const { PERMISSIONS, ROLES, requiredPermission } = require('./permissions.cjs');
 
-const ROLES = Object.freeze(['administrator', 'analyst', 'viewer']);
 const ROLE_CLAIM = 'https://threatlint.dev/roles';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const PERMISSIONS = Object.freeze({
-  administrator: Object.freeze({
-    read: true,
-    review: true,
-    manageFindings: true,
-    manageSettings: true,
-    manageMembers: true,
-  }),
-  analyst: Object.freeze({
-    read: true,
-    review: true,
-    manageFindings: true,
-    manageSettings: false,
-    manageMembers: false,
-  }),
-  viewer: Object.freeze({
-    read: true,
-    review: false,
-    manageFindings: false,
-    manageSettings: false,
-    manageMembers: false,
-  }),
-});
 const UNREADABLE = 'The access-control store could not be read; original data was preserved';
 function fail(message, status = 400) {
   return Object.assign(new Error(message), { status });
@@ -586,54 +563,6 @@ function createAccessControl({
     assertRemovable,
     removeIdentity,
   };
-}
-
-/** The gateway rejects unauthorized actions before a personal worker or shared service sees them. */
-function requiredPermission(method, pathname) {
-  const verb = String(method || '').toUpperCase();
-  // Express routes accept mixed case and an optional trailing slash by default.
-  pathname = String(pathname || '')
-    .toLowerCase()
-    .replace(/\/+$/, '');
-  if (pathname.startsWith('/api/aws/')) return 'manageSettings';
-  if (['GET', 'HEAD', 'OPTIONS'].includes(verb)) return 'read';
-  // Every member can choose their own display mode; this cannot change review or company settings.
-  if (verb === 'PUT' && pathname === '/api/ui-preferences') return 'read';
-  if (pathname.startsWith('/api/access/')) return 'manageMembers';
-  // Saving, testing, deleting and importing connections, and choosing a provider's default, change the
-  // organization's settings. Each route outside the first pattern is pinned by name, so a new one never
-  // falls through to review. Activating a saved source (/connections/:id/activate) is not among them: a
-  // member starts it in their own session, and only a derived short-lived token or the row's own token
-  // leaves the gateway, never a password or private key.
-  if (
-    /^\/api\/management\/connections(?:\/[^/]+)?(?:\/test)?\/?$/.test(pathname) ||
-    pathname === '/api/management/connections/connect' ||
-    /^\/api\/management\/connections\/[^/]+\/default$/.test(pathname) ||
-    /^\/api\/management\/connections\/import\/[^/]+$/.test(pathname) ||
-    /^\/api\/(?:servicenow|semgrep)\/settings(?:\/|$)/.test(pathname) ||
-    /^\/api\/issue-trackers\/[^/]+\/settings(?:\/|$)/.test(pathname) ||
-    /^\/api\/scanners\/[^/]+\/settings(?:\/|$)/.test(pathname)
-  )
-    return 'manageSettings';
-  // Each analyst owns a separate model profile and in-memory source sessions, and their own Codex
-  // CLI login in their runtime. These actions never change organization connection settings or
-  // another member's runtime.
-  if (
-    pathname === '/api/model-preferences' ||
-    pathname === '/api/codex/login' ||
-    /^\/api\/scm\/connections(?:\/|$)/.test(pathname)
-  )
-    return 'review';
-  // POST is also used for these read-only queries. They never configure credentials or write findings.
-  if (
-    verb === 'POST' &&
-    (pathname === '/api/metrics/query' ||
-      pathname === '/api/semgrep/false-positive/matches' ||
-      pathname === '/api/trackers/servicenow-avit/items')
-  )
-    return 'read';
-  if (pathname.startsWith('/api/management/findings')) return 'manageFindings';
-  return 'review';
 }
 
 module.exports = {

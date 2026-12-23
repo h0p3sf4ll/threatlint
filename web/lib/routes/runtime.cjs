@@ -42,7 +42,8 @@ function registerRuntimeRoutes(app, { runtime, history }) {
     '/api/runtime/scans',
     handle(
       async req => {
-        const { id } = await runtime.start(req.body);
+        const { organization, ...config } = req.body || {};
+        const { id } = await runtime.start(config, { named: organization ?? null });
         history.add(id);
         return { id };
       },

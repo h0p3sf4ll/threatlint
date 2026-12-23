@@ -87,9 +87,9 @@ it('keeps activity private to authenticated profile workers and includes active 
   });
   assert.equal((await f.call('/internal/activity', { secret: null })).status, 403);
   assert.equal((await f.call('/internal/activity', { secret: 'forged' })).status, 403);
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: false });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: false, working: false });
   active = true;
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   active = false;
   delete process.env.THREATLINT_PROFILE_WORKER;
   try {
@@ -107,34 +107,45 @@ it('keeps detached and cancelling Sidekick jobs busy until their subprocess work
     json: { kind: 'report', loadout: 'Activity Test' },
   });
   assert.equal(started.status, 200);
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   await f.call(`/api/sidekick/jobs/${started.body.jobId}/cancel`, { method: 'POST', json: {} });
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   done.resolve({ code: 1, error: 'Cancelled fixture' });
   await eventually(async () => !(await f.call('/internal/activity')).body.busy);
 });
 
-it('keeps a normal async command busy after its HTTP caller disconnects', async t => {
-  const entered = deferred(),
-    command = deferred();
-  const f = await fixture(t, {
-    integrations: {
-      sidekickCli: async () => {
-        entered.resolve();
-        return command.promise;
+for (const [what, method, route, body, working] of [
+  ['a read', 'GET', '/api/sidekick/orgs', undefined, false],
+  ['a change', 'POST', '/api/sidekick/owner-cache/clear', '{}', true],
+])
+  it(`keeps ${what} busy after its HTTP caller disconnects, and calls only a change work`, async t => {
+    const entered = deferred(),
+      command = deferred();
+    const f = await fixture(t, {
+      integrations: {
+        sidekickCli: async () => {
+          entered.resolve();
+          return command.promise;
+        },
       },
-    },
+    });
+    const request = http.request(`${f.base}${route}`, {
+      method,
+      headers: {
+        Origin: f.base,
+        'x-threatlint-worker': f.token,
+        'Content-Type': 'application/json',
+      },
+    });
+    request.on('error', () => {});
+    request.end(body);
+    await entered.promise;
+    request.destroy();
+    assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working });
+    command.resolve({ code: 0, json: [] });
+    await eventually(async () => !(await f.call('/internal/activity')).body.busy);
+    assert.deepEqual((await f.call('/internal/activity')).body, { busy: false, working: false });
   });
-  const request = http.get(`${f.base}/api/sidekick/orgs`, {
-    headers: { 'x-threatlint-worker': f.token },
-  });
-  request.on('error', () => {});
-  await entered.promise;
-  request.destroy();
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
-  command.resolve({ code: 0, json: [] });
-  await eventually(async () => !(await f.call('/internal/activity')).body.busy);
-});
 
 it('keeps queued scan imports busy through final report conversion after the upload responds', async t => {
   const conversion = deferred(),
@@ -147,7 +158,7 @@ it('keeps queued scan imports busy through final report conversion after the upl
     json: { filename: 'fixture.json', content },
   });
   assert.equal(upload.status, 201);
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   conversion.resolve();
   await eventually(async () => !(await f.call('/internal/activity')).body.busy);
   assert.equal((await f.call(`/api/scan-import/${upload.body.id}`)).body.status, 'done');
@@ -180,7 +191,7 @@ for (const cancel of [false, true])
       });
       assert.equal(started.status, 202);
       await entered.promise;
-      assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+      assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
       if (cancel) {
         assert.equal(
           (
@@ -194,7 +205,7 @@ for (const cancel of [false, true])
         assert.equal(signal.aborted, true);
         assert.deepEqual(
           (await f.call('/internal/activity')).body,
-          { busy: true },
+          { busy: true, working: true },
           'Cancellation must keep the worker alive until its subprocess has settled',
         );
       }
@@ -254,11 +265,11 @@ it('keeps disconnected pipeline cleanup busy after its WebSocket lease ends', as
     }),
   );
   await started.promise;
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   const closed = new Promise(resolve => ws.once('close', resolve));
   ws.terminate();
   await closed;
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   completion.resolve();
   await eventually(async () => !(await f.call('/internal/activity')).body.busy);
 });
@@ -293,7 +304,7 @@ it('preserves detached AVIT work after the starting connection closes', async t 
   const closed = new Promise(resolve => ws.once('close', resolve));
   ws.terminate();
   await closed;
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   setup.resolve();
   await eventually(async () => !(await f.call('/internal/activity')).body.busy);
 });
@@ -353,7 +364,7 @@ it('stays busy while any review set is active, and a hosted worker runs two at o
   assert.equal(f.workbench.reviewSets.activeCount, 2);
   setups[0].resolve();
   await eventually(() => f.workbench.reviewSets.activeCount === 1);
-  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true });
+  assert.deepEqual((await f.call('/internal/activity')).body, { busy: true, working: true });
   setups[1].resolve();
   await eventually(async () => !(await f.call('/internal/activity')).body.busy);
   assert.deepEqual(

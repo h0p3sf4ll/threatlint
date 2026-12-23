@@ -35,10 +35,18 @@ function createStore(directory) {
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
       reports: session.reports,
+      // Whose workspace it is (work-scope.cjs); left out for the person's own.
+      ...(session.organization ? { organization: session.organization } : {}),
     }));
     writeFileAtomic(index, JSON.stringify(records, null, 2), { ifModeRefused: 'continue' });
   }
-  function create(repoPath, isTempRepo = false, tempDir = null) {
+  function create(
+    repoPath,
+    isTempRepo = false,
+    tempDir = null,
+    organization = null,
+    provenance = null,
+  ) {
     const id = crypto.randomUUID();
     sessions.set(id, {
       id,
@@ -48,11 +56,15 @@ function createStore(directory) {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       reports: [],
+      ...(provenance ? { provenance } : {}),
+      ...(organization ? { organization } : {}),
     });
     save();
     return id;
   }
-  return { sessions, save, create, directory };
+  /** Whose work the callers of this store start: the person's own (work-scope.cjs store() says otherwise). */
+  const scope = () => null;
+  return { sessions, save, create, directory, scope };
 }
 
 module.exports = { createStore };

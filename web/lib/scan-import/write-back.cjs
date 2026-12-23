@@ -13,6 +13,7 @@
  *
  * A post is a write outside review sets (manual-writes.cjs). While a set holds any record it would update, the whole
  * post is refused with 409 and nothing is posted; otherwise all of it takes one turn of the Workbench's update lane.
+ * When the person may not work in the import's organization any more, the records not reached yet get nothing.
  */
 
 const fs = require('node:fs');
@@ -30,7 +31,12 @@ const { runCli, errorOf } = require('../python-cli.cjs');
 const { resolveOutcome } = require('../avit-review-policy.cjs');
 const { fail } = require('./vocabulary.cjs');
 const { trackUpload, isLiveUpload, uploadRecords, listOf } = require('./record-upload.cjs');
-const { createManualWrites, serviceNowRecord, scannerRecord } = require('../manual-writes.cjs');
+const {
+  createManualWrites,
+  checkAccess,
+  serviceNowRecord,
+  scannerRecord,
+} = require('../manual-writes.cjs');
 
 // ── AVIT mapping ─────────────────────────────────────────────────────────────
 
@@ -473,8 +479,8 @@ function createPosting({
         return { ok: true, actions: [action] };
       }
       const content = fs.readFileSync(document.path);
-      const actions = await manualWrites.run(records, () =>
-        postAvits(targets, { job, body, report, document, content, credentials, tracker }),
+      const actions = await manualWrites.run(records, signal =>
+        postAvits(targets, { job, body, report, document, content, credentials, tracker, signal }),
       );
       const ok = actions.every(
         action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
@@ -499,13 +505,14 @@ function createPosting({
   /** Each AVIT target in turn: its report and one-page summary attached, then its verdict applied. */
   async function postAvits(
     targets,
-    { job, body, report, document, content, credentials, tracker },
+    { job, body, report, document, content, credentials, tracker, signal },
   ) {
     const actions = [];
     for (const target of targets) {
       const name = `${target.avit}-threatlint-fp-review.${document.ext}`;
       tracker.uploading(target.avit);
       try {
+        checkAccess(signal);
         let summary;
         try {
           summary = await onePager.attachment(report.mdPath, name, {
@@ -605,8 +612,8 @@ function createPosting({
     const connection = scanners.connection(spec.id);
     const content = spec.attachments ? fs.readFileSync(document.path) : null;
     const records = targets.map(target => scannerRecord(spec.id, connection.url, target.reference));
-    const actions = await manualWrites.run(records, () =>
-      postFindings(spec, targets, { job, report, document, content, connection, where }),
+    const actions = await manualWrites.run(records, signal =>
+      postFindings(spec, targets, { job, report, document, content, connection, where, signal }),
     );
     const ok = actions.every(
       action => !action.error && (action.disposition !== 'FALSE POSITIVE' || action.closed),
@@ -628,11 +635,12 @@ function createPosting({
   async function postFindings(
     spec,
     targets,
-    { job, report, document, content, connection, where },
+    { job, report, document, content, connection, where, signal },
   ) {
     const actions = [];
     for (const target of targets) {
       try {
+        checkAccess(signal);
         const result =
           spec.id === 'dojo'
             ? await scanners.resolveDojo(

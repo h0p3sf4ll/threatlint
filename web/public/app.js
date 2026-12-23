@@ -1841,6 +1841,7 @@
       JSON.stringify({
         action: 'run_avit_batch',
         requestId,
+        ...profile?.startsFor?.(),
         label: $('fpreview-label').value.trim() || undefined,
         avits: order.join(' '),
         modelLabel: displayModel(),
@@ -1907,6 +1908,7 @@
       JSON.stringify({
         action: 'retry_avit_writeback',
         id: item.id,
+        ...profile?.startsFor?.(),
         ...(confirmed === true ? { confirmed: true } : {}),
         ...servicenowFields(),
       }),

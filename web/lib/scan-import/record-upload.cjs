@@ -302,7 +302,7 @@ function createRecordUploads({
                 signal,
                 source: job.source,
               }),
-            { signal },
+            { signal, organization: job.organization ?? null },
           );
           tracker.succeeded(number, action);
         } catch (error) {

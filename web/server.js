@@ -25,7 +25,13 @@ const { createReportWriter } = require('./lib/report-writer.cjs');
 const { createPipeline, buildUserMessage, validateAttachment } = require('./lib/pipeline.cjs');
 const { createConversations } = require('./lib/chat.cjs');
 const { attachSocket } = require('./lib/socket.cjs');
-const { securityHeaders, localRequest, activeRequestCount, handle } = require('./lib/http.cjs');
+const {
+  securityHeaders,
+  localRequest,
+  activeRequestCount,
+  changingRequestCount,
+  handle,
+} = require('./lib/http.cjs');
 const { registerWorkspaceRoutes } = require('./lib/routes/workspace.cjs');
 const { registerModelPreferenceRoutes } = require('./lib/routes/model-preferences.cjs');
 const { registerUiPreferenceRoutes } = require('./lib/routes/ui-preferences.cjs');
@@ -65,10 +71,11 @@ const { privateHostsAllowed } = require('./lib/pinned-https.cjs');
 const { sealSecretsAtStart } = require('./lib/seal-at-start.cjs');
 const { createSecurityScanner } = require('./lib/security-scanner.cjs');
 const { registerSecurityScannerRoutes } = require('./lib/routes/security-scanner.cjs');
-const {
-  createFindingIntelligenceStore,
-  ingestionFromScan,
-} = require('./lib/finding-intelligence.cjs');
+const { ingestionFromScan } = require('./lib/finding-intelligence.cjs');
+const { createScopedIntelligence } = require('./lib/scoped-intelligence.cjs');
+const { createScopedRuntime } = require('./lib/scoped-runtime.cjs');
+const { createWorkScope } = require('./lib/work-scope.cjs');
+const { createDesktopAccess } = require('./lib/desktop-access.cjs');
 const { registerFindingIntelligenceRoutes } = require('./lib/routes/finding-intelligence.cjs');
 const { createLocalReportLibrary } = require('./lib/report-library.cjs');
 const {
@@ -130,20 +137,33 @@ function createWorkbench(options = {}) {
   const server = http.createServer(app);
   const launch = createLaunchGuard({ secret: options.launchSecret });
   const store = createStore(options.storageDir ?? defaultStorageDir());
+  // The open organization (lib/shared-library/index.cjs), asked only once all of this is made. A worker of
+  // the web gateway has no team library, so all of its work is in one scope.
+  const work = createWorkScope({
+    current: () => shared?.scope() ?? null,
+    start: named => shared?.workContext(named) ?? null,
+    endsWork: organization => shared?.endsWork(organization) ?? false,
+  });
   const reports = createReportWriter(store, {
     convertToPdf: options.integrations?.convertToPdf,
-    // The open organization (lib/shared-library/index.cjs), asked only once all of this is made.
-    workContext: named => shared?.workContext(named) ?? null,
+    workContext: named => work.start(named),
   });
+  // Whose work this is (lib/work-scope.cjs). Routes, the socket and MCP get the store and the reports as
+  // the scope open now sees them; what runs keeps the real ones.
+  const shownStore = work.store(store);
+  const shownReports = work.reports(reports);
   const scm = options.sourceManagers || createSourceManagers();
   const activateSavedSource = createSavedSourceActivator(scm);
   const resolveSource = require('./lib/source-context.cjs').createSourceResolver({ scm, store });
-  const runtime = require('./lib/runtime-sandbox.cjs').createSandboxRuntime({
-    live: options.runtimeScanner || createRuntimeScanner(),
-    store,
-    resolveSource,
-    spawnImpl: options.integrations?.runtimeSpawn,
-  });
+  const runtime = createScopedRuntime(
+    require('./lib/runtime-sandbox.cjs').createSandboxRuntime({
+      live: options.runtimeScanner || createRuntimeScanner(),
+      store: shownStore,
+      resolveSource,
+      spawnImpl: options.integrations?.runtimeSpawn,
+    }),
+    { work },
+  );
   const history = createRuntimeHistory(runtime);
   const dashboards = createDashboardStore(store.directory);
   const trackerMetrics = createTrackerMetrics(store.directory);
@@ -152,7 +172,7 @@ function createWorkbench(options = {}) {
   );
   const avitAggregate = createAvitAggregateStore(store.directory);
   const designInputs = createDesignInputs();
-  const intelligence = createFindingIntelligenceStore({ directory: store.directory });
+  const intelligence = createScopedIntelligence({ directory: store.directory, work });
   let securityScanner;
   const pipeline = createPipeline({
     sessions: store.sessions,
@@ -161,19 +181,23 @@ function createWorkbench(options = {}) {
     integrations: options.integrations,
     designInputs,
     isSessionBusy: sessionId => securityScanner?.isBusy(sessionId) || false,
+    work,
   });
   securityScanner = createSecurityScanner({
     store,
     scannerPolicies,
     integrations: options.integrations,
     isSessionBusy: sessionId => pipeline.isSessionBusy(sessionId),
-    onScanComplete: (scan, session) => intelligence.ingest(ingestionFromScan(scan, session)),
+    onScanComplete: (scan, session) =>
+      intelligence.ledgerOf(scan.organization).ingest(ingestionFromScan(scan, session)),
+    work,
   });
   const conversations = createConversations({
-    store,
-    reports,
+    store: shownStore,
+    reports: shownReports,
     runtime,
     override: options.runProvider,
+    work,
   });
   // Every review set, whatever its kind, and every MCP scanner job take one pool of review slots and one set of
   // record claims: the Workbench never runs more reviews than its slots, and a record is reviewed once. Every
@@ -182,17 +206,26 @@ function createWorkbench(options = {}) {
   const reviewSlots = createReviewSlots();
   const claims = options.claims || createClaims();
   const updateLane = options.updateLane || createUpdateLane();
-  const manualWrites = createManualWrites({ claims, lane: updateLane });
+  const manualWrites = createManualWrites({
+    claims,
+    lane: updateLane,
+    work,
+  });
   const scanImports = createScanImports({
     store,
     reports,
     override: options.runProvider,
     integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() },
     manualWrites,
+    work,
   });
   // Every saved report in this store, for the Findings page and Report library (the web gateway
   // serves those paths itself and pulls each profile's reports through /internal/library/*).
-  const library = createLocalReportLibrary({ store, reports, scanImports });
+  const library = createLocalReportLibrary({
+    store,
+    reports,
+    scanImports: { list: scanImports.listAll },
+  });
   // The team's shared report library in a Supabase project (lib/shared-library), only when one is
   // configured: signed in, this Workbench publishes the member's reports there and /api/library/*
   // answers from it. It starts once the server listens (the default Workbench never does).
@@ -216,6 +249,7 @@ function createWorkbench(options = {}) {
       return result;
     };
     server.once('listening', () => {
+      shared.onOrganizationsChange(() => work.stopEnded());
       void shared.start().catch(() => {});
     });
   } else if (store.directory && process.env.THREATLINT_PROFILE_WORKER !== '1') {
@@ -265,6 +299,7 @@ function createWorkbench(options = {}) {
     reviewSlots,
     claims,
     updateLane,
+    work,
   });
   const avitBatch = createAvitBatch({
     store,
@@ -274,19 +309,20 @@ function createWorkbench(options = {}) {
     reviewSlots,
     claims,
     updateLane,
+    work,
   });
   // One registry: the set limit, set names and retention count ServiceNow, DefectDojo and SonarQube sets together.
-  const sets = createReviewSetRegistry({ slots: reviewSlots.limit });
-  const avitRuns = createAvitRuns(avitBatch, { registry: sets });
+  const sets = createReviewSetRegistry({ slots: reviewSlots.limit, work });
+  const avitRuns = createAvitRuns(avitBatch, { registry: sets, work });
   const scannerRuns = createScannerRuns(scannerBatch, { registry: sets });
   const reviews = require('./lib/mcp-reviews.cjs').createMcpReviews({
     pipeline,
-    store,
+    store: shownStore,
     scannerBatch,
     conversations,
   });
   const workspaces = require('./lib/workspaces.cjs').createWorkspaces({
-    store,
+    store: shownStore,
     integrations: options.integrations,
   });
   // A disconnected socket can leave an aborting provider operation in flight, and MCP jobs run reviews
@@ -319,6 +355,9 @@ function createWorkbench(options = {}) {
     timers: options.integrations?.sharedLibrary?.timers,
   });
   app.use(securityHeaders(server, { launch }));
+  // The person's role in the open organization decides on every /api request and socket action.
+  const access = createDesktopAccess({ organization: () => shared?.openOrganization() ?? null });
+  app.use(access.middleware);
   // Scan reports, design inputs and MCP support 25 MB uploads; other routes keep the 7 MB JSON limit.
   scanImportBodyParsers(app);
   designInputBodyParsers(app);
@@ -343,8 +382,8 @@ function createWorkbench(options = {}) {
     readParameters: options.integrations?.readParameters || awsLogin.readParameters,
   };
   registerWorkspaceRoutes(app, {
-    store,
-    reports,
+    store: shownStore,
+    reports: shownReports,
     build: buildInfo(),
     integrations: secretIntegrations,
   });
@@ -370,7 +409,7 @@ function createWorkbench(options = {}) {
     return management.stores.get(store.directory || 'memory')?.liveConnections() || null;
   };
   const sources = registerSourceRoutes(app, {
-    store,
+    store: shownStore,
     scm,
     activateSavedSource,
     integrations: { managedSources, ...options.integrations },
@@ -390,7 +429,7 @@ function createWorkbench(options = {}) {
         ? []
         : (await management.storeFor({})).state.connections;
   registerInsightRoutes(app, {
-    store,
+    store: shownStore,
     history,
     dashboards,
     conversations,
@@ -400,7 +439,7 @@ function createWorkbench(options = {}) {
     trackerConnections,
   });
   registerTriageRoutes(app, {
-    reports,
+    reports: shownReports,
     scannerPolicies,
     integrations: options.integrations,
     manualWrites,
@@ -408,6 +447,7 @@ function createWorkbench(options = {}) {
   const sidekick = registerSidekickRoutes(app, {
     integrations: runIntegrations,
     manualWrites,
+    work,
   });
   registerScanImportRoutes(app, { scanImports });
   issueTrackers.registerIssueTrackerRoutes(app, {
@@ -426,18 +466,19 @@ function createWorkbench(options = {}) {
     store,
     pipeline,
     integrations: options.integrations,
+    work,
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
-  registerFindingIntelligenceRoutes(app, { intelligence, store });
+  registerFindingIntelligenceRoutes(app, { intelligence, store: shownStore });
   registerLibraryRoutes(app, { library: shared?.library || library });
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   registerSharedOrganizationRoutes(app, { shared });
   registerSharedMemberRoutes(app, { shared });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
-    store,
+    store: shownStore,
     intelligence,
-    reports,
+    reports: shownReports,
     scm,
     securityScanner,
     workspaces,
@@ -457,26 +498,11 @@ function createWorkbench(options = {}) {
   };
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
-  // Native desktop remains an individually owned application. Company authorization and shared
-  // connections are handled by the authenticated gateway before requests reach a profile worker.
-  app.get('/api/access', (_req, res) =>
-    res.json({
-      role: 'administrator',
-      permissions: {
-        read: true,
-        manageSettings: true,
-        manageMembers: false,
-        review: true,
-        manageFindings: true,
-      },
-      roles: ['administrator', 'analyst', 'viewer'],
-      members: [],
-      local: true,
-    }),
-  );
+  // On the web the gateway answers this before a request reaches a profile worker.
+  app.get('/api/access', access.answer);
   management = registerManagementRoutes(app, {
     directory: store.directory,
-    reports,
+    reports: shownReports,
     integrations: secretIntegrations,
     activateSource: (_req, input, activation) => activateSavedSource(input, activation),
   });
@@ -571,20 +597,23 @@ function createWorkbench(options = {}) {
   app.get('/internal/activity', (_req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')
       return res.status(404).json({ error: 'Not found' });
+    // What a person who may only view could not have started: the gateway stops it when a role ends
+    // (lib/gateway/live-sessions.cjs). Reading keeps a worker busy too, but is no such work.
+    const working =
+      changingRequestCount() > 0 ||
+      codexLogin.active ||
+      mcpActivity.active > 0 ||
+      socketOperations > 0 ||
+      sets.active ||
+      avitRuns.retrying !== null ||
+      scanImports.active ||
+      twoShellFleet.active ||
+      [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
+      sidekick.active ||
+      runtime.active === true;
     res.json({
-      busy:
-        activeRequestCount() > 0 ||
-        codexLogin.active ||
-        mcpActivity.active > 0 ||
-        socketOperations > 0 ||
-        sets.active ||
-        avitRuns.retrying !== null ||
-        scanImports.active ||
-        twoShellFleet.active ||
-        [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
-        sidekick.active ||
-        runtime.active === true ||
-        wss.clients.size > 0,
+      busy: working || activeRequestCount() > 0 || wss.clients.size > 0,
+      working,
     });
   });
 
@@ -628,9 +657,17 @@ function createWorkbench(options = {}) {
   server.once('listening', () => {
     void avitBatch.retryCleanup();
   });
-  const wss = attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, launch });
+  const wss = attachSocket(server, {
+    pipeline,
+    conversations,
+    avitRuns,
+    scannerRuns,
+    launch,
+    access,
+  });
   // Scan-import progress goes to every open Workbench connection; polling GET /api/scan-import/:id works too.
-  const unsubscribe = scanImports.subscribe(event => {
+  const unsubscribe = scanImports.subscribe((event, job) => {
+    if (!work.owns(job)) return;
     for (const socket of wss.clients)
       if (socket.readyState === 1) socket.send(JSON.stringify(event));
   });

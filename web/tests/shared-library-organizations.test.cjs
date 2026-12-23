@@ -21,6 +21,7 @@ const { createSupabaseClient, SupabaseError } = require('../lib/shared-library/c
 const { createSharedSession, TEXTS, UNAVAILABLE } = require('../lib/shared-library/session.cjs');
 const { callbackQuery } = require('../lib/shared-library/github-sign-in.cjs');
 const { createSharedPublisher } = require('../lib/shared-library/publisher.cjs');
+const { viewerText } = require('../lib/permissions.cjs');
 const {
   createOrganizations,
   organizationFailure,
@@ -260,6 +261,7 @@ describe('Feature: what the Workbench says about the person’s organizations', 
       state: 'ready',
       screen: 'create',
       active: null,
+      startRefused: null,
       list: [],
       canCreate: true,
       notNow: false,
@@ -763,7 +765,7 @@ describe('Feature: a refusal of the project is said in the Workbench’s own wor
     assert.deepEqual(of(raised('refused', 'suspended'), acme), [
       409,
       'suspended',
-      'Acme is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.',
+      'Acme is suspended by the library owner. You can read its reports, but you cannot start anything new there until that ends.',
     ]);
     assert.deepEqual(of(raised('forbidden', 'not_signed_in'), acme), [
       409,
@@ -1268,12 +1270,13 @@ describe('Feature: where the person may write', () => {
       for (const org of [acme, beta]) project.member(org, OCTOCAT, role);
       await session.syncMe();
       for (const org of [acme, beta]) assert.equal(organizations.mayDeliver(org.id), writes, role);
+      assert.equal(organizations.block().startRefused, writes ? null : viewerText('Acme'), role);
       if (writes) assert.equal(organizations.workContext().org, acme.id);
       else
         assert.throws(() => organizations.workContext(), {
           status: 403,
           code: 'viewer',
-          message: 'You are a viewer in Acme. Viewers see everything there, but do not start work.',
+          message: viewerText('Acme'),
         });
     }
     for (const id of [invited.id, 'org_unknown', undefined])
@@ -1286,8 +1289,16 @@ describe('Feature: where the person may write', () => {
       entries: list.map(({ addedBy: _by, ...entry }) => ({ ...entry, suspended: true })),
     }));
     assert.equal(organizations.mayDeliver(acme.id), false);
-    assert.equal(organizations.workContext().org, acme.id, 'work goes on; its results wait');
+    assert.throws(() => organizations.workContext(), {
+      status: 409,
+      code: 'suspended',
+      message:
+        'Acme is suspended by the library owner. You can read its reports, but you cannot start anything new there until that ends.',
+    });
+    assert.match(organizations.block().startRefused, /^Acme is suspended by the library owner\./);
+    assert.equal(organizations.scope().org, acme.id, 'what is there can still be read');
     await organizations.notNow();
+    assert.equal(organizations.block().startRefused, null);
     assert.equal(organizations.workContext(), null);
     await session.signOut();
     assert.equal(organizations.workContext(), null);

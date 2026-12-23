@@ -17,6 +17,8 @@
   }
   // The web portal has no AWS session: Parameter Store is a desktop source only.
   if (window.ThreatlintProfile?.web) return;
+  // A viewer runs nothing that reads a key.
+  if (window.ThreatlintProfile?.permissions?.review === false) return;
   const ACTIVE = new Set(['starting', 'awaiting_sign_in']);
   const POLL_MS = 1500;
   let view = null,

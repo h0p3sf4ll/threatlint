@@ -372,7 +372,10 @@
     );
     $('runtime-scan-status').textContent = 'STARTING REQUEST';
     try {
-      const payload = await api('/api/runtime/scans', { method: 'POST', body });
+      const payload = await api('/api/runtime/scans', {
+        method: 'POST',
+        body: { ...body, ...window.ThreatlintProfile?.startsFor?.() },
+      });
       if (!idOf(payload?.id)) throw new Error('Invalid scan response.');
       runtime.scanId = idOf(payload.id);
       $('runtime-scan-status').textContent = 'AWAITING STATE';

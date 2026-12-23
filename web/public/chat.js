@@ -190,6 +190,7 @@
     context.socket.send(
       JSON.stringify({
         action: 'chat',
+        ...window.ThreatlintProfile?.startsFor?.(),
         ...context.settings,
         sessionId: context.session.id,
         question,

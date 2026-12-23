@@ -10,6 +10,7 @@ const { HttpError } = require('./http.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 const execFileAsync = promisify(execFile);
 
+/** store is the one of the current scope (work-scope.cjs): a folder opened in one organization is another workspace elsewhere. */
 function createWorkspaces({ store, integrations = {} }) {
   function get(sessionId) {
     const session = store.sessions.get(sessionId);
@@ -61,6 +62,7 @@ function createWorkspaces({ store, integrations = {} }) {
         (typeof branch !== 'string' || branch.startsWith('-') || !/^[\w./-]{1,200}$/.test(branch))
       )
         throw new HttpError('Invalid branch name');
+      const organization = store.scope();
       let tempDir;
       try {
         tempDir = (integrations.createRepositoryDirectory || createRepositoryDirectory)(
@@ -103,7 +105,7 @@ function createWorkspaces({ store, integrations = {} }) {
           'Clone failed. Verify the HTTPS URL, network access, and existing Git credentials.',
         );
       }
-      return { sessionId: store.create(repoPath, true, tempDir), repoPath };
+      return { sessionId: store.create(repoPath, true, tempDir, organization), repoPath };
     },
   };
 }

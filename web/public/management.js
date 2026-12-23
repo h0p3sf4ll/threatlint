@@ -423,6 +423,7 @@
         controller,
         version = 0;
       const suggest = async () => {
+        if (!can('review')) return;
         const current = ++version;
         controller?.abort();
         controller = new AbortController();

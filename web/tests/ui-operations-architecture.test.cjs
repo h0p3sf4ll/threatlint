@@ -31,7 +31,12 @@ const OWNERS = {
  */
 const READS = {
   'operations-shared.js': ['ThreatlintProfile'],
-  'sources-page.js': ['ThreatlintKernel', 'ThreatlintOperationsShared', 'ThreatlintPollerPager'],
+  'sources-page.js': [
+    'ThreatlintKernel',
+    'ThreatlintOperationsShared',
+    'ThreatlintPollerPager',
+    'ThreatlintProfile',
+  ],
   'runtime-request.js': ['ThreatlintKernel', 'ThreatlintOperationsShared', 'ThreatlintProfile'],
   'runtime-scan.js': [
     'ThreatlintKernel',
@@ -196,7 +201,7 @@ describe('Feature: the Operations scripts keep their boundaries', () => {
         '  window.ThreatlintProfile?.fetch;\n  window.ThreatlintOperationsShared = Object.freeze({});',
       ),
       'sources-page.js': iife(
-        '  const { el } = window.ThreatlintKernel;\n  const s = window.ThreatlintOperationsShared;\n  window.ThreatlintPollerPager.createPager();\n  window.ThreatlintSources = Object.freeze({});\n  window.ThreatlintSourcesPage = Object.freeze({});',
+        '  const { el } = window.ThreatlintKernel;\n  const s = window.ThreatlintOperationsShared;\n  window.ThreatlintPollerPager.createPager();\n  window.ThreatlintProfile?.permissions;\n  window.ThreatlintSources = Object.freeze({});\n  window.ThreatlintSourcesPage = Object.freeze({});',
       ),
       'runtime-request.js': iife(
         '  const { el } = window.ThreatlintKernel;\n  const s = window.ThreatlintOperationsShared;\n  window.ThreatlintProfile?.web;\n  window.ThreatlintRuntimeRequest = Object.freeze({});',

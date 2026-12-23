@@ -27,6 +27,11 @@
     node.addEventListener('click', action);
     return node;
   }
+  /** A control that starts or changes something: not offered to a viewer (role-controls.js). */
+  function reviewer(node) {
+    node.dataset.needs = 'review';
+    return node;
+  }
   function field(label, input) {
     const wrap = el('label', 'sk-field');
     wrap.append(el('span', 'small subtle', label), input);
@@ -122,18 +127,23 @@
     bar.value = 0;
     const status = note('Starting…');
     const log = el('pre', 'sk-log');
-    const stop = button('Stop', 'button secondary', async () => {
-      stop.disabled = true;
-      try {
-        await post(`/api/sidekick/jobs/${id}/cancel`, {});
-      } catch (e) {
-        toast(e.message, true);
-      }
-    });
+    const stop = reviewer(
+      button('Stop', 'button secondary', async () => {
+        stop.disabled = true;
+        try {
+          await post(`/api/sidekick/jobs/${id}/cancel`, {});
+        } catch (e) {
+          toast(e.message, true);
+        }
+      }),
+    );
     container.append(bar, status, log, stop);
     let id;
     try {
-      ({ jobId: id } = await post('/api/sidekick/jobs', body));
+      ({ jobId: id } = await post('/api/sidekick/jobs', {
+        ...body,
+        ...window.ThreatlintProfile?.startsFor?.(),
+      }));
     } catch (error) {
       status.textContent = error.message;
       status.className = 'field-note small fp-status-warn';
@@ -217,30 +227,34 @@
     const picker = loadoutPicker();
     const stale = input('number', '90', { min: '1', max: '365' });
     const result = el('div');
-    const go = button('Generate vReport', 'button primary', () =>
-      runJob(
-        result,
-        { kind: 'report', loadout: picker.value, staleDays: Number(stale.value) || 90 },
-        done => {
-          result.append(
-            note(`${fmt(done.rows)} repositories · ${fmt(done.failed)} failed.`),
-            button('Download workbook', 'button secondary', () => {
-              const url = `/api/sidekick/runs/${done.runId}/workbook`;
-              window.location.href = window.ThreatlintProfile?.url?.(url) || url;
-            }),
-            ...(done.failed
-              ? [
-                  button('Retry failed', 'button secondary', () =>
-                    runJob(result, {
-                      kind: 'report',
-                      loadout: picker.value,
-                      onlyFailedFrom: done.runId,
-                    }),
-                  ),
-                ]
-              : []),
-          );
-        },
+    const go = reviewer(
+      button('Generate vReport', 'button primary', () =>
+        runJob(
+          result,
+          { kind: 'report', loadout: picker.value, staleDays: Number(stale.value) || 90 },
+          done => {
+            result.append(
+              note(`${fmt(done.rows)} repositories · ${fmt(done.failed)} failed.`),
+              button('Download workbook', 'button secondary', () => {
+                const url = `/api/sidekick/runs/${done.runId}/workbook`;
+                window.location.href = window.ThreatlintProfile?.url?.(url) || url;
+              }),
+              ...(done.failed
+                ? [
+                    reviewer(
+                      button('Retry failed', 'button secondary', () =>
+                        runJob(result, {
+                          kind: 'report',
+                          loadout: picker.value,
+                          onlyFailedFrom: done.runId,
+                        }),
+                      ),
+                    ),
+                  ]
+                : []),
+            );
+          },
+        ),
       ),
     );
     body.replaceChildren(
@@ -263,7 +277,7 @@
       row.append(
         el('strong', '', name),
         el('span', 'small subtle', `${entries.length} repositories`),
-        button('Edit', 'button secondary small-button', () => edit(name)),
+        reviewer(button('Edit', 'button secondary small-button', () => edit(name))),
         button('Export', 'button secondary small-button', () =>
           download(
             `${name}.json`,
@@ -271,11 +285,13 @@
             'application/json',
           ),
         ),
-        button('Delete', 'button secondary small-button', async () => {
-          if (!confirm(`Delete loadout ${name}?`)) return;
-          await api(`/api/sidekick/loadouts/${encodeURIComponent(name)}`, { method: 'DELETE' });
-          renderLoadouts(body);
-        }),
+        reviewer(
+          button('Delete', 'button secondary small-button', async () => {
+            if (!confirm(`Delete loadout ${name}?`)) return;
+            await api(`/api/sidekick/loadouts/${encodeURIComponent(name)}`, { method: 'DELETE' });
+            renderLoadouts(body);
+          }),
+        ),
       );
       list.append(row);
     }
@@ -291,8 +307,10 @@
             ? `${(p.entries || []).length} repositories · refreshed ${p.refreshedAt.slice(0, 10)}${(p.unresolved || []).length ? ` · ${(p.unresolved || []).length} unresolved` : ''}`
             : 'not refreshed yet',
         ),
-        button('Refresh', 'button secondary small-button', () =>
-          runJob(out, { kind: 'powered', id }, () => renderLoadouts(body)),
+        reviewer(
+          button('Refresh', 'button secondary small-button', () =>
+            runJob(out, { kind: 'powered', id }, () => renderLoadouts(body)),
+          ),
         ),
         out,
       );
@@ -328,24 +346,26 @@
       name.focus();
     }
     const status = el('div');
-    const save = button('Save loadout', 'button primary', async () => {
-      try {
-        const r = await post('/api/sidekick/loadouts', {
-          name: name.value,
-          text: text.value,
-          renameFrom: editing || undefined,
-          organization: org.value || undefined,
-        });
-        status.replaceChildren(
-          note(`Saved ${r.entries} repositories (${r.added} added, ${r.removed} removed).`),
-          ...r.warnings.map(w => note(w, true)),
-        );
-        editing = '';
-        renderLoadouts(body);
-      } catch (error) {
-        status.replaceChildren(note(error.message, true));
-      }
-    });
+    const save = reviewer(
+      button('Save loadout', 'button primary', async () => {
+        try {
+          const r = await post('/api/sidekick/loadouts', {
+            name: name.value,
+            text: text.value,
+            renameFrom: editing || undefined,
+            organization: org.value || undefined,
+          });
+          status.replaceChildren(
+            note(`Saved ${r.entries} repositories (${r.added} added, ${r.removed} removed).`),
+            ...r.warnings.map(w => note(w, true)),
+          );
+          editing = '';
+          renderLoadouts(body);
+        } catch (error) {
+          status.replaceChildren(note(error.message, true));
+        }
+      }),
+    );
     body.replaceChildren(
       card(el('h2', '', 'Your loadouts'), list.childElementCount ? list : note('No loadouts yet.')),
       card(
@@ -394,27 +414,29 @@
         ]),
         field('Add the found repositories to', target),
         newName,
-        button('Save to loadout', 'button primary', async () => {
-          const destination = newName.value.trim() || target.value;
-          const found = state.findResults.filter(r => r.status === 'found');
-          const existing = state.loadouts[destination] || [];
-          try {
-            await post('/api/sidekick/loadouts', {
-              name: destination,
-              entries: [
-                ...existing,
-                ...found.map(r => ({
-                  repo: r.repo,
-                  project: r.project,
-                  organization: r.organization,
-                })),
-              ],
-            });
-            toast(`Saved to ${destination}`);
-          } catch (error) {
-            toast(error.message, true);
-          }
-        }),
+        reviewer(
+          button('Save to loadout', 'button primary', async () => {
+            const destination = newName.value.trim() || target.value;
+            const found = state.findResults.filter(r => r.status === 'found');
+            const existing = state.loadouts[destination] || [];
+            try {
+              await post('/api/sidekick/loadouts', {
+                name: destination,
+                entries: [
+                  ...existing,
+                  ...found.map(r => ({
+                    repo: r.repo,
+                    project: r.project,
+                    organization: r.organization,
+                  })),
+                ],
+              });
+              toast(`Saved to ${destination}`);
+            } catch (error) {
+              toast(error.message, true);
+            }
+          }),
+        ),
         ...(missing.length
           ? [
               button('Export missing (.csv)', 'button secondary', () =>
@@ -432,8 +454,10 @@
       card(
         ...[setupNote()].filter(Boolean),
         field('Repositories', names),
-        button('Find', 'button primary', () =>
-          runJob(out, { kind: 'find', names: names.value }, show),
+        reviewer(
+          button('Find', 'button primary', () =>
+            runJob(out, { kind: 'find', names: names.value }, show),
+          ),
         ),
         out,
         results,
@@ -479,11 +503,13 @@
                       const url = `/api/sidekick/runs/${r.id}/workbook`;
                       window.location.href = window.ThreatlintProfile?.url?.(url) || url;
                     }),
-                    button('Delete', 'button secondary small-button', async () => {
-                      if (!confirm('Delete this run and its workbook?')) return;
-                      await api(`/api/sidekick/runs/${r.id}`, { method: 'DELETE' });
-                      refresh();
-                    }),
+                    reviewer(
+                      button('Delete', 'button secondary small-button', async () => {
+                        if (!confirm('Delete this run and its workbook?')) return;
+                        await api(`/api/sidekick/runs/${r.id}`, { method: 'DELETE' });
+                        refresh();
+                      }),
+                    ),
                   );
                   return w;
                 })(),
@@ -549,28 +575,30 @@
     const loadout = loadoutPicker();
     const date = input('date', new Date().toISOString().slice(0, 10));
     const upStatus = el('div');
-    const upload = button('Upload report', 'button primary', async () => {
-      const f = file.files[0];
-      if (!f) {
-        toast('Choose an .xlsx file', true);
-        return;
-      }
-      const bytes = new Uint8Array(await f.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000)
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      try {
-        const r = await post('/api/sidekick/import', {
-          content: btoa(binary),
-          loadout: loadout.value,
-          date: date.value,
-        });
-        upStatus.replaceChildren(note(`Imported ${r.rows} rows.`));
-        refresh();
-      } catch (error) {
-        upStatus.replaceChildren(note(error.message, true));
-      }
-    });
+    const upload = reviewer(
+      button('Upload report', 'button primary', async () => {
+        const f = file.files[0];
+        if (!f) {
+          toast('Choose an .xlsx file', true);
+          return;
+        }
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000)
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        try {
+          const r = await post('/api/sidekick/import', {
+            content: btoa(binary),
+            loadout: loadout.value,
+            date: date.value,
+          });
+          upStatus.replaceChildren(note(`Imported ${r.rows} rows.`));
+          refresh();
+        } catch (error) {
+          upStatus.replaceChildren(note(error.message, true));
+        }
+      }),
+    );
     body.replaceChildren(
       card(field('Loadout', filter), list),
       detail,
@@ -594,28 +622,30 @@
     const repo = input('text', '', { placeholder: 'Repository' });
     const stale = input('number', '90', { min: '1', max: '365' });
     const out = el('div');
-    const go = button('Run branch report', 'button primary', async () => {
-      out.replaceChildren(note('Working…'));
-      try {
-        const r = await post('/api/sidekick/branches', {
-          organization: org.value,
-          project: project.value,
-          repository: repo.value,
-          staleDays: Number(stale.value) || 90,
-        });
-        out.replaceChildren(
-          note(`${r.stale} of ${r.total} branches are stale.`),
-          table(['Branch', 'Last commit', 'Committer', 'Days stale'], r.rows, b => [
-            b.branch,
-            b.last_commit_date.slice(0, 10),
-            b.last_committer,
-            fmt(b.days_stale),
-          ]),
-        );
-      } catch (error) {
-        out.replaceChildren(note(error.message, true));
-      }
-    });
+    const go = reviewer(
+      button('Run branch report', 'button primary', async () => {
+        out.replaceChildren(note('Working…'));
+        try {
+          const r = await post('/api/sidekick/branches', {
+            organization: org.value,
+            project: project.value,
+            repository: repo.value,
+            staleDays: Number(stale.value) || 90,
+          });
+          out.replaceChildren(
+            note(`${r.stale} of ${r.total} branches are stale.`),
+            table(['Branch', 'Last commit', 'Committer', 'Days stale'], r.rows, b => [
+              b.branch,
+              b.last_commit_date.slice(0, 10),
+              b.last_committer,
+              fmt(b.days_stale),
+            ]),
+          );
+        } catch (error) {
+          out.replaceChildren(note(error.message, true));
+        }
+      }),
+    );
     body.replaceChildren(
       card(
         ...[setupNote()].filter(Boolean),
@@ -769,28 +799,34 @@
         ]),
       );
     }
-    const byEmail = button('Look up by email', 'button primary', async () => {
-      try {
-        show(await api(`/api/sidekick/owner?email=${encodeURIComponent(email.value)}`));
-      } catch (e) {
-        out.replaceChildren(note(e.message, true));
-      }
-    });
-    const byRepo = button('Look up by repository', 'button primary', async () => {
-      try {
-        show(
-          await api(
-            `/api/sidekick/owner?repository=${encodeURIComponent(repo.value)}&project=${encodeURIComponent(project.value)}&organization=${encodeURIComponent(org.value)}`,
-          ),
-        );
-      } catch (e) {
-        out.replaceChildren(note(e.message, true));
-      }
-    });
-    const clear = button('Clear cache', 'button secondary', async () => {
-      const r = await post('/api/sidekick/owner-cache/clear', {});
-      toast(`Cleared ${r.cleared} cached lookups`);
-    });
+    const byEmail = reviewer(
+      button('Look up by email', 'button primary', async () => {
+        try {
+          show(await api(`/api/sidekick/owner?email=${encodeURIComponent(email.value)}`));
+        } catch (e) {
+          out.replaceChildren(note(e.message, true));
+        }
+      }),
+    );
+    const byRepo = reviewer(
+      button('Look up by repository', 'button primary', async () => {
+        try {
+          show(
+            await api(
+              `/api/sidekick/owner?repository=${encodeURIComponent(repo.value)}&project=${encodeURIComponent(project.value)}&organization=${encodeURIComponent(org.value)}`,
+            ),
+          );
+        } catch (e) {
+          out.replaceChildren(note(e.message, true));
+        }
+      }),
+    );
+    const clear = reviewer(
+      button('Clear cache', 'button secondary', async () => {
+        const r = await post('/api/sidekick/owner-cache/clear', {});
+        toast(`Cleared ${r.cleared} cached lookups`);
+      }),
+    );
     body.replaceChildren(
       card(field('Email', email), byEmail),
       card(
@@ -891,51 +927,55 @@
         results.replaceChildren(note(error.message, true));
       }
     }
-    const closeSelected = button('Close selected', 'button secondary', () => {
-      const records = [...results.querySelectorAll('input[type=checkbox]:checked')].map(b => ({
-        sysId: b.dataset.sysId,
-        // The number lets the Workbench refuse only the AVITs a review set is updating.
-        number: b.dataset.number,
-        state: b.dataset.state,
-        active: b.dataset.active,
-      }));
-      if (!records.length) {
-        toast('Select AVITs first', true);
-        return;
-      }
-      if (!reason.value.trim() || !confirm(`Close ${records.length} AVITs?`)) return;
-      runJob(job, { kind: 'avit-close', reason: reason.value, records }, r =>
-        job.append(
-          note(
-            `${r.closed} closed, ${r.failed} failed. Reverse it from Actions history if needed.`,
+    const closeSelected = reviewer(
+      button('Close selected', 'button secondary', () => {
+        const records = [...results.querySelectorAll('input[type=checkbox]:checked')].map(b => ({
+          sysId: b.dataset.sysId,
+          // The number lets the Workbench refuse only the AVITs a review set is updating.
+          number: b.dataset.number,
+          state: b.dataset.state,
+          active: b.dataset.active,
+        }));
+        if (!records.length) {
+          toast('Select AVITs first', true);
+          return;
+        }
+        if (!reason.value.trim() || !confirm(`Close ${records.length} AVITs?`)) return;
+        runJob(job, { kind: 'avit-close', reason: reason.value, records }, r =>
+          job.append(
+            note(
+              `${r.closed} closed, ${r.failed} failed. Reverse it from Actions history if needed.`,
+            ),
           ),
-        ),
-      );
-    });
-    const closeAll = button('Close all matching', 'button primary', () => {
-      if (!reason.value.trim()) {
-        toast('A reason is required', true);
-        return;
-      }
-      if (
-        !confirm(
-          `Close every AVIT matching these conditions${state.avitTotal != null ? ` (${state.avitTotal})` : ''}?`,
+        );
+      }),
+    );
+    const closeAll = reviewer(
+      button('Close all matching', 'button primary', () => {
+        if (!reason.value.trim()) {
+          toast('A reason is required', true);
+          return;
+        }
+        if (
+          !confirm(
+            `Close every AVIT matching these conditions${state.avitTotal != null ? ` (${state.avitTotal})` : ''}?`,
+          )
         )
-      )
-        return;
-      runJob(job, { kind: 'avit-close', reason: reason.value, conditions: conditions() }, r =>
-        job.append(
-          note(
-            `${r.closed} closed, ${r.failed} failed. Reverse it from Actions history if needed.`,
+          return;
+        runJob(job, { kind: 'avit-close', reason: reason.value, conditions: conditions() }, r =>
+          job.append(
+            note(
+              `${r.closed} closed, ${r.failed} failed. Reverse it from Actions history if needed.`,
+            ),
           ),
-        ),
-      );
-    });
+        );
+      }),
+    );
     body.replaceChildren(
       card(
         rows,
         button('Add condition', 'button secondary', () => addCondition()),
-        button('Search', 'button primary', search),
+        reviewer(button('Search', 'button primary', search)),
       ),
       results,
       card(field('Reason', reason), closeSelected, closeAll, job),
@@ -956,32 +996,34 @@
     const noteText = input('text', '', { placeholder: 'Triage note' });
     const workers = input('number', '4', { min: '1', max: '16' });
     const out = el('div');
-    const go = button('Triage all matching findings', 'button primary', () => {
-      if (
-        !confirm(
-          `Ignore every open ${mode.value === 'sast' ? 'finding of rule' : 'secret of type'} ${rule.value} in ${project.value} as a false positive?`,
+    const go = reviewer(
+      button('Triage all matching findings', 'button primary', () => {
+        if (
+          !confirm(
+            `Ignore every open ${mode.value === 'sast' ? 'finding of rule' : 'secret of type'} ${rule.value} in ${project.value} as a false positive?`,
+          )
         )
-      )
-        return;
-      runJob(
-        out,
-        {
-          kind: 'triage',
-          project: project.value,
-          mode: mode.value,
-          rule: rule.value,
-          secretType: rule.value,
-          note: noteText.value,
-          workers: Number(workers.value) || 4,
-        },
-        r =>
-          out.append(
-            note(
-              `${fmt(r.triaged)} findings triaged from ${fmt(r.seeds)} seeds${r.complete ? '; none remain' : ''}.`,
+          return;
+        runJob(
+          out,
+          {
+            kind: 'triage',
+            project: project.value,
+            mode: mode.value,
+            rule: rule.value,
+            secretType: rule.value,
+            note: noteText.value,
+            workers: Number(workers.value) || 4,
+          },
+          r =>
+            out.append(
+              note(
+                `${fmt(r.triaged)} findings triaged from ${fmt(r.seeds)} seeds${r.complete ? '; none remain' : ''}.`,
+              ),
             ),
-          ),
-      );
-    });
+        );
+      }),
+    );
     body.replaceChildren(
       card(
         note(
@@ -1037,7 +1079,7 @@
           fmt(a.succeeded),
           fmt(a.failed),
           a.reversible
-            ? button('Reverse', 'button secondary small-button', () => reverse(a))
+            ? reviewer(button('Reverse', 'button secondary small-button', () => reverse(a)))
             : a.reversed_by
               ? 'reversed'
               : '',
@@ -1055,17 +1097,19 @@
         load();
       });
     }
-    const purge = button('Delete older entries', 'button secondary', async () => {
-      if (
-        !confirm(
-          `Delete history older than ${days.value} days? Closures that can still be reversed are kept.`,
+    const purge = reviewer(
+      button('Delete older entries', 'button secondary', async () => {
+        if (
+          !confirm(
+            `Delete history older than ${days.value} days? Closures that can still be reversed are kept.`,
+          )
         )
-      )
-        return;
-      const r = await post('/api/sidekick/actions/purge', { days: Number(days.value) });
-      toast(`Removed ${r.removed} entries`);
-      load();
-    });
+          return;
+        const r = await post('/api/sidekick/actions/purge', { days: Number(days.value) });
+        toast(`Removed ${r.removed} entries`);
+        load();
+      }),
+    );
     body.replaceChildren(card(field('Keep', days), purge), out);
     load();
   }

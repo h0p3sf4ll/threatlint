@@ -111,7 +111,8 @@ function sourceLink(value, connections = []) {
   );
 }
 function createSourceResolver({ scm, store }) {
-  return async (link, branch = '') => {
+  /** organization: whose workspace the checkout is, as it was when the work started (work-scope.cjs). */
+  return async (link, branch = '', organization = null) => {
     const target = sourceLink(link, scm.list());
     if (!target) return null;
     for (const connection of scm
@@ -135,9 +136,13 @@ function createSourceResolver({ scm, store }) {
             repositoryId: repository.id,
             ...(branch ? { branch } : {}),
           });
-          const id = store.create(checkout.repoPath, true, checkout.tempDir);
-          store.sessions.get(id).provenance = checkout.provenance;
-          store.save();
+          const id = store.create(
+            checkout.repoPath,
+            true,
+            checkout.tempDir,
+            organization,
+            checkout.provenance,
+          );
           return { id, repoPath: checkout.repoPath, provenance: checkout.provenance };
         }
         if (!result.hasMore) break;

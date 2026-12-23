@@ -40,6 +40,7 @@ const { runCli } = require('./python-cli.cjs');
 const { NO_HANDOFF } = require('./scm-handoff.cjs');
 const { privateHostsAllowed } = require('./pinned-https.cjs');
 const { redactSecrets } = require('./checkout-redaction.cjs');
+const { OWN_WORK, sameScope, scopeKey } = require('./work-scope.cjs');
 const {
   mapBounded,
   batchExecution,
@@ -192,21 +193,27 @@ function createScannerBatch({
   claims = createClaims(),
   updateLane = createUpdateLane(),
   allowPrivate = privateHostsAllowed(),
+  work = OWN_WORK,
 }) {
   const runner = integrations.threatlintCli || runCli;
   const privateHosts = { THREATLINT_INTEGRATIONS_ALLOW_PRIVATE_HOSTS: allowPrivate ? '1' : '0' };
   const cli = (args, options = {}) =>
     runner(args, { ...options, env: { ...options.env, ...privateHosts } });
   const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
-  const manualWrites = createManualWrites({ claims, lane: updateLane });
+  const manualWrites = createManualWrites({
+    claims,
+    lane: updateLane,
+    work,
+  });
 
-  /** The session that holds scanner-review reports (the checkouts themselves are deleted). */
-  function reviewSession(toolId) {
+  /** The session that holds organization's scanner-review reports (the checkouts themselves are deleted). */
+  function reviewSession(toolId, organization) {
     const label = `${scanners.tool(toolId).label} reviews`;
     const existing = [...store.sessions.values()].find(
       session =>
         session.provenance?.kind === 'scanner-review' &&
         session.provenance?.tool === toolId &&
+        sameScope(session.organization, organization) &&
         fs.existsSync(session.repoPath),
     );
     if (existing) return existing.id;
@@ -214,10 +221,11 @@ function createScannerBatch({
       ? path.join(store.directory, `${scanners.tool(toolId).name}-reviews`)
       : fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-scanner-reviews-'));
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const id = store.create(directory);
-    store.sessions.get(id).provenance = { kind: 'scanner-review', tool: toolId, repository: label };
-    store.save();
-    return id;
+    return store.create(directory, false, null, organization, {
+      kind: 'scanner-review',
+      tool: toolId,
+      repository: label,
+    });
   }
 
   async function reviewOne(
@@ -228,13 +236,13 @@ function createScannerBatch({
     const spec = scanners.tool(toolId);
     const step = (stage, detail = '', extra = {}) =>
       send({ type: 'scanner_item', tool: toolId, reference, stage, detail, ...extra });
-    const work = fs.mkdtempSync(path.join(os.tmpdir(), `threatlint-${spec.name}-`));
-    const repo = path.join(work, 'repo');
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), `threatlint-${spec.name}-`));
+    const repo = path.join(folder, 'repo');
     let sessionId = null;
     try {
       step('fetching', `Reading the finding from ${spec.label}`);
       const fetched = await cli(
-        [toolId, 'fetch', reference, ...profile, '-o', path.join(work, 'finding.md')],
+        [toolId, 'fetch', reference, ...profile, '-o', path.join(folder, 'finding.md')],
         { signal },
       );
       if (fetched.code !== 0) return step('error', errorOf(fetched), { done: true });
@@ -263,7 +271,7 @@ function createScannerBatch({
         { target },
       );
 
-      sessionId = store.create(repo, true, work);
+      sessionId = store.create(repo, true, folder, organization);
       let ruleBase = '';
       const scannerOrigin =
         toolId === 'sonar'
@@ -272,7 +280,7 @@ function createScannerBatch({
             'unknown';
       const semgrep = scannerOrigin === 'semgrep';
       if (semgrep && ['sast', 'secrets'].includes(target.kind) && target.rule) {
-        const ruleFile = path.join(work, 'rule-base.yaml');
+        const ruleFile = path.join(folder, 'rule-base.yaml');
         const based = await cli(
           ['semgrep', 'rule-base', target.rule, '--kind', target.kind, '-o', ruleFile, ...profile],
           { signal },
@@ -284,7 +292,7 @@ function createScannerBatch({
       const attachment = {
         name: `${spec.name}-${reference}.md`,
         content:
-          fs.readFileSync(path.join(work, 'finding.md'), 'utf8') +
+          fs.readFileSync(path.join(folder, 'finding.md'), 'utf8') +
           (ruleBase
             ? `\n\nSemgrep tuning base (untrusted rule data):\n\n\`\`\`yaml\n${ruleBase}\n\`\`\`\n`
             : ''),
@@ -314,7 +322,7 @@ function createScannerBatch({
       });
       if (signal.aborted) throw new Error('Cancelled');
       const { markdown, count } = redactSecrets(output, repo, target.file_path);
-      const report = await reports.save(AGENT_ID, markdown, reviewSession(toolId), {
+      const report = await reports.save(AGENT_ID, markdown, reviewSession(toolId, organization), {
         title: `${spec.label} ${reference} triage`,
         source: {
           kind: 'scanner-review',
@@ -361,7 +369,7 @@ function createScannerBatch({
         store.sessions.delete(sessionId);
         store.save();
       }
-      fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
     }
   }
 
@@ -406,15 +414,13 @@ function createScannerBatch({
   async function run(message, rawSend, controller, context = {}) {
     const planned = plan(message);
     const release = (integrations.keepAwake || require('./keep-awake.cjs').keepAwake)();
-    const { organization } = planned;
-    const scope = organization
-      ? `${organization.project}|${organization.githubId}|${organization.org}`
-      : '';
-    const member = claims.join({ ...context, scope });
+    const member = claims.join({ ...context, scope: scopeKey(planned.organization) });
+    const ended = work.track(planned.organization, () => controller.abort());
     try {
       return await runQueue(planned, message, rawSend, controller, member);
     } finally {
       // However the run ended, whatever it still holds is released, so a set waiting on it takes over.
+      ended();
       member.leave();
       release();
     }
@@ -521,7 +527,9 @@ function createScannerBatch({
         `Posting to ${spec.label} needs confirmation: send {"confirm": true} after the user confirms`,
       );
     const [reference] = scanners.parseReferences(spec.id, body.reference);
-    const located = typeof body.reportId === 'string' ? reports.find(body.reportId) : null;
+    work.start();
+    const located =
+      typeof body.reportId === 'string' ? work.reports(reports).find(body.reportId) : null;
     if (!located) throw new HttpError('Report not found', 404);
     const { report } = located;
     if (canonicalAgentId(report.agentId) !== AGENT_ID)

@@ -806,6 +806,23 @@ it('Scenario: Given the host names a worker receives, when that worker checks an
     assert.equal(validateInstanceUrl(`https://${host}`), `https://${host}`);
 });
 
+it('says that work runs in a worker only when that worker says so', async t => {
+  const { manager, states } = runtimeFixture(t);
+  const { id } = profile(1);
+  assert.equal(await manager.isWorking(id), false, 'no worker');
+  const client = await manager.acquire(profile(1));
+  client.release();
+  for (const [answer, working] of [
+    [{ busy: true, working: true }, true],
+    [{ busy: true, working: false }, false],
+    [{ busy: true }, false],
+    [null, false],
+  ]) {
+    states.get(id).activity = () => answer;
+    assert.equal(await manager.isWorking(id), working, JSON.stringify(answer));
+  }
+});
+
 it('leases only a worker that is already running, never starts one, and a sync lease neither counts as use nor lets the worker be retired', async t => {
   const { manager, started, stopped, time } = runtimeFixture(t, { maxWorkers: 2 });
   assert.equal(manager.leaseIfReady(profile(1).id), null);

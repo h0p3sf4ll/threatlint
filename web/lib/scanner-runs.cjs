@@ -57,7 +57,9 @@ function createScannerRuns(scannerBatch, { registry, ...options } = {}) {
     item: { type: 'scanner_item', key: 'reference', call: 'agentTool', result: resultOf },
     results: ['falsePositive', 'truePositive', 'ambiguous', 'error', 'skipped'],
     plan(message) {
-      const { toolId, references, filter, execution } = scannerBatch.plan(message ?? {});
+      const { toolId, references, filter, execution, organization } = scannerBatch.plan(
+        message ?? {},
+      );
       const searching = filter.length > 0;
       return {
         kind: toolId,
@@ -69,6 +71,7 @@ function createScannerRuns(scannerBatch, { registry, ...options } = {}) {
           execution: { maxConcurrency: execution.maxConcurrency },
           posted: 0,
         },
+        organization,
         // The findings posted from the set: a finding posted again counts once.
         state: { posted: new Set() },
         event: {
@@ -103,10 +106,10 @@ function createScannerRuns(scannerBatch, { registry, ...options } = {}) {
    * the outcome lines and when, never a credential. True when recorded.
    *
    * A finding two sets shared was reviewed once, and both show that one report, so the post is recorded in every
-   * retained set of the tool showing it: none of them offers Post again, which would add the tool's note twice.
+   * retained set of the tool showing it: none of them offers Post again, which would add the tool's note twice. That
+   * holds whichever scope is shown when the post ends: the person may have switched while it ran.
    */
   function posted(runId, { tool, reference, reportId, lines }) {
-    if (typeof runId !== 'string' || runs.summary(runId)?.kind !== tool) return false;
     const event = {
       type: 'scanner_posted',
       tool,
@@ -116,10 +119,9 @@ function createScannerRuns(scannerBatch, { registry, ...options } = {}) {
         .slice(0, POSTED_LINES)
         .map(line => line.replace(/^\s*[✓!]\s*/, '').slice(0, POSTED_LINE_LENGTH)),
     };
-    const shows = final => final.report?.id === reportId;
+    const shows = (final, set) => set.kind === tool && final.report?.id === reportId;
     if (!runs.note(runId, event, shows)) return false;
-    for (const other of runs.list())
-      if (other.runId !== runId && other.kind === tool) runs.note(other.runId, event, shows);
+    runs.noteOthers(runId, event, shows);
     return true;
   }
   return Object.assign(runs, { posted });

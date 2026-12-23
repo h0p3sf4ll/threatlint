@@ -65,6 +65,7 @@ const {
 } = require('./review-claims.cjs');
 const { pythonPath, python, runCli, lastLine, errorOf, setupStatus } = require('./python-cli.cjs');
 const { redactSecrets } = require('./checkout-redaction.cjs');
+const { OWN_WORK, scopeKey } = require('./work-scope.cjs');
 const {
   resolveOutcome,
   avitRecordUrl,
@@ -196,6 +197,7 @@ function createAvitBatch({
   reviewSlots = createReviewSlots(slots),
   claims = createClaims(),
   updateLane: writeback = createUpdateLane(),
+  work = OWN_WORK,
 }) {
   const cli = integrations.threatlintCli || runCli;
   const cleanup = require('./temp-cleanup.cjs').createTempCleanup({
@@ -281,21 +283,25 @@ function createAvitBatch({
 
   /**
    * Runs one review set. A queue can run for hours: keep the Mac from idle-sleeping until it finishes, succeeds or
-   * fails. `context` ({ runId, name }) is how other sets name this one when they share a record with it.
+   * fails. `context` ({ runId, name }) is how other sets name this one when they share a record with it; its
+   * `organization` is what the set is for (work-scope.cjs), and only sets for the same one share a record's result.
    */
   async function run(message, rawSend, controller, context = {}) {
     const release = (integrations.keepAwake || require('./keep-awake.cjs').keepAwake)();
-    const member = claims.join(context);
+    const { organization = null, ...named } = context;
+    const member = claims.join({ ...named, scope: scopeKey(organization) });
+    const ended = work.track(organization, () => controller.abort());
     try {
-      return await runQueue(message, rawSend, controller, member);
+      return await runQueue(message, rawSend, controller, member, organization);
     } finally {
       // However the set ended, whatever it still holds is released, so a set waiting on it takes over.
+      ended();
       member.leave();
       release();
     }
   }
 
-  async function runQueue(message, rawSend, controller, member) {
+  async function runQueue(message, rawSend, controller, member, organization) {
     // The last final event of each AVIT in this set: what its claim settles with, and proof that none is left
     // without one. Group claims settle on their own final event, however the group ends.
     const finals = new Map(),
@@ -346,10 +352,21 @@ function createAvitBatch({
     const stopped = stoppedBy(controller.signal);
     /**
      * A task or ISST another set is already updating is neither expanded nor finalized here: this set shows that
-     * set's final result. If that set stops first, the group is left for a new set (its AVITs are not known here).
+     * set's final result. If that set stops first, the group is left for a new set (its AVITs are not known here), as
+     * it is when that set works for another organization, whose result is not this set's to show (owner null).
      */
     const mirrorGroup = async (number, { owner, settled, wait }) => {
       const item = { type: 'sctask_item', sctask: number, kind: groupKind[number] };
+      if (!owner) {
+        send({
+          ...item,
+          stage: 'cancelled',
+          detail: 'Another review set is updating it now; start it again when that has finished',
+          done: true,
+          result: 'skipped',
+        });
+        return;
+      }
       if (!settled)
         send({
           ...item,
@@ -617,6 +634,7 @@ function createAvitBatch({
             signal: controller.signal,
             send,
             writeback: laneFor(avit),
+            organization,
           }),
       });
       finished.add(avit);
@@ -670,10 +688,13 @@ function createAvitBatch({
     send({ type: 'avit_batch_complete', cancelled: controller.signal.aborted });
   }
 
-  /** A kept review by id (pending-writebacks.cjs), or a 404 when it was retried, discarded, expired or never kept. */
+  /**
+   * A kept review by id (pending-writebacks.cjs), or a 404 when it was retried, discarded, expired or never kept, or
+   * belongs to another scope than the one shown now.
+   */
   function keptReview(id) {
     const entry = pending.get(id);
-    if (!entry)
+    if (!work.owns(entry))
       throw Object.assign(
         new HttpError(
           'This kept review is no longer available: it was already updated, discarded, or expired.',
@@ -729,13 +750,17 @@ function createAvitBatch({
         ),
         { code: 'outcome_unknown' },
       );
-    const member = claims.join({ runId: owner.runId ?? null, name: owner.name || RETRY_OWNER });
+    const member = claims.join({
+      runId: owner.runId ?? null,
+      name: owner.name || RETRY_OWNER,
+      scope: scopeKey(entry.organization),
+    });
     const claim = member.claim(claimKey(entry.instance, entry.avit));
     if (!claim.owned) {
       member.leave();
       throw Object.assign(
         new HttpError(
-          `${entry.avit} is being reviewed in ${claim.owner.name}. Retry this update once that set has finished with it; a newer review that reaches ServiceNow replaces the kept one.`,
+          `${entry.avit} is being reviewed in ${claim.owner?.name || 'another review set'}. Retry this update once that set has finished with it; a newer review that reaches ServiceNow replaces the kept one.`,
           409,
         ),
         { code: 'record_in_review_set' },
@@ -874,7 +899,7 @@ function createAvitBatch({
     run,
     retryCleanup,
     slots: reviewSlots.limit,
-    keptReviews: () => pending.list(),
+    keptReviews: () => pending.list(work.owns),
     keptReview,
     prepareRetry,
     releaseRetry,

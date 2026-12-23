@@ -203,6 +203,7 @@
   }
 
   async function loadSources() {
+    if (window.ThreatlintProfile?.permissions?.review === false) return;
     if (!running()) status('Loading saved and connected sources…', 'busy');
     try {
       // Session connections are memory-only: activate the sources saved in Settings first (the server

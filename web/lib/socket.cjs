@@ -32,6 +32,9 @@
  * when it joins that set's log), then avit_writeback_done or avit_writeback_error. A discard reaches them all as
  * avit_writeback_discarded. A retry or discard refused before it starts answers only the asking page, with
  * avit_writeback_error naming the review.
+ *
+ * On the desktop a role that may only view can follow and list (VIEWING) but not start or steer anything:
+ * desktop-access.cjs decides. In a worker of the web gateway the gateway decided before the connection was made.
  */
 
 const { WebSocketServer } = require('ws');
@@ -68,6 +71,23 @@ function pipelineTargets(message) {
  * opened since (report-writer.cjs startWork()). null: the page did not say.
  */
 const organizationOf = message => message.organization ?? null;
+
+/** The actions that change nothing; every other one starts or steers work. */
+const VIEWING = new Set([
+  'avit_runs_attach',
+  'avit_batch_attach',
+  'avit_writeback_list',
+  'scanner_runs_attach',
+  'scanner_batch_attach',
+]);
+/** What the page listens to when an action is refused; any other action is refused as a plain error. */
+const REFUSED_AS = {
+  chat: 'chat_error',
+  run_avit_batch: 'avit_batch_error',
+  run_scanner_batch: 'scanner_batch_error',
+  retry_avit_writeback: 'avit_writeback_error',
+  discard_avit_writeback: 'avit_writeback_error',
+};
 
 /** The page's own id for a start, echoed so it can match the reply; anything else is not echoed. */
 function requestIdOf(message) {
@@ -115,14 +135,14 @@ const SCANNER_MESSAGES = Object.freeze({
 /**
  * One connection's actions for one kind of review set. `follow` receives the sets' events while the page is open;
  * the sets never depend on it. `about(message)` adds the kind's own fields to a start's reply, and `named(message)`
- * to the start itself, where the kind's reports go to an organization. `legacy` lets attach
+ * the organization the page names to the start itself. `legacy` lets attach
  * and cancel without a runId mean the most recent set and the only active set, as pages from before review sets
  * expect; otherwise they match no set.
  */
 function reviewSetActions(
   runs,
   names,
-  { send, follow, about = () => ({}), named = () => ({}), legacy = false },
+  { send, follow, named, about = () => ({}), legacy = false },
 ) {
   let watching = false;
   const unnamed = runId => runId === undefined && !legacy;
@@ -176,9 +196,10 @@ function reviewSetActions(
 
 /**
  * `launch` is the Workbench's launch guard (launch-secret.cjs): with a secret set, every upgrade
- * needs it, as the cookie (desktop) or the launch query parameter (`npm start`).
+ * needs it, as the cookie (desktop) or the launch query parameter (`npm start`). `access` (desktop-access.cjs)
+ * refuses what the person's role may not do; it refuses nothing in a worker of the web gateway.
  */
-function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, launch }) {
+function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, launch, access }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   server.on('upgrade', (req, socket, head) => {
     if (!localRequest(req, server, { launch, upgrade: true })) {
@@ -289,7 +310,7 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, 
     function retryKeptReview(message) {
       try {
         // The same function the ServiceNow watch registered, so a watching page gets each retry event once.
-        avitRuns.retryWriteback(message, follow);
+        avitRuns.retryWriteback({ ...message, ...named(message) }, follow);
       } catch (error) {
         send({
           type: 'avit_writeback_error',
@@ -322,7 +343,7 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, 
       const controller = new AbortController();
       jobs.chat = controller;
       try {
-        await conversations.ask(message, send, controller.signal);
+        await conversations.ask({ ...message, ...named(message) }, send, controller.signal);
       } catch (error) {
         send({
           type: 'chat_error',
@@ -334,20 +355,21 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, 
       }
     }
 
+    const named = message => ({ organization: organizationOf(message) });
     const actions = {
       run_pipeline: runPipeline,
       cancel: () => jobs.pipeline?.abort(),
       chat,
       chat_cancel: () => jobs.chat?.abort(),
-      ...reviewSetActions(avitRuns, AVIT_MESSAGES, { send, follow, legacy: true }),
+      ...reviewSetActions(avitRuns, AVIT_MESSAGES, { send, follow, named, legacy: true }),
       avit_writeback_list: listKeptReviews,
       retry_avit_writeback: retryKeptReview,
       discard_avit_writeback: discardKeptReview,
       ...reviewSetActions(scannerRuns, SCANNER_MESSAGES, {
         send,
         follow,
+        named,
         about: message => ({ tool: scannerTool(message.tool) }),
-        named: message => ({ organization: organizationOf(message) }),
       }),
     };
 
@@ -366,6 +388,16 @@ function attachSocket(server, { pipeline, conversations, avitRuns, scannerRuns, 
       const action = Object.hasOwn(actions, message.action) ? actions[message.action] : null;
       if (!action) {
         send({ type: 'error', message: 'Unknown action' });
+        return;
+      }
+      const refused = VIEWING.has(message.action) ? null : access.refusal('review');
+      if (refused) {
+        send({
+          type: REFUSED_AS[message.action] ?? 'error',
+          requestId: requestIdOf(message),
+          code: refused.code,
+          message: refused.error,
+        });
         return;
       }
       Promise.resolve(action(message)).catch(() =>

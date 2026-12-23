@@ -1,0 +1,61 @@
+'use strict';
+
+/**
+ * What the person may do on the desktop: their role in the open organization, from the one permission
+ * table (permissions.cjs), on every /api request and WebSocket action. With no organization open they
+ * are the administrator of their own work.
+ *
+ * In a worker of the web gateway no organization is ever open here: the gateway has decided before a
+ * request arrives (rbac.cjs), and this refuses nothing, so the two never answer differently.
+ *
+ * `organization()` is the open one, { name, role }, or null (lib/shared-library/index.cjs
+ * openOrganization()).
+ */
+const { ROLES, PERMISSIONS, requiredPermission, viewerText } = require('./permissions.cjs');
+
+function createDesktopAccess({ organization }) {
+  const roleIn = open => (open ? open.role : 'administrator');
+
+  /** Why the person may not do what needs `permission`, as { error, code }, or null when they may. */
+  function refusal(permission) {
+    const open = organization();
+    const role = roleIn(open);
+    if (PERMISSIONS[role]?.[permission] === true) return null;
+    return {
+      error:
+        role === 'analyst'
+          ? `Only an administrator of ${open.name} can do this.`
+          : viewerText(open.name),
+      code: 'role_forbidden',
+    };
+  }
+
+  function middleware(req, res, next) {
+    if (!/^\/api(?:\/|$)/i.test(req.path)) return next();
+    const permission = requiredPermission(req.method, req.path);
+    // What a worker is asked for while it answers this (http.cjs changingRequestCount()).
+    req.changes = permission !== 'read';
+    const refused = refusal(permission);
+    return refused ? res.status(403).json(refused) : next();
+  }
+
+  /**
+   * The answer to GET /api/access. Members are managed in the organization's own screens. explanation
+   * is what the page tells a person who may only view, else null.
+   */
+  function answer(_req, res) {
+    const role = roleIn(organization());
+    res.json({
+      role,
+      permissions: { ...PERMISSIONS[role], manageMembers: false },
+      roles: ROLES,
+      members: [],
+      explanation: refusal('review')?.error ?? null,
+      local: true,
+    });
+  }
+
+  return { refusal, middleware, answer };
+}
+
+module.exports = { createDesktopAccess };

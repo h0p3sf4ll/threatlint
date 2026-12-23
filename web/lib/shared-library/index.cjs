@@ -36,6 +36,9 @@
  *                 asked by the report writer (lib/report-writer.cjs); null before start() and with no
  *                 organization open. Synchronous, and never asks the project. Throws for a viewer, and
  *                 for a page that names another organization than the open one
+ *     scope(), endsWork(scope): whose items show now, and which running work must stop
+ *                 (organizations.cjs); openOrganization(): { id, slug, name, role }, or null
+ *     onOrganizationsChange(listener): called at every change of the person's organizations
  *   }
  *
  * It is null (the Workbench stays local and GET /api/shared-library says off) without a storage
@@ -301,6 +304,10 @@ function createSharedLibrary({
     active: () => Boolean(parts) && !closed && parts.publisher.reading(),
     library,
     workContext: named => (closed ? null : (parts?.organizations.workContext(named) ?? null)),
+    scope: () => (closed ? null : (parts?.organizations.scope() ?? null)),
+    endsWork: scope => !closed && Boolean(parts?.organizations.endsWork(scope)),
+    openOrganization: () => (closed ? null : (parts?.organizations.active() ?? null)),
+    onOrganizationsChange: listener => build().organizations.onChange(listener),
     changed: () => parts?.publisher.changed(),
     start,
     close,

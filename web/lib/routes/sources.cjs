@@ -488,6 +488,7 @@ function registerSourceRoutes(
   );
   async function checkout({ connectionId, repositoryId, branch } = {}) {
     const input = { repositoryId, ...(branch ? { branch } : {}) };
+    const organization = store.scope();
     let result;
     try {
       result = await scm.checkout(await currentConnection(connectionId), input);
@@ -505,9 +506,13 @@ function registerSourceRoutes(
       githubApp.clearTokens?.();
       result = await scm.checkout(await currentConnection(connectionId), input);
     }
-    const sessionId = store.create(result.repoPath, true, result.tempDir);
-    store.sessions.get(sessionId).provenance = result.provenance;
-    store.save();
+    const sessionId = store.create(
+      result.repoPath,
+      true,
+      result.tempDir,
+      organization,
+      result.provenance,
+    );
     return { sessionId, repoPath: result.repoPath, provenance: result.provenance };
   }
   app.post(

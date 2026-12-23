@@ -158,6 +158,8 @@ function avitReviewFixture(t, options = {}) {
     // The Workbench's shared record claims and update lane, when a scenario holds them itself.
     claims: options.claims,
     updateLane: options.updateLane,
+    // Whose work it is (work-scope.cjs), when a scenario switches that.
+    work: options.work,
     integrations: {
       threatlintCli,
       // The Workbench's source-control hand-off for the set (scm-handoff.cjs), when a scenario gives one.

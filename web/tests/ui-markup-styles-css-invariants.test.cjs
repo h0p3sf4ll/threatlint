@@ -228,6 +228,13 @@ describe('Feature: one cascade layer, with utilities and late rules left unlayer
       ['styles.css', false, '.review-source-status', 'margin'],
       ['styles.css', false, '.design-input-limited', 'border-color'],
       ['styles.css', false, '.settings-sections>[hidden]', 'display'],
+      [
+        'styles.css',
+        false,
+        '.without-review [data-needs="review"],.without-manageFindings [data-needs="manageFindings"],' +
+          '.without-manageSettings [data-needs="manageSettings"]',
+        'display',
+      ],
       ['login.css', false, '.login-page [hidden]', 'display'],
       ['controls.css', false, '[hidden]', 'display'],
     ]);

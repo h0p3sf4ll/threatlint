@@ -8,7 +8,8 @@
  * (block() is null, a step answers 409) with the email code and on a 0001 project.
  *
  *   block()     the status's `organization`, from memory, or null:
- *               { state, screen, active: { id, slug, name, role } | null, list: [entry], canCreate,
+ *               { state, screen, active: { id, slug, name, role } | null, startRefused (why nothing may
+ *               be started in the open one, as the page says it, or null), list: [entry], canCreate,
  *                 notNow, lost: { id, name|null } | null, syncedAt: ms | null }
  *               state is 'checking' (the project has not answered yet and nothing is cached), 'ready',
  *               or 'offline' (the last sync or check did not get an answer; the rest is what was known
@@ -21,10 +22,14 @@
  *
  * Work and its reports belong to the organization that is open when the work starts. workContext() is
  * what that work keeps (report-writer.cjs): { project, githubId, org }, or null with none open. It
- * refuses a viewer, and a page that names another organization than the one open now, or none at all
- * (isNamed() below): what it told the person about where the results go is not true any more. mayDeliver(org, pin) says whether that person may publish to org now, open or
- * not: accepted there, as an administrator or analyst, and org is not suspended. Both only read what
- * this computer knows: the project decides again at each publish.
+ * refuses a viewer, a suspended organization, and a page that names another organization than the one
+ * open now, or none at all (isNamed() below): what it told the person about where the results go is not
+ * true any more. scope() is the same answer without the refusals: whose items this computer shows now
+ * (work-scope.cjs). mayDeliver(org, pin) says whether that person may publish to org now, open or not:
+ * accepted there, as an administrator or analyst, and org is not suspended. endsWork(scope) says that
+ * work which runs for scope must stop, because the same person may not write there any more. A sign-out,
+ * another person or another organization says nothing about that work, so it runs on. All only read
+ * what this computer knows: the project decides again at each publish.
  *
  * Steps. Each checks the sign-in, waits for its turn in the session's queue, calls the project, saves
  * the record, then syncs once so the status shows what the project has now. When that last sync fails
@@ -64,6 +69,7 @@ const { HttpError } = require('../http.cjs');
 const { SupabaseError } = require('./client.cjs');
 const { TEXTS, UNAVAILABLE } = require('./session.cjs');
 const state = require('./organization-state.cjs');
+const { viewerText } = require('../permissions.cjs');
 
 const TIMINGS = Object.freeze({
   /** After an answer with retrySoon: one more sync after each of these. */
@@ -100,6 +106,9 @@ const acceptedIn = (kept, org) =>
 function refusal(message, status, code) {
   return Object.assign(new HttpError(message, status), { code });
 }
+
+const suspendedText = name =>
+  `${name} is suspended by the library owner. You can read its reports, but you cannot start anything new there until that ends.`;
 
 const signedOut = () => new SupabaseError('unavailable', 'signed_out', 'Not signed in');
 const isSignedOut = error => error instanceof SupabaseError && error.code === 'signed_out';
@@ -192,11 +201,7 @@ function organizationFailure(error, { step = '', name = null, login = null } = {
         'last_admin',
       );
     case 'suspended':
-      return refusal(
-        `${Org} is suspended by the library owner. You can read its reports; new ones wait on this computer until that ends.`,
-        409,
-        'suspended',
-      );
+      return refusal(suspendedText(Org), 409, 'suspended');
   }
   return refusal(UNAVAILABLE, 503, 'library_unavailable');
 }
@@ -307,6 +312,26 @@ function createOrganizations({
     return Boolean(entry) && WRITERS.has(entry.role) && !entry.suspended;
   }
 
+  /** Whose items this computer shows now: the person in the open organization, or null for own work. */
+  function scope() {
+    const open = active();
+    return open ? Object.freeze({ project, githubId: person().githubId, org: open.id }) : null;
+  }
+
+  function endsWork(work) {
+    const who = person();
+    if (closed || !who || work.project !== project || work.githubId !== who.githubId) return false;
+    return Boolean(session.organizationRecord(who)) && !mayDeliver(work.org, who);
+  }
+
+  /** Why the person may start nothing in the open organization, or null: they may, or none is open. */
+  function startRefusal(open) {
+    if (!open || mayDeliver(open.id)) return null;
+    return WRITERS.has(open.role)
+      ? refusal(suspendedText(open.name), 409, 'suspended')
+      : refusal(viewerText(open.name), 403, 'viewer');
+  }
+
   /** named is what the page that starts the work names, null when it names nothing; undefined without a page. */
   function workContext(named) {
     const open = active();
@@ -316,14 +341,9 @@ function createOrganizations({
         409,
         'organization_changed',
       );
-    if (!open) return null;
-    if (!WRITERS.has(open.role))
-      throw refusal(
-        `You are a viewer in ${open.name}. Viewers see everything there, but do not start work.`,
-        403,
-        'viewer',
-      );
-    return Object.freeze({ project, githubId: person().githubId, org: open.id });
+    const refused = startRefusal(open);
+    if (refused) throw refused;
+    return scope();
   }
 
   function block() {
@@ -340,6 +360,7 @@ function createOrganizations({
         ? state.screenOf({ state: current, record: kept, canCreate: known.canCreate })
         : null,
       active: active(),
+      startRefused: startRefusal(active())?.message ?? null,
       list: (kept?.entries || []).map(entry => ({
         ...entry,
         role: roles.get(entry.id) ?? entry.role,
@@ -874,6 +895,8 @@ function createOrganizations({
     project,
     memberships,
     mayDeliver,
+    endsWork,
+    scope,
     workContext,
     deliveryRefused,
     refresh,

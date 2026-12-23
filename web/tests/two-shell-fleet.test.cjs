@@ -17,6 +17,7 @@ const {
 const { registerTwoShellRoutes } = require('../lib/routes/two-shell.cjs');
 const { createMcpServer } = require('../lib/mcp.cjs');
 const { createStore } = require('../lib/store.cjs');
+const { createWorkScope, sameScope } = require('../lib/work-scope.cjs');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-xshell-cli.cjs');
 const GITHUB = {
@@ -114,6 +115,7 @@ function fixture(t, { mode = 'ok', outcome = 'report', ...options } = {}) {
     store,
     pipeline,
     integrations: { twoShellCommand: [process.execPath, FAKE], tmpdir: directory },
+    ...(options.work ? { work: options.work } : {}),
   });
   t.after(async () => {
     await fleet.close();
@@ -548,4 +550,48 @@ test('the pre-rename /api/detect-2shell routes still work', async t => {
   assert.equal((await (await fetch(`${legacy}/${id}?results=false`)).json()).status, 'completed');
   const current = `http://127.0.0.1:${server.address().port}/api/detect-xshell/scans/${id}?results=false`;
   assert.equal((await (await fetch(current)).json()).id, id);
+});
+
+test('more reviews than are kept in one organization never push out those of another', async t => {
+  let open = null;
+  const work = createWorkScope({ current: () => open, start: () => open });
+  const { fleet, pipeline } = fixture(t, { work });
+  pipeline.startWork = () => open;
+  // No source is reached: each review ends at once.
+  const run = async () => {
+    const { id } = await fleet.start({ ...MODEL, connections: [{ connectionId: GITHUB.id }] });
+    await fleet.cancel(id);
+    await settle(fleet, id);
+    return id;
+  };
+  const own = await run();
+  open = { project: 'project-1', githubId: '1', org: 'org_acme' };
+  for (let count = 0; count < 26; count += 1) await run();
+  assert.equal(fleet.list().length, 25);
+  open = null;
+  assert.equal(fleet.get(own).id, own);
+});
+
+test('a review belongs to the organization it was started in and stops when the role there ends', async t => {
+  const acme = { project: 'project-1', githubId: '1', org: 'org_acme' };
+  let open = acme;
+  let ended = false;
+  const work = createWorkScope({
+    current: () => open,
+    start: () => open,
+    endsWork: scope => ended && sameScope(scope, acme),
+  });
+  const { fleet, pipeline } = fixture(t, { outcome: 'hang', work });
+  pipeline.startWork = () => open;
+  const { id } = await fleet.start({ ...MODEL, connections: [{ connectionId: GITHUB.id }] });
+  assert.doesNotMatch(JSON.stringify([fleet.get(id), fleet.list()]), /org_acme|githubId/);
+  open = { ...acme, org: 'org_beta' };
+  assert.deepEqual(fleet.list(), []);
+  for (const read of [() => fleet.get(id), () => fleet.report(id), () => fleet.cancel(id)])
+    assert.throws(read, { message: 'Scan not found', status: 404 });
+  open = acme;
+  while (!pipeline.calls.length) await new Promise(resolve => setTimeout(resolve, 5));
+  ended = true;
+  work.stopEnded();
+  assert.equal((await settle(fleet, id)).status, 'cancelled');
 });

@@ -28,6 +28,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const { AVIT_PATTERN } = require('./servicenow.cjs');
+const { sameScope } = require('./work-scope.cjs');
 
 const RETENTION_DAYS = 14;
 const MAX_ENTRIES = 200;
@@ -171,6 +172,11 @@ function createPendingWritebacks({
   // A time Date can show (toISOString throws beyond ±8.64e15 ms).
   const validTime = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15;
 
+  // Whose review it is must be plain, or it would show as somebody's own work.
+  const validOrganization = value =>
+    !!value &&
+    ['project', 'githubId', 'org'].every(key => typeof value[key] === 'string' && value[key]);
+
   function validEntry(entry, id) {
     return (
       entry.id === id &&
@@ -183,6 +189,7 @@ function createPendingWritebacks({
       Number.isInteger(entry.attempts) &&
       (entry.outcomeUnknown === undefined || typeof entry.outcomeUnknown === 'boolean') &&
       (entry.alreadyUpdated === undefined || typeof entry.alreadyUpdated === 'boolean') &&
+      (entry.organization === undefined || validOrganization(entry.organization)) &&
       (entry.plan === undefined ||
         (!!entry.plan && typeof entry.plan === 'object' && !Array.isArray(entry.plan))) &&
       typeof entry.instance === 'string' &&
@@ -295,17 +302,29 @@ function createPendingWritebacks({
   }
 
   /**
-   * The ids of the kept reviews (ok) of one AVIT on one ServiceNow instance that are not held, other than `except`.
-   * The same AVIT number on another instance is another record, so its review is never replaced from here.
+   * The ids of organization's kept reviews (ok) of one AVIT on one ServiceNow instance that are not held, other than
+   * `except`. The same AVIT number on another instance is another record, and a review of another scope is somebody
+   * else's, so neither is ever replaced from here.
    */
-  function keptFor(avit, instance, except = null) {
+  function keptFor(avit, instance, organization, except = null) {
     const origin = httpsOrigin(instance);
     if (!origin || typeof avit !== 'string') return [];
     return ids().filter(id => {
       if (id === except || held.has(id)) return false;
       const entry = get(id);
-      return !!entry && entry.avit === avit && entry.instance === origin;
+      return (
+        !!entry &&
+        entry.avit === avit &&
+        entry.instance === origin &&
+        sameScope(entry.organization, organization)
+      );
     });
+  }
+
+  /** Whether a readable kept review belongs to another scope than organization's. */
+  function elsewhere(id, organization) {
+    const entry = get(id);
+    return !!entry && !sameScope(entry.organization, organization);
   }
 
   /**
@@ -326,12 +345,12 @@ function createPendingWritebacks({
   }
 
   /**
-   * Removes every kept review of an AVIT on one instance that is not held, when a newer review of it starts its
+   * Removes every kept review of organization of an AVIT on one instance that is not held, when a newer review of it starts its
    * write-back. Returns how many were removed; throws when one could not be removed.
    */
-  function supersede(avit, instance) {
+  function supersede(avit, instance, organization = null) {
     let removed = 0;
-    for (const id of keptFor(avit, instance)) if (remove(id)) removed += 1;
+    for (const id of keptFor(avit, instance, organization)) if (remove(id)) removed += 1;
     return removed;
   }
 
@@ -351,6 +370,7 @@ function createPendingWritebacks({
     error,
     instance,
     attachmentName,
+    organization = null,
   }) {
     if (!root) return null;
     if (typeof avit !== 'string' || !AVIT_PATTERN.test(avit)) throw new Error('Not an AVIT number');
@@ -363,8 +383,9 @@ function createPendingWritebacks({
     if (!regularFile(mdPath) || !regularFile(pdfPath))
       throw new Error('The report or its PDF is missing');
     prune();
-    const replaced = keptFor(avit, origin);
-    if (ids().length - replaced.length >= maxEntries)
+    const replaced = keptFor(avit, origin, organization);
+    // The limit counts one scope at a time, as its list shows it.
+    if (ids().filter(id => !elsewhere(id, organization)).length - replaced.length >= maxEntries)
       throw new Error(
         `${maxEntries} reviews are already waiting for a ServiceNow update; retry or discard some first`,
       );
@@ -399,6 +420,7 @@ function createPendingWritebacks({
         // Read from the whole error: the phrase ends it, so cutting it to MAX_ERROR_CHARS could drop it.
         outcomeUnknown: text(error, Infinity).includes(OUTCOME_UNKNOWN),
         plan: sanitizePlan(plan),
+        ...(organization ? { organization } : {}),
       };
       write(entry);
     } catch (failure) {
@@ -406,7 +428,7 @@ function createPendingWritebacks({
       throw failure;
     }
     // Only after the new review is complete: a failed keep leaves the older one in place.
-    for (const older of keptFor(avit, origin, id)) {
+    for (const older of keptFor(avit, origin, organization, id)) {
       try {
         remove(older);
       } catch {
@@ -455,12 +477,12 @@ function createPendingWritebacks({
     }
   }
 
-  /** Every kept review, newest first. Invalid and expired entries are removed first. */
-  function list() {
+  /** Every kept review `shown(entry)` accepts, newest first. Invalid and expired entries are removed first. */
+  function list(shown = () => true) {
     prune();
     return ids()
       .map(get)
-      .filter(Boolean)
+      .filter(entry => entry && shown(entry))
       .sort((a, b) => b.createdAt - a.createdAt)
       .map(view);
   }

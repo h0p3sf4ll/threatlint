@@ -688,6 +688,7 @@ const ACCESS = {
   },
   roles: ['administrator', 'analyst', 'viewer'],
   members: [],
+  explanation: null,
   local: true,
 };
 

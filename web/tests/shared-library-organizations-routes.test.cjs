@@ -302,7 +302,7 @@ describe('Feature: the members routes and the delete of the Workbench itself', (
       await harness.api(`${members}/invite`, { ...alice, login: 'hubot', role: 'viewer' }),
       await post('delete', { organization: acme.id, name: 'Acme' }),
     ])
-      assert.deepEqual([answer.status, answer.body.code], [403, 'forbidden']);
+      assert.deepEqual([answer.status, answer.body.code], [403, 'role_forbidden']);
     assert.equal(project.organizations.get(acme.id).deleted_at, null);
   });
 });

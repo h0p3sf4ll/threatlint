@@ -529,6 +529,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
       signal,
       send,
       writeback,
+      organization = null,
     },
   ) {
     let url = avitRecordUrl(instance, avit);
@@ -547,7 +548,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
     const supersedeKept = () => {
       if (!pending?.enabled) return;
       try {
-        if (pending.supersede(avit, instance) > 0)
+        if (pending.supersede(avit, instance, organization) > 0)
           step(
             'info',
             `This review replaces the earlier kept review of ${avit}; that one will not be retried.`,
@@ -623,7 +624,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
           { target },
         );
 
-      sessionId = store.create(repo, true, work);
+      sessionId = store.create(repo, true, work, organization);
       const session = store.sessions.get(sessionId);
       session.provenance = {
         provider: target.scm || null,
@@ -726,7 +727,9 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
       });
       if (followed.terminal) return followed.result;
       const { markdown, count, preparation, tuning, tuningReason, overturned } = followed;
-      const report = await reports.save(AGENT_ID, markdown, sessionId);
+      const report = await reports.save(AGENT_ID, markdown, sessionId, {
+        context: organization,
+      });
       const finding =
         report.findings.find(item =>
           (item.body.match(/Original finding\W*:\s*(.+)/i)?.[1] || '').toUpperCase().includes(avit),
@@ -782,6 +785,7 @@ function createAvitReview({ cli, store, reports, override, cleanup, pending = nu
             url,
             instance,
             attachmentName,
+            organization,
             error: reason,
             plan: {
               tuning,

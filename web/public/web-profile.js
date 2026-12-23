@@ -14,6 +14,8 @@
       manageSettings: true,
       manageMembers: true,
     },
+    // Why the person may only view, in the server's words, or ''.
+    explanation: '',
     ready: null,
   };
   let identityResolved = false;
@@ -266,6 +268,20 @@
       email: user.email,
     };
   }
+  /** The person's role in the open organization, and what it may do: the local server decides both. */
+  async function readRole() {
+    if (!profile.organization) return;
+    profile.role = profile.organization.role;
+    try {
+      const response = await profile.fetch('/api/access', { cache: 'no-store' });
+      const access = response.ok ? await response.json() : null;
+      if (!access?.permissions) return;
+      profile.permissions = access.permissions;
+      profile.explanation = access.explanation || '';
+    } catch {
+      // The controls stay as they are: the server still refuses what the role may not do.
+    }
+  }
   /** The person of a GitHub-mode status's stored sign-in: { githubId, login, name }, or null. */
   function githubPerson(status) {
     const person = status.method === 'github' ? status.person : null;
@@ -304,6 +320,7 @@
     if (window.threatlintDesktop) {
       identityResolved = true;
       await readSharedLibrary();
+      await readRole();
       return;
     }
     // The Electron/local server has no auth endpoint and serves its app HTML instead.
@@ -322,6 +339,7 @@
       identityResolved = true;
       await readSharedLibrary();
       launchBlocked();
+      await readRole();
       return;
     }
     if (!response.ok) throw new Error('Your profile could not be loaded. Reload to try again.');
@@ -340,6 +358,7 @@
       manageSettings: false,
       manageMembers: false,
     };
+    profile.explanation = data.explanation || '';
     identityResolved = true;
     if (document.readyState === 'loading')
       document.addEventListener('DOMContentLoaded', showIdentity, { once: true });
