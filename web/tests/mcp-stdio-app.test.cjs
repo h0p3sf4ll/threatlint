@@ -86,8 +86,8 @@ const calling = secret => ({
   'X-Threatlint-Mcp': secret,
 });
 
-/** Another program on a port that a crashed app left in its files. It records all that it is sent. */
-async function stranger(t, storage, answer) {
+/** Another program on a port of its own: { seen, port }. It records all that it is sent. */
+async function listener(t, answer) {
   const seen = [];
   const sockets = new Set();
   const server = http.createServer((req, res) => {
@@ -100,18 +100,25 @@ async function stranger(t, storage, answer) {
     for (const socket of sockets) socket.destroy();
     return new Promise(resolve => server.close(resolve));
   });
-  const { port } = server.address();
+  return { seen, port: server.address().port };
+}
+
+/** One on the port that a crashed app left in its files. */
+async function stranger(t, storage, answer) {
+  const { seen, port } = await listener(t, answer);
   fs.mkdirSync(storage, { recursive: true });
   fs.writeFileSync(path.join(storage, 'mcp-secret'), SECRET, { mode: 0o600 });
   fs.writeFileSync(path.join(storage, 'mcp-port'), String(port), { mode: 0o600 });
   return { seen, port };
 }
 
-/** The answer of a stranger that holds the secret and proves it. */
-function proving(req, res) {
-  const proof = proofOf(SECRET, req.headers['x-threatlint-mcp-challenge']);
-  res.end(JSON.stringify({ proof }));
+/** What a program that holds the secret answers to the challenge in req, on the port that req came to. */
+function proofFor(req, secret = SECRET) {
+  const access = { secret, port: req.socket.localPort };
+  return JSON.stringify({ proof: proofOf(access, req.headers['x-threatlint-mcp-challenge']) });
 }
+/** The answer of a stranger that holds the secret and proves it. */
+const proving = (req, res) => res.end(proofFor(req));
 
 /** A sign-in file that says that Acme is open. */
 function acmeOpen(storage, change = {}) {
@@ -225,7 +232,7 @@ describe('Feature: the secret of the stdio MCP server opens /api/mcp and nothing
       raw(port, 'GET', route, { 'X-Threatlint-Mcp-Challenge': challenge });
     const { status, body } = await ask(SECRET);
     assert.equal(status, 200);
-    assert.deepEqual(JSON.parse(body), { proof: proofOf(secret, SECRET) });
+    assert.deepEqual(JSON.parse(body), { proof: proofOf({ secret, port }, SECRET) });
     assert.equal(body.includes(secret), false);
     for (const challenge of ['', 'x', `${SECRET}x`])
       assert.equal((await ask(challenge)).status, 403);
@@ -428,7 +435,7 @@ describe('Feature: the desktop app requires a sign-in, over stdio too', () => {
       const { status, body } = await raw(port, 'GET', '/api/mcp', {
         'X-Threatlint-Mcp-Challenge': SECRET,
       });
-      assert.deepEqual([status, JSON.parse(body)], [200, { proof: proofOf(secret, SECRET) }]);
+      assert.deepEqual([status, JSON.parse(body)], [200, { proof: proofOf(found.app, SECRET) }]);
     };
     const refuses = async () => {
       assert.deepEqual(await places(here), [found, found]);
@@ -507,8 +514,7 @@ describe('Feature: the files of a crashed app are not trusted', () => {
     let giveUp = null;
     const other = await stranger(t, path.join(home, 'own'), (req, res) => {
       if (silent) return giveUp();
-      const proof = proofOf(SILENT, req.headers['x-threatlint-mcp-challenge']);
-      res.end(JSON.stringify({ proof }));
+      res.end(proofFor(req, SILENT));
     });
     fs.writeFileSync(path.join(home, 'own', 'mcp-secret'), SILENT);
     const waits = [];
@@ -534,10 +540,7 @@ describe('Feature: the files of a crashed app are not trusted', () => {
     const replies = [
       (req, res) => res.end('{}'),
       (req, res) => res.end(JSON.stringify({ proof: req.headers['x-threatlint-mcp-challenge'] })),
-      (req, res) =>
-        res.end(
-          JSON.stringify({ proof: proofOf(LAUNCH, req.headers['x-threatlint-mcp-challenge']) }),
-        ),
+      (req, res) => res.end(proofFor(req, LAUNCH)),
       (req, res) => res.end('x'.repeat(100_000)),
       (req, res) => res.writeHead(302, { Location: 'http://127.0.0.1:1/' }).end(),
       (req, res) => res.destroy(),
@@ -555,8 +558,7 @@ describe('Feature: the files of a crashed app are not trusted', () => {
   it('Scenario: Given an app that proved itself and then lost the connection, when the port is taken over, then the secret does not go out on the new connection', async t => {
     const home = folder(t);
     const other = await stranger(t, path.join(home, 'own'), (req, res) => {
-      const proof = proofOf(SECRET, req.headers['x-threatlint-mcp-challenge'] ?? '');
-      res.writeHead(200, { Connection: 'close' }).end(JSON.stringify({ proof }));
+      res.writeHead(200, { Connection: 'close' }).end(proofFor(req));
     });
     await assert.rejects(callApp({ secret: SECRET, port: other.port }, LIST), /closed before/);
     assert.deepEqual(
@@ -752,18 +754,22 @@ describe("Feature: a listed data folder must still be the user's", () => {
       });
     }
   }
-  /** A data folder with these entries, [owner, mode], as Linux tells them on every system. */
+  /** From now on root has these entries, [owner, mode], as Linux tells them on every system. */
+  function tellOwners(t, root, entries) {
+    t.mock.method(fs.realpathSync, 'native', file => file);
+    watchLooks(t, (file, info) => {
+      const [uid, mode] = entries[path.relative(root, String(file))] ?? [];
+      if (uid !== undefined) Object.assign(info, { uid, mode: (info.mode & ~0o777) | mode });
+    });
+  }
+  /** A data folder with these entries. */
   function owned(t, entries) {
     const root = folder(t);
     const content = { 'mcp-secret': SECRET, 'mcp-port': '3000' };
     for (const name of Object.keys(entries).filter(Boolean))
       if (name === 'shared-library.json') acmeOpen(root);
       else fs.writeFileSync(path.join(root, name), content[name]);
-    t.mock.method(fs.realpathSync, 'native', file => file);
-    watchLooks(t, (file, info) => {
-      const [uid, mode] = entries[path.relative(root, String(file))] ?? [];
-      if (uid !== undefined) Object.assign(info, { uid, mode: (info.mode & ~0o777) | mode });
-    });
+    tellOwners(t, root, entries);
     return root;
   }
   for (const [what, entries, expected] of [
@@ -802,6 +808,35 @@ describe("Feature: a listed data folder must still be the user's", () => {
       });
       const unread = { folder: root, unreadable: true, signIn: false, access: null };
       assert.deepEqual(listedFolder(root, root, POSIX), uid === 501 ? unread : null);
+    });
+
+  for (const kept of ['mcp-port', 'mcp-secret'])
+    it(`Scenario: Given a running app in a folder that the group may write in, when one of the group puts back the user's ${kept} of an earlier launch and passes each request on to the app, then neither sees the live secret or a call`, async t => {
+      const { workbench, storage, home } = await startWorkbench(t, { launchSecret: LAUNCH });
+      const live = workbench.server.address().port;
+      const relay = await listener(t, async (req, res) => {
+        const headers = { ...req.headers, host: `127.0.0.1:${live}` }; // as the app wants it
+        const sent = (await req.toArray()).join('');
+        const { status, body } = await raw(live, req.method, req.url, headers, sent && LIST);
+        res.writeHead(status).end(body);
+      });
+      const earlier = createMcpAccess();
+      earlier.open({ directory: storage, home, port: relay.port });
+      const file = path.join(storage, kept);
+      fs.renameSync(file, `${file}.kept`);
+      earlier.close();
+      const toApp = [];
+      workbench.server.prependListener('request', ({ method }) => toApp.push(method));
+      workbench.enableStdioMcp();
+      const secret = fs.readFileSync(path.join(storage, 'mcp-secret'), 'utf8');
+      fs.renameSync(`${file}.kept`, file);
+      tellOwners(t, storage, { '': [501, 0o775], ...FILES });
+      const { access } = listedFolder(storage, home, POSIX);
+      assert.equal(access.port, kept === 'mcp-port' ? relay.port : live);
+      await assert.rejects(callApp(access, LIST), /closed before/);
+      assert.deepEqual(toApp, ['GET']);
+      assert.equal(relay.seen.length, kept === 'mcp-port' ? 1 : 0);
+      assert.equal(JSON.stringify(relay.seen).includes(secret), false);
     });
 
   it('Scenario: Given links in place of the files, when a call comes, then none is followed, and what is open there cannot be told', async t => {

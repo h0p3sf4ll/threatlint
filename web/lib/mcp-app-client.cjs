@@ -101,9 +101,11 @@ function organizationOf({ text = null, error }) {
 /**
  * { folder, access, signIn } and what organizationOf() says, as the files in folder have it. With uid,
  * null when one of them is not that user's: each is checked as the opened file that is then read.
- * One of the folder's group may put any file of the user's at these names, but cannot make one. So the
- * secret must be one that nobody else could read: then only the user's app can prove that it holds
- * it. The other two at most keep a call from the app, as taking them away does.
+ * One of the folder's group may put any file of the user's at these names, also one of an earlier
+ * launch, but cannot make one. So the secret must be one that nobody else could read: then only the
+ * user's app can prove that it holds it, and only for the port it listens on (proofOf), whatever port
+ * the other file names. An old port or sign-in file can still keep a call from the app, as taking the
+ * files away does. Leaving out a folder that the group may write in would do the same, so it counts.
  */
 function readFolder(folder, uid) {
   const read = (name, bits) => {
@@ -172,16 +174,16 @@ function request(
 }
 
 /**
- * { socket }, the connection on which the app at the port proved within waitMs that it holds the
- * secret; { silent } when somebody took the connection and said nothing in that time, as an app does
+ * { socket }, the connection on which the app proved within waitMs that it holds the secret and listens
+ * on this port; { silent } when somebody took the connection and said nothing in that time, as an app does
  * that is busy; or {}: the app is not there.
  */
-async function provenConnection(agent, { port, secret }, waitMs = PROOF_MS) {
+async function provenConnection(agent, access, waitMs = PROOF_MS) {
   const challenge = newLaunchValue();
   const signal = AbortSignal.timeout(waitMs);
   let connected = false;
   try {
-    const { status, text, socket } = await request(agent, port, {
+    const { status, text, socket } = await request(agent, access.port, {
       method: 'GET',
       headers: { [CHALLENGE_HEADER]: challenge },
       signal,
@@ -189,7 +191,7 @@ async function provenConnection(agent, { port, secret }, waitMs = PROOF_MS) {
       onConnect: () => (connected = true),
     });
     if (status !== 200) return {};
-    return sameValue(JSON.parse(text).proof, proofOf(secret, challenge)) ? { socket } : {};
+    return sameValue(JSON.parse(text).proof, proofOf(access, challenge)) ? { socket } : {};
   } catch {
     return connected && signal.aborted ? { silent: true } : {};
   }

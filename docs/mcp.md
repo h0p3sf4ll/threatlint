@@ -123,18 +123,21 @@ default), so both need the same one. `workbench-folders.json` there lists the da
 has used. In its data folder a running app keeps `mcp-secret` and `mcp-port`, which only you can
 read; it removes them when it closes. That secret opens `POST /api/mcp` and nothing else. If a crash
 leaves the two files behind, the stdio server notices, because it sends the secret only to a
-program that first proves it has it. If another program took the port and does not answer, calls are
-refused as for a busy app until you open Threatlint again. The desktop app also leaves `mcp-sign-in`
-there, which says that the folder belongs to an app that requires a sign-in, and every app leaves
-`mcp-app`, a random name for its last launch.
+program that first proves that it has the secret and listens on that port. A program on another port
+that passes the question on to the app gets an answer that does not count. If another program took
+the port and does not answer, calls are refused as for a busy app until you open Threatlint again. The
+desktop app also leaves `mcp-sign-in` there, which says that the folder belongs to an app that requires
+a sign-in, and every app leaves `mcp-app`, a random name for its last launch.
 
 A listed folder counts only while it is yours, because another user of the computer could make one again
 that is gone. On Linux and macOS you must own the folder and its MCP and sign-in files, only you may
 write to those files, nobody else may read `mcp-secret`, and the folder must not be open for everyone to
-write in; your group may write in it. On Windows the folder must be inside your user profile, or in
-`THREATLINT_HOME`. An app whose data folder is left out gets no calls, and an organization open there
-does not stop the stdio server from answering them itself. To use that app, set the same
-`THREATLINT_STATE_DIR` for the stdio server.
+write in. Your group may write in it: somebody in the group can keep calls from reaching the app, by
+removing its files or putting old ones back, but does not get the secret or a call. On Windows the
+folder must be inside your user profile, or in `THREATLINT_HOME`. An app whose data folder is left out
+gets no calls, and an organization open there does not stop the stdio server from answering them
+itself. To use that app, set the same `THREATLINT_STATE_DIR` for the stdio server. The stdio server's
+own data folder is not checked in this way, so let nobody else write in that one.
 
 Run one app at a time on a data folder. With a second `npm start` on the same one, calls go to the
 app that started last, and when that one closes they no longer reach the first: start the first again.

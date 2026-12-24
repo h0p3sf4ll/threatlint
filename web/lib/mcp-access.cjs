@@ -18,8 +18,11 @@
  *
  * A crash leaves both files behind, and another program may then listen on that port. So the stdio
  * server first sends a random challenge (GET /api/mcp), and only an app that holds the secret can
- * answer it (proofOf). The secret itself goes out after that proof only (mcp-app-client.cjs). The
- * proof says nothing else, not even whether somebody is signed in: the call's own answer does.
+ * answer it (proofOf). The secret itself goes out after that proof only (mcp-app-client.cjs).
+ * Anybody on the computer may send the app a challenge, so a program on another port could pass one on
+ * and hand back the app's answer. The proof is therefore for one port: the app names the one it listens
+ * on, and the stdio server expects the one it dialled. Both use 127.0.0.1 only. The proof says nothing
+ * else, not even whether somebody is signed in: the call's own answer does.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -60,11 +63,11 @@ function lastLaunch(folder) {
   }
 }
 
-/** What proves that its sender holds the secret, without saying the secret. */
-function proofOf(secret, challenge) {
+/** What proves that the app listening on port holds the secret, without saying the secret. */
+function proofOf({ secret, port }, challenge) {
   return crypto
     .createHmac('sha256', secret)
-    .update(`threatlint-mcp-app:${challenge}`)
+    .update(`threatlint-mcp-app:${port}:${challenge}`)
     .digest('base64url');
 }
 
@@ -127,7 +130,7 @@ function createMcpAccess() {
     prove(req, res, next) {
       const challenge = header(req, CHALLENGE_HEADER);
       if (!opened || !LAUNCH_VALUE.test(challenge)) return next();
-      return res.json({ proof: proofOf(opened.secret, challenge) });
+      return res.json({ proof: proofOf(opened, challenge) });
     },
   };
 }
