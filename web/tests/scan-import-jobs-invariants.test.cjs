@@ -45,9 +45,14 @@ const fakeReports = () => ({
   metadata: () => null,
 });
 
-function imports(t, root, integrations = {}) {
+function imports(t, root, integrations = {}, options = {}) {
   const store = createStore(root);
-  const created = scan.createScanImports({ store, reports: fakeReports(), integrations });
+  const created = scan.createScanImports({
+    store,
+    reports: fakeReports(),
+    integrations,
+    ...options,
+  });
   t.after(() => created.close());
   return { store, imports: created };
 }
@@ -310,6 +315,38 @@ describe('Feature: the job index after a Workbench restart', () => {
       const { imports: loaded } = imports(t, root);
       assert.deepEqual(loaded.list(), [], text);
     }
+  });
+});
+
+describe('Feature: a scan-imports.json that has no room for more', () => {
+  const EARLIER = { id: 'earlier', status: 'done', findings: [], createdAt: 1 };
+
+  /** What an upload does when scan-imports.json can hold `indexLimit` bytes, and the jobs saved after it. */
+  async function uploadWithin(t, indexLimit) {
+    const root = storeDirectory(t, JSON.stringify([EARLIER]));
+    const { imports: running } = imports(t, root, {}, { indexLimit });
+    const upload = running.create({ filename: 'invicti.json', content: INVICTI });
+    const refused = await refusal(upload.then(({ done }) => done));
+    const saved = JSON.parse(fs.readFileSync(path.join(root, 'scan-imports.json'), 'utf8'));
+    assert.deepEqual(saved[0], EARLIER);
+    assert.equal(running.list().length, saved.length);
+    return { refused, saved: saved.slice(1) };
+  }
+
+  it('Scenario: Given findings that do not fit, when they are imported, then the import fails without them, and later saves work', async t => {
+    const { refused, saved } = await uploadWithin(t, 1500);
+    assert.equal(refused, null);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].status, 'error');
+    assert.match(saved[0].error, /no room for the findings of this report/);
+    assert.deepEqual(saved[0].findings, []);
+  });
+
+  it('Scenario: Given no room for another import, when a report is uploaded, then it is refused and the list stays as it was', async t => {
+    const { refused, saved } = await uploadWithin(t, 200);
+    assert.equal(refused.status, 413);
+    assert.match(refused.message, /no room/);
+    assert.deepEqual(saved, []);
   });
 });
 
