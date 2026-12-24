@@ -296,7 +296,19 @@ Migration 0005 keeps what an organization has configured: its connections to Git
 
 The database holds no key. It accepts a secret only already encrypted, and keeps nothing of one that was replaced or removed, or whose organization was deleted, but who set it and when. A database backup made before that still holds the encrypted secret, so revoke a leaked secret at the service it belongs to.
 
-After you remove someone, **Settings → Integrations** lists for administrators the secrets that person's computer received and that are still in use. Create a new one at the service, save it in Threatlint, then revoke the old one at the service. Removing a connection in Threatlint does not revoke its token.
+After you remove someone, **Settings → Integrations** lists for administrators the secrets that person's computer received and that are still in use. Create a new one at the service and revoke the old one there, then save the new one in Threatlint. Removing a connection in Threatlint does not revoke its token. The list leaves out what was replaced or removed since; to see everything a person's computer received, also for an address that changed:
+
+```sql
+select p.login, r.name as connection, s.name as secret, c.received_at, s.ended_at
+from threatlint_private.integration_secret_receipts c
+  join threatlint_private.integration_secrets s on s.id = c.secret_id
+  join threatlint_private.integrations i on i.id = s.integration_id
+  join threatlint_private.integration_revisions r
+    on r.integration_id = i.id and r.revision = i.revision
+  join threatlint_private.people p on p.github_id = c.github_id
+where p.login = 'octocat'
+order by c.received_at;
+```
 
 ### Saved tokens: the credential service
 

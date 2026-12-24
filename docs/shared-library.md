@@ -173,8 +173,8 @@ When the library has migration 0005, **Settings → Integrations** shows the con
 Threatlint uses the saved connections for source control, Jira, Azure Boards and GitHub Issues for every administrator and analyst while the organization is open: in **Connect source**, in reviews that read repositories or tickets, and in **Triage tickets**. Nobody enters the token again. If the organization has no such connection, Threatlint says so and does not use your own. Administrators can **Test** a connection. A connection shows **Saved** or **No token**. What is not used yet is under [Limits of organizations](#limits-of-organizations).
 
 - **Tokens are encrypted by the library's credential service**, which the library owner sets up ([Saved tokens](../deploy/supabase/README.md#saved-tokens-the-credential-service)). Until then, a connection can be saved without its token.
-- **When you use a connection, your computer receives its token** for that request. Threatlint does not show it or write it to disk, but somebody who controls the computer could read it.
-- **When someone leaves**, administrators see **Tokens to replace** on the same page: the tokens that person's computer received. Create a new one at the service, save it here, then revoke the old one at the service. Removing a connection here does not revoke its token.
+- **When you use a connection, your computer receives its token**, also when **Connect source** connects the organization's sources as it opens. Threatlint does not show it or write it to disk, and keeps it in memory for as long as the source is connected, but somebody who controls the computer could read it.
+- **When someone leaves**, administrators see **Tokens to replace** on the same page: the tokens that person's computer received. Create a new one at the service and revoke the old one there, then save the new one here. An entry goes away when a new one is saved or the connection is removed, even if the old one still works at the service: removing a connection here does not revoke its token.
 
 **Company AWS sign-in**, under **On this computer**, is not part of the organization's configuration.
 
@@ -226,7 +226,7 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 - The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
 - **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
 - The settings of an organization are not in force yet, for example its allowed models: Threatlint shows them to every member and does not apply them.
-- Scans, reviews and models still use the keys and sign-ins of this computer, also while an organization is open. The organization's saved connections for DefectDojo, SonarQube, Semgrep, ServiceNow and model providers are not used yet.
+- Scanners and models still use the keys and sign-ins of this computer, also while an organization is open. Repositories do not: a review set reads them with the organization's connections only, and fails for a repository that none of them covers. The organization's saved connections for DefectDojo, SonarQube, Semgrep, ServiceNow and model providers are not used yet.
 - **History** is on the card of a connection, so the page does not show the history of one that was removed.
 - If the library does not have migration 0005, **Integrations** says so while an organization is open, and shows no connections.
 - **Findings** shows no tickets of an organization yet. **Issue management** and the ticket forms say so: neither the organization's trackers nor your own can be used there.

@@ -12,6 +12,7 @@ const { describe, it } = require('node:test');
 const { createSourceManagers } = require('../lib/scm.cjs');
 const { SCM_CREDENTIALS_ENV } = require('../lib/scm-handoff.cjs');
 const { OCTOCAT } = require('./helpers/supabase-auth-stub.cjs');
+const { credentialService, noService } = require('./helpers/credential-service.cjs');
 const { BASE, MARKER, inAcme } = require('./helpers/organization-workbench.cjs');
 
 const MODEL = { provider: 'openai', model: 'synthetic', apiKey: 'synthetic', acceptedRisk: true };
@@ -126,8 +127,9 @@ describe('Feature: source control with the organization’s connection', () => {
   });
 });
 
-describe('Feature: a review set with the organization’s source connection', () => {
-  it('Scenario: Given a DefectDojo review set, when its checkout runs, then the CLI gets the organization’s GitHub token and not the person’s own', async t => {
+describe('Feature: a review set reads repositories with the organization’s connections only', () => {
+  /** A DefectDojo set in `here`, whose checkout fails: what the CLI was handed, and what the page was told. */
+  async function reviewed(t, prepare = () => {}) {
     const handed = [];
     const threatlintCli = async ([, command, ...args], { env } = {}) => {
       if (command === 'fetch') {
@@ -135,7 +137,7 @@ describe('Feature: a review set with the organization’s source connection', ()
         return { code: 0, stdout: '', stderr: '' };
       }
       assert.equal(command, 'checkout');
-      handed.push(...JSON.parse(env[SCM_CREDENTIALS_ENV]).connections);
+      handed.push(env[SCM_CREDENTIALS_ENV] && JSON.parse(env[SCM_CREDENTIALS_ENV]).connections);
       return { code: 1, stdout: '', stderr: `ERROR: refused ${MARKER}` };
     };
     const env = {
@@ -143,17 +145,42 @@ describe('Feature: a review set with the organization’s source connection', ()
       THREATLINT_DOJO_TOKEN: 'synthetic',
     };
     const here = await connected(t, { integrations: { threatlintCli }, env });
+    await prepare(here);
     here.served.length = 0;
     const events = await here.harness.run(await here.harness.connect(), {
       ...{ action: 'run_scanner_batch', tool: 'dojo', provider: 'lmstudio', model: 'fixture' },
       ...{ references: 'DOJO-1', organization: here.acme.id },
     });
+    return { here, handed, told: JSON.stringify(events) };
+  }
+
+  it('Scenario: Given a saved GitHub token, when a checkout runs, then the CLI gets it and nothing else', async t => {
+    const { here, handed, told } = await reviewed(t);
     assert.deepEqual(
-      handed.map(({ id, token }) => [id, token]),
-      [[here.github.id, MARKER]],
+      handed.map(rows => rows.map(({ id, token }) => [id, token])),
+      [[[here.github.id, MARKER]]],
     );
     assert.deepEqual(actions(here.served), [['open', 'checkout']]);
-    assert.equal(JSON.stringify(events).includes(MARKER), false, 'the CLI’s error is redacted');
+    assert.equal(told.includes(MARKER), false, 'the CLI’s error is redacted');
+  });
+
+  it('Scenario: Given no source connection, when a checkout runs, then the CLI is told that there is none, so it uses no sign-in of this computer', async t => {
+    const { handed } = await reviewed(t, here => here.remove(here.github.id));
+    assert.deepEqual(handed, [[]]);
+  });
+
+  it('Scenario: Given a token that cannot be opened, when a set starts, then it is refused with the reason and nothing is checked out', async t => {
+    const { handed, told } = await reviewed(t, here =>
+      here.alice('threatlint_save_integration', {
+        ...{ p_integration: here.github.id, p_revision: 1, p_secrets: { token: here.sealed } },
+        p_connection: {
+          ...{ provider: 'github', name: 'GitHub', enabled: true, isDefault: true },
+          fields: { organization: 'acme' },
+        },
+      }),
+    );
+    assert.deepEqual(handed, []);
+    assert.match(told, /An administrator has to enter it again\./);
   });
 });
 
@@ -174,6 +201,19 @@ describe('Feature: a connection test with the saved secret', () => {
 });
 
 describe('Feature: a secret that cannot be opened', () => {
+  it('Scenario: Given a credential service that is gone, when a saved token is used, then the person is told that, and nothing of saving', async t => {
+    let handle;
+    const service = async fetchImpl => {
+      handle = await credentialService(fetchImpl);
+      return request => handle(request);
+    };
+    const here = await connected(t, { service });
+    handle = await noService();
+    const refused = await here.triage();
+    assert.deepEqual([refused.status, refused.body.code], [409, 'secrets_unavailable']);
+    assert.match(refused.body.error, /cannot be opened: its credential service is not set up/);
+  });
+
   it('Scenario: Given a token that was sealed for another place, when it is used, then the person is told to have it entered again', async t => {
     const here = await connected(t);
     await here.aliceSaves({}, { token: here.sealed }, { id: here.jira.id, from: 1 });

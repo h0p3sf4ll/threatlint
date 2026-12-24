@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const { createWorkbench } = require('../server.js');
 const { createClaims, claimKey, scannerClaimKey } = require('../lib/review-claims.cjs');
 const { createUpdateLane } = require('../lib/concurrency.cjs');
+const { NO_HANDOFF } = require('../lib/scm-handoff.cjs');
 const { until, holdLane } = require('./helpers/wait.cjs');
 const {
   createManualWrites,
@@ -278,7 +279,7 @@ function fakeServices(calls) {
 describe('Feature: Workbench writes outside review sets respect the sets and the update lane', () => {
   const claims = createClaims();
   const updateLane = createUpdateLane();
-  const calls = { servicenow: [], semgrep: [], sonar: [], cli: [], sidekick: [] };
+  const calls = { servicenow: [], semgrep: [], sonar: [], cli: [], sidekick: [], handed: [] };
   let workbench, base, root, storage, reportId, importId;
 
   const api = async (route, payload) => {
@@ -345,6 +346,10 @@ describe('Feature: Workbench writes outside review sets respect the sets and the
               stderr: '',
             };
           throw new Error(`unexpected threatlint ${args.join(' ')}`);
+        },
+        scmCredentials: async asked => {
+          calls.handed.push(asked);
+          return NO_HANDOFF;
         },
         sidekickCli: async args => {
           calls.sidekick.push(args);
@@ -454,6 +459,15 @@ describe('Feature: Workbench writes outside review sets respect the sets and the
       reason: 'Repository retired',
       records: [{ sysId: 'a'.repeat(32), number: AVIT, state: '1', active: 'true' }],
     };
+
+    it('Scenario: Given a job and a list of what is kept here, when each runs, then the job’s source tokens are asked for what it was started for, and the list asks for none', async () => {
+      calls.handed.length = 0;
+      await api('/api/sidekick/runs');
+      assert.deepEqual(calls.handed, []);
+      const started = await api('/api/sidekick/jobs', close);
+      assert.equal((await settled(started.body.jobId, 'running')).state, 'done');
+      assert.deepEqual(calls.handed, [{ work: null }]);
+    });
 
     it('Scenario: Given Set 3 is updating a selected AVIT, when Sidekick closes the selection, then the closure is refused with 409 naming Set 3', async () => {
       const set = holding(claims, [claimKey(INSTANCE, AVIT)]);

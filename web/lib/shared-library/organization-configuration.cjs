@@ -15,7 +15,10 @@
  * Secrets are sealed and opened by the project's credential service, which asks the database with the
  * same session; this computer never has the key.
  */
-const { createOrganizationIntegrations } = require('../organization-data/integrations.cjs');
+const {
+  createOrganizationIntegrations,
+  isServiceMissing,
+} = require('../organization-data/integrations.cjs');
 const { createOrganizationTurns } = require('./organization-turns.cjs');
 
 const CREDENTIAL_SERVICE = 'threatlint-credentials';
@@ -42,12 +45,11 @@ function createOrganizationConfiguration({ session, client, organizations, log }
         if (serviceFound) return true;
         try {
           serviceFound = (await ask({ action: 'status' }))?.ready === true;
+          return serviceFound;
         } catch (error) {
-          // Out of reach is not missing: saving a secret says what is wrong then.
-          if (error?.kind === 'unavailable') return true;
-          if (error?.kind !== 'not_found' && error?.kind !== 'refused') throw error;
+          // Any other failure is not a missing service: saving a secret says what is wrong then.
+          return !isServiceMissing(error);
         }
-        return serviceFound;
       },
       seal: async request =>
         (

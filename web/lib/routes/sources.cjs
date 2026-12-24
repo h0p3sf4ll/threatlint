@@ -307,16 +307,20 @@ function registerSourceRoutes(
     activateSavedSource.forget?.(new Set(ids));
   }
   async function activateShared(organization, input, { renew, revision }) {
-    const connected = await activateSavedSource(input, { renew });
-    shared.set(input.connectionId, { organization, revision });
-    if (openOrganization() !== organization) {
-      dropUnused();
-      throw Object.assign(
-        new HttpError('Another organization is open now. Load the page again.', 409),
-        { code: 'organization_changed' },
-      );
+    const changed = () =>
+      Object.assign(new HttpError('Another organization is open now. Load the page again.', 409), {
+        code: 'organization_changed',
+      });
+    if (openOrganization() !== organization) throw changed();
+    // Listed before it connects, so that dropUnused() knows whose it is.
+    const held = { organization, revision };
+    shared.set(input.connectionId, held);
+    try {
+      return await activateSavedSource(input, { renew });
+    } catch (error) {
+      if (shared.get(input.connectionId) === held) shared.delete(input.connectionId);
+      throw openOrganization() === organization ? error : changed();
     }
-    return connected;
   }
   /** Drops what an administrator removed, turned off or changed. When that is not known now, it stays. */
   async function retainShared() {
@@ -354,6 +358,8 @@ function registerSourceRoutes(
         failedAt.delete(row.id);
         failureReasons.delete(row.id);
       } catch (error) {
+        // An organization was opened meanwhile: that says nothing about the row.
+        if (!ownSources()) break;
         failedAt.set(row.id, Date.now());
         failureReasons.set(
           row.id,

@@ -302,8 +302,13 @@ function createWorkbench(options = {}) {
       if (process.env.THREATLINT_PROFILE_WORKER === '1') return handoffFor(heldRows(hostedScm));
       const auth = activationAuth(network);
       const rows = await organizationRows({ kind: 'scm', purpose: 'checkout', work: started });
-      if (rows)
-        return scmHandoff(rows, { resolve: async row => activationInput(await row.open(), auth) });
+      // One that cannot be opened refuses the run: this computer's own sign-ins never take its place.
+      if (rows) {
+        const opened = await Promise.all(
+          rows.map(async row => ({ isDefault: row.isDefault, ...(await row.open()) })),
+        );
+        return scmHandoff(opened, { resolve: row => activationInput(row, auth), only: true });
+      }
       if (!management) return NO_HANDOFF;
       return scmHandoff((await management.storeFor({})).liveConnections(), {
         resolve: row => activationInput(row, auth),

@@ -169,6 +169,51 @@ describe('Feature: A saved connection keeps one source session, keyed by its row
     assert.equal(await activate.renewDue({ now: 2_000_000 }), 0);
   });
 
+  /** scm whose connect waits: release() lets the ones that wait go on. */
+  function slow({ scm }) {
+    const { connect } = scm;
+    let release;
+    const gate = new Promise(resolve => (release = resolve));
+    scm.connect = input => gate.then(() => connect(input));
+    return release;
+  }
+
+  it('Scenario: Given an activation under way, when its connection is dropped, then it ends refused and disconnected, and the next one connects', async () => {
+    const recorded = recordingScm();
+    const activate = createSavedSourceActivator(recorded.scm);
+    const release = slow(recorded);
+    const under = activate(PAT);
+    activate.retain(new Set());
+    const next = activate(PAT);
+    release();
+    await assert.rejects(under, { status: 409 });
+    assert.deepEqual([...recorded.live.keys()], [(await next).id]);
+  });
+
+  it('Scenario: Given an activation under way, when another starts with a new token, then the new token is the one connected', async () => {
+    const recorded = recordingScm();
+    const activate = createSavedSourceActivator(recorded.scm);
+    const release = slow(recorded);
+    const both = [activate(PAT), activate({ ...PAT, token: 'pat-two-0002' })];
+    release();
+    const [, second] = await Promise.all(both);
+    assert.deepEqual([...recorded.live.keys()], [second.id]);
+    const connected = recorded.calls.filter(([name]) => name === 'connect');
+    assert.equal(connected.at(-1)[1].token, 'pat-two-0002');
+  });
+
+  it('Scenario: Given a renewal under way, when the connection is dropped, then the renewed token connects nothing', async () => {
+    const { scm, live } = recordingScm();
+    const activate = createSavedSourceActivator(scm);
+    const renew = async () => {
+      activate.forget(new Set([ROW_ID]));
+      return { ...BEARER, token: 'eyJ.renewed' };
+    };
+    await activate(BEARER, { renew });
+    assert.equal(await activate.renewDue({ now: 2_000_000 }), 0);
+    assert.equal(live.size, 0);
+  });
+
   it('Scenario: Given a malformed connection id, when activated, then it is refused without a connect', async () => {
     const { scm, calls } = recordingScm();
     await assert.rejects(createSavedSourceActivator(scm)({ ...PAT, connectionId: '../x' }));

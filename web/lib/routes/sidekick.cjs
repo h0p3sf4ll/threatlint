@@ -44,6 +44,12 @@ const MATCHING_HINT =
 const REVERSAL_HINT =
   'A reversal reopens AVITs by record ID, so it could reach any AVIT on the instance.';
 
+/** Commands that read or change only what Sidekick keeps on this computer: they get no token. */
+const LOCAL_COMMANDS = new Set([
+  ...['loadouts', 'loadout-delete', 'runs', 'rows', 'run-delete', 'trends', 'actions'],
+  'owner-cache-clear',
+]);
+
 /**
  * `work` (work-scope.cjs) says whose jobs are shown and stops them when the person lost the role.
  * `manualWrites` (manual-writes.cjs) is the Workbench's; without it the routes get a lane and claims of their own.
@@ -54,9 +60,14 @@ function registerSidekickRoutes(
 ) {
   const pythonCli = require('../python-cli.cjs');
   const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
-  /** Run a Sidekick command with this run's hand-off; its error and log lines are redacted of the tokens. */
-  async function run(args, input, onLine) {
-    const scm = await scmCredentials();
+  /**
+   * Run a Sidekick command with this run's hand-off; its error and log lines are redacted of the tokens.
+   * organization is what a job was started for; a command that answers at once is for what is open now.
+   */
+  async function run(args, input, onLine, organization) {
+    const scm = LOCAL_COMMANDS.has(args[0])
+      ? NO_HANDOFF
+      : await scmCredentials({ work: organization });
     const redacting = onLine
       ? (event, child) =>
           onLine(
@@ -197,7 +208,7 @@ function registerSidekickRoutes(
       }
     };
     const jobArgs = [...args, '--cancel-file', cancelFile];
-    const execute = () => run(jobArgs, input, onLine);
+    const execute = () => run(jobArgs, input, onLine, organization);
     runningJobs++;
     const ended = work.track(organization, () => cancel(job));
     Promise.resolve()

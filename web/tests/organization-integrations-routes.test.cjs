@@ -87,6 +87,20 @@ describe('Feature: the organization’s connections, as an administrator', () =>
     }
   });
 
+  it('Scenario: Given a credential service that refuses or limits the question whether it is there, when the page is read, then it lists the connections all the same', async t => {
+    for (const status of [401, 403, 429, 500]) {
+      const service = async () => async () => Response.json({ code: 'synthetic' }, { status });
+      const { save, api } = await inAcme(t, 'administrator', { service });
+      await save({});
+      const { body } = await api(BASE);
+      assert.deepEqual(
+        [body.connections.length, body.organization.savesSecrets],
+        [1, true],
+        status,
+      );
+    }
+  });
+
   it('Scenario: Given a credential service that answers the secret itself, nothing, or fails, when a secret is saved, then nothing is sent to the project', async t => {
     for (const answer of [
       ({ secrets }) => Response.json({ secrets }),

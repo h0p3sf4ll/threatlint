@@ -230,6 +230,8 @@ describe('Feature: Saved rows become the hand-off', () => {
       error => error.status === 413 && !error.message.includes('xxxx'),
     );
     assert.deepEqual(handoffEnv([]), {});
+    // With only the hand-off to use, the CLI is told that there is nothing: it uses no sign-in of its own.
+    assert.deepEqual(handed(handoffFor([], { only: true })), []);
   });
 
   for (const [policy, env, expected] of [
@@ -361,9 +363,11 @@ describe('Feature: Only the review commands that reach a repository get the hand
       { id: 'a1', provider: 'azure-devops', organization: 'contoso', token: TOKEN },
     ]);
     const missing = [{ name: 'Azure DevOps PAT', configured: false, fix: 'threatlint ado login' }];
-    const f = fixture(t, { setup: missing, scmCredentials: async () => ado });
-    await f.run();
-    assert.equal(f.final().stage, 'done');
+    for (const scm of [ado, handoffFor([], { only: true })]) {
+      const f = fixture(t, { setup: missing, scmCredentials: async () => scm });
+      await f.run();
+      assert.equal(f.final().stage, 'done');
+    }
     const refused = fixture(t, { setup: missing });
     await assert.rejects(refused.run(), /Finish setup first: Azure DevOps PAT/);
   });

@@ -131,6 +131,23 @@ function toldAs(error, { name }) {
   }
 }
 
+/** The same for a connection that was to be used: nothing was to be saved then. */
+function toldOfUse(error, place) {
+  if (isServiceMissing(error))
+    return refusal(
+      'The saved tokens of this library cannot be opened: its credential service is not set up. Ask the library owner.',
+      409,
+      'secrets_unavailable',
+    );
+  if (error?.kind === 'refused' && error.code === 'invalid')
+    return refusal(
+      'This connection is turned off or cannot be used for this. Load the page again.',
+      409,
+      'not_usable',
+    );
+  return toldAs(error, place);
+}
+
 function serverOf(address) {
   try {
     const { host, pathname } = new URL(address);
@@ -407,7 +424,9 @@ function createOrganizationIntegrations() {
       },
       async use(raw, purpose) {
         const id = requireId(raw);
-        const opened = await told(place.credentials.open({ integration: id, purpose }));
+        const opened = await place.credentials
+          .open({ integration: id, purpose })
+          .catch(error => Promise.reject(toldOfUse(error, place)));
         const { provider } = opened;
         return {
           ...{ id, name: opened.name, kind: providerOf(provider)?.kind, provider, enabled: true },
@@ -437,4 +456,4 @@ function createOrganizationIntegrations() {
   return { of };
 }
 
-module.exports = { createOrganizationIntegrations };
+module.exports = { createOrganizationIntegrations, isServiceMissing };
