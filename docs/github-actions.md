@@ -80,37 +80,57 @@ A failed check stops a merge only when a branch rule for `main` requires it. Req
 **What blocks.** An open code scanning or Dependabot alert that is critical, high or medium. A
 code scanning rule without a security severity counts by its own severity: error is high, warning
 is medium, note is low, and anything else is medium. The gate first waits, for up to 45 minutes,
-until CodeQL has analyzed the commit in every category that the branch's earlier commits have.
+until CodeQL has analyzed the commit in every category that the last three analyzed commits of
+`main` have.
 
-**Not evaluated is not a pass.** The gate also fails when GitHub refuses or garbles an answer, a
-CodeQL analysis ended with an error, or CodeQL did not finish in time. A pull request from a fork
-is never evaluated, because GitHub runs no CodeQL analysis for it: a maintainer who has read the
-change can push it to a branch of the repository.
+On a pull request, an open Dependabot alert does not block when the pull request removes the
+vulnerable version, and a vulnerable package that the pull request adds does block. Every other open
+Dependabot alert of `main` still blocks, so fix all of them in one pull request.
+
+**Not evaluated is not a pass.** The gate also fails in these cases:
+
+- GitHub refuses or garbles an answer, a CodeQL analysis ended with an error, or CodeQL did not
+  finish in time. After a language is removed from the CodeQL setup, this lasts until three later
+  commits were analyzed: the gate cannot tell a removed language from one that failed.
+- A newer commit of the branch was analyzed first. The alerts then describe that commit, so use its
+  run. For a desktop release, start **Desktop release** on `main`: a newer commit that changes only
+  the docs starts none.
+- The pull request comes from a fork. GitHub runs no CodeQL analysis for it: a maintainer who has read
+  the change can push it to a branch of the repository.
+- Somebody started the gate by hand on a branch other than `main`. Open a pull request instead.
 
 **What is not covered.**
 
 - Secret scanning alerts: the workflow's token cannot read them. Push protection stops new secrets.
 - On a pull request, CodeQL may report only on the lines that changed. The gate on `main` reads
   every open alert.
-- Dependabot alerts belong to `main`, so an open one also blocks the pull request that fixes it.
 - Alerts of other code scanning tools count when they are there, but the gate does not wait for them.
 
 **Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With
-it, a gate that found something hands the findings to Claude Code once per commit and opens a
-**draft** pull request against the branch that was tested, from a branch named
-`security-fix/<commit>-<run>`. Nothing is merged. `THREATLINT_SCAN_MODEL` sets the model.
-The same secret also turns on the [automatic model reviews](#included-workflows), which cost money
-on every run.
+it, a gate that found something hands findings to Claude Code once per commit: the 10 most severe
+that a change to the source can fix. It then opens a **draft** pull request against the branch that
+was tested, from a branch named `security-fix/<commit>-<run>`. Nothing is merged.
+`THREATLINT_SCAN_MODEL` sets the model. While alerts stay open, every new commit starts another paid
+run, also when an earlier proposal still waits for its review. The same secret also turns on the
+[automatic model reviews](#included-workflows), which cost money on every run.
 
 - The job with the model can read the repository and edit its own copy. It has no shell and no
   GitHub token, and leaves only a patch.
+- When Claude Code stops at its turn or time limit, the pull request holds what it had changed and
+  says so.
 - A second job, without model or key, refuses the patch when it is empty or too large, deletes a
-  file or a test, silences a scanner, or touches `.github/`, `.claude/`, an instruction file, an
-  agent, skill or command, a lockfile, a git file or a link. Otherwise it opens the pull request.
+  file, removes or skips a test, silences a scanner, or touches `.github/`, `.claude/`, an
+  instruction file, an agent, skill or command, a package manifest, a lockfile, `conftest.py` or
+  another test configuration, a git file or a link. Otherwise it opens the pull request. It knows
+  the usual ways to skip a test, not all of them, so read what the patch changes in tests.
 - To let it do that, turn on **Settings → Actions → General → Allow GitHub Actions to create and
   approve pull requests**. While that is off, the run's summary links to the branch instead.
 - Checks of a pull request that a workflow opened wait for a person: read the change, then select
   **Approve workflows to run**. The gate then judges the fix like any other change.
+
+**AI Scan alerts.** A push starts no AI Scan, and GitHub closes such an alert by itself only when
+the line it names changes. After the fix, start an AI Scan on `main`. If the alert stays open
+although the code is fixed, close it on GitHub with the owner's yes. Then run the gate again.
 
 **False positives.** Dismiss the alert on GitHub, with the reason, only after the repository's
 owner has agreed. Do not silence it with a comment in the code. Then run the gate again.

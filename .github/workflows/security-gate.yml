@@ -52,6 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_BRANCH: ${{ github.base_ref || github.event.repository.default_branch }}
@@ -75,6 +76,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      stopped-early: ${{ steps.fix.outcome == 'failure' }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -91,7 +94,11 @@ jobs:
           mv .git "$RUNNER_TEMP/security-gate.git"
       # The base action: it runs on a push too, and needs no GitHub token. No setting, MCP server,
       # hook or instruction file of the checkout is loaded, and only files in it can be edited.
+      # At its turn or time limit the action fails; what was edited until then is still a patch.
       - name: Fix the findings
+        id: fix
+        continue-on-error: true
+        timeout-minutes: 25
         uses: anthropics/claude-code-action/base-action@d535f5172dec02b204866b393d6b20b9b2aaf98d # v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -119,9 +126,11 @@ jobs:
               noqa comment, and weaken no check;
             - delete a file, or delete or skip a test;
             - change .github/, .claude/, CLAUDE.md, AGENTS.md, the text of an agent, skill or command,
-              a lockfile, or a git file such as .gitignore;
+              a git file such as .gitignore, a package manifest such as package.json or
+              pyproject.toml, a lockfile, or a test configuration such as conftest.py;
             - add a dependency, or reformat or restructure code that the fix does not need.
-            A patch that breaks one of these rules is refused as a whole.
+            A script looks for silenced scanners, deleted files, removed or skipped tests and changes
+            to those files, and refuses the whole patch when it finds one. A person checks the rest.
 
             You can read, search, edit and write files, and you cannot run anything. A person reviews
             your edits, which are the only result: stop when they are done.
@@ -184,6 +193,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.head_ref || github.ref_name }}
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          STOPPED_EARLY: ${{ needs.propose-fix.outputs.stopped-early }}
         run: |
           set -euo pipefail
           title="fix(security): proposed by Claude Code for ${COMMIT:0:12}"
@@ -196,6 +206,11 @@ jobs:
           body="Claude Code proposes this change for the findings that the [Security gate]($repository/actions/runs/$GITHUB_RUN_ID) lists for $COMMIT. No test has run on it.
 
           Read the change, then select **Approve workflows to run**: checks of a pull request that a workflow opened wait for a person. The Security gate judges the fix on its pull request into main."
+          if [ "$STOPPED_EARLY" = true ]; then
+            body="$body
+
+          Claude Code stopped before it was done, at a limit or with an error: the last change may be incomplete."
+          fi
           if url="$(gh pr create --repo "$GITHUB_REPOSITORY" --draft --base "$BASE" --head "$branch" --title "$title" --body "$body")"; then
             echo "Proposed fix: $url" >> "$GITHUB_STEP_SUMMARY"
           else

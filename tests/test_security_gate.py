@@ -7,6 +7,7 @@ tests/test_ci_github_workflows_invariants.py.
 """
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,8 @@ from helpers.scripts import load
 ROOT = Path(__file__).resolve().parents[1]
 GATE = load("security_gate", ROOT / ".github" / "scripts" / "security_gate.py")
 
-HEAD, MERGE, OLD = "a" * 40, "b" * 40, "c" * 40
+HEAD, MERGE, OLD, NEWER = "a" * 40, "b" * 40, "c" * 40, "e" * 40
+ADVISORY = "GHSA-aaaa-bbbb-cccc"
 MAIN, PR_HEAD, PR_MERGE = "refs/heads/main", "refs/pull/7/head", "refs/pull/7/merge"
 PUSH = {
     "GITHUB_REPOSITORY": "fixture/repo",
@@ -35,6 +37,7 @@ PULL_REQUEST = {
     "EVENT_NAME": "pull_request",
     "GITHUB_REF": PR_MERGE,
     "GITHUB_SHA": MERGE,
+    "BASE_SHA": OLD,
     "HEAD_SHA": HEAD,
     "PR_NUMBER": "7",
     "HEAD_REPOSITORY": "fixture/repo",
@@ -50,31 +53,44 @@ def code_alert(number=1, level="high", severity="error", state="open", ref=MAIN,
     return {
         "number": number,
         "state": state,
-        "tool": {"name": "CodeQL"},
+        "tool": {"name": changes.pop("tool", "CodeQL")},
         "rule": {"id": "py/rule", "security_severity_level": level, "severity": severity},
         "most_recent_instance": {"ref": ref, "state": state, "location": location},
         **changes,
     }
 
 
-def dependency_alert(level):
+def dependency_alert(level="high"):
     return {
         "number": 4,
         "dependency": {"package": {"name": "left-pad"}, "manifest_path": "web/package-lock.json"},
-        "security_advisory": {"ghsa_id": "GHSA-xxxx"},
+        "security_advisory": {"ghsa_id": ADVISORY},
         "security_vulnerability": {"severity": level},
+    }
+
+
+def dependency_change(kind, advisory=ADVISORY, severity="high", **changes):
+    """One entry of GitHub's comparison of the dependencies of two commits."""
+    advisories = [{"advisory_ghsa_id": advisory, "severity": severity}]
+    return {
+        "change_type": kind,
+        "manifest": "web/package-lock.json",
+        "name": "left-pad",
+        "vulnerabilities": advisories,
+        **changes,
     }
 
 
 class GitHub:
     """Answers by kind and ref. A list of lists of analyses is given out one poll at a time."""
 
-    def __init__(self, analyses, alerts=(), dependencies=(), branches=()):
+    def __init__(self, analyses, alerts=(), dependencies=(), branches=(), changes=()):
         self.analyses = {ref: list(polls) for ref, polls in analyses.items()}
         self.answers = {
             "code-scanning/alerts": alerts,
             "dependabot/alerts": dependencies,
             "git/matching-refs": branches,
+            "dependency-graph/compare": changes,
         }
         self.asked = []
         self.now = 0
@@ -102,6 +118,12 @@ def ready(alerts=(), dependencies=(), **options):
     """GitHub once CodeQL has analyzed the pushed commit and the one before it."""
     main = [analysis("python"), analysis("python", OLD)]
     return GitHub({MAIN: [main]}, alerts, dependencies, **options)
+
+
+def pulled(alerts=(), dependencies=(), **options):
+    """GitHub once CodeQL has analyzed the head commit of the pull request."""
+    analyses = {MAIN: [[analysis("python", OLD)]], PR_HEAD: [[analysis("python")]]}
+    return GitHub(analyses, alerts, dependencies, **options)
 
 
 def check(api, env=PUSH):
@@ -176,14 +198,15 @@ def test_given_every_expected_category_when_codeql_is_late_then_the_gate_waits_f
     assert api.now == 2 * GATE.POLL_SECONDS
 
 
-def test_given_a_base_commit_still_uploading_when_compared_then_earlier_commits_complete_it():
+def test_given_a_base_commit_without_one_language_when_compared_then_earlier_commits_complete_it():
+    # Its upload is late or that language failed, which looks the same as a language that was removed.
     base = [analysis("js", "d" * 40), analysis("js", OLD), analysis("python", OLD)]
     api = GitHub({MAIN: [base, [analysis("js")]]})
 
     code, report, _ = check(api)
 
     assert code == GATE.NOT_EVALUATED
-    assert "Missing: python." in rendered(report)
+    assert "Missing: python. If that language was removed from the CodeQL setup" in rendered(report)
     assert GATE.WAIT_SECONDS <= api.now <= GATE.WAIT_SECONDS + GATE.POLL_SECONDS
 
 
@@ -191,22 +214,89 @@ def test_given_a_base_commit_still_uploading_when_compared_then_earlier_commits_
 def test_given_a_pull_request_when_codeql_used_either_ref_then_its_alerts_are_read_there(
     ref, commit
 ):
-    api = GitHub(
-        {MAIN: [[analysis("python", OLD)]], ref: [[analysis("python", commit)]]},
-        [code_alert(ref=ref)],
-    )
+    analyses = {MAIN: [[analysis("python", OLD)]], ref: [[analysis("python", commit)]]}
+    api = GitHub(analyses, [code_alert(ref=ref)])
 
     assert check(api, PULL_REQUEST)[0] == GATE.BLOCKED
     assert (f"repos/fixture/repo/code-scanning/alerts?per_page=100&ref={ref}", True) in api.asked
 
 
-def test_given_a_fork_when_checked_then_it_is_not_evaluated_without_a_question_or_a_wait():
+@pytest.mark.parametrize(
+    "env,reason",
+    [
+        ({**PULL_REQUEST, "HEAD_REPOSITORY": "other/repo"}, "comes from a fork"),
+        ({**PUSH, "GITHUB_REF": "refs/heads/feature/x"}, "Open a pull request into main instead"),
+    ],
+)
+def test_given_a_commit_codeql_never_analyzes_when_checked_then_it_ends_without_a_question_or_a_wait(
+    env, reason
+):
     api = ready()
 
-    code, report, findings = check(api, {**PULL_REQUEST, "HEAD_REPOSITORY": "other/repo"})
+    code, report, findings = check(api, env)
 
     assert (code, findings, api.asked) == (GATE.NOT_EVALUATED, "", [])
-    assert "comes from a fork" in report
+    assert reason in rendered(report)
+
+
+@pytest.mark.parametrize("before_the_alerts", [True, False])
+@pytest.mark.parametrize("alerts", [(), [code_alert()]], ids=["fixed", "added"])
+def test_given_a_newer_commit_was_analyzed_when_the_alerts_were_read_then_they_judge_nothing(
+    before_the_alerts, alerts
+):
+    # The alerts of a branch describe its last analyzed commit: B's fix must not release A, and an
+    # alert that B added must not block it. One category of B is enough.
+    ours = [analysis("python"), analysis("js"), analysis("python", OLD), analysis("js", OLD)]
+    newer = [analysis("python", NEWER), *ours]
+    api = GitHub({MAIN: [newer] if before_the_alerts else [ours, ours, newer]}, alerts)
+
+    code, report, findings = check(api)
+
+    assert (code, findings) == (GATE.NOT_EVALUATED, "")
+    assert "A newer commit of refs/heads/main was analyzed" in rendered(report)
+
+
+@pytest.mark.parametrize(
+    "changes,blocking",
+    [
+        # Only main's own alert is left when the pull request does not touch the package.
+        ([], ["dependabot/4"]),
+        ([dependency_change("removed")], []),
+        # An update from one affected version to another fixes nothing.
+        ([dependency_change("removed"), dependency_change("added")], ["dependabot/4"]),
+        ([dependency_change("removed", manifest="package-lock.json")], ["dependabot/4"]),
+        (
+            [
+                dependency_change("removed"),
+                dependency_change("added", "GHSA-dddd-eeee-ffff", "moderate"),
+                dependency_change("added", "GHSA-gggg-hhhh-jjjj", "low"),
+            ],
+            ["advisories/GHSA-dddd-eeee-ffff"],
+        ),
+        ([dependency_change("removed"), dependency_change("added", vulnerabilities=[])], []),
+    ],
+    ids=["untouched", "fixed", "still-affected", "other-manifest", "adds-another", "clean-update"],
+)
+def test_given_an_open_dependabot_alert_when_a_pull_request_is_judged_then_only_its_fix_passes(
+    changes, blocking
+):
+    api = pulled(dependencies=[dependency_alert()], changes=changes)
+
+    code, report, findings = check(api, PULL_REQUEST)
+
+    assert (code, findings) == (GATE.BLOCKED if blocking else GATE.PASSED, "")
+    assert re.findall(r"\((?:\S+)/((?:dependabot|advisories)/\S+)\)", report) == blocking
+    assert ("this pull request fixes: 1" in report) is ("dependabot/4" not in blocking)
+    compared = f"repos/fixture/repo/dependency-graph/compare/{OLD}...{HEAD}"
+    assert (compared, True) in api.asked
+
+
+@pytest.mark.parametrize("tool", ["AI Scan", "CodeQL"])
+def test_given_an_ai_scan_alert_when_it_blocks_then_the_summary_says_how_a_fixed_one_closes(tool):
+    code, report, _ = check(ready([code_alert(tool=tool)]))
+
+    assert code == GATE.BLOCKED
+    assert ("start an AI Scan on the default branch" in report) is (tool == "AI Scan")
 
 
 REFUSED = GATE.NotEvaluated("GitHub gave no answer")
@@ -214,24 +304,34 @@ BASE = analysis("python", OLD)
 
 
 @pytest.mark.parametrize(
-    "api,reason",
+    "api,reason,env",
     [
-        (GitHub({MAIN: [[analysis("python")]]}), "no earlier analysis"),
-        (GitHub({MAIN: [[analysis("python", error="boom"), BASE]]}), "ended with an error"),
-        (GitHub({MAIN: [[{"category": "python"}]]}), "no commit, category or error"),
-        (GitHub({MAIN: [[analysis("python", results=None), BASE]]}), "how many results"),
-        (GitHub({MAIN: [[analysis("python", results=3), BASE]]}), "3 results for this commit"),
-        (ready(REFUSED), "gave no answer"),
-        (ready(dependencies=REFUSED), "gave no answer"),
-        (ready([{"number": 1, "state": "open"}]), "has no rule"),
-        (ready([code_alert(number="1")]), "has no number"),
-        (ready([code_alert(number=True)]), "has no number"),
+        (GitHub({MAIN: [[analysis("python")]]}), "no earlier analysis", PUSH),
+        (GitHub({MAIN: [[analysis("python", error="boom"), BASE]]}), "ended with an error", PUSH),
+        (GitHub({MAIN: [[{"category": "python"}]]}), "no commit, category or error", PUSH),
+        (GitHub({MAIN: [[analysis("python", results=None), BASE]]}), "how many results", PUSH),
+        (GitHub({MAIN: [[analysis("python", results=3), BASE]]}), "3 results for this", PUSH),
+        (ready(REFUSED), "gave no answer", PUSH),
+        (ready(dependencies=REFUSED), "gave no answer", PUSH),
+        (ready([{"number": 1, "state": "open"}]), "has no rule", PUSH),
+        (ready([code_alert(number="1")]), "has no number", PUSH),
+        (ready([code_alert(number=True)]), "has no number", PUSH),
+        (pulled(changes=REFUSED), "gave no answer", PULL_REQUEST),
+        *(
+            (pulled(changes=[change]), reason, PULL_REQUEST)
+            for change, reason in (
+                (dependency_change("moved"), "no type, manifest or name"),
+                (dependency_change("added", name=None), "no type, manifest or name"),
+                (dependency_change("added", vulnerabilities=None), "not a list of records"),
+                (dependency_change("added", "x](y)"), "no identifier"),
+            )
+        ),
     ],
 )
 def test_given_an_answer_that_cannot_be_trusted_when_checked_then_the_gate_is_not_evaluated(
-    api, reason, capsys
+    api, reason, env, capsys
 ):
-    code, report, findings = check(api)
+    code, report, findings = check(api, env)
 
     assert (code, findings) == (GATE.NOT_EVALUATED, "")
     assert "Security gate: not evaluated" in report
@@ -355,23 +455,48 @@ def test_given_no_fix_can_be_proposed_when_blocked_then_nothing_is_handed_over_a
     assert message in rendered(report)
 
 
-def test_given_more_findings_than_fit_when_handed_over_then_the_variable_stays_small():
-    alerts = [code_alert(number) for number in range(1, 400)]
+@pytest.mark.parametrize("message,handed", [("short", 10), ("\U0001f600" * 900, 8)])
+def test_given_a_backlog_when_handed_over_then_one_run_gets_what_it_can_finish(message, handed):
+    alerts = [code_alert(number, "medium", path=f"src/{number}.py") for number in range(80)]
+    alerts.append(code_alert(99, "critical"))
     for alert in alerts:
-        alert["most_recent_instance"]["message"] = {"text": "é" * 900}
+        alert["most_recent_instance"]["message"] = {"text": message}
 
-    findings = check(ready(alerts))[2]
+    _, report, findings = check(ready(alerts))
 
-    assert 0 < len(json.loads(findings)) < len(alerts)
+    chosen = json.loads(findings)
+    assert len(chosen) == handed
+    assert chosen[0]["severity"] == "critical"
+    assert f"tries to fix {handed} of these 81" in report
     assert len(findings) <= GATE.FIX_INPUT_CHARACTERS
+    # Each fix may change its file and a test, and such a patch is not refused for its size.
+    assert 2 * GATE.FIX_FINDINGS <= GATE.MAX_PATCH_FILES
 
 
 CHANGED = ("100644", "100644", "M", "src/app.py")
 
 
-def test_given_an_ordinary_patch_when_judged_then_it_is_accepted():
-    diff = "diff --git a/src/app.py b/src/app.py\n-    old()\n+    new()\n"
+def patched(removed="", added="", name="b"):
+    """One file of a diff that git writes without context lines."""
+    lines = [f"-{line}" for line in removed.splitlines()]
+    lines += [f"+{line}" for line in added.splitlines()]
+    return "\n".join([f"diff --git a/{name} b/{name}", f"+++ b/{name}", "@@ -1 +1 @@", *lines, ""])
 
+
+@pytest.mark.parametrize(
+    "diff",
+    [
+        patched("    old()", "    new()"),
+        # A corrected line may keep the comment or the skip it had.
+        patched("x = run(cmd)  # nosemgrep: r", "x = run([cmd])  # nosemgrep: r"),
+        patched("it('a', { skip: WINDOWS }, () => {", "it('b', { skip: WINDOWS }, () => {"),
+        patched("", "def test_new():", name="tests/test_codeql_import.py"),
+        patched("", "    skip(node, 'Cancelled')\n    if skip:"),
+        patched("test('a', () => {", "test.each([1, 2])('a', () => {"),
+    ],
+    ids=["plain", "kept-comment", "kept-skip", "file-name", "other-skip", "more-cases"],
+)
+def test_given_an_ordinary_patch_when_judged_then_it_is_accepted(diff):
     assert GATE.patch_problems([CHANGED, ("000000", "100644", "A", "tests/t.py")], diff) == []
 
 
@@ -388,6 +513,10 @@ def test_given_an_ordinary_patch_when_judged_then_it_is_accepted():
         "src/threatlint/data/commands/fp-review.md",
         "web/package-lock.json",
         "docs-site/yarn.lock",
+        "web/package.json",
+        "pyproject.toml",
+        "requirements-dev.txt",
+        "tests/conftest.py",
         ".gitattributes",
         "web/.GitIgnore",
         ".gitmodules",
@@ -411,7 +540,7 @@ def test_given_a_protected_path_when_a_patch_touches_it_then_it_is_refused(path)
         ([("120000", "100644", "T", "link")], "", "a link or a submodule: link"),
         ([("000000", "160000", "A", "module")], "", "a link or a submodule: module"),
         *(
-            ([CHANGED], f"+x = 1  # {marker}\n", "silences a scanner")
+            ([CHANGED], patched("x = 1", f"x = 1  # {marker}"), "silences a scanner")
             for marker in (
                 "nosemgrep: rule",
                 "nosem",
@@ -422,10 +551,43 @@ def test_given_a_protected_path_when_a_patch_touches_it_then_it_is_refused(path)
                 "NOQA",
             )
         ),
-        ([CHANGED], "diff --git a b\n-def test_one():\n", "removes a test"),
-        ([CHANGED], "diff --git a b\n-  it('one', () => {\n+  it.skip('one', () => {\n", "a test"),
+        ([CHANGED], patched("x  # nosemgrep: a", "x  # nosemgrep"), "silences a scanner"),
+        *(
+            ([CHANGED], patched("", line), "skips a test")
+            for line in (
+                "@pytest.mark.skip",
+                "@pytest.mark.skipif(True, reason='x')",
+                "pytestmark = pytest.mark.xfail",
+                "    pytest.skip('x')",
+                "    pytest.importorskip('x')",
+                "@unittest.skip('x')",
+                "    self.skipTest('x')",
+                "collect_ignore_glob = ['*']",
+                "test('a', { skip: true }, () => {",
+                "test('a', { skip }, () => {",
+                "    skip: 'later',",
+                "test('a', { todo: true }, () => {",
+                "  it.todo('a');",
+                "    t.skip('x');",
+                "xit('a', () => {",
+                "test.only('a', () => {",
+            )
+        ),
+        ([CHANGED], patched("  it('one', () => {", "  it.skip('one', () => {"), "skips a test"),
+        *(
+            ([CHANGED], patched(line), "removes a test")
+            for line in (
+                "def test_one():",
+                "    async def test_one(self):",
+                "  it('one', () => {",
+                "test.each([1])('one', () => {",
+                "it.each`a`('one', () => {",
+                "test.describe('one', () => {",
+                "  await t.test('one', () => {",
+            )
+        ),
         # A test that is added to one file does not pay for one that is removed from another.
-        ([CHANGED], "diff --git a b\n-def test_a():\ndiff --git c d\n+def test_b():\n", "a test"),
+        ([CHANGED], patched("def test_a():") + patched("", "def test_b():"), "removes a test"),
     ],
 )
 def test_given_a_patch_that_breaks_a_rule_when_judged_then_it_is_refused(entries, diff, problem):

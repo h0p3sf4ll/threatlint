@@ -2431,8 +2431,9 @@ gate's summary lists each alert with its place.
 Fix the cause and push. If the alert is wrong, ask the owner: only with the owner's yes is it
 dismissed on GitHub, with the reason. A comment that silences the scanner is not a fix. When the
 Anthropic key is set, Claude Code proposes a fix as a draft pull request; read it like any other
-change, then approve its checks. [The security gate](github-actions.md#the-security-gate-of-the-threatlint-repository)
-says what is not covered and how to turn the fixing on.
+change, then approve its checks. An alert of GitHub's AI Scan can stay open after a correct fix:
+start an AI Scan on `main`, or close it with the owner's yes.
+[The security gate](github-actions.md#the-security-gate-of-the-threatlint-repository) says what is not covered and how to turn the fixing on.
 
 The rules are in `.github/scripts/security_gate.py`, tested with made-up answers in
 `tests/test_security_gate.py`; the workflow's own promises are in
