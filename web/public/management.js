@@ -356,7 +356,7 @@
       });
     return result;
   }
-  const { can, applyAccess, loadAccess } = parts.createAccessPanel({
+  const { can, applyAccess, loadAccess, reason } = parts.createAccessPanel({
     $,
     document,
     profile,
@@ -365,7 +365,7 @@
     node,
     noTickets,
     refreshPullControls,
-    showMembers: () => members.show(),
+    showMembers: began => members.show(began),
   });
   const members = parts.createMembersPanel({
     $,
@@ -383,6 +383,7 @@
     can,
     focusLost,
     loadAccess,
+    reason,
     CustomEvent,
   });
   const issuePull = {
@@ -1332,7 +1333,8 @@
     await loadAccess();
     if (!state.providers.length) state.providers = fallbackProviders;
     applyAccess();
-    chooseCategory(state.category);
+    // Opened while this page started, Roles & access has loaded already.
+    if (state.category !== 'access') chooseCategory(state.category);
     if (!$('view-management').hidden) {
       await Promise.all([loadConnections(), loadFindings(), loadIssueSources()]);
     } else if (profile?.organization) {

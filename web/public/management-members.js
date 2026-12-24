@@ -29,12 +29,11 @@
   can,
   focusLost,
   loadAccess,
+  reason,
   CustomEvent,
 }) {
   const ROLES = ['administrator', 'analyst', 'viewer'];
-  const say = message => {
-    $('management-access-error').textContent = message;
-  };
+  const say = reason.step;
   const note = message => {
     $('management-members-note').textContent = message;
   };
@@ -329,7 +328,7 @@
 
     // Each load of the invitations counts up, so an answer that a later one replaced is ignored.
     let version = 0;
-    async function readInvitations() {
+    async function readInvitations(began = reason.began()) {
       const current = ++version;
       try {
         const result = await api(INVITATIONS);
@@ -338,7 +337,7 @@
       } catch (error) {
         if (current !== version || !invitations) return;
         invitations.note.textContent = '';
-        say(error.message);
+        reason.load(error.message, began);
       }
     }
 
@@ -356,7 +355,7 @@
       },
     };
 
-    return function show() {
+    return function show(began) {
       if (!can('manageMembers')) {
         drawNothing();
         note('Ask an administrator to change organization access.');
@@ -367,7 +366,7 @@
       );
       const members = Array.isArray(state.access.members) ? state.access.members : [];
       draw({ members: members.map(memberRow), add });
-      void readInvitations();
+      void readInvitations(began);
     };
   }
 
@@ -616,13 +615,13 @@
       done(answer.members);
     }
 
-    async function show() {
+    async function show(began = reason.began()) {
       // The list is asked of the project, so only while it is to be seen, and once at a time.
       if ($('settings-access').hidden || $('view-settings').hidden) return;
       reading ||= read().finally(() => {
         reading = null;
       });
-      say(await reading);
+      reason.load(await reading, began);
     }
     return show;
   }

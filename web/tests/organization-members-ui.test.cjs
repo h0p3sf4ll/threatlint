@@ -17,8 +17,10 @@ const { BOB_GITHUB, CAROL_GITHUB, callName } = require('./helpers/supabase-orgs-
 
 const STATUS = '/api/shared-library';
 const MEMBERS = `${STATUS}/members`;
+const ACCESS = '/api/access';
 const REMOVED = 'threatlint:member-removed';
 const HOSTILE = '<img src=x onerror=alert(1)>';
+const OFFLINE = { status: 503, body: { error: 'Offline.', code: 'x' } };
 
 async function until(predicate, what) {
   const end = Date.now() + 5000;
@@ -45,15 +47,30 @@ const github = {
 
 /**
  * The octocat's Workbench with Acme open and its page on Roles & access. people(project, acme) sets who
- * else is there. instead maps a request's path to an answer that the server does not give.
+ * else is there. instead maps a request's path to an answer that the server does not give; access is
+ * one for the role that the page asks for as it starts. quiet() ends once the page has every answer it
+ * asked for, and has drawn them.
  */
-async function pageIn(t, role = 'administrator', { people, wait = true } = {}) {
+async function pageIn(t, role = 'administrator', { people, wait = true, access } = {}) {
   const here = await inAcme(t, role, { integrations: github });
   people?.(here.project, here.acme);
-  const instead = new Map();
-  const api = async (url, body, method) => {
+  const instead = new Map(access && [[ACCESS, access]]);
+  let waiting = 0;
+  const answered = async answer => {
+    waiting += 1;
+    try {
+      return await answer;
+    } finally {
+      waiting -= 1;
+    }
+  };
+  const quiet = async () => {
+    await settle();
+    await until(() => !waiting, 'every answer');
+  };
+  const api = (url, body, method) => {
     const other = instead.get(url.split('?')[0]);
-    return other ? other() : here.api(url, body, method);
+    return answered(other ? other() : here.api(url, body, method));
   };
   // The page's reader of the status, as shared-library.js publishes it.
   const asked = [];
@@ -62,7 +79,7 @@ async function pageIn(t, role = 'administrator', { people, wait = true } = {}) {
     status: () => status,
     api: async (path, body) => {
       asked.push(path);
-      const answer = await here.api(path, body);
+      const answer = await answered(here.api(path, body));
       if (answer.body?.state) status = answer.body;
       return answer.body;
     },
@@ -79,7 +96,7 @@ async function pageIn(t, role = 'administrator', { people, wait = true } = {}) {
   $('settings-access').setAttribute('data-settings-panel', 'access');
   document.body.append($('settings-access'));
   page.ready();
-  await settle(20);
+  await (access ? settle() : quiet());
   const list = $('management-members');
   const rows = () => [...list.querySelectorAll('.management-member')];
   const row = name =>
@@ -95,7 +112,7 @@ async function pageIn(t, role = 'administrator', { people, wait = true } = {}) {
     item.click();
     if (page.answers.confirm) await until(() => page.requests.length > before, `asked by ${text}`);
     await until(() => ![...list.querySelectorAll('button')].some(b => b.disabled), text);
-    await settle(20);
+    await quiet();
   };
   const form = () => list.querySelector('.management-invite-member');
   const find = async (login, as) => {
@@ -105,6 +122,13 @@ async function pageIn(t, role = 'administrator', { people, wait = true } = {}) {
     await press(form(), 'Find');
     return form().querySelector('.management-member-offer');
   };
+  /** Types a username and presses Find, and does not wait for the answer. */
+  const typed = login => {
+    const [field] = form().querySelectorAll('input');
+    field.value = login;
+    field.dispatchEvent(new Event('input'));
+    [...form().querySelectorAll('button')].find(b => b.textContent === 'Find').click();
+  };
   const sent = () =>
     page.requests
       .filter(({ url, method }) => url.startsWith(MEMBERS) && method === 'POST')
@@ -113,11 +137,11 @@ async function pageIn(t, role = 'administrator', { people, wait = true } = {}) {
   const note = () => $('management-members-note').textContent;
   const focused = () => document.activeElement?.dataset?.memberControl;
   Object.assign(here, page, { library, instead, asked, removed, list, rows, row, labels, press });
-  Object.assign(here, { form, find, sent, error, note, focused, org: here.acme.id });
+  Object.assign(here, { form, find, typed, sent, error, note, focused, quiet, org: here.acme.id });
   if (wait) {
     page.section('access');
     await until(() => rows().length, 'the members');
-    await settle(20);
+    await quiet();
   }
   return here;
 }
@@ -177,7 +201,7 @@ describe('Feature: every member sees who is in the open organization', () => {
 
   it('Scenario: Given the library cannot be reached, when the section opens, then the reason and Try again are shown; and a list that is there stays when a later read fails', async t => {
     const p = await pageIn(t, 'administrator', { wait: false });
-    const offline = () => ({ status: 503, body: { error: 'Offline.', code: 'x' } });
+    const offline = () => OFFLINE;
     p.instead.set(MEMBERS, offline);
     p.section('access');
     await until(() => p.error() === 'Offline.', 'the reason');
@@ -297,6 +321,38 @@ describe('Feature: an administrator changes who is in the open organization', ()
     assert.equal(p.requests.length, before + 1);
   });
 
+  for (const [what, path, late] of [
+    ['the page still starts', null],
+    ['the role is being read', ACCESS],
+    ['the members are being read', MEMBERS],
+    ['the members are being read, and cannot be', MEMBERS, OFFLINE],
+  ])
+    it(`Scenario: Given ${what}, when Find refuses what was typed, then the reason stays when the late answer comes, and goes when the section is opened again`, async t => {
+      const held = Promise.withResolvers();
+      const p = await pageIn(
+        t,
+        'administrator',
+        path ? {} : { wait: false, access: () => held.promise },
+      );
+      const answer = late || (await p.api(`${path || ACCESS}?organization=${p.org}`));
+      if (path) p.instead.set(path, () => held.promise);
+      else p.instead.clear();
+      const before = p.requests.length;
+      p.section('access');
+      const read = () =>
+        p.requests.slice(before).some(({ url }) => url.startsWith(path || MEMBERS));
+      await until(() => read() && p.rows().length, 'the load');
+      p.typed('alice@example.com');
+      await until(() => p.error(), 'the reason');
+      held.resolve(answer);
+      await p.quiet();
+      assert.match(p.error(), /^Use a GitHub username here\./);
+      p.instead.clear();
+      p.section('access');
+      await p.quiet();
+      assert.equal(p.error(), '');
+    });
+
   it('Scenario: Given a member, when the role is saved and the member removed, then each is sent, the keyboard stays, and the removal is announced for what their computer had received', async t => {
     const p = await pageIn(t, 'administrator', {
       people: (project, acme) => project.member(acme, BOB_GITHUB, 'analyst'),
@@ -366,14 +422,11 @@ describe('Feature: an administrator changes who is in the open organization', ()
     const { body } = await p.api(`${MEMBERS}?organization=${p.org}`);
     p.instead.set(`${MEMBERS}/add`, () => waiting);
     offer.querySelector('button').click();
-    field.value = 'mona-cat_octo';
-    field.dispatchEvent(new Event('input'));
-    const [find] = [...p.form().querySelectorAll('button')].filter(b => b.textContent === 'Find');
-    find.click();
+    p.typed('mona-cat_octo');
     await until(() => /@mona-cat_octo/.test(offer.textContent), 'the second look-up');
     answer({ status: 200, body });
     await until(() => p.toasts.length, 'the first one is added');
-    await settle(20);
+    await p.quiet();
     assert.equal(field.value, 'mona-cat_octo');
     assert.deepEqual(p.labels(offer), ['Invite @mona-cat_octo']);
   });

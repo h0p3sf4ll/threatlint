@@ -685,9 +685,9 @@ describe('Feature: createAccessPanel owns the role and the page gating', () => {
   }
   const PERMISSIONS = ['review', 'manageFindings', 'manageSettings', 'manageMembers'];
 
-  it('Scenario: Given its dependencies, when it is constructed, then it sends no request, renders nothing, adds no document listener and returns can, applyAccess and loadAccess', () => {
+  it('Scenario: Given its dependencies, when it is constructed, then it sends no request, renders nothing, adds no document listener and returns can, applyAccess, loadAccess and reason', () => {
     const f = accessPanel(() => ({}));
-    assert.deepEqual(Object.keys(f.panel), ['can', 'applyAccess', 'loadAccess']);
+    assert.deepEqual(Object.keys(f.panel), ['can', 'applyAccess', 'loadAccess', 'reason']);
     assert.deepEqual(f.requests, []);
     assert.deepEqual(f.listeners, []);
     assert.deepEqual(f.refreshes, []);

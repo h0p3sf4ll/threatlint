@@ -78,15 +78,36 @@
         : 'This is your personal workspace. You have administrator access.';
     refreshPullControls();
   }
+  // The one reason line of the section. What a step says stays until the next step, or until a load
+  // that began after it: the answer to an earlier load neither clears it nor writes over it.
+  let steps = 0;
+  let standing = 0;
+  const write = message => {
+    $('management-access-error').textContent = message;
+  };
+  const reason = {
+    step(message) {
+      standing = message ? ++steps : 0;
+      write(message);
+    },
+    /** What a load passes to load() with its answer. */
+    began: () => steps,
+    load(message, began) {
+      if (standing > began) return;
+      standing = 0;
+      write(message);
+    },
+  };
   async function loadAccess() {
+    const began = reason.began();
     try {
       state.access = await api('/api/access');
       applyAccess();
-      $('management-access-error').textContent = '';
-      showMembers();
+      reason.load('', began);
+      showMembers(began);
     } catch (error) {
-      $('management-access-error').textContent = error.message;
+      reason.load(error.message, began);
     }
   }
-  return { can, applyAccess, loadAccess };
+  return { can, applyAccess, loadAccess, reason };
 };
