@@ -1418,6 +1418,7 @@ def test_given_fix_these_first_with_owner_and_effort_sub_items_when_read_then_th
 @pytest.mark.parametrize(
     "line",
     [" " * 50_000, "### " + " " * 50_000, "- " + " " * 50_000 + "x", "**" + " " * 50_000],
+    ids=["line", "heading", "bullet", "bold"],
 )
 def test_given_a_long_run_of_spaces_when_the_level_patterns_read_it_then_they_finish_quickly(line):
     report = (
