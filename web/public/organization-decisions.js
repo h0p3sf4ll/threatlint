@@ -9,7 +9,8 @@
  *
  *   window.ThreatlintDecisions = {
  *     isOn()             whether the page shows the decisions of an organization
- *     check()            asks what changed and reads it; never rejects
+ *     check()            asks what changed and reads it; never rejects. Every minute and on focus it is
+ *                        asked by itself while a sign-in is there, and once somebody has signed in again
  *     newest(finding)    the newest decision on { reportId, position, id, fingerprint }, or null
  *     history(reportId)  GET /api/organization/decisions/<id>
  *     note()             what to say beside the decisions: that the library has none, or how old these are
@@ -93,7 +94,8 @@
     return [...new Set(changed.map(key => (after.get(key) ?? before.get(key)).report))];
   }
 
-  async function checkNow() {
+  /** isMissed: a page may have been refused meanwhile, so all of them draw the decisions again. */
+  async function checkNow(isMissed) {
     const before = { findings: state.findings, note: note() };
     try {
       await read();
@@ -101,7 +103,7 @@
       Object.assign(state, { isCurrent: false, failure: error.message });
     }
     const reports = changedReports(before.findings, state.findings);
-    const isSaidOtherwise = before.note !== note();
+    const isSaidOtherwise = isMissed || before.note !== note();
     if (reports.length || isSaidOtherwise)
       document.dispatchEvent(
         new CustomEvent('threatlint:decisions', {
@@ -110,11 +112,11 @@
       );
   }
 
-  function check() {
+  function check({ isMissed = false } = {}) {
     if (!organization()) return Promise.resolve();
     watch();
     state.checkedAt = Date.now();
-    state.checking ??= checkNow().finally(() => {
+    state.checking ??= checkNow(isMissed).finally(() => {
       state.checking = null;
     });
     return state.checking;
@@ -124,8 +126,19 @@
     const report = $('report-dialog');
     return VIEWS.some(id => (id === 'report-dialog' ? report?.open : $(id)?.hidden === false));
   }
+  /** While nobody is signed in the server refuses, and the desktop's login page covers this one. */
+  function isSignedOut() {
+    const status = window.ThreatlintSharedLibrary?.status?.();
+    return Boolean(status) && status.state !== 'signed_in';
+  }
   function checkIfShown() {
-    if (document.hidden || !isShown() || Date.now() - state.checkedAt < FOCUS_GAP_MS) return;
+    if (
+      isSignedOut() ||
+      document.hidden ||
+      !isShown() ||
+      Date.now() - state.checkedAt < FOCUS_GAP_MS
+    )
+      return;
     void check();
   }
   function watch() {
@@ -173,10 +186,14 @@
   document.addEventListener('threatlint:view', event => {
     if (['reports', 'intelligence'].includes(event.detail?.view)) void check();
   });
+  // The desktop goes on with this page after its person has signed in again (shared-library.js).
+  document.addEventListener('threatlint:signed-in', () => {
+    if (isShown()) void check({ isMissed: true });
+  });
 
   window.ThreatlintDecisions = Object.freeze({
     isOn: () => organization() !== null,
-    check,
+    check: () => check(),
     newest,
     history: reportId => api(`/api/organization/decisions/${encodeURIComponent(reportId)}`),
     note,

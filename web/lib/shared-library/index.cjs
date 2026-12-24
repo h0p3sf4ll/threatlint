@@ -411,6 +411,7 @@ function createSharedLibrary({
   api.connections = createOrganizationConnections({
     configuration: api.configuration,
     open: openOrganization,
+    scope: api.scope,
   });
   return api;
 }

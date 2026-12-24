@@ -69,6 +69,7 @@ const { createSavedSourceActivator, pickActivation } = require('./lib/saved-sour
 const { activationInput, activationAuth } = require('./lib/connection-activation.cjs');
 const {
   scmHandoff,
+  azureOrganizations,
   handoffFor,
   heldRows,
   acceptHandoff,
@@ -324,7 +325,17 @@ function createWorkbench(options = {}) {
         resolve: row => activationInput(row, auth),
       });
     });
-  const runIntegrations = { ...options.integrations, scmCredentials };
+  /** The Azure DevOps organizations scmCredentials() would serve, by name: it opens no secret. */
+  const sourceOrganizations = async () => {
+    if (process.env.THREATLINT_PROFILE_WORKER === '1')
+      return azureOrganizations(heldRows(hostedScm).map(row => ({ ...row, kind: 'scm' })));
+    const rows = await organizationRows({ kind: 'scm' });
+    if (rows) return azureOrganizations(rows) ?? [];
+    return management
+      ? azureOrganizations((await management.storeFor({})).liveConnections())
+      : null;
+  };
+  const runIntegrations = { ...options.integrations, scmCredentials, sourceOrganizations };
   const scannerBatch = createScannerBatch({
     store,
     reports,

@@ -71,12 +71,13 @@ async function inAcme(
   };
   // sealed: a secret as the database takes it from another computer.
   const here = { project, stub, acme, harness, api, served, sealed: codec.seal('x', 'y') };
-  here.signIn = async () => {
+  here.signIn = async (user = OCTOCAT) => {
     const started = await harness.api('/api/shared-library/sign-in', {});
-    await stub.browse(started.body.signIn.link, { user: OCTOCAT });
+    await stub.browse(started.body.signIn.link, { user });
     const { status } = await harness.api('/api/shared-library/sign-in/confirm', { accept: true });
     assert.equal(status, 200);
   };
+  here.signOut = () => harness.api('/api/shared-library/sign-out', {});
   here.open = async org => {
     const answer = await harness.api('/api/shared-library/organizations/open', {
       organization: org.id,

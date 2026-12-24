@@ -405,7 +405,7 @@ describe('Feature: the *-Shell fleet scan', () => {
     },
   );
 
-  it('Scenario: Given the scan shown while nobody was signed in, when somebody signs in, then its refused sources load again, once', async () => {
+  it('Scenario: Given the scan shown while nobody was signed in, when somebody signs in, then its refused sources load again, and those that had loaded after a later sign-in', async () => {
     let signedIn = false;
     const page = twoShellPage({
       route: router([
@@ -420,7 +420,7 @@ describe('Feature: the *-Shell fleet scan', () => {
     page.open();
     await settle(6);
     signedIn = true;
-    for (const expected of [2, 2]) {
+    for (const expected of [2, 3]) {
       page.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
       await settle(6);
       assert.equal(loads(), expected);

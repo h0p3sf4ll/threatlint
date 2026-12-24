@@ -24,6 +24,8 @@
  *   which connection is missing. The hand-off keeps only, for what else depends on it. Over MAX_HANDOFF_CHARS
  *   is refused with a fixed message. redact is the redactor (redaction.cjs) of the handed tokens, for the
  *   child's output; handoffFor(connections) builds the same from rows already resolved (the worker's).
+ * - azureOrganizations(rows) names the Azure DevOps organizations that a hand-off of those rows would serve,
+ *   and opens nothing: null when it would hand over nothing.
  * - skipped lists { id, reason } with fixed reasons only, never a minter's or a token's text.
  * - acceptHandoff(body) is the worker's check of rows the gateway resolved (/internal/management/scm):
  *   only the hand-off's own fields of each well-formed row are kept. heldRows(held, now) is what a run
@@ -131,6 +133,22 @@ function defaultForget(row) {
   else if (row.provider === 'github-app') clearInstallationTokens(row);
 }
 
+/** The rows a hand-off considers, the default of each provider first. */
+const candidatesOf = rows =>
+  (Array.isArray(rows) ? rows : [])
+    .filter(usable)
+    .sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
+
+/** The Azure DevOps organizations of saved rows, or null when none is a usable source-control row. */
+function azureOrganizations(rows) {
+  const candidates = candidatesOf(rows);
+  if (!candidates.length) return null;
+  const names = candidates
+    .filter(row => row.provider === 'azure-devops' && text(row.organization))
+    .map(row => row.organization);
+  return names.filter((name, at) => names.findIndex(each => lower(each) === lower(name)) === at);
+}
+
 /** { connections, skipped }: the resolved rows, default first, one per key. */
 async function resolveHandoff(
   rows,
@@ -140,12 +158,10 @@ async function resolveHandoff(
     now = Date.now,
   } = {},
 ) {
-  const candidates = (Array.isArray(rows) ? rows : []).filter(usable);
-  candidates.sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
   const connections = [];
   const skipped = [];
   const taken = new Set();
-  for (const row of candidates) {
+  for (const row of candidatesOf(rows)) {
     let handed;
     try {
       let input = await resolve(row);
@@ -236,6 +252,7 @@ module.exports = {
   scmHandoff,
   heldRows,
   HELD_MS,
+  azureOrganizations,
   handoffFor,
   NO_HANDOFF,
   resolveHandoff,

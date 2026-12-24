@@ -9,11 +9,11 @@
  */
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
-const { plain, settle } = require('./helpers/dom.cjs');
+const { DetailEvent, plain, settle } = require('./helpers/dom.cjs');
 const { organizationPage } = require('./helpers/management.cjs');
 const { inAcme } = require('./helpers/organization-workbench.cjs');
 const { OCTOCAT, ALICE_GITHUB } = require('./helpers/supabase-auth-stub.cjs');
-const { BOB_GITHUB, CAROL_GITHUB } = require('./helpers/supabase-orgs-fake.cjs');
+const { BOB_GITHUB, CAROL_GITHUB, callName } = require('./helpers/supabase-orgs-fake.cjs');
 
 const STATUS = '/api/shared-library';
 const MEMBERS = `${STATUS}/members`;
@@ -231,6 +231,23 @@ describe('Feature: an administrator changes who is in the open organization', ()
     await until(() => received.hidden, 'the list to go');
   });
 
+  it('Scenario: Given a library that cannot list what a computer received, when a member is removed, then the page says that, and not that there is nothing to replace', async t => {
+    const p = await pageIn(t, 'administrator', {
+      people: (project, acme) => project.member(acme, { ...BOB_GITHUB, name: 'Bob' }, 'analyst'),
+    });
+    p.stub.failures[callName('threatlint_received_secrets')] = () => ({
+      ...{ status: 404, body: { code: 'PGRST202', message: 'No function' } },
+    });
+    const received = p.$('organization-access-received');
+    await p.press(p.row('Bob'), 'Remove access');
+    await until(() => !received.hidden, 'what is said about the tokens');
+    assert.match(received.textContent, /^This library cannot list the tokens/);
+    p.section('integrations');
+    await until(() => !p.$('organization-received').hidden, 'the same in Integrations');
+    assert.equal(p.$('organization-received-unknown').textContent, received.textContent);
+    assert.equal(p.$('organization-received-about').hidden, true);
+  });
+
   it('Scenario: Given a username, when it is found on GitHub, then the account is shown first and added only when the administrator says so, with the role that is chosen', async t => {
     const p = await pageIn(t);
     const offer = await p.find(`@${CAROL_GITHUB.login}`, 'analyst');
@@ -403,6 +420,18 @@ describe('Feature: an administrator changes who is in the open organization', ()
     });
     assert.equal(p.list.querySelectorAll('button').length, 0);
     assert.deepEqual(p.asked, [`${STATUS}/organizations/refresh`]);
+  });
+
+  it('Scenario: Given the library ended the sign-in, when a role is saved and the same person signs in again, then the refusal goes and the members are back', async t => {
+    const p = await pageIn(t);
+    await p.signOut();
+    await p.press(p.row(ALICE_GITHUB.name), 'Save role');
+    assert.deepEqual([p.rows().length, p.labels(p.list)], [0, ['Try again']]);
+    assert.notEqual(p.error(), '');
+    await p.signIn();
+    p.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+    await until(() => p.rows().length === 2, 'the members');
+    await until(() => !p.error(), 'no reason any more');
   });
 
   it('Scenario: Given another window opened Beta, when a member of Acme is changed here, then nothing is changed, the reason is shown, the status is read again and no list stays', async t => {

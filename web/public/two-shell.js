@@ -618,9 +618,10 @@
         void resume();
       }
     });
-    // The desktop asked no source while nobody was signed in (shared-library.js).
+    // The desktop asked no source while nobody was signed in (shared-library.js), and an organization's
+    // sources were disconnected at the sign-out.
     document.addEventListener('threatlint:signed-in', () => {
-      if (!$('view-twoshell').hidden && !state.loaded) void loadSources();
+      if (!$('view-twoshell').hidden) void loadSources();
     });
     if (location.hash === '#twoshell') {
       void loadSources();

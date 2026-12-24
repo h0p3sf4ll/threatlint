@@ -9,6 +9,7 @@ const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   scmHandoff,
+  azureOrganizations,
   handoffFor,
   handoffEnv,
   acceptHandoff,
@@ -162,6 +163,25 @@ describe('Feature: Saved rows become the hand-off', () => {
       { id: 'first', reason: 'Another connection already covers it' },
     ]);
     assert.deepEqual(result.providers, ['azure-devops']);
+  });
+
+  it('Scenario: Given saved rows, when the Azure DevOps organizations are named, then each usable one is, the default first, and none at all is told from no Azure DevOps one', () => {
+    const azure = (organization, more) =>
+      row(organization, 'azure-devops', { organization, ...more });
+    const github = row('g1', 'github', { organization: 'acme' });
+    assert.deepEqual(
+      azureOrganizations([
+        azure('contoso'),
+        azure('off', { enabled: false }),
+        azure('gone', { deletedAt: NOW }),
+        github,
+        azure('Contoso'),
+        azure('fabrikam', { isDefault: true }),
+      ]),
+      ['fabrikam', 'contoso'],
+    );
+    assert.deepEqual(azureOrganizations([github]), []);
+    assert.equal(azureOrganizations([azure('off', { enabled: false })]), null);
   });
 
   it('Scenario: Given two GitHub Apps on github.com installed on different accounts, when handed over, then both go, each scoped to its account', async () => {

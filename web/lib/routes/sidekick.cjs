@@ -11,9 +11,14 @@
  * set holds an AVIT it could reach. Closing selected AVITs names them by number, so only those count; closing every
  * match of a query, or reversing a closure (by record ID), could reach any AVIT on the configured instance.
  *
- * Every Sidekick child gets the Workbench's source-control hand-off (integrations.scmCredentials(),
- * scm-handoff.cjs) in its environment, resolved for that run, and its error and log lines are redacted of
- * the handed tokens. An injected integrations.sidekickCli receives it as a fourth argument, { env }.
+ * A Sidekick child that may ask a source gets the Workbench's source-control hand-off
+ * (integrations.scmCredentials(), scm-handoff.cjs) in its environment, resolved for that run, and its error
+ * and log lines are redacted of the handed tokens. An injected integrations.sidekickCli receives the
+ * hand-off as a fourth argument, { env }.
+ *
+ * The list of Azure DevOps organizations needs names only, and every member and a signed-out page may read
+ * it. So no secret is opened, minted or received for it: the names come from
+ * integrations.sourceOrganizations() (null: no saved connection, so the CLI names its own sign-ins).
  */
 
 const crypto = require('node:crypto');
@@ -21,7 +26,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { handle, HttpError } = require('../http.cjs');
-const { NO_HANDOFF } = require('../scm-handoff.cjs');
+const { NO_HANDOFF, handoffFor } = require('../scm-handoff.cjs');
 const servicenow = require('../servicenow.cjs');
 const {
   createManualWrites,
@@ -60,14 +65,15 @@ function registerSidekickRoutes(
 ) {
   const pythonCli = require('../python-cli.cjs');
   const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
+  const sourceOrganizations = integrations.sourceOrganizations || (async () => null);
   /**
-   * Run a Sidekick command with this run's hand-off; its error and log lines are redacted of the tokens.
-   * organization is what a job was started for; a command that answers at once is for what is open now.
+   * The hand-off of one command. organization is what a job was started for; a command that answers at
+   * once is for what is open now.
    */
-  async function run(args, input, onLine, organization) {
-    const scm = LOCAL_COMMANDS.has(args[0])
-      ? NO_HANDOFF
-      : await scmCredentials({ work: organization });
+  const handoffOf = async ([command], organization) =>
+    LOCAL_COMMANDS.has(command) ? NO_HANDOFF : scmCredentials({ work: organization });
+  /** Run a Sidekick command with its hand-off; its error and log lines are redacted of the tokens. */
+  async function run(args, input, onLine, scm) {
     const redacting = onLine
       ? (event, child) =>
           onLine(
@@ -148,10 +154,21 @@ function registerSidekickRoutes(
     });
   }
 
-  async function call(args, input) {
-    const result = await run(args, input);
+  async function call(args, input, scm) {
+    const result = await run(args, input, undefined, scm ?? (await handoffOf(args)));
     if (result.code !== 0) throw new HttpError(result.error || 'Sidekick command failed', 400);
     return result.json;
+  }
+
+  /** The configured organizations as the CLI names them, then those of the saved connections. */
+  async function organizations() {
+    const connected = await sourceOrganizations();
+    // The empty hand-off keeps the CLI from naming the sign-ins it has itself on this computer.
+    const scm = connected ? handoffFor([], { only: true }) : NO_HANDOFF;
+    const answer = await call(['orgs'], undefined, scm);
+    if (!connected?.length) return answer;
+    const names = [...new Set([...(answer?.organizations ?? []), ...connected])];
+    return { ...answer, organizations: names, default: names[0] };
   }
 
   /** A job of the scope shown now (work-scope.cjs). */
@@ -208,7 +225,7 @@ function registerSidekickRoutes(
       }
     };
     const jobArgs = [...args, '--cancel-file', cancelFile];
-    const execute = () => run(jobArgs, input, onLine, organization);
+    const execute = async () => run(jobArgs, input, onLine, await handoffOf(jobArgs, organization));
     runningJobs++;
     const ended = work.track(organization, () => cancel(job));
     Promise.resolve()
@@ -275,7 +292,7 @@ function registerSidekickRoutes(
   // ── Reads ────────────────────────────────────────────────────────────────
   app.get(
     '/api/sidekick/orgs',
-    handle(() => call(['orgs'])),
+    handle(() => organizations()),
   );
   app.get(
     '/api/sidekick/loadouts',

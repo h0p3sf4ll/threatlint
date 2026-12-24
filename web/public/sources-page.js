@@ -816,8 +816,10 @@
     document.addEventListener('threatlint:source-activated', event => {
       void refreshConnections(event.detail?.connectionId);
     });
-    // The desktop asked no source while nobody was signed in (shared-library.js).
+    // The desktop asked no source while nobody was signed in (shared-library.js), and an organization's
+    // sources were disconnected at the sign-out: what was listed before is listed again once it shows.
     document.addEventListener('threatlint:signed-in', () => {
+      scm.initialized = false;
       if (!$('view-sources').hidden) listOnce();
     });
     $('scm-add-connection').addEventListener('click', () => {
@@ -851,7 +853,7 @@
     $('scm-branch').addEventListener('change', syncSourceControls);
     $('scm-checkout').addEventListener('click', checkout);
   }
-  // operations.js lists the connections the first time Sources is shown.
+  // operations.js lists the connections the first time Sources is shown, and the first after a sign-in.
   function listOnce() {
     if (!scm.initialized && !scm.refreshing) void refreshConnections();
   }

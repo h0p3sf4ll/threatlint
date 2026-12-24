@@ -11,7 +11,11 @@ const fs = require('node:fs');
 const { describe, it } = require('node:test');
 const { createSourceManagers } = require('../lib/scm.cjs');
 const { SCM_CREDENTIALS_ENV } = require('../lib/scm-handoff.cjs');
-const { OCTOCAT } = require('./helpers/supabase-auth-stub.cjs');
+const {
+  createOrganizationConnections,
+} = require('../lib/shared-library/organization-connections.cjs');
+const { OCTOCAT, ALICE_GITHUB } = require('./helpers/supabase-auth-stub.cjs');
+const { until } = require('./helpers/organizations-computer.cjs');
 const { credentialService, noService } = require('./helpers/credential-service.cjs');
 const { BASE, MARKER, inAcme } = require('./helpers/organization-workbench.cjs');
 
@@ -127,12 +131,48 @@ describe('Feature: source control with the organization’s connection', () => {
   });
 });
 
+describe('Feature: the names of the Azure DevOps organizations, for Sidekick', () => {
+  for (const role of ['analyst', 'viewer'])
+    it(`Scenario: Given Acme with an Azure DevOps token, when a member who is ${role} opens Sidekick, then the names are listed, and no token is opened, handed over or recorded as received`, async t => {
+      const handed = [];
+      const sidekickCli = async (args, _input, _onLine, { env }) => {
+        handed.push([args, JSON.parse(env[SCM_CREDENTIALS_ENV]).connections]);
+        return { code: 0, json: { organizations: ['fabrikam'], default: 'fabrikam' } };
+      };
+      const here = await connected(t, { integrations: { sidekickCli } });
+      const azure = await here.aliceSaves(
+        {
+          ...{ provider: 'azure-devops', name: 'Azure' },
+          fields: { organization: 'contoso', signIn: 'pat' },
+        },
+        { token: here.sealed },
+      );
+      await here.as(role);
+      here.served.length = 0;
+      const { status, body } = await here.api('/api/sidekick/orgs');
+      assert.equal(status, 200, JSON.stringify(body));
+      assert.deepEqual(body, { organizations: ['fabrikam', 'contoso'], default: 'fabrikam' });
+      assert.deepEqual(handed, [[['orgs'], []]]);
+      assert.deepEqual([here.served, here.receivers(azure), here.services], [[], [], []]);
+    });
+});
+
 describe('Feature: a review set reads repositories with the organization’s connections only', () => {
-  /** A DefectDojo set in `here`, whose checkout fails: what the CLI was handed, and what the page was told. */
-  async function reviewed(t, prepare = () => {}) {
+  /**
+   * A DefectDojo set in `here`, whose checkout fails: what the CLI was handed, and what the page was told.
+   * With `meanwhile` the set is one by filter, and that happens while it searches; told is then what
+   * the octocat reads of it once they are back in Acme.
+   */
+  async function reviewed(t, prepare = () => {}, meanwhile = null) {
     const handed = [];
+    let isSearching = false;
+    const found = Promise.withResolvers();
     const threatlintCli = async ([, command, ...args], { env } = {}) => {
       if (command === 'fetch') {
+        if (meanwhile) {
+          isSearching = true;
+          await found.promise;
+        }
         fs.writeFileSync(args[args.indexOf('-o') + 1], '## DOJO-1 — finding\n');
         return { code: 0, stdout: '', stderr: '' };
       }
@@ -144,15 +184,78 @@ describe('Feature: a review set reads repositories with the organization’s con
       THREATLINT_DOJO_URL: 'https://dojo.example.test',
       THREATLINT_DOJO_TOKEN: 'synthetic',
     };
-    const here = await connected(t, { integrations: { threatlintCli }, env });
+    const here = await connected(t, { integrations: { threatlintCli }, env, requireSignIn: true });
     await prepare(here);
     here.served.length = 0;
-    const events = await here.harness.run(await here.harness.connect(), {
+    const start = {
       ...{ action: 'run_scanner_batch', tool: 'dojo', provider: 'lmstudio', model: 'fixture' },
-      ...{ references: 'DOJO-1', organization: here.acme.id },
-    });
-    return { here, handed, told: JSON.stringify(events) };
+      ...(meanwhile ? { filter: { product: 1 } } : { references: 'DOJO-1' }),
+      organization: here.acme.id,
+    };
+    const { harness } = here;
+    if (!meanwhile) {
+      const events = await harness.run(await harness.connect(), start);
+      return { here, handed, told: JSON.stringify(events) };
+    }
+    (await harness.connect()).send(JSON.stringify(start));
+    await until(() => isSearching, 'the search');
+    await meanwhile(here);
+    found.resolve();
+    const { reviewSets } = harness.workbench;
+    await until(() => reviewSets.list().every(set => set.status !== 'running'), 'its end');
+    await here.signOut();
+    await here.signIn();
+    await here.open(here.acme);
+    const [{ runId }] = reviewSets.list();
+    const replay = await harness.run(
+      await harness.connect(),
+      { action: 'scanner_batch_attach', runId },
+      { terminal: ['scanner_batch_replay'] },
+    );
+    return { here, handed, told: JSON.stringify(replay) };
   }
+
+  const signsOut = here => here.signOut();
+  const aliceTakesOver = async here => {
+    await here.signOut();
+    await here.signIn(ALICE_GITHUB);
+    await here.open(here.acme);
+  };
+  for (const [what, meanwhile, said] of [
+    ['its person signs out', signsOut, /No organization is open any more/],
+    [
+      'Alice signs in instead and opens Acme too',
+      aliceTakesOver,
+      /Somebody else is signed in than when this started/,
+    ],
+  ])
+    it(`Scenario: Given a set that still searches, when ${what}, then it ends with the reason, and no token is opened or received by anybody`, async t => {
+      const { here, handed, told } = await reviewed(t, undefined, meanwhile);
+      assert.match(told, said);
+      assert.deepEqual([handed, here.served, here.receivers(here.github)], [[], [], []]);
+    });
+
+  it('Scenario: Given connections that were listed, when somebody else signs in before one is opened, then it is not opened', async () => {
+    const used = [];
+    const acme = { project: 'p', githubId: '1', org: 'acme' };
+    let scope = acme;
+    const connections = createOrganizationConnections({
+      configuration: {
+        list: async () => [{ id: 'c1', kind: 'scm', enabled: true, secrets: [{}] }],
+        use: async (...args) => used.push(args),
+      },
+      open: () => ({ id: 'acme', name: 'Acme' }),
+      scope: () => scope,
+    });
+    // Work that names its scope, and a request that is for whichever is open.
+    for (const work of [acme, undefined]) {
+      scope = acme;
+      const [row] = await connections.rows({ kind: 'scm', purpose: 'checkout', work });
+      scope = { ...acme, githubId: '2' };
+      await assert.rejects(row.open(), { status: 409, code: 'organization_changed' });
+    }
+    assert.deepEqual(used, []);
+  });
 
   it('Scenario: Given a saved GitHub token, when a checkout runs, then the CLI gets it and nothing else', async t => {
     const { here, handed, told } = await reviewed(t);

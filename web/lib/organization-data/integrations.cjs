@@ -33,7 +33,8 @@
  *   received    [{ login, leftAt, secrets: [{ id, name, label, receivedAt }] }]: the people who are no
  *               longer members, and the secrets still saved here that their computer received (id and
  *               name are the connection's). They have to be replaced at the service. For an
- *               administrator; empty for the others
+ *               administrator; empty for the others. null when the project cannot say, because it
+ *               took 0005 before that list was part of it
  *   setting     a row of ORGANIZATION_SETTINGS (settings.cjs) and { id, value, setBy, setAt }
  *
  * form is what the connection dialog sends (integration-providers.cjs checkedConnection()), with the id
@@ -88,10 +89,13 @@ const labelOf = (rows, name) => rows.find(row => row.name === name)?.label ?? na
 /** Whether the project has no credential service, or one without a usable key. */
 const isServiceMissing = error => ['NOT_FOUND', 'http_404', 'not_configured'].includes(error?.code);
 
+/** Whether the project does not know the function that was called: it has no, or an older, migration. */
+const isFunctionMissing = error => error?.code === 'PGRST202';
+
 /** The HttpError for a refusal that says something of its own about a connection or setting, or error. */
 function toldAs(error, { name }) {
-  // The project does not know the function: it has 0004 without 0005, and trying again does not help.
-  if (error?.code === 'PGRST202')
+  // The project has 0004 without 0005, and trying again does not help.
+  if (isFunctionMissing(error))
     return refusal(
       'This library cannot keep connections yet. The library owner has to update it.',
       409,
@@ -270,11 +274,25 @@ function createOrganizationIntegrations() {
     const told = work => work.catch(error => Promise.reject(toldAs(error, place)));
     const call = (called, args) => told(place.call(called, args));
 
+    /**
+     * The people who left and what their computers received, or null from a project with an earlier
+     * 0005, which has all the rest: its connections and settings stay readable.
+     */
+    async function receivers() {
+      if (!canChange) return [];
+      try {
+        return (await place.call('received_secrets')).people;
+      } catch (error) {
+        if (isFunctionMissing(error)) return null;
+        throw toldAs(error, place);
+      }
+    }
+
     /** What the project answers: { integrations, memberSince, settings, people, savesSecrets }. */
     async function load() {
       const { integrations, memberSince } = await call('integrations');
       const { settings } = await call('organization_settings');
-      const { people } = canChange ? await call('received_secrets') : { people: [] };
+      const people = await receivers();
       const savesSecrets = canChange ? await place.credentials.ready() : true;
       return { integrations, memberSince, settings, people, savesSecrets };
     }
@@ -320,7 +338,7 @@ function createOrganizationIntegrations() {
         organization: {
           ...{ id: org, name, role, canChange, savesSecrets },
           moved: moved.map(({ id, at, text }) => ({ id, at, text })),
-          received: people.map(shownReceiver),
+          received: people?.map(shownReceiver) ?? null,
         },
         connections: integrations.map(shownConnection),
         providers: ORGANIZATION_PROVIDERS,

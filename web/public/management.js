@@ -1301,6 +1301,11 @@
       );
     }
   });
+  // The desktop goes on with this page after its person has signed in again (shared-library.js). A
+  // step that was refused as the sign-in ended left a reason in place of the members.
+  document.addEventListener('threatlint:signed-in', () => {
+    if (!$('view-settings').hidden && state.category === 'access') void loadAccess();
+  });
   document.addEventListener('threatlint:settings-section', event => {
     chooseCategory(settingsCategoryFor(event.detail.section));
     void openSection(event.detail.section);

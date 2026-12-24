@@ -282,6 +282,33 @@ describe('Feature: the words of a history', () => {
   });
 });
 
+describe('Feature: a project that took migration 0005 before it had the list of tokens to replace', () => {
+  const RECEIVED = callName('threatlint_received_secrets');
+
+  it('Scenario: Given an administrator there, when they read, save and remove, then all of it works, and only that list is said to be missing', async t => {
+    const { api, save, set, remove, stub } = await inAcme(t);
+    stub.failures[RECEIVED] = () => ({
+      ...{ status: 404, body: { code: 'PGRST202', message: 'Could not find the function' } },
+    });
+    const saved = await save({ token: MARKER });
+    const [{ id }] = saved.body.connections;
+    for (const answer of [saved, await api(BASE), await set('aws_region', 'us-east-1')]) {
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      assert.deepEqual(
+        [answer.body.connections.length, answer.body.organization.received],
+        [1, null],
+      );
+    }
+    assert.deepEqual((await remove(id)).body.connections, []);
+  });
+
+  it('Scenario: Given a project that has the list and fails to answer it, when an administrator reads, then the failure is told', async t => {
+    const { api, stub } = await inAcme(t);
+    stub.failures[RECEIVED] = () => ({ status: 503, body: {} });
+    assert.equal((await api(BASE)).status, 503);
+  });
+});
+
 describe('Feature: the organization’s connections, as an analyst or viewer', () => {
   for (const role of ['analyst', 'viewer'])
     it(`Scenario: Given a member who is ${role}, when they read and try to change, then they see what everyone sees, and no change or secret leaves this computer`, async t => {

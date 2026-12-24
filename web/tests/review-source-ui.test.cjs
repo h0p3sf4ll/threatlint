@@ -112,7 +112,8 @@ describe('Feature: the repository picker draws the selection and applies a choic
     const fetch = async (url, options) => {
       const body = options.body ? JSON.parse(options.body) : null;
       requests.push({ method: options.method, url, ...(body ? { body } : {}) });
-      if (url === '/api/scm/connections') return response(connections);
+      if (url === '/api/scm/connections')
+        return response(typeof connections === 'function' ? connections() : connections);
       if (url.includes('/repositories?')) return response({ repositories, hasMore: false });
       if (url.includes('/branches?')) return response({ branches, hasMore: false });
       if (refuse.includes(body.branch)) {
@@ -335,6 +336,35 @@ describe('Feature: the repository picker draws the selection and applies a choic
     assert.equal(p.find('picker').hidden, false);
     assert.equal(gets(p).filter(url => url === '/api/scm/connections').length, 1);
   });
+
+  for (const isOpen of [true, false])
+    it(`Scenario: Given ${isOpen ? 'an open' : 'a closed'} picker with a source of Acme, when its person signs out and in again, then the accounts are listed anew ${isOpen ? 'at once' : 'when it opens next'}, once, and the old source is not used`, async () => {
+      let id = 'c1';
+      const connections = () => [{ id, provider: 'github', account: 'acme', connected: true }];
+      const p = picker({ connections, desktopStatus: { state: 'signed_in' } });
+      const targets = [checkout('s1', 'acme/web', 'main')];
+      p.document.addEventListener('threatlint:request-context', () => p.publish({ targets }));
+      p.publish({ targets });
+      p.find('toggle').click();
+      await settle(2);
+      assert.equal(p.find('connection').value, 'connection:c1');
+      if (!isOpen) p.find('toggle').click();
+      // The sign-out disconnected c1; the same saved source gets another session.
+      id = 'c2';
+      const since = p.requests.length;
+      p.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+      await settle(2);
+      if (!isOpen) {
+        assert.equal(p.requests.length, since);
+        p.find('toggle').click();
+        await settle(2);
+      }
+      assert.deepEqual(gets(p).slice(since), [
+        '/api/scm/connections',
+        '/api/scm/connections/c2/repositories?page=1',
+      ]);
+      assert.equal(p.find('connection').value, 'connection:c2');
+    });
 
   it('Scenario: Given the desktop, whose sign-in status could not be read, when the page is ready, then the picker opens and asks for the accounts', async () => {
     const p = picker({ desktopStatus: null });

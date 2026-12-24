@@ -497,6 +497,32 @@ describe('Feature: the desktop starts nothing while nobody is signed in', () => 
     await c.harness.createWorkspace('own');
   });
 
+  it('Scenario: Given a saved Azure DevOps token, when the Sidekick page loads signed out, then it gets the names, and the token is not handed to the CLI', async t => {
+    const handed = [];
+    const c = await computer(t, {
+      requireSignIn: true,
+      sourceManagers: { list: () => [], connect: async () => ({ id: 's-1' }), disconnect() {} },
+      integrations: {
+        fetchImpl: async () => Response.json({}),
+        sidekickCli: async (_args, _input, _onLine, { env }) => {
+          handed.push(env);
+          return { code: 0, json: { organizations: [], default: '' } };
+        },
+      },
+    });
+    await c.signIn(OCTOCAT);
+    const saved = await c.harness.api('/api/management/connections/connect', {
+      ...{ provider: 'azure-devops', kind: 'scm', name: 'Azure', organization: 'contoso' },
+      ...{ signIn: 'pat', token: 'fixture-pat' },
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    await c.signOut();
+    const { status, body } = await c.harness.api('/api/sidekick/orgs');
+    assert.deepEqual([status, body], [200, { organizations: ['contoso'], default: 'contoso' }]);
+    assert.equal(handed.length, 1);
+    assert.doesNotMatch(JSON.stringify(handed), /fixture-pat/);
+  });
+
   it('Scenario: Given a review that runs, when its person signs out, then it goes on and can be stopped, and nothing new starts until they sign in again', async t => {
     const { calls, provider } = endless();
     const c = await computer(t, { requireSignIn: true, runProvider: provider });

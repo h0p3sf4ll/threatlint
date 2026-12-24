@@ -661,9 +661,11 @@
     },
     "threatlint:signed-in": {
       "kind": "notice",
-      "summary": "On the desktop, the person whose sign-in ended while the app was open has signed in again, and the page goes on as it was. workbench-reports.js reads its lists again, and the source pickers list the accounts that were not asked while nobody was signed in.",
+      "summary": "On the desktop, the person whose sign-in ended while the app was open has signed in again, and the page goes on as it was. workbench-reports.js reads its lists again, organization-decisions.js the shared decisions and management.js the members, when they show. The source pages list their accounts again: none was asked while nobody was signed in, and those of an organization were disconnected at the sign-out.",
       "dispatchers": ["shared-library.js"],
       "listeners": [
+        "management.js",
+        "organization-decisions.js",
         "review-source.js",
         "sources-page.js",
         "two-shell.js",

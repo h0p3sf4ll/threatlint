@@ -820,12 +820,13 @@
       if (shared.connections) renderSources();
       render();
     });
-    // An open picker whose accounts could not be listed while nobody was signed in lists them now.
-    document.addEventListener('threatlint:signed-in', () => {
-      if (state.open && !shared.loading) void refreshConnections(false);
-    });
+    /** Lists the accounts again: now when the picker is open, else when it opens next. */
+    function listAgain() {
+      state.opened = state.open;
+      if (state.open) void refreshConnections(false);
+    }
     render();
-    return { open: () => setOpen(true) };
+    return { listAgain };
   }
 
   document.addEventListener('threatlint:context', event => {
@@ -837,12 +838,16 @@
       initialized: !!detail.initialized,
     };
   });
-  // The picker that opens by itself waited for the sign-in: the context is told once more.
+  const mounted = [];
+  // Nobody was signed in until now: no account could be listed meanwhile, and those of an organization
+  // were disconnected at the sign-out. The picker that opens by itself waited for this too: the context
+  // is told once more.
   document.addEventListener('threatlint:signed-in', () => {
     signedIn = true;
+    Object.assign(shared, { connections: null, loading: null });
+    for (const picker of mounted) picker.listAgain();
     emit('threatlint:request-context');
   });
-  const mounted = [];
   function wire() {
     for (const root of document.querySelectorAll('[data-review-source]'))
       mounted.push(mount(root, { multiple: root.dataset.reviewSource === 'multiple' }));

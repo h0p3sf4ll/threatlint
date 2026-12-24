@@ -186,6 +186,7 @@ describe('Feature: createManagement builds the page without side effects', () =>
     assert.deepEqual(page.listeners.slice(before), [
       'threatlint:member-removed',
       'threatlint:view',
+      'threatlint:signed-in',
       'threatlint:settings-section',
       'threatlint:context',
       'threatlint:ticket-create',

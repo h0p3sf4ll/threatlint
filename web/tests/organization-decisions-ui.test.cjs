@@ -5,6 +5,7 @@
 // made it and when, its history, and what changes by itself when a colleague decides. The server's
 // answers are those of organization-decisions.test.cjs.
 
+const vm = require('node:vm');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
@@ -200,6 +201,36 @@ describe('Feature: every list of findings shows the newest shared decision', () 
     other.live.decided.down = null;
     await other.again();
     assert.equal(note(other).hidden, true);
+  });
+
+  it('Scenario: Given the reader open as the sign-in ends, when time passes signed out and the same person signs in again, then nothing is asked meanwhile, and then the decisions are read and no refusal stays', async t => {
+    const page = await acmePage();
+    const { decided } = page.live;
+    let state = 'signed_in';
+    page.window.ThreatlintSharedLibrary = { status: () => ({ state }), api: async () => ({}) };
+    let now = Date.now();
+    t.mock.method(vm.runInContext('Date', page.context), 'now', () => now);
+    /** How often the project's decisions are asked for when the window takes the focus an hour later. */
+    const askedOnFocus = async () => {
+      const before = asked(page, '/api/organization/').length;
+      now += 3_600_000;
+      page.window.dispatchEvent(new Event('focus'));
+      await page.flush();
+      return asked(page, '/api/organization/').length - before;
+    };
+    assert.equal(await askedOnFocus(), 1);
+    // The library ended the sign-in, and the reader is the first to be refused.
+    decided.down = { error: 'The open organization has changed. Load the page again.' };
+    await page.openTheirs();
+    assert.match(page.card(), /The open organization has changed/);
+    state = 'signed_out';
+    assert.equal(await askedOnFocus(), 0);
+    decided.down = null;
+    state = 'signed_in';
+    page.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+    await page.flush();
+    assert.doesNotMatch(page.card(), /The open organization has changed/);
+    assert.match(page.card(), /Decided: TRUE POSITIVE/);
   });
 
   it('Scenario: Given no organization open, when the page is shown, then no decision is asked for', async () => {

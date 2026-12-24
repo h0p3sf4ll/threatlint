@@ -222,10 +222,17 @@
       list.append(node('li', '', `${name}: ${label}, received${dayOf(receivedAt)}`));
     return list;
   }
+  const CANNOT_LIST =
+    'This library cannot list the tokens that the computers of former members received. The library owner has to update it.';
+  /** The library's migration 0005 is older than this list: the server answers null then. */
+  const cannotList = () => current()?.received === null;
   /** For administrators: each saved secret that somebody who is no longer a member received. */
   function renderReceived() {
     const people = current()?.received || [];
-    $('organization-received').hidden = !people.length;
+    $('organization-received').hidden = !people.length && !cannotList();
+    $('organization-received-about').hidden = cannotList();
+    $('organization-received-unknown').hidden = !cannotList();
+    $('organization-received-unknown').textContent = cannotList() ? CANNOT_LIST : '';
     $('organization-received-list').replaceChildren(
       ...people.map(({ login, leftAt, secrets }) => {
         const entry = node('li');
@@ -265,6 +272,10 @@
     if (answer.organization?.id !== organization) return;
     take(answer);
     renderConnections();
+    if (cannotList()) {
+      show(node('p', '', CANNOT_LIST));
+      return;
+    }
     const left = current().received?.find(({ login }) => login === member.login);
     if (left)
       show(
