@@ -8,7 +8,15 @@
  */
 
 const { analyzeResponse } = require('../runtime.cjs');
-const { clip, checkPath, norm, stripTags, cweOf, dateOf } = require('./vocabulary.cjs');
+const {
+  clip,
+  checkPath,
+  norm,
+  stripTags,
+  cweOf,
+  dateOf,
+  savedWithin,
+} = require('./vocabulary.cjs');
 const { describeSecret, redactText, splitHttp, redactHttp } = require('./redaction.cjs');
 const { descendants, child, textOf } = require('../xml.cjs');
 
@@ -188,7 +196,7 @@ function invictiFinding({
   };
 }
 
-function parseInvictiXml(root) {
+function parseInvictiXml(root, kept = savedWithin()) {
   const target = child(root, 'target');
   const findings = descendants(root, 'vulnerability').map(node => {
     const request = child(node, 'http-request', 'httprequest'),
@@ -199,32 +207,34 @@ function parseInvictiXml(root) {
     const vulnerable = (child(request, 'parameters')?.children || []).find(item =>
       /^true$/i.test(item.attrs.vulnerable || textOf(item, 'vulnerable')),
     );
-    return invictiFinding({
-      id: textOf(node, 'LookupId', 'lookup-id', 'id', 'issue-id') || node.attrs.id,
-      name: textOf(node, 'name', 'title'),
-      type: textOf(node, 'type'),
-      severity: textOf(node, 'severity'),
-      certainty: textOf(node, 'certainty'),
-      confirmed: textOf(node, 'confirmed') || node.attrs.confirmed,
-      url: textOf(node, 'url'),
-      method: textOf(request, 'method'),
-      parameter:
-        textOf(node, 'vulnerableparameter', 'vulnerable-parameter', 'parameter') ||
-        vulnerable?.attrs.name ||
-        textOf(vulnerable, 'name'),
-      request: textOf(request, 'content') || textOf(node, 'rawrequest', 'raw-request'),
-      response: textOf(response, 'content') || textOf(node, 'rawresponse', 'raw-response'),
-      classification,
-      remediation: textOf(
-        node,
-        'remedial-procedure',
-        'remedial-actions',
-        'remedy',
-        'remediation',
-        'actions-to-take',
-      ),
-      description: textOf(node, 'description', 'impact'),
-    });
+    return kept(
+      invictiFinding({
+        id: textOf(node, 'LookupId', 'lookup-id', 'id', 'issue-id') || node.attrs.id,
+        name: textOf(node, 'name', 'title'),
+        type: textOf(node, 'type'),
+        severity: textOf(node, 'severity'),
+        certainty: textOf(node, 'certainty'),
+        confirmed: textOf(node, 'confirmed') || node.attrs.confirmed,
+        url: textOf(node, 'url'),
+        method: textOf(request, 'method'),
+        parameter:
+          textOf(node, 'vulnerableparameter', 'vulnerable-parameter', 'parameter') ||
+          vulnerable?.attrs.name ||
+          textOf(vulnerable, 'name'),
+        request: textOf(request, 'content') || textOf(node, 'rawrequest', 'raw-request'),
+        response: textOf(response, 'content') || textOf(node, 'rawresponse', 'raw-response'),
+        classification,
+        remediation: textOf(
+          node,
+          'remedial-procedure',
+          'remedial-actions',
+          'remedy',
+          'remediation',
+          'actions-to-take',
+        ),
+        description: textOf(node, 'description', 'impact'),
+      }),
+    );
   });
   const url = textOf(target, 'url') || textOf(root, 'url');
   return {
@@ -237,7 +247,7 @@ function parseInvictiXml(root) {
   };
 }
 
-function parseInvictiJson(document) {
+function parseInvictiJson(document, kept = savedWithin()) {
   const target = get(document, 'Target') || {};
   const findings = invictiList(document)
     .filter(item => item && typeof item === 'object')
@@ -261,23 +271,26 @@ function parseInvictiJson(document) {
         typeof response === 'string'
           ? response
           : (get(response, 'Content', 'Raw') ?? get(item, 'RawResponse'));
-      return invictiFinding({
-        id: get(item, 'LookupId', 'Id', 'IssueId'),
-        name: get(item, 'Name', 'Title'),
-        type: get(item, 'Type'),
-        severity: get(item, 'Severity'),
-        certainty: get(item, 'Certainty'),
-        confirmed: get(item, 'Confirmed', 'IsConfirmed'),
-        url: get(item, 'Url'),
-        method: get(request, 'Method'),
-        parameter:
-          get(item, 'VulnerableParameter', 'Parameter') || (vulnerable && get(vulnerable, 'Name')),
-        request: rawRequest,
-        response: rawResponse,
-        classification,
-        remediation: get(item, 'RemedialProcedure', 'RemedialActions', 'Remedy', 'Remediation'),
-        description: get(item, 'Description', 'Impact'),
-      });
+      return kept(
+        invictiFinding({
+          id: get(item, 'LookupId', 'Id', 'IssueId'),
+          name: get(item, 'Name', 'Title'),
+          type: get(item, 'Type'),
+          severity: get(item, 'Severity'),
+          certainty: get(item, 'Certainty'),
+          confirmed: get(item, 'Confirmed', 'IsConfirmed'),
+          url: get(item, 'Url'),
+          method: get(request, 'Method'),
+          parameter:
+            get(item, 'VulnerableParameter', 'Parameter') ||
+            (vulnerable && get(vulnerable, 'Name')),
+          request: rawRequest,
+          response: rawResponse,
+          classification,
+          remediation: get(item, 'RemedialProcedure', 'RemedialActions', 'Remedy', 'Remediation'),
+          description: get(item, 'Description', 'Impact'),
+        }),
+      );
     });
   const url = typeof target === 'object' ? get(target, 'Url') || '' : String(target);
   return {
@@ -348,8 +361,31 @@ function mobsfFiles(files) {
   }));
 }
 
+const MAX_SECRET_KEY = 120;
+/**
+ * The key and value of a `"key" = "value"` entry, the quotes optional, else ['value', entry]. Without a regular
+ * expression for the whole entry, which would try each split of a long run of spaces.
+ */
+function secretPair(entry) {
+  const whole = ['value', entry];
+  const at = entry.search(/[:=]/);
+  if (at < 1) return whole;
+  const name = entry.slice(0, at);
+  const quoted = name.trim();
+  const key = quoted.replace(/^"/, '').replace(/"$/, '');
+  if (key.length > MAX_SECRET_KEY || key.includes('"')) return whole;
+  if (!key && (quoted === '""' || quoted === name)) return whole; // no space that could be the key
+  const value = entry
+    .slice(at + 1)
+    .trimStart()
+    .replace(/^"/, '')
+    .trimEnd()
+    .replace(/"$/, '');
+  return [key, value];
+}
+
 /** One finding per MobSF issue; passing checks ("secure"/"good") are not issues and are left out. */
-function parseMobsf(report) {
+function parseMobsf(report, kept = savedWithin()) {
   const type = norm(report.app_type || report.file_name?.split('.').pop() || '');
   const platform =
     report.bundle_id !== undefined || ['ipa', 'ios', 'zip'].includes(type)
@@ -358,6 +394,7 @@ function parseMobsf(report) {
         ? 'Windows'
         : 'Android';
   const findings = [];
+  const add = finding => findings.push(kept(mobsfFinding(finding)));
   const code =
     report.code_analysis?.findings && typeof report.code_analysis.findings === 'object'
       ? report.code_analysis.findings
@@ -371,36 +408,32 @@ function parseMobsf(report) {
       (!meta.description && !meta.severity)
     )
       continue;
-    findings.push(
-      mobsfFinding({
-        id: rule,
-        title: meta.title || meta.description?.split(/[.\n]/)[0] || rule,
-        severity: meta.severity,
-        description: meta.description,
-        cwe: meta.cwe,
-        owasp: meta['owasp-mobile'] || meta.owasp,
-        masvs: meta.masvs,
-        files: mobsfFiles(item.files),
-      }),
-    );
+    add({
+      id: rule,
+      title: meta.title || meta.description?.split(/[.\n]/)[0] || rule,
+      severity: meta.severity,
+      description: meta.description,
+      cwe: meta.cwe,
+      owasp: meta['owasp-mobile'] || meta.owasp,
+      masvs: meta.masvs,
+      files: mobsfFiles(item.files),
+    });
   }
   const manifestFile = platform === 'iOS' ? 'Info.plist' : 'AndroidManifest.xml';
   for (const item of listOf(report.manifest_analysis, 'manifest_findings')) {
     const severity = item?.severity || item?.stat;
     if (!item || typeof item !== 'object' || skipped(severity)) continue;
     const component = Array.isArray(item.component) ? item.component.join(', ') : '';
-    findings.push(
-      mobsfFinding({
-        id: `manifest:${item.rule || slug(item.title)}`,
-        title: item.title,
-        severity,
-        description: [item.description || item.desc, component && `Components: ${component}`]
-          .filter(Boolean)
-          .join('\n'),
-        location: manifestFile,
-        files: [{ path: manifestFile, lines: [] }],
-      }),
-    );
+    add({
+      id: `manifest:${item.rule || slug(item.title)}`,
+      title: item.title,
+      severity,
+      description: [item.description || item.desc, component && `Components: ${component}`]
+        .filter(Boolean)
+        .join('\n'),
+      location: manifestFile,
+      files: [{ path: manifestFile, lines: [] }],
+    });
   }
   const binary = report.binary_analysis;
   if (Array.isArray(binary)) {
@@ -408,34 +441,30 @@ function parseMobsf(report) {
       if (!entry || typeof entry !== 'object') continue;
       if (entry.issue || entry.title) {
         if (!skipped(entry.severity || entry.status))
-          findings.push(
-            mobsfFinding({
-              id: `binary:${slug(entry.issue || entry.title)}`,
-              title: entry.issue || entry.title,
-              severity: entry.severity || entry.status,
-              description: entry.description,
-              cwe: entry.cwe,
-              masvs: entry.masvs,
-            }),
-          );
+          add({
+            id: `binary:${slug(entry.issue || entry.title)}`,
+            title: entry.issue || entry.title,
+            severity: entry.severity || entry.status,
+            description: entry.description,
+            cwe: entry.cwe,
+            masvs: entry.masvs,
+          });
         continue;
       }
       checkPath(entry.name);
       for (const [check, result] of Object.entries(entry)) {
         if (!result || typeof result !== 'object' || !result.severity || skipped(result.severity))
           continue;
-        findings.push(
-          mobsfFinding({
-            id: `binary:${check}`,
-            title: `${check.replaceAll('_', ' ')} check failed in ${String(entry.name || 'binary')
-              .split('/')
-              .pop()}`,
-            severity: result.severity,
-            description: result.description,
-            files: entry.name ? [{ path: String(entry.name), lines: [] }] : [],
-            location: entry.name ? String(entry.name) : undefined,
-          }),
-        );
+        add({
+          id: `binary:${check}`,
+          title: `${check.replaceAll('_', ' ')} check failed in ${String(entry.name || 'binary')
+            .split('/')
+            .pop()}`,
+          severity: result.severity,
+          description: result.description,
+          files: entry.name ? [{ path: String(entry.name), lines: [] }] : [],
+          location: entry.name ? String(entry.name) : undefined,
+        });
       }
     }
   } else if (binary && typeof binary === 'object') {
@@ -443,17 +472,15 @@ function parseMobsf(report) {
       binary.findings && typeof binary.findings === 'object' ? binary.findings : {},
     )) {
       if (!item || typeof item !== 'object' || skipped(item.severity || item.status)) continue;
-      findings.push(
-        mobsfFinding({
-          id: `binary:${rule}`,
-          title: item.issue || item.title || rule,
-          severity: item.severity || item.status,
-          description: item.description || item.detailed_desc,
-          cwe: item.cwe,
-          owasp: item['owasp-mobile'],
-          masvs: item.masvs,
-        }),
-      );
+      add({
+        id: `binary:${rule}`,
+        title: item.issue || item.title || rule,
+        severity: item.severity || item.status,
+        description: item.description || item.detailed_desc,
+        cwe: item.cwe,
+        owasp: item['owasp-mobile'],
+        masvs: item.masvs,
+      });
     }
   }
   for (const [section, key, file] of [
@@ -463,15 +490,13 @@ function parseMobsf(report) {
     for (const item of listOf(report[section], key)) {
       if (!item || typeof item !== 'object' || skipped(item.severity)) continue;
       const scope = Array.isArray(item.scope) ? item.scope.join(', ') : '';
-      findings.push(
-        mobsfFinding({
-          id: `${section === 'network_security' ? 'network' : 'ats'}:${slug(item.issue || item.description)}`,
-          title: item.issue || item.description?.split(/[.\n]/)[0],
-          severity: item.severity || item.status,
-          description: [item.description, scope && `Scope: ${scope}`].filter(Boolean).join('\n'),
-          location: file,
-        }),
-      );
+      add({
+        id: `${section === 'network_security' ? 'network' : 'ats'}:${slug(item.issue || item.description)}`,
+        title: item.issue || item.description?.split(/[.\n]/)[0],
+        severity: item.severity || item.status,
+        description: [item.description, scope && `Scope: ${scope}`].filter(Boolean).join('\n'),
+        location: file,
+      });
     }
   }
   for (const [permission, item] of Object.entries(
@@ -482,25 +507,21 @@ function parseMobsf(report) {
       : {},
   )) {
     if (norm(item?.status) !== 'dangerous') continue;
-    findings.push(
-      mobsfFinding({
-        id: `permission:${permission}`,
-        title: `Dangerous permission: ${permission}`,
-        severity: 'dangerous',
-        description: [item.info, item.description].filter(Boolean).join('\n'),
-        location: manifestFile,
-        files: [{ path: manifestFile, lines: [] }],
-      }),
-    );
+    add({
+      id: `permission:${permission}`,
+      title: `Dangerous permission: ${permission}`,
+      severity: 'dangerous',
+      description: [item.info, item.description].filter(Boolean).join('\n'),
+      location: manifestFile,
+      files: [{ path: manifestFile, lines: [] }],
+    });
   }
   for (const entry of Array.isArray(report.secrets) ? report.secrets : []) {
     // Only the key name, length, and character class of a secret are kept.
     let key = 'value',
       value = '';
     if (typeof entry === 'string') {
-      const match = /^\s*"?([^"=:]{1,120}?)"?\s*[:=]\s*"?([\s\S]*?)"?\s*$/.exec(entry);
-      if (match) [, key, value] = match;
-      else value = entry;
+      [key, value] = secretPair(entry);
     } else if (entry && typeof entry === 'object') {
       const pair = Object.entries(entry)[0] || [];
       [key, value] = [pair[0] || 'value', String(pair[1] ?? '')];
@@ -510,17 +531,15 @@ function parseMobsf(report) {
         .trim()
         .replace(/[^\w.-]/g, '_')
         .slice(0, 80) || 'value';
-    findings.push(
-      mobsfFinding({
-        id: `secret:${key}`,
-        title: `Possible hardcoded secret: ${key}`,
-        severity: 'warning',
-        cwe: 'CWE-798',
-        masvs: 'MSTG-STORAGE-14',
-        description: `MobSF matched a secret-like value for key "${key}" (${describeSecret(value).slice(1, -1)}). The value is not stored.`,
-        location: 'application resources (key name only)',
-      }),
-    );
+    add({
+      id: `secret:${key}`,
+      title: `Possible hardcoded secret: ${key}`,
+      severity: 'warning',
+      cwe: 'CWE-798',
+      masvs: 'MSTG-STORAGE-14',
+      description: `MobSF matched a secret-like value for key "${key}" (${describeSecret(value).slice(1, -1)}). The value is not stored.`,
+      location: 'application resources (key name only)',
+    });
   }
   const certificate = report.certificate_analysis;
   for (const item of listOf(certificate, 'certificate_findings')) {
@@ -528,15 +547,13 @@ function parseMobsf(report) {
       ? item
       : [item?.severity, item?.description, item?.title];
     if (!severity || skipped(severity)) continue;
-    findings.push(
-      mobsfFinding({
-        id: `certificate:${slug(title || description)}`,
-        title: title || description,
-        severity,
-        description,
-        location: 'signing certificate',
-      }),
-    );
+    add({
+      id: `certificate:${slug(title || description)}`,
+      title: title || description,
+      severity,
+      description,
+      location: 'signing certificate',
+    });
   }
   const version = report.version_name || report.app_version || report.version || '';
   const identifier = report.package_name || report.bundle_id || '';
@@ -559,16 +576,16 @@ function parseMobsf(report) {
 const pdfDate = text =>
   String(text || '').replace(/^([A-Z][a-z]{2,8})\.?\s+(\d{1,2}),\s*(\d{4}).*$/, '$1 $2, $3');
 
-function invictiFromPdf({ target, scanTime, findings }) {
+function invictiFromPdf({ target, scanTime, findings }, kept = savedWithin()) {
   return {
     target,
     host: hostOf(target),
     scanDate: dateOf(scanTime),
-    findings: findings.map(invictiFinding),
+    findings: findings.map(finding => kept(invictiFinding(finding))),
   };
 }
 
-function mobsfFromPdf({ app, scanDate, findings }) {
+function mobsfFromPdf({ app, scanDate, findings }, kept = savedWithin()) {
   const name = app.name || app.identifier || 'Mobile app';
   return {
     target: `${name}${app.version ? ` ${app.version}` : ''}${app.identifier ? ` (${app.identifier})` : ''}`,
@@ -579,7 +596,7 @@ function mobsfFromPdf({ app, scanDate, findings }) {
       platform: app.platform,
     },
     scanDate: dateOf(pdfDate(scanDate)),
-    findings: findings.map(mobsfFinding),
+    findings: findings.map(finding => kept(mobsfFinding(finding))),
   };
 }
 

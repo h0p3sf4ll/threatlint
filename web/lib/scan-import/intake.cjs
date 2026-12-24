@@ -258,7 +258,7 @@ function detect(text, hint = 'auto') {
   return detected;
 }
 
-/** Report parser for each supported source:format. */
+/** Report parser for each supported source:format: takes the document and savedWithin(), which every finding passes. */
 const PARSERS = {
   'invicti:xml': parseInvictiXml,
   'invicti:json': parseInvictiJson,
@@ -268,10 +268,10 @@ const PARSERS = {
   'tickets:json': parseTickets,
   'semgrep:json': parseSemgrep,
   'trivy:json': parseTrivy,
-  'sarif:json': parseSarif,
-  'codesonar:json': document => parseSarif(document, 'codesonar'),
-  'datadog-saist:json': document => parseSarif(document, 'datadog-saist'),
-  'owasp-abap:json': document => parseSarif(document, 'owasp-abap'),
+  'sarif:json': (document, kept) => parseSarif(document, undefined, kept),
+  'codesonar:json': (document, kept) => parseSarif(document, 'codesonar', kept),
+  'datadog-saist:json': (document, kept) => parseSarif(document, 'datadog-saist', kept),
+  'owasp-abap:json': (document, kept) => parseSarif(document, 'owasp-abap', kept),
   'owasp-abap:xlsx': parseAbapXlsx,
   'defectdojo:json': parseDojo,
   'sonarqube:json': parseSonar,
@@ -287,8 +287,7 @@ function extract(detected, limit) {
     fail(
       `${sourceEntry(detected.source)?.label || detected.source} ${detected.format} reports are not supported`,
     );
-  const parsed = parse(detected.document);
-  parsed.findings.forEach(savedWithin(limit));
+  const parsed = parse(detected.document, savedWithin(limit));
   const ordered = parsed.findings
     .map((finding, index) => ({ ...finding, order: index }))
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.order - b.order);

@@ -65,15 +65,24 @@ function dateOf(value) {
 }
 
 // Bytes of all findings of one report together, as JSON and with what the report itself writes about each. The report
-// and the history repeat a shared text, such as a SARIF rule's, for each finding. 45,000 SARIF results with long rule
-// texts, about the most an upload can hold, take about 240 MB; one text in V8 has room for about 512 MB.
-const MAX_SAVED_SIZE = 256 * 1024 * 1024;
+// and the history repeat a shared text, such as a SARIF rule's, for each finding. To save a report at this limit takes
+// up to about 5 seconds and 1.3 GB of memory. 45,000 ordinary rows of an ABAP workbook, the most one can hold, take
+// about 137 MB; 17,000 SARIF results that each repeat 6 KB of rule texts fit too.
+const MAX_SAVED_SIZE = 144 * 1024 * 1024;
 const REPORT_TEXT = 2048;
-/** Passes on each finding of one report, until they are too much to save. */
+/** Bytes of the path:line pairs of a finding, which the report writes and then lists again as its evidence. */
+const locationText = ({ files }) =>
+  files
+    .slice(0, 10)
+    .reduce(
+      (sum, file) => sum + 2 * Buffer.byteLength(file.path) * Math.min(file.lines.length, 5),
+      0,
+    );
+/** Passes on each finding of one report as it is made, until they are too much to save. */
 function savedWithin(limit = MAX_SAVED_SIZE) {
   let size = 0;
   return finding => {
-    size += REPORT_TEXT + Buffer.byteLength(JSON.stringify(finding));
+    size += REPORT_TEXT + locationText(finding) + Buffer.byteLength(JSON.stringify(finding));
     if (size > limit)
       fail(
         'The findings of this report hold too much text to save. Split the report and import each part.',

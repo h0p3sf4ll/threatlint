@@ -14,7 +14,7 @@ const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const scan = require('../lib/scan-import.cjs');
 const { detect, extract } = require('../lib/scan-import/intake.cjs');
-const { parseAbapXlsx, parseSarif } = require('../lib/scan-import/parse-code-findings.cjs');
+const { parseAbapXlsx } = require('../lib/scan-import/parse-code-findings.cjs');
 const { scanImportBodyParsers } = require('../lib/routes/scan-import.cjs');
 const { parseReport } = require('../lib/reports.cjs');
 const { makeZip } = require('./helpers/zip-fixture.cjs');
@@ -344,9 +344,9 @@ describe('Feature: OWASP ABAP and SARIF intake', () => {
     const row = ['Low', '\u4e2d\u0001', 'a.abap', '1', '"'];
     const { findings } = parseAbapXlsx([ABAP_HEADER, row]);
     const size = Buffer.byteLength(JSON.stringify(findings[0]));
-    assert.equal(parseAbapXlsx([ABAP_HEADER, row, row], 2 * size).findings.length, 2);
+    assert.equal(parseAbapXlsx([ABAP_HEADER, row, row], undefined, 2 * size).findings.length, 2);
     assert.throws(
-      () => parseAbapXlsx([ABAP_HEADER, row, row], 2 * size - 1),
+      () => parseAbapXlsx([ABAP_HEADER, row, row], undefined, 2 * size - 1),
       /hold too much text to save/,
     );
   });
@@ -375,19 +375,75 @@ describe('Feature: OWASP ABAP and SARIF intake', () => {
 
   const TICKET = { id: 'T-1', rule: 'r', title: '\u4e2d', description: '"', severity: 'LOW' };
   const tickets = detect(JSON.stringify({ threatlintFindings: [TICKET, TICKET] }));
-  const twoResults = JSON.parse(sarif('Snyk Code', [result('\u4e2d'), result('"')]));
-  for (const [name, parse] of [
-    ['SARIF results, while they are read', limit => parseSarif(twoResults, 'sarif', limit)],
-    ['findings of any other format', limit => extract(tickets, limit)],
+  const twoResults = detect(sarif('Snyk Code', [result('\u4e2d'), result('"')]).toString());
+  // The report writes each path:line of a finding twice.
+  for (const [name, detected, paths] of [
+    ['tickets', tickets, 0],
+    ['SARIF results with a location', twoResults, 2 * 'a.abap'.length],
   ])
     it(`Scenario: Given ${name} that take more bytes in the saved report than the limit, when they are parsed, then the report is refused`, () => {
       // What the report itself writes about a finding counts too: 2 KB each.
-      const size = parse()
+      const size = extract(detected)
         .findings.map(({ id: _id, ...finding }) => finding)
-        .reduce((sum, finding) => sum + 2048 + Buffer.byteLength(JSON.stringify(finding)), 0);
-      assert.equal(parse(size).findings.length, 2);
-      assert.throws(() => parse(size - 1), /hold too much text to save/);
+        .reduce(
+          (sum, finding) => sum + 2048 + paths + Buffer.byteLength(JSON.stringify(finding)),
+          0,
+        );
+      assert.equal(extract(detected, size).findings.length, 2);
+      assert.throws(() => extract(detected, size - 1), /hold too much text to save/);
     });
+
+  const read = () => assert.fail('The entry after the limit was read');
+  const UNREAD = Object.defineProperties(
+    {},
+    Object.fromEntries(
+      ['id', 'ruleId', 'VulnerabilityID', 'extra', 'key', 'vuln_id_from_tool'].map(name => [
+        name,
+        { get: read, enumerable: true },
+      ]),
+    ),
+  );
+  for (const [source, document] of [
+    ['trivy', { Results: [{ Vulnerabilities: [{}, UNREAD] }] }],
+    ['semgrep', { results: [{}, UNREAD] }],
+    ['tickets', { threatlintFindings: [{}, UNREAD] }],
+    ['sarif', { runs: [{ results: [{}, UNREAD] }] }],
+    ['mobsf', { secrets: ['', UNREAD] }],
+    ['invicti', { Issues: [{ Severity: 'Low', Url: '/' }, UNREAD] }],
+    [
+      'defectdojo',
+      {
+        count: 2,
+        results: [
+          { id: 1, title: '', severity: '', false_p: false },
+          Object.create(UNREAD, { id: { value: 2 } }),
+        ],
+      },
+    ],
+    ['sonarqube', { issues: [{ key: 'abcdef', rule: 'r', component: 'c' }, UNREAD] }],
+  ])
+    it(`Scenario: Given a ${source} report whose first finding is over the limit, when it is parsed, then it is refused before the next one is read`, () => {
+      assert.throws(
+        () => extract({ source, format: 'json', document }, 1),
+        /hold too much text to save/,
+      );
+    });
+
+  it('Scenario: Given MobSF secrets with long runs of spaces, when they are parsed, then their keys are found in linear time', () => {
+    const spaces = ' '.repeat(30_000);
+    const secrets = [`${spaces}x`, `${spaces}"api key" = "s3cret"${spaces}`, `a=b${spaces}c`];
+    const started = performance.now();
+    const { findings } = extract(detect(JSON.stringify({ app_name: 'a', secrets })));
+    assert.ok(performance.now() - started < 5000);
+    assert.deepEqual(
+      findings.map(({ rule, description }) => [rule, /\d+ chars/.exec(description)[0]]),
+      [
+        ['secret:value', '1 chars'],
+        ['secret:api_key', '6 chars'],
+        ['secret:a', '30002 chars'],
+      ],
+    );
+  });
 
   for (const [name, limit, report] of [
     [

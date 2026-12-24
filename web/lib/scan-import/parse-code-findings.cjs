@@ -164,7 +164,7 @@ const PDF_SEVERITY = {
 };
 const pdfMetadata = (value, limit) => cleaned(value).replace(/[\n;]/g, ' ').slice(0, limit);
 
-function genericFromPdf({ target, scanDate, findings }) {
+function genericFromPdf({ target, scanDate, findings }, kept = savedWithin()) {
   return {
     target: pdfMetadata(target, 200),
     host: '',
@@ -200,39 +200,42 @@ function genericFromPdf({ target, scanDate, findings }) {
       );
       finding.remediation = clip(redactEvidenceText(raw.remediation), 3000);
       if (!finding.files.length) finding.location = pdfMetadata(raw.location, 600) || page;
-      return finding;
+      return kept(finding);
     }),
   };
 }
 
-function parseDojo(document) {
+function parseDojo(document, kept = savedWithin()) {
   const rows = dojoList(document) || [];
   const findings = rows
     .filter(item => item && typeof item === 'object' && Number.isInteger(item.id))
     .map(item =>
-      codeFinding({
-        originalId: `DOJO-${item.id}`,
-        scanner: item.scanner || item.test?.test_type_name || 'unknown (DefectDojo import)',
-        rule:
-          item.vuln_id_from_tool ||
-          (Array.isArray(item.vulnerability_ids) && item.vulnerability_ids[0]?.vulnerability_id) ||
-          (item.cwe ? `CWE-${item.cwe}` : item.title),
-        title: item.title,
-        severity: DOJO_SEVERITY[norm(item.severity)] || 'INFO',
-        scannerSeverity: item.severity,
-        description: item.description,
-        remediation: item.mitigation,
-        cwe: item.cwe ? String(item.cwe) : '',
-        file: item.file_path || item.sast_source_file_path,
-        line: item.line || item.sast_source_line,
-        classification: {
-          component: [item.component_name, item.component_version].filter(Boolean).join(' '),
-          active: item.active,
-          verified: item.verified,
-          false_p: item.false_p,
-          test: item.test,
-        },
-      }),
+      kept(
+        codeFinding({
+          originalId: `DOJO-${item.id}`,
+          scanner: item.scanner || item.test?.test_type_name || 'unknown (DefectDojo import)',
+          rule:
+            item.vuln_id_from_tool ||
+            (Array.isArray(item.vulnerability_ids) &&
+              item.vulnerability_ids[0]?.vulnerability_id) ||
+            (item.cwe ? `CWE-${item.cwe}` : item.title),
+          title: item.title,
+          severity: DOJO_SEVERITY[norm(item.severity)] || 'INFO',
+          scannerSeverity: item.severity,
+          description: item.description,
+          remediation: item.mitigation,
+          cwe: item.cwe ? String(item.cwe) : '',
+          file: item.file_path || item.sast_source_file_path,
+          line: item.line || item.sast_source_line,
+          classification: {
+            component: [item.component_name, item.component_version].filter(Boolean).join(' '),
+            active: item.active,
+            verified: item.verified,
+            false_p: item.false_p,
+            test: item.test,
+          },
+        }),
+      ),
     );
   const products = [
     ...new Set(
@@ -250,7 +253,7 @@ function parseDojo(document) {
   return { target, host: '', scanDate: dates.at(-1) || '', findings };
 }
 
-function parseSonar(document) {
+function parseSonar(document, kept = savedWithin()) {
   const { issues, hotspots } = sonarLists(document) || { issues: [], hotspots: [] };
   const paths = new Map(
     (Array.isArray(document.components) ? document.components : [])
@@ -276,23 +279,25 @@ function parseSonar(document) {
     const severity =
       issue.severity || (Array.isArray(issue.impacts) ? issue.impacts[0]?.severity : '');
     findings.push(
-      codeFinding({
-        originalId: `SONAR-${issue.key}`,
-        scanner: 'sonarqube',
-        rule: issue.rule,
-        title: issue.message,
-        severity: SONAR_SEVERITY[norm(severity)] || 'INFO',
-        scannerSeverity: [severity, issue.type].filter(Boolean).join(' '),
-        description: issue.message,
-        filePath: pathOf(issue.component),
-        line: issue.line || issue.textRange?.startLine,
-        classification: {
-          type: issue.type,
-          status: issue.status,
-          branch: issue.branch,
-          tags: Array.isArray(issue.tags) ? issue.tags.join(', ') : '',
-        },
-      }),
+      kept(
+        codeFinding({
+          originalId: `SONAR-${issue.key}`,
+          scanner: 'sonarqube',
+          rule: issue.rule,
+          title: issue.message,
+          severity: SONAR_SEVERITY[norm(severity)] || 'INFO',
+          scannerSeverity: [severity, issue.type].filter(Boolean).join(' '),
+          description: issue.message,
+          filePath: pathOf(issue.component),
+          line: issue.line || issue.textRange?.startLine,
+          classification: {
+            type: issue.type,
+            status: issue.status,
+            branch: issue.branch,
+            tags: Array.isArray(issue.tags) ? issue.tags.join(', ') : '',
+          },
+        }),
+      ),
     );
   }
   for (const hotspot of hotspots) {
@@ -310,22 +315,24 @@ function parseSonar(document) {
         ? hotspot.rule.key
         : hotspot.ruleKey || hotspot.rule;
     findings.push(
-      codeFinding({
-        originalId: `SONAR-HOTSPOT-${hotspot.key}`,
-        scanner: 'sonarqube',
-        rule: rule || hotspot.securityCategory,
-        title: hotspot.message,
-        severity: SONAR_SEVERITY[norm(hotspot.vulnerabilityProbability)] || 'MEDIUM',
-        scannerSeverity: `${hotspot.vulnerabilityProbability || 'not stated'} probability security hotspot`,
-        description: hotspot.message,
-        filePath: pathOf(hotspot.component),
-        line: hotspot.line || hotspot.textRange?.startLine,
-        classification: {
-          securityCategory: hotspot.securityCategory,
-          status: hotspot.status,
-          branch: hotspot.branch,
-        },
-      }),
+      kept(
+        codeFinding({
+          originalId: `SONAR-HOTSPOT-${hotspot.key}`,
+          scanner: 'sonarqube',
+          rule: rule || hotspot.securityCategory,
+          title: hotspot.message,
+          severity: SONAR_SEVERITY[norm(hotspot.vulnerabilityProbability)] || 'MEDIUM',
+          scannerSeverity: `${hotspot.vulnerabilityProbability || 'not stated'} probability security hotspot`,
+          description: hotspot.message,
+          filePath: pathOf(hotspot.component),
+          line: hotspot.line || hotspot.textRange?.startLine,
+          classification: {
+            securityCategory: hotspot.securityCategory,
+            status: hotspot.status,
+            branch: hotspot.branch,
+          },
+        }),
+      ),
     );
   }
   const named = [...projects].filter(Boolean);
@@ -340,51 +347,60 @@ function parseSonar(document) {
   };
 }
 
-function parseTickets(document) {
+function parseTickets(document, kept = savedWithin()) {
   return {
     target: redactText(document.target || 'Tracker tickets'),
     host: '',
     scanDate: '',
-    findings: document.threatlintFindings.map(item => ({
-      ...codeFinding({
-        originalId: item.id,
-        rule: item.rule,
-        title: item.title,
-        severity: SEVERITIES.includes(item.severity) ? item.severity : 'MEDIUM',
-        scannerSeverity: item.severity,
-        description: item.description,
-        file: item.file,
-        line: item.line,
+    findings: document.threatlintFindings.map(item =>
+      kept({
+        ...codeFinding({
+          originalId: item.id,
+          rule: item.rule,
+          title: item.title,
+          severity: SEVERITIES.includes(item.severity) ? item.severity : 'MEDIUM',
+          scannerSeverity: item.severity,
+          description: item.description,
+          file: item.file,
+          line: item.line,
+        }),
+        scanner: item.scanner || 'unknown',
+        tracker: document.tracker,
       }),
-      scanner: item.scanner || 'unknown',
-      tracker: document.tracker,
-    })),
+    ),
   };
 }
-function parseSemgrep(document) {
+function parseSemgrep(document, kept = savedWithin()) {
   return {
     target: document.paths?.scanned?.[0] || 'Semgrep scan',
     host: '',
     scanDate: '',
-    findings: document.results.map((item, index) => ({
-      ...codeFinding({
-        originalId: item.extra?.fingerprint || `SEMGREP-${index + 1}`,
-        rule: item.check_id,
-        title: item.extra?.message,
-        description: item.extra?.message,
-        severity:
-          { ERROR: 'HIGH', WARNING: 'MEDIUM', INFO: 'LOW' }[item.extra?.severity] || 'MEDIUM',
-        scannerSeverity: item.extra?.severity,
-        cwe: item.extra?.metadata?.cwe?.[0],
-        file: item.path,
-        line: item.start?.line,
+    findings: document.results.map((item, index) =>
+      kept({
+        ...codeFinding({
+          originalId: item.extra?.fingerprint || `SEMGREP-${index + 1}`,
+          rule: item.check_id,
+          title: item.extra?.message,
+          description: item.extra?.message,
+          severity:
+            { ERROR: 'HIGH', WARNING: 'MEDIUM', INFO: 'LOW' }[item.extra?.severity] || 'MEDIUM',
+          scannerSeverity: item.extra?.severity,
+          cwe: item.extra?.metadata?.cwe?.[0],
+          file: item.path,
+          line: item.start?.line,
+        }),
+        scanner: 'semgrep',
+        tuning: {
+          scanner: 'semgrep',
+          rule: item.check_id,
+          path: item.path,
+          line: item.start?.line,
+        },
       }),
-      scanner: 'semgrep',
-      tuning: { scanner: 'semgrep', rule: item.check_id, path: item.path, line: item.start?.line },
-    })),
+    ),
   };
 }
-function parseTrivy(document) {
+function parseTrivy(document, kept = savedWithin()) {
   const findings = [];
   for (const result of document.Results) {
     const file = checkPath(result.Target);
@@ -398,29 +414,31 @@ function parseTrivy(document) {
       for (const item of result[list] || []) {
         const rule = item.VulnerabilityID || item.ID || item.RuleID || item.Name;
         const line = item.StartLine || item.CauseMetadata?.StartLine;
-        findings.push({
-          ...codeFinding({
-            originalId: `${rule}; ${file}; ${item.PkgName || line || ''}`,
-            rule,
-            title: item.Title || `${rule}: ${item.PkgName || file}`,
-            severity: SEVERITIES.includes(item.Severity) ? item.Severity : 'MEDIUM',
-            scannerSeverity: item.Severity,
-            description: item.Description || item.Message || item.Title,
-            remediation: item.FixedVersion
-              ? `Upgrade ${item.PkgName} to ${item.FixedVersion}`
-              : item.Resolution,
-            filePath,
-            line,
-          }),
-          scanner: 'trivy',
-          tuning: {
+        findings.push(
+          kept({
+            ...codeFinding({
+              originalId: `${rule}; ${file}; ${item.PkgName || line || ''}`,
+              rule,
+              title: item.Title || `${rule}: ${item.PkgName || file}`,
+              severity: SEVERITIES.includes(item.Severity) ? item.Severity : 'MEDIUM',
+              scannerSeverity: item.Severity,
+              description: item.Description || item.Message || item.Title,
+              remediation: item.FixedVersion
+                ? `Upgrade ${item.PkgName} to ${item.FixedVersion}`
+                : item.Resolution,
+              filePath,
+              line,
+            }),
             scanner: 'trivy',
-            kind,
-            rule,
-            path: file,
-            ...(item.PkgIdentifier?.PURL ? { purl: item.PkgIdentifier.PURL } : {}),
-          },
-        });
+            tuning: {
+              scanner: 'trivy',
+              kind,
+              rule,
+              path: file,
+              ...(item.PkgIdentifier?.PURL ? { purl: item.PkgIdentifier.PURL } : {}),
+            },
+          }),
+        );
       }
     }
   }
@@ -535,9 +553,8 @@ function sarifRule(rule) {
     relatedCwe: sarifCwe(rule?.relationships?.map(r => r.target?.id) || []),
   };
 }
-function parseSarif(document, source = sarifSource(document), limit = undefined) {
+function parseSarif(document, source = sarifSource(document), kept = savedWithin()) {
   const findings = [];
-  const kept = savedWithin(limit);
   for (const run of document.runs) {
     const driver = run.tool?.driver || {};
     const rules = new Map(
@@ -634,7 +651,7 @@ const ABAP_SEVERITY = {
 // line, which many rows can share. 45,000 ordinary rows, the most a workbook can hold, take about 46 MB.
 const MAX_FINDINGS_SIZE = 64 * 1024 * 1024;
 /** The ABAP scanner's Message is the matched source line: literals from secret checks are removed before anything else sees it. */
-function parseAbapXlsx(rows, limit = MAX_FINDINGS_SIZE) {
+function parseAbapXlsx(rows, kept = savedWithin(), limit = MAX_FINDINGS_SIZE) {
   const findings = [];
   let size = 0;
   for (const row of rows.slice(1)) {
@@ -651,7 +668,7 @@ function parseAbapXlsx(rows, limit = MAX_FINDINGS_SIZE) {
         .replace(/\b\d{3}-?\d{2}-?\d{4}\b/g, '[REDACTED]');
     const path = file.replaceAll('\\', '/');
     const lineNumber = /^\d{1,9}(?:\.0)?$/.test(line) ? Math.trunc(Number(line)) : undefined;
-    findings.push({
+    const finding = {
       ...codeFinding({
         originalId: `${check}; ${path}:${lineNumber || ''}`,
         rule: check,
@@ -676,8 +693,9 @@ function parseAbapXlsx(rows, limit = MAX_FINDINGS_SIZE) {
           .digest('hex')
           .slice(0, 32),
       },
-    });
-    size += Buffer.byteLength(JSON.stringify(findings.at(-1)));
+    };
+    findings.push(kept(finding));
+    size += Buffer.byteLength(JSON.stringify(finding));
     if (size > limit)
       fail(
         'The findings of this report hold too much text to save. Scan the folders of the export separately.',

@@ -13,10 +13,12 @@ function plain(text) {
   return text.replaceAll(/[*_`]/g, '').trim();
 }
 
+const fieldLines = body => structure(body).split('\n');
 // With { verbatim: true } only the label is read as Markdown; the value keeps its *, _ and backticks (JSON, paths, rule IDs).
-function field(body, name, { verbatim = false } = {}) {
+// A caller that reads many fields of one body passes its fieldLines.
+function field(body, name, { verbatim = false, lines = fieldLines(body) } = {}) {
   const names = new Set(name.toLowerCase().split('|'));
-  for (const raw of structure(body).split('\n')) {
+  for (const raw of lines) {
     if (/^(?: {4}| {0,3}\t)/.test(raw)) continue;
     const item = raw.replace(/^[ \t]*[-*+][ \t]+/, '');
     const line = plain(item);
@@ -81,41 +83,55 @@ function evidenceLocations(body) {
   return [...locations];
 }
 
-function findingFromHeading(heading, text, headings, agentId) {
+/**
+ * The text without the blank lines at its start and end. Leading indentation stays: stripping it can turn a code
+ * example into metadata. The end is searched backwards: a pattern tries each earlier run of line breaks in full.
+ */
+function withoutBlankEnds(text) {
+  const body = text.replace(/^(?:[ \t]*\n)+/, '');
+  let end = body.length;
+  while (end > 0 && ' \t\n'.includes(body[end - 1])) end -= 1;
+  const blank = body.indexOf('\n', end);
+  return blank < 0 ? body : body.slice(0, blank);
+}
+
+/** The heading that ends a finding: another finding's, or one of a section of the report. */
+const endsFinding = heading =>
+  /^\[[A-Z][A-Z0-9]*-\d+\]/.test(heading.title) ||
+  heading.level <= 2 ||
+  (heading.level === 3 &&
+    /^(?:TIER\s+[123]|Suppression Impact Assessment|(?:Prioritized )?Remediation Roadmap|Patterns and Systemic|Residual Risk|Security-Positive Changes)/i.test(
+      heading.title,
+    ));
+
+function findingFromHeading(heading, index, text, headings, agentId) {
   const match = /^\[([A-Z][A-Z0-9]*-\d+)\]/.exec(heading.title);
   if (!match) return null;
-  const following = headings.find(
-    next =>
-      next.offset > heading.offset &&
-      (/^\[[A-Z][A-Z0-9]*-\d+\]/.test(next.title) ||
-        next.level <= 2 ||
-        (next.level === 3 &&
-          /^(?:TIER\s+[123]|Suppression Impact Assessment|(?:Prioritized )?Remediation Roadmap|Patterns and Systemic|Residual Risk|Security-Positive Changes)/i.test(
-            next.title,
-          ))),
-  );
-  // Preserve leading indentation: stripping it can turn a code example into metadata.
-  const body = text
-    .slice(heading.after, following?.offset ?? text.length)
-    .replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '');
+  // Only the headings after this one: a search from the first takes quadratic time over all findings.
+  let next = index + 1;
+  while (next < headings.length && !endsFinding(headings[next])) next += 1;
+  const following = headings[next];
+  const body = withoutBlankEnds(text.slice(heading.after, following?.offset ?? text.length));
+  const lines = fieldLines(body);
+  const valueOf = name => field(body, name, { lines });
   const severity =
     /\b(CRITICAL|HIGH|MEDIUM|LOW|INFO(?:RMATIONAL)?)\b/i
-      .exec(field(body, 'Severity'))?.[1]
+      .exec(valueOf('Severity'))?.[1]
       ?.toUpperCase()
       .replace('INFORMATIONAL', 'INFO') || 'UNSPECIFIED';
   const confidence =
-    /\b(CONFIRMED|PLAUSIBLE|THEORETICAL)\b/i.exec(field(body, 'Confidence'))?.[1]?.toUpperCase() ||
+    /\b(CONFIRMED|PLAUSIBLE|THEORETICAL)\b/i.exec(valueOf('Confidence'))?.[1]?.toUpperCase() ||
     'UNSPECIFIED';
   let disposition =
     /TRUE POSITIVE|FALSE POSITIVE|AMBIGUOUS|PARTIALLY FIXED|STILL PRESENT|REMEDIATED|REGRESSED|RESOLVED|NEW|CANT ASSESS|WONT FIX/i
-      .exec(field(body, 'Disposition|Verdict'))?.[0]
+      .exec(valueOf('Disposition|Verdict'))?.[0]
       ?.toUpperCase() || '';
-  const rawDisposition = field(body, 'Disposition|Verdict');
+  const rawDisposition = valueOf('Disposition|Verdict');
   const reviewState =
     agentId === 'appsec-findings-reviewer'
       ? dispositionState(
           rawDisposition,
-          /CONSERVATIVE DEFAULT|UNVERIFIED/i.test(field(body, 'Decision basis|Validation status')),
+          /CONSERVATIVE DEFAULT|UNVERIFIED/i.test(valueOf('Decision basis|Validation status')),
         )
       : {};
   if (agentId === 'appsec-findings-reviewer') disposition = reviewState.disposition;
@@ -139,9 +155,9 @@ function findingFromHeading(heading, text, headings, agentId) {
     evidence,
     located,
     body,
-    rule: field(body, 'Scanner rule|Rule ID|Rule'),
-    cwe: field(body, 'CWE|Classification'),
-    scanner: field(body, 'Scanner origin'),
+    rule: valueOf('Scanner rule|Rule ID|Rule'),
+    cwe: valueOf('CWE|Classification'),
+    scanner: valueOf('Scanner origin'),
     fingerprint: crypto
       .createHash('sha256')
       .update(`${fingerprintAgentId(agentId)}|${id}|${title}|${evidence.join('|')}`)
@@ -186,7 +202,7 @@ function parseReport(markdown, storedAgentId = '') {
     agentId === 'appsec-findings-reviewer' && raw.trim() ? normalizeReviewMarkdown(raw) : raw;
   const headings = scanHeadings(text);
   const findings = headings
-    .map(heading => findingFromHeading(heading, text, headings, agentId))
+    .map((heading, index) => findingFromHeading(heading, index, text, headings, agentId))
     .filter(Boolean);
   const executive = headings.find(heading => /^TIER\s*1\b|^EXECUTIVE SUMMARY/i.test(heading.title));
   const nextTier =
