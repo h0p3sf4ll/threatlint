@@ -21,13 +21,22 @@ const {
   getDefaultEnvironment,
 } = require('@modelcontextprotocol/sdk/client/stdio.js');
 const { WebSocket } = require('ws');
-const { startWorkbench } = require('./helpers/workbench.cjs');
+const { startWorkbench, offlineIntegrations } = require('./helpers/workbench.cjs');
 const { computer, OCTOCAT } = require('./helpers/organizations-computer.cjs');
-const { callStdio, stdio } = require('./helpers/mcp-call.cjs');
+const { callStdio, stdio, toolOver } = require('./helpers/mcp-call.cjs');
+const { until } = require('./helpers/wait.cjs');
 const { SCOPE_UNKNOWN } = require('../lib/desktop-access.cjs');
-const { createMcpAccess, proofOf, readFolders, FOLDERS_FILE } = require('../lib/mcp-access.cjs');
-const { callApp, findPlace } = require('../lib/mcp-app-client.cjs');
+const {
+  createMcpAccess,
+  proofOf,
+  readFolders,
+  APP_FILE,
+  FOLDERS_FILE,
+} = require('../lib/mcp-access.cjs');
+const { callApp, findPlace, usersFolder } = require('../lib/mcp-app-client.cjs');
+const { localServer: ownServer } = require('../lib/mcp-stdio.cjs');
 const { viewerText } = require('../lib/permissions.cjs');
+const { withEnvironment } = require('./helpers/fs-env.cjs');
 
 const LAUNCH = crypto.randomBytes(32).toString('base64url');
 const SECRET = crypto.randomBytes(32).toString('base64url');
@@ -93,8 +102,8 @@ async function stranger(t, storage, answer) {
   });
   const { port } = server.address();
   fs.mkdirSync(storage, { recursive: true });
-  fs.writeFileSync(path.join(storage, 'mcp-secret'), SECRET);
-  fs.writeFileSync(path.join(storage, 'mcp-port'), String(port));
+  fs.writeFileSync(path.join(storage, 'mcp-secret'), SECRET, { mode: 0o600 });
+  fs.writeFileSync(path.join(storage, 'mcp-port'), String(port), { mode: 0o600 });
   return { seen, port };
 }
 
@@ -110,6 +119,7 @@ function acmeOpen(storage, change = {}) {
       organizations: { 'project.example.test|583231': { active: org.id, entries: [org] } },
       ...change,
     }),
+    { mode: 0o600 },
   );
 }
 
@@ -123,6 +133,7 @@ function localServer() {
         got.push(message.method);
         if (message.id !== undefined) await answer({ jsonrpc: '2.0', id: message.id, result: {} });
       },
+      isCurrent: () => true,
       close: async () => got.push('closed'),
     };
   };
@@ -229,7 +240,7 @@ describe('Feature: the secret of the stdio MCP server opens /api/mcp and nothing
     assert.equal(fs.readFileSync(path.join(root, 'mcp-port'), 'utf8'), '3001');
     assert.ok(fs.existsSync(path.join(root, 'mcp-secret')));
     second.close();
-    assert.deepEqual(fs.readdirSync(root), [FOLDERS_FILE]);
+    assert.deepEqual(fs.readdirSync(root).sort(), [APP_FILE, FOLDERS_FILE].sort());
   });
 
   it('Scenario: Given a Workbench that nobody enabled it for, as a web worker, then it writes nothing, and neither a secret nor a challenge is answered', async t => {
@@ -279,6 +290,29 @@ describe('Feature: a call goes where the person works now', () => {
     harness.workbench.enableStdioMcp();
     assert.deepEqual(await findPlace(where), {}, 'a profile the user named stays separate');
     assert.ok((await findPlace({ ...where, chosen: false })).app);
+  });
+
+  it('Scenario: Given a folder of a closed app that says that Acme is open, when another app runs with no organization open, then a profile of its own answers, unless that folder is its own; without a running app the call is refused', async t => {
+    for (const requireSignIn of [true, false]) {
+      const here = await computer(t, { requireSignIn });
+      const { harness } = here;
+      await here.signIn(OCTOCAT);
+      const stop = harness.workbench.enableStdioMcp();
+      const closed = path.join(harness.root, 'closed');
+      acmeOpen(closed);
+      fs.writeFileSync(
+        path.join(harness.home, FOLDERS_FILE),
+        JSON.stringify([harness.storage, closed]),
+      );
+      const place = (ownFolder, chosen = true) =>
+        findPlace({ home: harness.home, ownFolder, chosen });
+      const own = path.join(harness.root, 'own');
+      assert.deepEqual(await place(own), {});
+      assert.ok((await place(own, false)).app);
+      assert.deepEqual(await place(closed), { closed: 'Acme' });
+      stop();
+      assert.deepEqual(await place(own), { closed: 'Acme' });
+    }
   });
 
   it('Scenario: Given a viewer of Acme, when calls come, then the app lets them read and refuses the rest, and the reason reaches the AI tool', async t => {
@@ -339,7 +373,7 @@ describe('Feature: what cannot be told is never taken for no organization', () =
     const root = folder(t);
     const unread = path.join(root, 'unread');
     // A folder in the file's place cannot be read as a file on any system.
-    fs.mkdirSync(path.join(unread, 'shared-library.json'), { recursive: true });
+    fs.mkdirSync(path.join(unread, 'shared-library.json'), { recursive: true, mode: 0o700 });
     const listed = JSON.stringify([other.harness.storage, unread]);
     fs.writeFileSync(path.join(root, FOLDERS_FILE), listed);
     const places = async () => {
@@ -450,13 +484,14 @@ describe('Feature: the desktop app requires a sign-in, over stdio too', () => {
 describe('Feature: the files of a crashed app are not trusted', () => {
   const place = home => findPlace({ home, ownFolder: path.join(home, 'own'), chosen: false });
 
-  it('Scenario: Given a program on the port of a crashed app that never answers, when calls come, then only the first waits long; an app that answers there again gets the next call', async t => {
+  it('Scenario: Given a program on the port of a crashed app that never answers, when calls come, then none is done here, because an app may only be busy, and only the first waits long; an app that answers there again gets the next call', async t => {
     const home = folder(t);
     // A secret of its own: the client remembers by secret which app gave no proof.
     const SILENT = crypto.randomBytes(32).toString('base64url');
     let silent = true;
+    let giveUp = null;
     const other = await stranger(t, path.join(home, 'own'), (req, res) => {
-      if (silent) return;
+      if (silent) return giveUp();
       const proof = proofOf(SILENT, req.headers['x-threatlint-mcp-challenge']);
       res.end(JSON.stringify({ proof }));
     });
@@ -465,9 +500,15 @@ describe('Feature: the files of a crashed app are not trusted', () => {
     const { timeout } = AbortSignal;
     t.mock.method(AbortSignal, 'timeout', ms => {
       waits.push(ms);
-      return timeout.call(AbortSignal, silent ? 20 : ms);
+      if (!silent) return timeout.call(AbortSignal, ms);
+      const control = new AbortController();
+      giveUp = () => control.abort(); // the time is up once the program has the request
+      return control.signal;
     });
-    for (let call = 0; call < 3; call++) assert.deepEqual(await place(home), {});
+    for (let call = 0; call < 3; call++) assert.deepEqual(await place(home), { unknown: true });
+    const separate = { home, ownFolder: path.join(home, 'separate'), chosen: true };
+    fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([path.join(home, 'own')]));
+    assert.deepEqual(await findPlace(separate), {}, 'a profile the user named stays separate');
     silent = false;
     assert.deepEqual(await place(home), { app: { secret: SILENT, port: other.port } });
     await place(home);
@@ -507,6 +548,15 @@ describe('Feature: the files of a crashed app are not trusted', () => {
       other.seen.map(({ method }) => method),
       ['GET'],
     );
+  });
+
+  it('Scenario: Given an app that closes between its proof and the call, when it takes the call no more, then the AI tool reads that Threatlint closed', async t => {
+    const { harness, port, secret, stop } = await app(t);
+    harness.workbench.server.prependListener(
+      'request',
+      ({ method }) => method === 'POST' && stop(),
+    );
+    await assert.rejects(callApp({ secret, port }, LIST), /Threatlint closed before it answered/);
   });
 
   it('Scenario: Given files that hold no secret or no port, or a port where nobody listens, when a call comes, then nothing is asked and this process answers', async t => {
@@ -619,6 +669,29 @@ describe('Feature: what the AI tool is told', () => {
     assert.equal(local.got.at(-1), 'closed');
   });
 
+  it('Scenario: Given a call that this process took, when the app opened and the tool cancels it, then this process hears of it and the app does not', async () => {
+    const got = [];
+    const asked = [];
+    const openLocal = async () => ({
+      pass: async message => got.push([message.method, message.params?.requestId]),
+      isCurrent: () => true,
+    });
+    let now = {};
+    const callApp = async (_app, { method }) => asked.push(method) && null;
+    const { out, server, send } = await stdio({ findPlace: async () => now, callApp, openLocal });
+    send({ ...LIST, id: 7 });
+    await server.finish();
+    now = { app: {} };
+    const cancel = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } };
+    for (const message of [cancel, cancel]) send(message);
+    await server.finish();
+    assert.deepEqual(got, [
+      ['tools/call', undefined],
+      ['notifications/cancelled', 7],
+    ]);
+    assert.deepEqual([asked, out], [[], []]);
+  });
+
   it('Scenario: Given calls under way in the app, when one is cancelled, then it is ended without an answer; a refusal is answered in words; a notification never is', async () => {
     const parts = {
       findPlace: async () => ({ app: {} }),
@@ -639,6 +712,187 @@ describe('Feature: what the AI tool is told', () => {
       out.map(({ id, error }) => [id, error.message]),
       [[2, 'Refused in words']],
     );
+  });
+});
+
+describe("Feature: a listed data folder must still be the user's", () => {
+  const POSIX = { platform: 'linux', uid: 501 };
+  /** The owner and mode that fs.statSync answers for the folder and each file in it. */
+  function owned(t, root, entries) {
+    t.mock.method(fs.realpathSync, 'native', file => file);
+    t.mock.method(fs, 'statSync', file => {
+      const [uid, mode] = entries[path.relative(root, file)] ?? [];
+      return uid === undefined ? undefined : { uid, mode };
+    });
+    return usersFolder(root, root, POSIX);
+  }
+  for (const [what, entries, expected] of [
+    ['a folder of the user', { '': [501, 0o700], 'mcp-secret': [501, 0o600] }, true],
+    ['one that the group may write in', { '': [501, 0o775], 'mcp-port': [501, 0o600] }, true],
+    ['a folder of another user', { '': [502, 0o700] }, false],
+    ['one that everybody may write in', { '': [501, 0o777] }, false],
+    ['a secret of another user', { '': [501, 0o775], 'mcp-secret': [502, 0o600] }, false],
+    ['a port of another user', { '': [501, 0o775], 'mcp-port': [502, 0o600] }, false],
+    ['a sign-in of another user', { '': [501, 0o775], 'shared-library.json': [502, 0o600] }, false],
+    ['a port that the group may write', { '': [501, 0o700], 'mcp-port': [501, 0o660] }, false],
+  ])
+    it(`Scenario: Given ${what}, when it is listed, then it is ${expected ? 'read' : 'left out'}`, t => {
+      const listed = path.resolve('listed');
+      assert.equal(owned(t, listed, entries), expected ? listed : null);
+    });
+
+  it("Scenario: Given Windows, which tells no owner, when a folder is listed, then it is read only in the user's profile", t => {
+    const root = folder(t);
+    const made = name => {
+      fs.mkdirSync(path.join(root, name));
+      return path.join(root, name);
+    };
+    const [profile, outside, data] = ['profile', 'outside', 'data'].map(made);
+    const inside = path.join(profile, 'workbench');
+    fs.mkdirSync(inside);
+    withEnvironment(t, { APPDATA: data, LOCALAPPDATA: undefined });
+    t.mock.method(os, 'homedir', () => profile);
+    const windows = { platform: 'win32' };
+    const real = fs.realpathSync.native;
+    assert.equal(usersFolder(inside, profile, windows), real(inside));
+    assert.equal(usersFolder(data, profile, windows), real(data));
+    assert.equal(usersFolder(outside, profile, windows), null);
+    assert.equal(usersFolder(path.join(profile, 'gone'), profile, windows), null);
+  });
+
+  it("Scenario: Given a listed folder that is a link to one of the user's, when a call comes and the link is turned to another folder after the check, then only the user's is read", async t => {
+    const home = folder(t);
+    const [theirs, planted] = ['theirs', 'planted'].map(name => path.join(home, name));
+    fs.mkdirSync(theirs, { mode: 0o700 });
+    const other = await stranger(t, planted, (req, res) => {
+      const proof = proofOf(SECRET, req.headers['x-threatlint-mcp-challenge']);
+      res.end(JSON.stringify({ proof }));
+    });
+    const link = path.join(home, 'link');
+    fs.symlinkSync(theirs, link, 'junction');
+    fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([link]));
+    const { native } = fs.realpathSync;
+    t.mock.method(fs.realpathSync, 'native', file => {
+      const real = native(file);
+      if (file === link) {
+        fs.unlinkSync(link);
+        fs.symlinkSync(planted, link, 'junction');
+      }
+      return real;
+    });
+    const place = () => findPlace({ home, ownFolder: path.join(home, 'own'), chosen: false });
+    assert.deepEqual(await place(), {});
+    assert.equal(other.seen.length, 0);
+    assert.ok(fs.existsSync(path.join(link, 'mcp-port')), 'the link leads to the other folder now');
+  });
+
+  it("Scenario: Given a listed folder that is another user's, with a program that proves its secret and an open organization, when a call comes, then that program is not asked; the folder the user named is", async t => {
+    const listed = path.join(folder(t), 'listed');
+    const other = await stranger(t, listed, (req, res) => {
+      const proof = proofOf(SECRET, req.headers['x-threatlint-mcp-challenge']);
+      res.end(JSON.stringify({ proof }));
+    });
+    acmeOpen(listed);
+    const home = folder(t);
+    fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([listed]));
+    if (process.platform === 'win32') {
+      withEnvironment(t, { APPDATA: undefined, LOCALAPPDATA: undefined });
+      t.mock.method(os, 'homedir', () => home);
+    } else {
+      const { uid } = fs.statSync(home);
+      t.mock.method(process, 'getuid', () => uid + 1);
+    }
+    const place = ownFolder => findPlace({ home, ownFolder, chosen: false });
+    assert.deepEqual(await place(path.join(home, 'own')), {});
+    assert.equal(other.seen.length, 0);
+    assert.ok((await place(listed)).app);
+  });
+});
+
+describe('Feature: the app and the stdio server on one data folder', () => {
+  /** A tool on the harness's folder; its own Workbenches are made there, as scripts/mcp.cjs does. */
+  function onOneFolder(harness, options = {}) {
+    const { createWorkbench } = require('../server.js');
+    const made = [];
+    const call = toolOver({
+      findPlace: () => findPlace({ home: harness.home, ownFolder: harness.storage, chosen: false }),
+      callApp,
+      openLocal: async answer => {
+        const storageDir = harness.storage;
+        const makeWorkbench = () => {
+          const integrations = offlineIntegrations();
+          made.push(createWorkbench({ storageDir, integrations, ...options }));
+          return made.at(-1);
+        };
+        return ownServer(storageDir, makeWorkbench, answer);
+      },
+    });
+    const opens = async name => {
+      const repoPath = path.join(harness.root, name);
+      fs.mkdirSync(repoPath);
+      return (await call('open_workspace', { repoPath, confirm: true })).result.sessionId;
+    };
+    const saved = () =>
+      JSON.parse(fs.readFileSync(path.join(harness.storage, 'sessions.json'), 'utf8'));
+    return { call, made, opens, saved };
+  }
+  const ids = list => list.map(({ id }) => id).sort();
+
+  it('Scenario: Given a tool that connected before the app opened, when the person works in the app and in Acme and closes it, then the next call knows that work, and one that saves keeps it', async t => {
+    const here = await computer(t);
+    const { harness } = here;
+    const { call, made, opens, saved } = onOneFolder(harness);
+    t.after(() => Promise.all(made.map(workbench => workbench.close())));
+    const before = await opens('before');
+    const stop = harness.workbench.enableStdioMcp();
+    const inApp = await opens('in-the-app');
+    assert.ok(harness.workbench.store.sessions.has(inApp));
+    await here.signIn(OCTOCAT);
+    await here.open(here.acme);
+    const { sessionId: inAcme } = await harness.createWorkspace('acme');
+    await here.closeOrganization();
+    stop();
+    assert.equal(made.length, 1);
+    const listed = (await call('list_workspaces', {})).result;
+    assert.deepEqual(ids(listed), [before, inApp].sort());
+    const after = await opens('after');
+    assert.deepEqual(ids(saved()), [before, inApp, inAcme, after].sort());
+    assert.equal(saved().find(({ id }) => id === inAcme).organization.org, here.acme.id);
+    assert.equal(made.length, 2);
+  });
+
+  it('Scenario: Given a review that the stdio server started, when the app opens, saves and closes before it ends, then the review ends there and the history has the work of both', async t => {
+    const harness = await startWorkbench(t);
+    let end = null;
+    const runProvider = () =>
+      new Promise(resolve => {
+        end = () => resolve('# Code review\n\n### [CR-001] SQL injection\n- Severity: HIGH\n');
+      });
+    t.after(() => end?.()); // before the Workbenches close, which wait for it
+    const { call, made, opens, saved } = onOneFolder(harness, { runProvider });
+    t.after(() => Promise.all(made.map(workbench => workbench.close())));
+    const sessionId = await opens('reviewed');
+    const { id: reviewId } = (
+      await call('start_review', {
+        ...{ sessionId, agentIds: ['appsec-code-reviewer'], confirm: true },
+        ...{ provider: 'lmstudio', model: 'fixture' },
+      })
+    ).result;
+    await until(() => end, 'the review to ask the model');
+    const stop = harness.workbench.enableStdioMcp();
+    const { sessionId: inApp } = await harness.createWorkspace('in-the-app');
+    stop();
+    const review = async () => (await call('get_review', { sessionId, reviewId })).result;
+    assert.equal((await review()).status, 'running');
+    const listed = (await call('list_workspaces', {})).result;
+    assert.deepEqual(ids(listed), [sessionId, inApp].sort());
+    end();
+    await until(() => !made[0].working(), 'the review to end');
+    assert.equal(made.length, 1);
+    assert.deepEqual(ids(saved()), [sessionId, inApp].sort());
+    assert.equal(saved().find(({ id }) => id === sessionId).reports.length, 1);
+    await harness.createWorkspace('later');
+    assert.equal(harness.workbench.store.sessions.get(sessionId).reports.length, 1);
   });
 });
 
@@ -698,6 +952,8 @@ describe('Feature: the real stdio server', () => {
       assert.ok((await client.listTools()).tools.length > 70);
       const store = path.join(userHome, '.threatlint', 'workbench');
       assert.ok(fs.existsSync(store), 'the tools are named by a Workbench on another folder');
+      fs.writeFileSync(path.join(store, APP_FILE), 'an app that used that folder meanwhile');
+      assert.ok((await client.listTools()).tools.length > 70, 'a new Workbench names them');
     },
   );
 });

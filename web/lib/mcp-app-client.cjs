@@ -8,8 +8,9 @@
  */
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
-const { LAUNCH_VALUE, newLaunchValue, sameValue } = require('./launch-secret.cjs');
+const { LAUNCH_VALUE, SECRET_REQUIRED, newLaunchValue, sameValue } = require('./launch-secret.cjs');
 const { SIGN_IN_FIRST } = require('./desktop-access.cjs');
 const {
   CHALLENGE_HEADER,
@@ -21,6 +22,7 @@ const {
   requiresSignIn,
 } = require('./mcp-access.cjs');
 const { openOrganizationIn } = require('./shared-library/open-organization.cjs');
+const { FILE: SIGN_IN } = require('./shared-library/session-file.cjs');
 const { absoluteFolder } = require('./workspaces.cjs');
 
 /** How long an app may take to answer a challenge; something else on its port may never answer. */
@@ -28,6 +30,49 @@ const PROOF_MS = 5000;
 /** The same for one that gave no proof before: enough for an app that works again. */
 const PROOF_AGAIN_MS = 500;
 const MAX_PROOF_BYTES = 1000;
+
+/** Whether file is folder or lies in it. */
+function isWithin(folder, file) {
+  const relative = path.relative(folder, file);
+  return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..';
+}
+
+/** On Windows: whether real, a path without links, lies in the user's profile, where no one else writes. */
+function isInProfile(real, home) {
+  const { APPDATA, LOCALAPPDATA } = process.env;
+  return [os.homedir(), APPDATA, LOCALAPPDATA, home].some(own => {
+    try {
+      return Boolean(own) && isWithin(fs.realpathSync.native(own), real);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Where a listed folder really is, or null when it is not the user's any more: one that is gone may have
+ * been made again by another user of the computer, with a secret, a port and a sign-in of theirs.
+ * Outside Windows, which tells node no owner, the folder and those files must be the user's, and no one
+ * else's to write. The caller reads the answered path: whoever made a link could turn it elsewhere after
+ * this. A folder that the user cannot look at is none that an app of theirs works in.
+ */
+function usersFolder(folder, home, { platform = process.platform, uid = process.getuid?.() } = {}) {
+  /** others: the mode bits that let somebody else write. */
+  const isOwn = (file, others) => {
+    const info = fs.statSync(file, { throwIfNoEntry: false });
+    return !info || (info.uid === uid && (info.mode & others) === 0);
+  };
+  try {
+    const real = fs.realpathSync.native(folder);
+    if (platform === 'win32') return isInProfile(real, home) ? real : null;
+    const files = [FILES.secretFile, FILES.portFile, SIGN_IN];
+    // Who may write in the folder as one of its group still cannot make a file that is the user's.
+    const isTheirs = isOwn(real, 0o002) && files.every(name => isOwn(path.join(real, name), 0o022));
+    return isTheirs ? real : null;
+  } catch {
+    return null;
+  }
+}
 
 /** { secret, port } that an app left in folder, running or crashed, or null. */
 function accessIn(folder) {
@@ -47,9 +92,13 @@ function accessIn(folder) {
 
 /**
  * One request to the port over agent. Answers { status, text, socket }. With `only`, the request goes
- * out on that connection or not at all.
+ * out on that connection or not at all. onConnect() is called once somebody took the connection.
  */
-function request(agent, port, { method, headers, body, signal, only, limit = Infinity }) {
+function request(
+  agent,
+  port,
+  { method, headers, body, signal, only, onConnect, limit = Infinity },
+) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       { agent, host: '127.0.0.1', port, path: MCP_PATH, method, headers, signal },
@@ -66,26 +115,34 @@ function request(agent, port, { method, headers, body, signal, only, limit = Inf
       },
     );
     req.on('error', reject);
+    if (onConnect) req.on('socket', socket => socket.once('connect', onConnect));
     // Before anything is written: a new connection may reach another program than the proven one.
     if (only) req.on('socket', socket => socket !== only && req.destroy(new Error('Reconnected')));
     req.end(body);
   });
 }
 
-/** The connection on which the app at the port proved within waitMs that it holds the secret, or null. */
+/**
+ * { socket }, the connection on which the app at the port proved within waitMs that it holds the
+ * secret; { silent } when somebody took the connection and said nothing in that time, as an app does
+ * that is busy; or {}: the app is not there.
+ */
 async function provenConnection(agent, { port, secret }, waitMs = PROOF_MS) {
   const challenge = newLaunchValue();
+  const signal = AbortSignal.timeout(waitMs);
+  let connected = false;
   try {
     const { status, text, socket } = await request(agent, port, {
       method: 'GET',
       headers: { [CHALLENGE_HEADER]: challenge },
-      signal: AbortSignal.timeout(waitMs),
+      signal,
       limit: MAX_PROOF_BYTES,
+      onConnect: () => (connected = true),
     });
-    if (status !== 200) return null;
-    return sameValue(JSON.parse(text).proof, proofOf(secret, challenge)) ? socket : null;
+    if (status !== 200) return {};
+    return sameValue(JSON.parse(text).proof, proofOf(secret, challenge)) ? { socket } : {};
   } catch {
-    return null;
+    return connected && signal.aborted ? { silent: true } : {};
   }
 }
 
@@ -102,13 +159,18 @@ async function overOneConnection(work) {
 /** The secrets whose app gave no proof last time. A new launch has a new secret, so it is not in here. */
 const unproven = new Set();
 
-/** Whether the app runs. What a crash left behind delays only the first call for long. */
-async function isRunning(access) {
+/**
+ * { running, silent }: whether the app proved itself, or took the connection and said nothing. What a
+ * crash left behind delays only the first call for long.
+ */
+async function stateOf(access) {
   const waitMs = unproven.has(access.secret) ? PROOF_AGAIN_MS : PROOF_MS;
-  const proven = await overOneConnection(agent => provenConnection(agent, access, waitMs));
-  if (proven) unproven.delete(access.secret);
+  const { socket, silent = false } = await overOneConnection(agent =>
+    provenConnection(agent, access, waitMs),
+  );
+  if (socket) unproven.delete(access.secret);
   else unproven.add(access.secret);
-  return Boolean(proven);
+  return { running: Boolean(socket), silent };
 }
 
 /**
@@ -140,32 +202,45 @@ const rankOf = ({ unreadable, unknown, organization, signIn }) =>
 /**
  * Where a call belongs now: { app } (pass it on: { secret, port }), { closed } (the name of the
  * organization that is open on this computer while no app runs), { unknown } (whether one is open
- * cannot be told, and no app runs that knows), { signIn } (this process's folder belongs to an app that
- * requires a sign-in, which does not run), or {} (this process answers).
+ * cannot be told, and no app runs that knows, or the app there does not answer in time), { signIn }
+ * (this process's folder belongs to an app that requires a sign-in, which does not run), or {} (this
+ * process answers).
  * ownFolder is the store this process would use, and chosen says that the user named it
  * (THREATLINT_STATE_DIR): such a separate profile stays separate from an app with no organization
- * open. An app with one open always gets the call, and so does one that requires a sign-in while nobody
- * is signed in to it: it refuses.
+ * open, whatever a folder says whose app is closed. An app with one open always gets the call, and so
+ * does one that requires a sign-in while nobody is signed in to it: it refuses.
  */
 async function findPlace({ home, ownFolder, chosen }) {
   const own = path.resolve(ownFolder);
-  const folders = [...new Set([...readFolders(home), own])].map(folder => ({
+  // The user names their own folder; a listed one must still be theirs.
+  const listed = readFolders(home).map(folder =>
+    folder === own ? own : usersFolder(folder, home),
+  );
+  const folders = [...new Set([...listed.filter(Boolean), own])].map(folder => ({
     folder,
     ...organizationIn(folder),
     signIn: requiresSignIn(folder),
     access: accessIn(folder),
   }));
   folders.sort((a, b) => rankOf(b) - rankOf(a));
+  const held = folders.filter(({ unknown, organization }) => unknown || organization);
+  /** An app of another profile runs, with no organization open. */
+  let hasNone = false;
   for (const item of folders) {
     const { folder, signIn, access } = item;
     const separate = chosen && folder !== own && rankOf(item) < 2;
-    if (access && (!separate || signIn) && (await isRunning(access)))
-      if (!separate || (await isSignedOut(access))) return { app: access };
+    if (access && (!separate || signIn || held.length)) {
+      const { running, silent } = await stateOf(access);
+      if (running && (!separate || (signIn && (await isSignedOut(access))))) return { app: access };
+      hasNone ||= running;
+      // It may only be busy, and then two processes would work on its folder.
+      if (silent && !separate) return { unknown: true };
+    }
     // Not even an app there can be ruled out, so no other one gets what may be meant for it.
     if (item.unreadable) return { unknown: true };
   }
-  const held = folders.find(({ unknown, organization }) => unknown || organization);
-  if (held) return held.unknown ? { unknown: true } : { closed: held.organization.name };
+  const open = held.find(({ folder }) => folder === own || !hasNone);
+  if (open) return open.unknown ? { unknown: true } : { closed: open.organization.name };
   return requiresSignIn(own) ? { signIn: true } : {};
 }
 
@@ -198,7 +273,7 @@ function parsed(text) {
  */
 function callApp(access, message, { signal, client } = {}) {
   return overOneConnection(async agent => {
-    const only = await provenConnection(agent, access);
+    const { socket: only } = await provenConnection(agent, access);
     if (!only) throw new Error(LOST);
     let answer;
     try {
@@ -217,6 +292,8 @@ function callApp(access, message, { signal, client } = {}) {
     if (answer.status === 202) return null;
     const body = parsed(answer.text);
     if (answer.status === 200 && body) return body;
+    // It closed since the proof: its server still listens, and takes no call any more.
+    if (body?.code === SECRET_REQUIRED.code) throw new Error(LOST);
     const why = typeof body?.error === 'string' ? body.error : body?.error?.message;
     throw Object.assign(new Error(why || `Threatlint answered with HTTP ${answer.status}.`), {
       code: body?.code,
@@ -224,4 +301,4 @@ function callApp(access, message, { signal, client } = {}) {
   });
 }
 
-module.exports = { findPlace, callApp };
+module.exports = { findPlace, callApp, usersFolder };

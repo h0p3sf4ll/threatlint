@@ -12,6 +12,7 @@ const {
   normalizeEvidence,
   effectiveDisposition,
 } = require('./finding-intelligence-model.cjs');
+const { versionOf } = require('./shared-records.cjs');
 const { sameScope } = require('./work-scope.cjs');
 const { overview } = require('./finding-intelligence-overview.cjs');
 const {
@@ -50,8 +51,12 @@ function createFindingIntelligenceStore({
   decided = null,
 } = {}) {
   const file = directory ? path.join(directory, name) : null;
-  let state = { version: 1, ingestions: [], findings: [], composites: [] };
-  if (file && fs.existsSync(file)) {
+  let ledger = { version: 1, ingestions: [], findings: [], composites: [] };
+  let version = null;
+  /** The ledger, read again when another process wrote it since (shared-records.cjs says which). */
+  function latest() {
+    const now = file && versionOf(file);
+    if (!now || now === version) return ledger;
     const { organization: owner, ...loaded } = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (
       loaded.version !== 1 ||
@@ -59,8 +64,10 @@ function createFindingIntelligenceStore({
       !['ingestions', 'findings', 'composites'].every(key => Array.isArray(loaded[key]))
     )
       throw new Error('Invalid finding intelligence ledger');
-    state = loaded;
+    [ledger, version] = [loaded, now];
+    return ledger;
   }
+  latest();
   function save(next) {
     if (file) {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -69,20 +76,25 @@ function createFindingIntelligenceStore({
         JSON.stringify({ ...next, ...(organization ? { organization } : {}) }),
         { ifModeRefused: 'continue' },
       );
+      version = versionOf(file);
     }
-    state = next;
+    ledger = next;
   }
   const withDecisions = finding => (decided && finding ? decided()(finding) : finding);
-  const seen = () => (decided ? { ...state, findings: state.findings.map(decided()) } : state);
+  const seen = () => {
+    const state = latest();
+    return decided ? { ...state, findings: state.findings.map(decided()) } : state;
+  };
   return {
     /** The decisions are here; scoped-intelligence.cjs reads an organization's before they are shown. */
     refresh: async () => null,
     snapshot: () => shown(seen()),
     overview: filters => clone(overview(shown(seen()), filters)),
-    getFinding: id => shown(withDecisions(state.findings.find(item => item.id === id))),
-    getComposite: id => shown(state.composites.find(item => item.id === id)),
+    getFinding: id => shown(withDecisions(latest().findings.find(item => item.id === id))),
+    getComposite: id => shown(latest().composites.find(item => item.id === id)),
     ingest(input) {
       const record = normalizeIngestion(input);
+      const state = latest();
       const existing = state.ingestions.find(item => item.id === record.id);
       if (existing) {
         if (existing.payloadDigest !== record.payloadDigest)
@@ -103,7 +115,7 @@ function createFindingIntelligenceStore({
     // Reviews and chains load the graph on first use, which keeps it out of start-up.
     review(id, input) {
       const { reviewFinding } = require('./finding-intelligence-graph.cjs');
-      const next = clone(state),
+      const next = clone(latest()),
         finding = next.findings.find(item => item.id === id);
       if (!finding) throw new Error('Finding not found');
       const reviewed = reviewFinding(finding, input);
@@ -114,7 +126,7 @@ function createFindingIntelligenceStore({
     resolveMany(ids, input) {
       checkSelection(ids);
       const { reviewFinding } = require('./finding-intelligence-graph.cjs');
-      const next = clone(state),
+      const next = clone(latest()),
         resolved = [];
       for (const id of ids) {
         const index = next.findings.findIndex(item => item.id === id);
@@ -132,6 +144,7 @@ function createFindingIntelligenceStore({
     correlate(input) {
       const { buildComposite } = require('./finding-intelligence-graph.cjs');
       const composite = buildComposite(seen().findings, input);
+      const state = latest();
       const previous = state.composites.find(item => item.id === composite.id);
       if (previous) return shown(previous);
       const next = clone(state);

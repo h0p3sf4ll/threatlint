@@ -6,9 +6,14 @@
  * the first message that needs it), or nowhere, because no app runs that may do the work: an organization
  * is open on this computer, it cannot be told whether one is, or this process's own folder belongs to an
  * app that requires a sign-in. An app that is signed out refuses as it does over HTTP.
+ *
+ * The app and this process may keep their data in the same folder, and a Workbench reads most of it only
+ * when it is made. So once an app has used the folder, the own Workbench is closed and made anew at the
+ * next message that needs it (localServer() isCurrent()).
  */
 const crypto = require('node:crypto');
 const { SCOPE_UNKNOWN, SIGN_IN_FIRST } = require('./desktop-access.cjs');
+const { lastLaunch } = require('./mcp-access.cjs');
 
 /** Requests that name tools and prompts but read no one's data: they always get an answer. */
 const DESCRIBE = new Set([
@@ -34,10 +39,43 @@ function refusalOf({ closed, unknown, signIn }) {
 }
 
 /**
+ * This process's own MCP server on the data folder, for openLocal(): { pass(message), isCurrent(),
+ * close() }. makeWorkbench() opens the folder; the server answers through answer(message).
+ */
+async function localServer(folder, makeWorkbench, answer) {
+  const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
+  const opened = lastLaunch(folder); // before the folder is read
+  const workbench = makeWorkbench();
+  const server = workbench.createMcpServer();
+  const [client, transport] = InMemoryTransport.createLinkedPair();
+  client.onmessage = answer;
+  await server.connect(transport);
+  await client.start();
+  return {
+    pass: message => client.send(message),
+    /**
+     * Whether it may take the next message: no app has used its folder since. While work that it
+     * started goes on it still does, with the workspaces and reports that the app saved: only it
+     * knows that work, and closing it would end it.
+     */
+    isCurrent() {
+      if (lastLaunch(folder) === opened) return true;
+      if (!workbench.working()) return false;
+      workbench.store.refresh();
+      return true;
+    },
+    async close() {
+      await server.close();
+      await workbench.close();
+    },
+  };
+}
+
+/**
  * client: the transport of the AI tool. findPlace(): { app }, { closed }, { unknown }, { signIn } or {}
  * (mcp-app-client.cjs).
  * callApp(app, message, { signal, client }): the app's answer or null. openLocal(answer): this
- * process's server, { pass(message), close() }, which answers through answer(message).
+ * process's server, as localServer() makes it.
  */
 function createMcpStdio({ client, findPlace, callApp, openLocal }) {
   /** Calls the app has not answered yet: request id -> AbortController. */
@@ -45,6 +83,8 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
   /** The answers still to come from the app. */
   const answering = new Set();
   let local = null;
+  /** Calls that this process's own server has not answered yet: request id -> that server. */
+  const here = new Map();
   /** The AI tool's name for the app, a new one at each initialize, as over HTTP. */
   let name = crypto.randomUUID();
   /** Messages find their place one after the other, so each arrives in the order it was sent. */
@@ -57,12 +97,40 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
     return answer({ jsonrpc: '2.0', id: message.id, error: { code: REFUSED, message: text } });
   }
 
-  async function sendLocal(message) {
-    local ??= openLocal(answer).catch(error => {
+  /** An answer of this process's own server; a request of its own has a method. */
+  function answerHere(message) {
+    if (message.method === undefined) here.delete(message.id);
+    return answer(message);
+  }
+
+  /** This process's own server, made once `before` has closed. */
+  async function open(before) {
+    try {
+      await before?.close().catch(() => {});
+      return await openLocal(answerHere);
+    } catch (error) {
       local = null; // so that the next message tries again
       throw error;
-    });
-    await (await local).pass(message);
+    }
+  }
+
+  async function sendLocal(message) {
+    const held = (local ??= open());
+    const before = await held;
+    // Two messages may come here at once: only the first replaces it.
+    if (local === held && !before.isCurrent()) local = open(before);
+    const server = await local;
+    if (message.id !== undefined && message.method !== undefined) here.set(message.id, server);
+    await server.pass(message);
+  }
+
+  /** To the place that took the request; nobody else knows it. */
+  async function cancel(message) {
+    const id = message.params?.requestId;
+    waiting.get(id)?.abort();
+    const server = here.get(id);
+    here.delete(id); // a cancelled request gets no answer
+    await server?.pass(message);
   }
 
   async function passToApp(app, message) {
@@ -83,8 +151,7 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
   }
 
   async function place(message) {
-    if (message.method === 'notifications/cancelled')
-      waiting.get(message.params?.requestId)?.abort();
+    if (message.method === 'notifications/cancelled') return cancel(message);
     const found = await findPlace();
     if (found.app) {
       const work = passToApp(found.app, message)
@@ -122,4 +189,4 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
   };
 }
 
-module.exports = { createMcpStdio };
+module.exports = { createMcpStdio, localServer };

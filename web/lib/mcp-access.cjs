@@ -12,7 +12,9 @@
  * (home: $THREATLINT_HOME or ~/.threatlint) lists the stores an app has used, the latest first. That
  * list stays when the app closes: a store also says whether an organization is open there
  * (shared-library/open-organization.cjs) and, in <store>/mcp-sign-in, whether its app requires a
- * sign-in. Nobody is signed in to a stdio server, so it never opens such a store itself.
+ * sign-in. Nobody is signed in to a stdio server, so it never opens such a store itself. And
+ * <store>/mcp-app names the last launch that used it: a stdio server that had the store open before
+ * then opens it anew (lib/mcp-stdio.cjs).
  *
  * A crash leaves both files behind, and another program may then listen on that port. So the stdio
  * server first sends a random challenge (GET /api/mcp), and only an app that holds the secret can
@@ -37,6 +39,7 @@ const MCP_HEADER = 'x-threatlint-mcp';
 const CHALLENGE_HEADER = 'x-threatlint-mcp-challenge';
 const FILES = Object.freeze({ secretFile: 'mcp-secret', portFile: 'mcp-port' });
 const SIGN_IN_FILE = 'mcp-sign-in';
+const APP_FILE = 'mcp-app';
 const FOLDERS_FILE = 'workbench-folders.json';
 const MAX_FOLDERS = 10;
 
@@ -47,6 +50,15 @@ function workbenchFolder() {
 
 /** Whether the app that keeps its data in folder requires a sign-in, running or not. */
 const requiresSignIn = folder => fs.existsSync(path.join(folder, SIGN_IN_FILE));
+
+/** Which launch of an app used folder last, as a random name that is no secret; '' for none. */
+function lastLaunch(folder) {
+  try {
+    return fs.readFileSync(path.join(folder, APP_FILE), 'utf8');
+  } catch {
+    return '';
+  }
+}
 
 /** What proves that its sender holds the secret, without saying the secret. */
 function proofOf(secret, challenge) {
@@ -91,7 +103,9 @@ function createMcpAccess() {
      */
     open({ directory, home, port, signIn = false }) {
       opened = { directory: path.resolve(directory), secret: newLaunchValue(), port };
-      if (signIn) writeFileAtomic(path.join(opened.directory, SIGN_IN_FILE), 'required\n');
+      const mark = (name, text) => writeFileAtomic(path.join(opened.directory, name), `${text}\n`);
+      mark(APP_FILE, crypto.randomUUID());
+      if (signIn) mark(SIGN_IN_FILE, 'required');
       writeSecretAndPort(opened.directory, FILES, opened);
       rememberFolder(home, opened.directory);
     },
@@ -123,11 +137,13 @@ module.exports = {
   proofOf,
   readFolders,
   requiresSignIn,
+  lastLaunch,
   workbenchFolder,
   MCP_PATH,
   MCP_HEADER,
   CHALLENGE_HEADER,
   FILES,
   SIGN_IN_FILE,
+  APP_FILE,
   FOLDERS_FILE,
 };

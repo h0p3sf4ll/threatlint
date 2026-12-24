@@ -80,6 +80,7 @@ const EXPORTS = {
     ['createMcpServer', 'function'],
     ['enableLaunchTokens', 'function'],
     ['enableStdioMcp', 'function'],
+    ['working', 'function'],
     ['createWorkbench', 'function'],
     ['buildUserMessage', 'function'],
     ['validateAttachment', 'function'],

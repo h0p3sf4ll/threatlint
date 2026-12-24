@@ -683,27 +683,27 @@ function createWorkbench(options = {}) {
     }),
   );
 
+  // What a person who may only view could not have started: the gateway stops it when a role ends
+  // (lib/gateway/live-sessions.cjs). Reading keeps a worker busy too, but is no such work.
+  const working = () =>
+    changingRequestCount() > 0 ||
+    codexLogin.active ||
+    mcpActivity.active > 0 ||
+    socketOperations > 0 ||
+    sets.active ||
+    avitRuns.retrying !== null ||
+    scanImports.active ||
+    twoShellFleet.active ||
+    [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
+    sidekick.active ||
+    runtime.active === true;
   // Only the gateway's private worker credential can reach this endpoint. Desktop does not expose it.
   app.get('/internal/activity', (_req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')
       return res.status(404).json({ error: 'Not found' });
-    // What a person who may only view could not have started: the gateway stops it when a role ends
-    // (lib/gateway/live-sessions.cjs). Reading keeps a worker busy too, but is no such work.
-    const working =
-      changingRequestCount() > 0 ||
-      codexLogin.active ||
-      mcpActivity.active > 0 ||
-      socketOperations > 0 ||
-      sets.active ||
-      avitRuns.retrying !== null ||
-      scanImports.active ||
-      twoShellFleet.active ||
-      [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
-      sidekick.active ||
-      runtime.active === true;
     res.json({
-      busy: working || activeRequestCount() > 0 || wss.clients.size > 0,
-      working,
+      busy: working() || activeRequestCount() > 0 || wss.clients.size > 0,
+      working: working(),
     });
   });
 
@@ -862,6 +862,8 @@ function createWorkbench(options = {}) {
     createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies),
     enableLaunchTokens,
     enableStdioMcp,
+    // Whether anything it started goes on, for the stdio MCP server (lib/mcp-stdio.cjs).
+    working,
   };
 }
 

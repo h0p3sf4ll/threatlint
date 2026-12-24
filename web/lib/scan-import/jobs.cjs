@@ -12,11 +12,11 @@
  */
 
 const crypto = require('node:crypto');
-const { writeFileAtomic } = require('../atomic-file.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { providerRequest, redact } = require('../pipeline.cjs');
+const { createRecordFile } = require('../shared-records.cjs');
 const { ACCESS_ENDED, OWN_WORK, sameScope } = require('../work-scope.cjs');
 const { requireRepository } = require('../working-copies.cjs');
 const servicenow = require('../servicenow.cjs');
@@ -201,6 +201,7 @@ function createScanImports({
   work = OWN_WORK,
 }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
+  const saved = createRecordFile(index);
   const jobs = new Map();
   const listeners = new Set();
   const admitImport = createLimiter(BATCH_CONCURRENCY, 32);
@@ -211,8 +212,7 @@ function createScanImports({
   let recovered = false;
   if (index && fs.existsSync(index)) {
     try {
-      for (const job of JSON.parse(fs.readFileSync(index, 'utf8'))) {
-        if (!job?.id) continue;
+      for (const job of saved.read()) {
         if (!TERMINAL.includes(job.status)) {
           Object.assign(job, {
             status: 'error',
@@ -248,9 +248,8 @@ function createScanImports({
 
   function persist() {
     if (!index) return;
-    writeFileAtomic(index, JSON.stringify([...jobs.values()], null, 2), {
-      ifModeRefused: 'continue',
-    });
+    saved.refresh(jobs);
+    saved.save([...jobs.values()]);
   }
 
   /**

@@ -276,7 +276,9 @@ function createReportWriter(
       session.updatedAt = Date.now();
       store.save();
     } catch (error) {
-      session.reports = previous;
+      // Not `previous`: saving may have taken over a report of another process (store.cjs).
+      if (!session.reports.includes(saved))
+        session.reports = [...session.reports, saved].sort((a, b) => a.timestamp - b.timestamp);
       session.updatedAt = updatedAt;
       for (const { artifact, staged } of moved.reverse()) fs.renameSync(staged, artifact);
       throw error;

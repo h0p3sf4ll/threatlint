@@ -86,7 +86,8 @@ connected.
 | --- | --- |
 | The app runs | Goes to the app |
 | The desktop app runs, and nobody is signed in | Whatever `THREATLINT_STATE_DIR` says, is refused: "Sign in to Threatlint first." The tools are still listed |
-| The app runs with no organization open, and `THREATLINT_STATE_DIR` names another folder than the app's | Is answered from that folder, as before |
+| The app runs with no organization open, and `THREATLINT_STATE_DIR` names another folder than the app's | Is answered from that folder, as before, also when an organization was open in another app that is closed |
+| The app runs but is too busy to answer | Is refused, with what to do. The tools are still listed |
 | An organization is open, and no app runs | Is refused: "Open Threatlint to work in Acme, or choose Work without an organization." The tools are still listed |
 | It cannot be told whether an organization is open, and no app runs | Is refused, with what to do. The tools are still listed |
 | No organization is open, and no app runs | Is answered by the stdio server itself |
@@ -106,15 +107,30 @@ folder that `workbench-folders.json` lists (below).
 
 A relative `repoPath` starts in the folder in which the AI tool started the stdio server, also when
 the app takes the call. A job that the stdio server started itself is not known to an app that opens
-later.
+later. It goes on, and the app shows its reports the next time it saves something or starts.
+
+`npm start` and a stdio server without `THREATLINT_STATE_DIR` use the same data folder. After the app
+has used it, the stdio server reads it again before it answers a call, so the workspaces, reports and
+findings from the app are there and stay. A server with a job of its own still under way does so when
+that job ends, and until then takes over only the workspaces, reports and findings. It then no longer
+knows the job's ID; the reports of the job are in its workspace.
 
 The app and the stdio server find each other through `THREATLINT_HOME` (`~/.threatlint` by
 default), so both need the same one. `workbench-folders.json` there lists the data folders the app
 has used. In its data folder a running app keeps `mcp-secret` and `mcp-port`, which only you can
 read; it removes them when it closes. That secret opens `POST /api/mcp` and nothing else. If a crash
 leaves the two files behind, the stdio server notices, because it sends the secret only to a
-program that first proves it has it. The desktop app also leaves `mcp-sign-in` there, which says that
-the folder belongs to an app that requires a sign-in.
+program that first proves it has it. If another program took the port and does not answer, calls are
+refused as for a busy app until you open Threatlint again. The desktop app also leaves `mcp-sign-in`
+there, which says that the folder belongs to an app that requires a sign-in, and every app leaves
+`mcp-app`, a random name for its last launch.
+
+A listed folder counts only while it is yours, because another user of the computer could make one again
+that is gone. On Linux and macOS you must own the folder and its MCP and sign-in files, only you may
+write to those files, and the folder must not be open for everyone to write in. On Windows the folder
+must be inside your user profile, or in `THREATLINT_HOME`. An app whose data folder is left out gets no
+calls, and an organization open there does not stop the stdio server from answering them itself. To use
+that app, set the same `THREATLINT_STATE_DIR` for the stdio server.
 
 Run one app at a time on a data folder. With a second `npm start` on the same one, calls go to the
 app that started last, and when that one closes they no longer reach the first: start the first again.

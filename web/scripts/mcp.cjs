@@ -5,33 +5,29 @@
 require('../lib/program-search.cjs');
 
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
-const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
 const { MAX_REQUEST_BYTES } = require('../lib/mcp.cjs');
 const { requiresSignIn, workbenchFolder } = require('../lib/mcp-access.cjs');
 const { callApp, findPlace } = require('../lib/mcp-app-client.cjs');
-const { createMcpStdio } = require('../lib/mcp-stdio.cjs');
+const { createMcpStdio, localServer } = require('../lib/mcp-stdio.cjs');
 const { threatlintHome } = require('../lib/secret-box.cjs');
 
 const ownFolder = workbenchFolder();
 const chosen = Boolean(process.env.THREATLINT_STATE_DIR);
 
-/** This process's own Workbench and MCP server, as { pass, close }. */
+/** Loading server.js makes its first Workbench; each later one is made anew. */
+let isLoaded = false;
+
+/** This process's own Workbench and MCP server. */
 async function openLocal(answer) {
   // Of an app that requires a sign-in: it only names the tools then, and never opens that folder.
   if (requiresSignIn(ownFolder)) delete process.env.THREATLINT_STATE_DIR;
-  const workbench = require('../server.js');
-  const server = workbench.createMcpServer();
-  const [here, there] = InMemoryTransport.createLinkedPair();
-  here.onmessage = answer;
-  await server.connect(there);
-  await here.start();
-  return {
-    pass: message => here.send(message),
-    async close() {
-      await server.close();
-      await workbench.close();
-    },
+  const makeWorkbench = () => {
+    const loaded = require('../server.js');
+    const workbench = isLoaded ? loaded.createWorkbench() : loaded;
+    isLoaded = true;
+    return workbench;
   };
+  return localServer(workbenchFolder(), makeWorkbench, answer);
 }
 
 const stdio = createMcpStdio({

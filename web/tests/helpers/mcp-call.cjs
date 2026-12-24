@@ -4,7 +4,8 @@
  * One MCP client over HTTP: callMcp(harness)(name, args) answers { result }, or { refused: text }. It
  * initializes first and sends back the Mcp-Session-Id it was given, as MCP clients do; isNamed: false is
  * one that does neither. callStdio(harness) is the same for an AI tool connected through stdio
- * (lib/mcp-stdio.cjs) whose calls go to the harness's app; stdio(parts) is that server alone.
+ * (lib/mcp-stdio.cjs) whose calls go to the harness's app, and toolOver(parts) for a server made of
+ * other parts; stdio(parts) is that server alone.
  */
 const assert = require('node:assert/strict');
 const { callApp, findPlace } = require('../../lib/mcp-app-client.cjs');
@@ -54,16 +55,14 @@ async function stdio(parts) {
   return { out, server, send: message => client.onmessage(message) };
 }
 
-function callStdio(harness) {
-  harness.workbench.enableStdioMcp();
-  const where = { home: harness.home, ownFolder: harness.storage, chosen: false };
-  const openLocal = async () => assert.fail('the app runs, so this process answers nothing');
+function toolOver(parts) {
   let made = null;
   const ask = async (method, params) => {
-    made ??= stdio({ findPlace: () => findPlace(where), callApp, openLocal });
-    const { out, server, send } = await made;
+    const { out, server, send } = await (made ??= stdio(parts));
     send({ jsonrpc: '2.0', id: 1, method, params });
-    await server.finish();
+    // What this process answers itself may take longer than finish() waits.
+    do await server.finish();
+    while (!out.length);
     return out.pop();
   };
   let started = null;
@@ -74,4 +73,11 @@ function callStdio(harness) {
   };
 }
 
-module.exports = { callMcp, callStdio, stdio };
+function callStdio(harness) {
+  harness.workbench.enableStdioMcp();
+  const where = { home: harness.home, ownFolder: harness.storage, chosen: false };
+  const openLocal = async () => assert.fail('the app runs, so this process answers nothing');
+  return toolOver({ findPlace: () => findPlace(where), callApp, openLocal });
+}
+
+module.exports = { callMcp, callStdio, stdio, toolOver };
