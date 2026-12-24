@@ -558,6 +558,46 @@ describe('Feature: the decisions of an organization are its newest, or its last 
     assert.deepEqual([read.change, newest(read)[0]], [5, ['a', 'TRUE POSITIVE']]);
   });
 
+  it('Scenario: Given a reading that runs, when this person records a decision meanwhile, then what is read after it has that decision, and other requests share one reading', async () => {
+    const acme = decidedAcme();
+    const decisions = decisionsOf(acme);
+    let release;
+    const gate = new Promise(resolve => {
+      release = resolve;
+    });
+    acme.during = async name => {
+      // The last page: an earlier one would see the new number on the next.
+      if (name === 'decisions' && acme.count('decisions') === 2) await gate;
+    };
+    const older = decisions.latest();
+    await until(() => acme.count('decisions') === 2, 'the older reading');
+    await decisions.record(CHOSEN);
+    const [one, other] = [decisions.latest(), decisions.latest()];
+    assert.equal(acme.count('decisions'), 2, 'it waits for the older one');
+    release();
+    assert.equal((await older).change, 4);
+    assert.equal(await one, await other);
+    assert.deepEqual([(await one).change, newest(await one)[0]], [5, ['a', 'TRUE POSITIVE']]);
+    await decisions.load(['a']);
+    assert.equal(decisions.history('a').decisions.at(-1).id, 5);
+  });
+
+  it('Scenario: Given a history that is being read, when a newer decision becomes known meanwhile, then the older history is not kept', async () => {
+    const acme = decidedAcme();
+    const decisions = decisionsOf(acme);
+    await decisions.latest();
+    acme.during = async (name, _args, answer) => {
+      if (name !== 'report_decisions' || answer.decisions.length > 2) return;
+      acme.decide('a', 1, 'FALSE POSITIVE');
+      await decisions.latest();
+    };
+    await decisions.load(['a']);
+    assert.deepEqual(
+      decisions.history('a').decisions.map(({ id }) => id),
+      [1, 4, 5],
+    );
+  });
+
   it('Scenario: Given no connection, when they are asked for, then the last known ones say that they are, another reader has none, and a person who lost the access neither', async () => {
     const acme = decidedAcme();
     const data = createOrganizationData({ log: quietly });
@@ -662,6 +702,22 @@ describe('Feature: the decisions of an organization are its newest, or its last 
     };
     const old = await data.metricFacts();
     assert.deepEqual([old.current, states(old)[2]], [false, 'OPEN']);
+  });
+
+  it('Scenario: Given decisions that cannot be read, when Metrics counts, then it counts without them and says so, but not for a person who lost the access', async () => {
+    const acme = decidedAcme();
+    const failing = error => async name => {
+      if (name === 'decisions') throw error;
+    };
+    acme.during = failing(offline());
+    const read = await dataOf(acme).metricFacts();
+    assert.deepEqual(
+      [read.decisions, read.decisionsUnread, read.current, read.facts.length],
+      [null, true, true, 6],
+    );
+    assert.ok(read.facts.every(({ disposition }) => disposition === 'OPEN'));
+    acme.during = failing(refusal('not_member'));
+    await assert.rejects(dataOf(acme).metricFacts(), { status: 503 });
   });
 });
 

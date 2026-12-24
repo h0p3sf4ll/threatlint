@@ -879,14 +879,20 @@
   }
   function renderAsOf(completeAt) {
     const node = $('metrics-as-of');
-    node.hidden = !completeAt;
-    node.textContent = completeAt
-      ? `These numbers of ${organization().name} were complete ${dateLabel(completeAt)}. Newer ones cannot be read right now; the page tries again every minute.`
-      : '';
+    const { name } = organization() ?? {};
+    const notes = [
+      completeAt &&
+        `These numbers of ${name} were complete ${dateLabel(completeAt)}. Newer ones cannot be read right now; the page tries again every minute.`,
+      state.decisionsUnread &&
+        `The decisions of ${name} could not be read, so these numbers show the findings as they were reported. The page tries again every minute.`,
+    ].filter(Boolean);
+    node.hidden = !notes.length;
+    node.textContent = notes.join(' ');
   }
   function forgetShown() {
     state.shownChange = null;
     state.shownDecisions = null;
+    state.decisionsUnread = false;
     renderAsOf(null);
   }
   /** Notes what the widgets that are shown now were counted at. */
@@ -899,6 +905,7 @@
     // A library that has no shared decisions yet answers none, and has no number to follow.
     const decisions = answers.map(answer => answer.decisions ?? null);
     state.shownDecisions = decisions.includes(null) ? null : Math.min(...decisions);
+    state.decisionsUnread = answers.some(answer => answer.decisionsUnread);
     state.confirmedAt = oldest ?? Date.now();
     renderAsOf(oldest);
   }
@@ -914,7 +921,9 @@
     if (!state.sourcesListed) await loadConnections();
     try {
       const { changes } = await api('/api/organization/changes');
-      const isDecided = state.shownDecisions !== null && state.shownDecisions !== changes.decisions;
+      const isDecided =
+        state.decisionsUnread ||
+        (state.shownDecisions !== null && state.shownDecisions !== changes.decisions);
       if (state.shownChange !== changes.library || isDecided) {
         await renderDashboard({ quietly: state.shownChange !== null });
         return;

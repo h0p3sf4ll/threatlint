@@ -78,9 +78,23 @@ function workspaceOf(c, sessionId) {
   return here;
 }
 
+/** Two findings with one ID, title and place: only the text tells them apart. */
+const LOOK_ALIKES = `# Code review
+${['search', 'export']
+  .map(
+    where => `
+### [CR-001] SQL injection
+- Severity: HIGH
+Evidence: api.js:10
+
+It is in the ${where}.
+`,
+  )
+  .join('')}`;
+
 /** The octocat has Acme open, with a delivered report whose findings are in the ledger. */
-async function inAcme(t, prepare = () => {}) {
-  const c = await computer(t, { runProvider: async () => REPORT });
+async function inAcme(t, prepare = () => {}, markdown = REPORT) {
+  const c = await computer(t, { runProvider: async () => markdown });
   prepare(c.project.stub.failures);
   await c.signIn(OCTOCAT);
   await c.open(c.acme);
@@ -113,6 +127,14 @@ async function inAcme(t, prepare = () => {}) {
   };
   return here;
 }
+/** The project answers these functions with 503 from now on; the answer puts them back. */
+function without({ project }, ...names) {
+  const { failures } = project.stub;
+  const called = names.map(name => callName(`threatlint_${name}`));
+  for (const name of called) failures[name] = () => ({ status: 503, body: {} });
+  return () => called.forEach(name => delete failures[name]);
+}
+const newestOf = ({ id, reviewHistory }) => ({ from: { [id]: reviewHistory.at(-1)?.id ?? null } });
 const shownBy = ({ by, disposition }) => `${disposition} @${by.login}`;
 const refusedAs = ({ status, body }, code, pattern) => {
   assert.equal(body.code, code, JSON.stringify(body));
@@ -175,8 +197,11 @@ describe('Feature: with an organization open, a decision is everyone’s', () =>
     // Alice's decision is not known here yet, and then it is.
     refusedAs(await here.review(opened, truePositive({ from })), 'changed_meanwhile', told);
     refusedAs(await here.review(opened, truePositive({ from })), 'changed_meanwhile', told);
-    assert.equal(here.project.decisions.length, 1);
+    // Also once this Workbench knows it: an older page, or a caller that does not say what it saw.
     const seen = await here.finding();
+    for (const more of [{ from }, { from: undefined }, { from: {} }])
+      refusedAs(await here.review(opened, truePositive(more)), 'changed_meanwhile', told);
+    assert.equal(here.project.decisions.length, 1);
     const next = await here.review(seen, truePositive({ from: { [seen.id]: 'd1' } }));
     assert.equal(next.status, 200, JSON.stringify(next.body));
   });
@@ -196,9 +221,13 @@ describe('Feature: with an organization open, a decision is everyone’s', () =>
         /refutes a decision basis that this finding does not have/,
       ],
       [falsePositive({ from: { [finding.id]: 'rv_1' } }), /Name the decision/],
-      [undefined, /Choose TRUE POSITIVE/],
+      [{}, /Choose TRUE POSITIVE/],
     ])
-      refusedAs(await here.review(finding, review), undefined, pattern);
+      refusedAs(
+        await here.review(finding, { ...newestOf(finding), ...review }),
+        undefined,
+        pattern,
+      );
     assert.equal(here.project.decisions.length, 1);
   });
 
@@ -218,8 +247,8 @@ describe('Feature: with an organization open, a decision is everyone’s', () =>
       });
     await here.alice({}, 1);
     refusedAs(await resolve({ from: {} }), 'changed_meanwhile', /^@alice/);
-    await here.overview();
-    const { body, status } = await resolve();
+    const from = { [ids[0]]: null, [ids[1]]: 'd1' };
+    const { body, status } = await resolve({ from });
     assert.equal(status, 200, JSON.stringify(body));
     assert.deepEqual(
       body.resolved.map(({ reviewHistory }) => reviewHistory.at(-1).id),
@@ -272,7 +301,139 @@ describe('Feature: with an organization open, a decision is everyone’s', () =>
   });
 });
 
+describe('Feature: a decision is made from the one that was read', () => {
+  it('Scenario: Given an MCP client that read a finding, when a colleague decides and the page reads that, then the client is refused until it has read it too, and so is a client that never did', async t => {
+    const here = await inAcme(t);
+    const [reader, other, nameless] = [{}, {}, { isNamed: false }].map(options =>
+      callMcp(here.harness, options),
+    );
+    const { id } = await here.finding();
+    const named = { sessionId: here.sessionId, findingId: id };
+    const review = (call, more) =>
+      call('review_finding', { ...named, confirm: true, review: truePositive(more) });
+    assert.equal((await reader('get_finding', named)).result.reviewHistory.length, 0);
+    await here.alice();
+    await here.finding();
+    const told = /^@alice\S* decided this after you opened it\. Nothing was recorded\./;
+    for (const call of [reader, other, nameless]) assert.match((await review(call)).refused, told);
+    // Its evidence says nothing about the decision; its history, a list, and an own review do.
+    await reader('get_finding', { ...named, section: 'evidence' });
+    assert.match((await review(reader)).refused, told);
+    await reader('get_finding', { ...named, section: 'reviewHistory' });
+    assert.equal((await review(reader)).result?.reviewId, 'd2');
+    assert.equal((await review(reader, { reason: 'Again.' })).result?.reviewId, 'd3');
+    await other('list_findings', { sessionId: here.sessionId, limit: 5 });
+    assert.equal((await review(other)).result?.reviewId, 'd4');
+    assert.match((await review(reader)).refused, /^@octocat decided this/);
+    assert.equal(here.project.decisions.length, 4);
+  });
+
+  it('Scenario: Given findings that look the same and one that a colleague decided, when they are shown and decided, then each has its own decision, and nobody decides about both unknowingly', async t => {
+    const here = await inAcme(t, undefined, LOOK_ALIKES);
+    await here.alice({ disposition: 'FALSE POSITIVE', safeBehavior: 'It is a constant.' }, 1);
+    const finding = await here.finding();
+    const groups = ({ lookAlikes }) =>
+      lookAlikes.map(({ places, reviewHistory }) => [places, reviewHistory.map(({ id }) => id)]);
+    assert.deepEqual(groups(finding), [
+      [1, ['d1']],
+      [1, []],
+    ]);
+    assert.deepEqual([finding.disposition, finding.reviewHistory], ['UNREVIEWED', []]);
+    const decide = (from, more) =>
+      here.review(finding, truePositive({ from: from && { [finding.id]: from.id }, ...more }));
+    // Without a word on which one it is about, or with an older decision than theirs.
+    for (const from of [undefined, { id: 'd9' }])
+      refusedAs(await decide(from), 'changed_meanwhile', /^@alice/);
+    const call = callMcp(here.harness);
+    const named = { sessionId: here.sessionId, findingId: finding.id };
+    await call('get_finding', named);
+    const { refused } = await call('review_finding', {
+      ...{ ...named, confirm: true, review: truePositive() },
+    });
+    assert.match(refused, /^@alice/);
+
+    const { status, body } = await decide({ id: null });
+    assert.equal(status, 200, JSON.stringify(body));
+    const placesOf = ({ findings }) => findings.map(({ position }) => position);
+    assert.deepEqual(here.project.decisions.map(placesOf), [[1], [0]]);
+    assert.deepEqual(groups(body), [
+      [1, ['d2']],
+      [1, ['d1']],
+    ]);
+    // The rules about evidence are about the decision of that one alone.
+    refusedAs(await decide({ id: 'd1' }), undefined, /requires new verified evidence refuting/);
+    const refuting = [verifiedEvidence('run(input)', { refutes: 'd1.b0' })];
+    const reopened = await decide({ id: 'd1' }, { newEvidence: refuting });
+    assert.equal(reopened.status, 200, JSON.stringify(reopened.body));
+    assert.deepEqual(here.project.decisions.map(placesOf), [[1], [0], [1]]);
+    assert.equal((await here.finding()).disposition, 'TRUE POSITIVE', 'both are, by now');
+  });
+});
+
 describe('Feature: decisions without the project', () => {
+  it('Scenario: Given only the decisions cannot be read, when findings are shown, then the evidence is there without any finding looking undecided, and what needs no decision works', async t => {
+    const here = await inAcme(t);
+    const finding = await here.finding();
+    await here.alice();
+    const { sessionId } = here;
+    const call = callMcp(here.harness);
+    const lost = 'The decisions of Acme cannot be read right now. Try again in a minute.';
+    // The newest are known, and not the history of this report.
+    const history = without(here, 'report_decisions');
+    const [known] = (await here.overview()).findings.filter(({ id }) => id === finding.id);
+    assert.deepEqual(known.decisionUnread.lastKnown.map(shownBy), ['TRUE POSITIVE @alice-acme']);
+    assert.match((await call('list_findings', { sessionId })).refused, /cannot be read right now/);
+    history();
+
+    // Another start of the Workbench, so to say: nothing is known.
+    await here.closeOrganization();
+    await here.open(here.acme);
+    const restore = without(here, 'decisions');
+    for (const read of [here.overview, async () => (await here.sync()).overview]) {
+      const { findings, summary, decisions, trends, repositories } = await read();
+      assert.deepEqual([decisions.unread, decisions.at, decisions.current], [lost, null, false]);
+      assert.deepEqual(
+        findings.map(({ disposition, decisionUnread }) => [disposition, decisionUnread.lastKnown]),
+        Array(2).fill(['DECISION NOT READ', []]),
+      );
+      for (const counted of [summary, trends.at(-1), repositories[0].branches[0]])
+        assert.deepEqual([counted.decisionsUnread, counted.open], [2, 0]);
+    }
+    const one = await here.harness.api(
+      `/api/intelligence/findings/${finding.id}?sessionId=${sessionId}`,
+    );
+    assert.deepEqual(one.body.decisionUnread, { lastKnown: [] });
+    const { status, body } = await here.harness.api('/api/metrics/overview');
+    assert.deepEqual(
+      [status, body.decisions, body.decisionsUnread],
+      [200, null, true],
+      JSON.stringify(body),
+    );
+    const file = await here.harness.request('GET', '/api/metrics/export');
+    assert.match(file.headers.get('content-disposition'), /acme-without-decisions\.csv"$/);
+
+    const confirm = true;
+    assert.equal((await call('sync_reports', { sessionId, confirm })).result?.duplicates, 1);
+    const imported = { findings: [{ ruleId: 'r', title: 'From a scan', path: 'a.js' }] };
+    const scan = { sessionId, confirm, source: 'guard', sourceId: 's', ...imported };
+    assert.equal((await call('ingest_findings', scan)).result?.duplicate, false);
+    const named = { sessionId, findingId: finding.id };
+    for (const [tool, args] of [
+      ['list_findings', { sessionId }],
+      ['get_finding', named],
+      ['review_finding', { ...named, confirm, review: truePositive() }],
+    ])
+      assert.equal((await call(tool, args)).refused, lost, tool);
+    const refused = await here.review(finding, truePositive());
+    assert.deepEqual([refused.status, refused.body.code], [503, 'needs_connection']);
+    restore();
+    assert.equal((await here.finding()).disposition, 'TRUE POSITIVE');
+    // Who is no member any more is not shown the evidence instead.
+    here.project.end(here.acme, OCTOCAT);
+    const gone = await here.harness.api(`/api/intelligence/overview?sessionId=${sessionId}`);
+    assert.deepEqual([gone.status, gone.body.code], [403, 'not_member'], JSON.stringify(gone.body));
+  });
+
   it('Scenario: Given a project without migration 0006, when findings are shown and decided, then none has a decision, and the page says who has to update it', async t => {
     const here = await inAcme(t, failures => {
       for (const name of ['decisions', 'report_decisions', 'record_decision'])
@@ -303,7 +464,7 @@ describe('Feature: decisions without the project', () => {
     const { decisions, findings } = await here.overview();
     assert.deepEqual([decisions.current, decisions.change], [false, 1]);
     assert.equal(findings.find(({ id }) => id === finding.id).disposition, 'TRUE POSITIVE');
-    const { status, body } = await here.review(finding, truePositive());
+    const { status, body } = await here.review(finding, truePositive(newestOf(finding)));
     assert.deepEqual([status, body.code], [503, 'needs_connection']);
     assert.deepEqual([here.project.decisions.length, here.kept()], [1, []]);
   });

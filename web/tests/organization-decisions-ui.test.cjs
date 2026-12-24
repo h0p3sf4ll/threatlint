@@ -15,6 +15,7 @@ const {
   loadPublicScript,
   response,
   settle,
+  plain,
 } = require('./helpers/dom.cjs');
 const { reply } = require('./helpers/shell-fixture.cjs');
 const {
@@ -161,11 +162,22 @@ describe('Feature: every list of findings shows the newest shared decision', () 
       descendants(page.node('report-findings'), item => item.localName === 'img').length,
       0,
     );
+    // What is open stays open, and the keyboard stays where it is, also on what is drawn again.
+    const cards = () => page.node('report-findings');
+    const history = () => cards().querySelector('.decision-history');
+    const summary = () => history().querySelector('summary');
+    history().open = true;
+    summary().focus();
+    const told = [];
+    page.document.addEventListener('threatlint:decisions', event => told.push(event.detail));
     const { decided } = page.live;
     decided.decisions = [...decided.decisions, decision(7)];
     decided.change = 2;
     await page.again();
     assert.match(page.card(), /Decided: TRUE POSITIVE .* 3 decisions/);
+    assert.equal(history().open, true);
+    assert.ok(page.document.activeElement === summary(), 'the focus is on its replacement');
+    assert.deepEqual(plain(told), [{ reports: [THEIRS.id] }]);
   });
 
   it('Scenario: Given a library that cannot keep decisions, or one that cannot be reached, when the page is shown, then it says so', async () => {
@@ -199,8 +211,11 @@ describe('Feature: every list of findings shows the newest shared decision', () 
 });
 
 describe('Feature: Evidence & paths records decisions for everyone', () => {
-  /** The page over an overview whose finding has the decision d4 of Alice, when shared. */
-  async function evidencePage({ shared = true } = {}) {
+  /**
+   * The page over an overview whose finding has the decision d4 of Alice, when shared. more is what the
+   * finding has besides, and answer the overview.
+   */
+  async function evidencePage({ shared = true, more = {}, answer = {} } = {}) {
     const event = { id: 'd4', at: AT, by: { login: 'alice' }, evidenceIds: [], safeBehavior: '' };
     const item = {
       ...{ id: 'fi_1', title: 'Fixture', severity: 'HIGH', disposition: 'TRUE POSITIVE' },
@@ -209,22 +224,35 @@ describe('Feature: Evidence & paths records decisions for everyone', () => {
         branch: 'main',
         commit: 'c',
         contentDigest: 'd',
+        sourceId: 'r1',
       },
       evidence: [],
       reviewHistory: shared
         ? [{ ...event, disposition: 'TRUE POSITIVE', reason: 'Seen.', basis: [] }]
         : [],
+      ...more,
     };
+    const other = { ...item, id: 'fi_2', title: 'Other', reviewHistory: [] };
     const known = { organization: HERE(ACME), available: true, current: true, change: 4, at: AT };
     const overview = {
       ...{ summary: { findings: 1 }, repositories: [], composites: [], trends: [] },
-      ...{ findings: [item], revisionFindings: [item], ...(shared ? { decisions: known } : {}) },
+      ...{ findings: [item, other], revisionFindings: [item, other] },
+      ...(shared ? { decisions: known } : {}),
+      ...answer,
     };
     const document = createDocument({ ids: idsFromIndexHtml(), readyState: 'loading' });
     document.nodes.get('view-metrics').hidden = true;
+    // The fake page is flat: the controls of these two forms are put where index.html has them.
+    for (const [form, ...ids] of [
+      ['chain-form', 'chain-title', 'chain-members', 'chain-links'],
+      ['coaching-form', 'coaching-opt-in', 'coaching-findings'],
+    ])
+      document.nodes.get(form).append(...ids.map(id => document.nodes.get(id)));
+    document.nodes.get('coaching-opt-in').type = 'checkbox';
     const sent = [];
     loadPublicScript('finding-intelligence.js', {
-      ...{ document, window: {}, CustomEvent: DetailEvent, setTimeout, URL, Blob },
+      ...{ document, window: {}, CustomEvent: DetailEvent, URL, Blob },
+      setTimeout: run => setImmediate(run),
       fetch: async (url, options) => {
         sent.push({ url, body: options.body && JSON.parse(options.body) });
         return response(url.endsWith('/sync') ? { overview } : overview);
@@ -259,16 +287,137 @@ describe('Feature: Evidence & paths records decisions for everyone', () => {
     const { $, document, sent } = await evidencePage();
     $('view-intelligence').hidden = false;
     const reads = () => sent.filter(({ url }) => url.includes('/overview')).length;
-    const before = reads();
-    document.dispatchEvent(new DetailEvent('threatlint:decisions'));
-    await settle();
-    assert.ok(reads() > before);
+    const decided = async reports => {
+      const before = reads();
+      document.dispatchEvent(new DetailEvent('threatlint:decisions', { detail: { reports } }));
+      await settle();
+      return reads() - before;
+    };
+    assert.equal(await decided(null), 1);
+    assert.equal(await decided(['r9', 'r1']), 1);
+    assert.equal(await decided(['r9']), 0, 'of a report of another workspace');
     const [form] = descendants($('intelligence-findings'), item => item.localName === 'form');
     form.parentNode.open = true;
-    const now = reads();
-    document.dispatchEvent(new DetailEvent('threatlint:decisions'));
-    await settle();
-    assert.equal(reads(), now);
+    assert.equal(await decided(null), 0);
     assert.match($('intelligence-status').textContent, /^A decision was recorded since/);
+    const before = reads();
+    form.parentNode.open = false;
+    form.parentNode.dispatchEvent(new Event('toggle'));
+    await settle();
+    assert.equal(reads() - before, 1, 'it is read once the form is closed');
+  });
+
+  for (const [what, write, undo] of [
+    [
+      'the reason for a finding in a chain',
+      $ => {
+        const picks = descendants($('intelligence-findings'), item => item.type === 'checkbox');
+        for (const pick of picks.filter(item => /chain/.test(item.parentNode.textContent))) {
+          pick.checked = true;
+          pick.dispatchEvent(new Event('change'));
+        }
+        const field = $('chain-members').querySelector('textarea');
+        field.value = 'It opens the way.';
+        return field;
+      },
+      field => Object.assign(field, { value: '' }),
+    ],
+    [
+      'the title of a chain',
+      $ => Object.assign($('chain-title'), { value: 'From search to export' }),
+      field => Object.assign(field, { value: '' }),
+    ],
+    [
+      'a choice in the coaching form',
+      $ => Object.assign($('coaching-opt-in'), { checked: true }),
+      field => Object.assign(field, { checked: false }),
+    ],
+    [
+      'a form that has the keyboard',
+      $ => {
+        $('chain-title').focus();
+        return $('chain-title');
+      },
+      field => field.blur(),
+    ],
+  ])
+    it(`Scenario: Given ${what}, when a colleague decides, then it stays, and the decision is read once it is gone`, async () => {
+      const { $, document, sent } = await evidencePage();
+      $('view-intelligence').hidden = false;
+      const field = write($);
+      const held = field.type === 'checkbox' ? field.checked : field.value;
+      const reads = () => sent.filter(({ url }) => url.includes('/overview')).length;
+      const before = reads();
+      document.dispatchEvent(
+        new DetailEvent('threatlint:decisions', { detail: { reports: null } }),
+      );
+      await settle();
+      assert.equal(reads(), before);
+      assert.equal(field.type === 'checkbox' ? field.checked : field.value, held);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+      assert.equal(reads(), before, 'still there');
+      undo(field);
+      field.dispatchEvent(new Event('focusout', { bubbles: true }));
+      await settle();
+      assert.equal(reads(), before + 1);
+    });
+
+  it('Scenario: Given decisions that could not be read, when the page is shown, then it says what was known last or that nothing is, and counts nothing as open', async () => {
+    const event = { id: 'd4', disposition: 'FALSE POSITIVE', by: { login: 'alice' }, at: AT };
+    const unread = 'Needs a connection: Acme cannot be reached.';
+    const more = { disposition: 'DECISION NOT READ', reviewHistory: [] };
+    const counts = { findings: 1, decisionsUnread: 1, open: 0, openRiskPoints: 0 };
+    for (const [lastKnown, at, said, note] of [
+      [[event], AT, `Last known decision: FALSE POSITIVE by @alice, ${WHEN}`, `as of ${WHEN}`],
+      [[], null, 'Decision not read', unread],
+    ]) {
+      const known = { organization: HERE(ACME), available: true, current: false, at, unread };
+      const { $, sent } = await evidencePage({
+        more: { ...more, decisionUnread: { lastKnown } },
+        answer: { summary: counts, decisions: known, trends: [{ at: AT, ...counts }] },
+      });
+      assert.ok($('intelligence-findings').textContent.includes(said));
+      assert.ok($('intelligence-status').textContent.includes(note));
+      assert.match($('intelligence-summary').textContent, /^–Open findingsDecisions on 1 findings/);
+      assert.match($('intelligence-trends').textContent, /Not known/);
+      const [form] = descendants($('intelligence-findings'), item => item.localName === 'form');
+      descendants(form, item => item.type === 'checkbox')[0].checked = true;
+      form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle();
+      const { body } = sent.find(({ url }) => url.includes('/reviews'));
+      assert.deepEqual(body.from, { fi_1: lastKnown[0]?.id ?? null });
+    }
+  });
+
+  it('Scenario: Given findings that look the same and are decided differently, when they are shown, then each decision has its own form, which names it', async () => {
+    const event = { id: 'd4', at: AT, by: { login: 'alice' }, evidenceIds: [], safeBehavior: '' };
+    const decided = { ...event, disposition: 'FALSE POSITIVE', reason: HOSTILE, basis: [] };
+    const lookAlikes = [
+      { places: 1, reviewHistory: [decided], evidence: [] },
+      { places: 2, reviewHistory: [], evidence: [] },
+    ];
+    const { $, sent } = await evidencePage({ more: { reviewHistory: [], lookAlikes } });
+    const [card] = $('intelligence-findings').children;
+    for (const said of [
+      'Findings that look the same are decided differently',
+      `1 of 3 findings that look the same: FALSE POSITIVE by @alice, ${WHEN}`,
+      '2 of 3 findings that look the same: not decided',
+      HOSTILE,
+    ])
+      assert.ok(card.textContent.includes(said), said);
+    assert.equal(descendants(card, item => item.localName === 'img').length, 0);
+    const forms = descendants(card, item => item.localName === 'form');
+    for (const form of forms) {
+      descendants(form, item => item.type === 'checkbox')[0].checked = true;
+      form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle();
+    }
+    assert.deepEqual(
+      sent.filter(({ url }) => url.includes('/reviews')).map(({ body }) => body.from),
+      [{ fi_1: 'd4' }, { fi_1: null }],
+    );
+    const [select] = descendants(card, item => item.type === 'checkbox');
+    assert.equal(select.disabled, true, 'nobody resolves them together');
   });
 });

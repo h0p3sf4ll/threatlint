@@ -10,14 +10,23 @@
  *     copyOf(id, repoId)   when the report in that workspace is a working copy of a member's: which version
  *                        it is a copy of (working-copies.cjs), else null
  *
- *   refresh(findings, { ifUnknown })   reads what is decided about them, before they are shown; ifUnknown
- *                                      asks the project only when nothing is known yet. Answers
- *                                      { organization: { id, name }, available, change, current, at }
+ *   refresh(findings, { ifUnknown, orUnread })   reads what is decided about them, before they are shown.
+ *                           ifUnknown asks the project only when nothing is known yet. orUnread: that
+ *                           the project does not answer is no error then, and unread says so in a
+ *                           sentence. Answers { organization: { id, name }, available, change, current,
+ *                           at, unread }
  *   shown()                 answers finding => the same finding with the organization's decisions, as
- *                           they were last read, in place of any the ledger holds
+ *                           they were last read, in place of any the ledger holds. It also has
+ *                             decisionUnread: { lastKnown: [{ id, disposition, by, at }] } when it may
+ *                               be decided and that was not read. It is not to be shown as undecided
+ *                             lookAlikes: [{ places, reviewHistory, evidence }] when the report has
+ *                               findings that look like this one and are decided differently: one
+ *                               entry for each different history, with how many places have it
  *   record(findings, input) records one decision about all of them, or none; input is what
  *                           reviewFinding takes, and from: the id of the newest decision that each was
- *                           opened with, by finding id, or null for none
+ *                           opened with, by finding id, or null for none. A finding that from does not
+ *                           name was opened without one. With lookAlikes, from says which of them the
+ *                           decision is about, so it has to name the finding
  *
  * - A decision is `d<number>`, its evidence `d<number>.e<place>` and its claims `d<number>.b<place>`, so
  *   a new one can cite them by an id that means the same on every computer.
@@ -105,17 +114,51 @@ const evidenceOf = (entry, provenance) =>
     provenance,
   }));
 
-/** The entries of history that are about finding, oldest first. */
-function entriesOf(finding, history, copied) {
+/** finding with these decisions about it, oldest first. */
+const withEntries = (finding, entries) => ({
+  reviewHistory: entries.map(eventOf),
+  evidence: [
+    // Evidence that a person verified comes with a decision, so what the ledger has is older.
+    ...finding.evidence.filter(
+      ({ id, verification }) => verification !== 'verified' && !EVIDENCE.test(id),
+    ),
+    ...entries.flatMap(entry => evidenceOf(entry, finding.provenance)),
+  ],
+});
+
+/**
+ * The histories that finding has in the library: [{ places, entries }]. The ledger holds findings that
+ * look the same as one, and the project tells them apart, so there may be several: a decision about one
+ * of them does not close the others.
+ */
+function historiesOf(finding, history, copied) {
   // A working copy of another version than the library's shows none: its findings may say something else.
   if (copied && copied.version !== history?.version) return [];
   const rows = history?.findings.filter(row => isSame(finding, row)) ?? [];
-  // The ledger holds findings that look the same as one. Unless all of them have the same decisions,
-  // none is shown: a decision about one of them would otherwise close the others.
-  if (!rows.length || rows.length !== rows[0].alike) return [];
-  if (rows.some(row => String(row.decisions) !== String(rows[0].decisions))) return [];
-  const ids = new Set(rows[0].decisions);
-  return history.decisions.filter(({ id }) => ids.has(id)).sort((a, b) => a.id - b.id);
+  if (!rows.length) return [];
+  const histories = [...new Set(rows.map(({ decisions }) => String(decisions)))].map(ids => {
+    const same = rows.filter(({ decisions }) => String(decisions) === ids);
+    const about = new Set(same[0].decisions);
+    const entries = history.decisions.filter(({ id }) => about.has(id));
+    return { places: same.length, entries: entries.sort((a, b) => a.id - b.id) };
+  });
+  const undecided = rows[0].alike - rows.length;
+  return undecided > 0 ? [...histories, { places: undecided, entries: [] }] : histories;
+}
+
+/** What is known of a finding whose history was not read: null when it is not decided. */
+function unreadOf(finding, known, copied) {
+  if (!known) return { lastKnown: [] };
+  const report = known.reports.get(reportIdOf(finding));
+  if (!report || (copied && copied.version !== report.version)) return null;
+  const rows = [...report.findings.values()].filter(row => isSame(finding, row));
+  if (!rows.length) return null;
+  const newest = new Map(rows.map(row => [row.decision, row]));
+  return {
+    lastKnown: [...newest.values()].map(({ decision, disposition, by, at }) => ({
+      ...{ id: decisionId(decision), disposition, by, at: Date.parse(at) },
+    })),
+  };
 }
 
 /** What the project takes for a decision that reviewFinding has let pass. */
@@ -169,36 +212,55 @@ function createSharedDecisions({ organizationFor = () => null, copyOf = () => nu
     return open;
   }
 
-  async function refresh(findings, options) {
+  async function refresh(findings, { orUnread = false, ...options } = {}) {
     const { id, name, decisions } = opened();
-    const { available, change, current, at } = await decisions.latest(options);
-    await decisions.load(findings.filter(isFromReport).map(reportIdOf));
-    return { organization: { id, name }, available, change, current, at };
+    let unread = null;
+    try {
+      await decisions.latest(options);
+      await decisions.load(findings.filter(isFromReport).map(reportIdOf));
+    } catch (error) {
+      // Only that the project did not answer: who has no access any more is refused here too.
+      if (!orUnread || error.code !== 'needs_connection') throw error;
+      unread = error.message;
+    }
+    const known = decisions.known() ?? { available: true, change: null, current: false, at: null };
+    return {
+      organization: { id, name },
+      ...{ available: known.available, change: known.change, at: known.at },
+      ...(unread ? { current: false, unread } : { current: known.current }),
+    };
   }
 
   function shown() {
     const decisions = organizationFor()?.decisions;
-    return finding => {
-      const entries =
-        decisions && isFromReport(finding)
-          ? entriesOf(finding, decisions.history(reportIdOf(finding)), copiedFor(finding))
-          : [];
+    const known = decisions?.known();
+    return ({ decisionUnread: _unread, lookAlikes: _alike, ...finding }) => {
+      if (!decisions || !isFromReport(finding)) return { ...finding, ...withEntries(finding, []) };
+      const copied = copiedFor(finding);
+      const history = decisions.history(reportIdOf(finding));
+      const unread = history ? null : unreadOf(finding, known, copied);
+      const histories = historiesOf(finding, history, copied);
+      const [only] = histories.length === 1 ? histories : [{ entries: [] }];
       return {
         ...finding,
-        evidence: [
-          // Evidence that a person verified comes with a decision, so what the ledger has is older.
-          ...finding.evidence.filter(
-            ({ id, verification }) => verification !== 'verified' && !EVIDENCE.test(id),
-          ),
-          ...entries.flatMap(entry => evidenceOf(entry, finding.provenance)),
-        ],
-        reviewHistory: entries.map(eventOf),
+        ...withEntries(finding, only.entries),
+        ...(unread ? { decisionUnread: unread } : {}),
+        ...(histories.length > 1
+          ? {
+              lookAlikes: histories.map(({ places, entries }) => ({
+                ...{ places, ...withEntries(finding, entries) },
+              })),
+            }
+          : {}),
       };
     };
   }
 
-  /** The places of finding in the current version of its report, as record_decision names them. */
-  function placesOf(finding, published, { name }) {
+  /**
+   * The places of finding in the current version of its report, as record_decision names them. Of
+   * findings that look alike and are decided differently: those whose newest decision is from.
+   */
+  function placesOf(finding, published, from, { name, decisions }) {
     const report = reportIdOf(finding);
     if (!published)
       throw refusal(
@@ -207,10 +269,17 @@ function createSharedDecisions({ organizationFor = () => null, copyOf = () => nu
         'not_delivered',
       );
     const copied = copiedFor(finding);
-    const places = published.findings.filter(row => isSame(finding, row));
-    if ((copied && copied.version !== published.version) || !places.length)
-      throw publishedMeanwhile();
-    return places.map(({ position }) => ({ report, version: published.version, position }));
+    const { version } = published;
+    const alike = published.findings.filter(row => isSame(finding, row));
+    if ((copied && copied.version !== version) || !alike.length) throw publishedMeanwhile();
+    let places = alike;
+    if (finding.lookAlikes) {
+      const history = decisions.history(report);
+      if (history?.version !== version) throw publishedMeanwhile();
+      const newest = new Map(history.findings.map(row => [row.position, row.decisions.at(-1)]));
+      places = alike.filter(({ position }) => (newest.get(position) ?? null) === from);
+    }
+    return places.map(({ position }) => ({ report, version, position, from }));
   }
 
   async function publishedOf(decisions, findings) {
@@ -225,14 +294,32 @@ function createSharedDecisions({ organizationFor = () => null, copyOf = () => nu
     return published;
   }
 
-  /** The number of the decision that finding was opened with, or null. */
+  /** The number of the decision that finding was opened with, or null for none. */
   function openedWith(finding, from) {
-    const newest = finding.reviewHistory.at(-1)?.id ?? null;
-    const named = from === undefined ? newest : (from?.[finding.id] ?? null);
+    // A finding that is not named was opened without a decision, as far as anyone can tell.
+    const named = from?.[finding.id] ?? null;
     if (named === null) return null;
     const [, number] = DECISION.exec(named) ?? [];
     if (!number) throw new HttpError('Name the decision that the finding was opened with');
     return Number(number);
+  }
+
+  /** The histories of finding that a decision is about which was opened with the number from. */
+  function decidedFrom(finding, opens, from) {
+    const histories = finding.lookAlikes ?? [finding];
+    const isNamed = !finding.lookAlikes || from?.[finding.id] !== undefined;
+    const chosen = histories.filter(
+      ({ reviewHistory }) =>
+        (reviewHistory.at(-1)?.id ?? null) === (opens === null ? null : decisionId(opens)),
+    );
+    if (isNamed && chosen.length) return chosen;
+    // An older one is named: say whose the newest is. A newer one than is known here, the project tells.
+    const newest = histories
+      .flatMap(({ reviewHistory }) => reviewHistory.slice(-1))
+      .sort((a, b) => a.at - b.at)
+      .at(-1);
+    if (newest) throw decidedMeanwhile(newest.by?.login ? `@${newest.by.login}` : 'Another member');
+    return histories;
   }
 
   async function record(findings, { from, ...input }) {
@@ -251,19 +338,16 @@ function createSharedDecisions({ organizationFor = () => null, copyOf = () => nu
     const seen = findings.map(shown());
     const opens = seen.map(finding => openedWith(finding, from));
     seen.forEach((finding, index) => {
-      const newest = finding.reviewHistory.at(-1);
-      if (newest && newest.id !== decisionId(opens[index]))
-        throw decidedMeanwhile(newest.by?.login ? `@${newest.by.login}` : 'Another member');
-      // The project dates it, so the clock of this computer decides nothing.
-      const at = Math.max(Date.now(), finding.firstObservedAt, newest?.at ?? 0);
-      reviewFinding(finding, { ...input, at });
+      for (const decided of decidedFrom(finding, opens[index], from)) {
+        // The project dates it, so the clock of this computer decides nothing.
+        const newest = decided.reviewHistory.at(-1);
+        const at = Math.max(Date.now(), finding.firstObservedAt, newest?.at ?? 0);
+        reviewFinding({ ...finding, ...decided }, { ...input, at });
+      }
     });
     const published = await publishedOf(decisions, findings);
     const about = seen.flatMap((finding, index) =>
-      placesOf(finding, published.get(reportIdOf(finding)), open).map(place => ({
-        ...place,
-        from: opens[index],
-      })),
+      placesOf(finding, published.get(reportIdOf(finding)), opens[index], open),
     );
     try {
       await decisions.record({ findings: about, decision: sentDecision(input, seen[0]) });

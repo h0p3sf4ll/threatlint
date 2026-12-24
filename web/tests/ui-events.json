@@ -191,7 +191,9 @@
       "summary": "The shared triage decisions of the open organization changed, or whether they can be read. The pages that show a finding draw them again.",
       "dispatchers": ["organization-decisions.js"],
       "listeners": ["finding-intelligence.js", "workbench-reports.js"],
-      "detail": null,
+      "detail": {
+        "reports": "The ids of the reports whose decisions changed; null when what the pages say about all of them may have."
+      },
       "bubbles": false,
       "pinnedBy": ["organization-decisions-ui.test.cjs"]
     },

@@ -16,7 +16,8 @@
  *                             available is false for a project without migration 0006, which has none.
  *                             current is false when the project could not say more now: these are the
  *                             last complete ones then, of `at`. Without any, the project's error is
- *                             thrown. ifUnknown asks nothing when something is known already
+ *                             thrown. ifUnknown asks nothing when something is known already. It has
+ *                             every decision that this person recorded here before they asked
  *     known()                 the same from memory, or null
  *     load(ids)               reads the histories of those reports that are not known as they are now
  *     history(id)             a report's, from memory: { version, findings: [{ position, findingId,
@@ -154,7 +155,9 @@ function createOrganizationDecisions({
 
   function entryOf({ org, reader }) {
     const key = `${org} ${reader}`;
-    const entry = kept.get(key) ?? { known: null, histories: new Map(), reading: null };
+    // recorded counts the decisions this person made: a reading that began before one may miss it.
+    const fresh = { known: null, histories: new Map(), reading: null, recorded: 0 };
+    const entry = kept.get(key) ?? fresh;
     kept.delete(key);
     kept.set(key, entry);
     if (kept.size > MAX_READERS) kept.delete(kept.keys().next().value);
@@ -207,21 +210,40 @@ function createOrganizationDecisions({
     return entry.known;
   }
 
+  /** What is known now: joins a reading that runs only when it can have what was recorded here. */
+  function latest(entry, place) {
+    const running = entry.reading;
+    if (running?.recorded === entry.recorded) return running.answer;
+    // The older one ends first, so that it never puts back what the newer one replaces.
+    const answer = running
+      ? running.answer.catch(() => {}).then(() => read(entry, place))
+      : read(entry, place);
+    const reading = { recorded: entry.recorded };
+    entry.reading = reading;
+    reading.answer = answer.finally(() => {
+      if (entry.reading === reading) entry.reading = null;
+    });
+    return reading.answer;
+  }
+
+  /** The history of report id as it is known now; read again when that changed while it was read. */
+  async function loadHistory(entry, { org, call }, id) {
+    for (let round = 0; round < ROUNDS; round++) {
+      const report = entry.known?.reports.get(id);
+      if (!report || entry.histories.has(id)) return;
+      const signature = signatureOf(report);
+      const answer = await call('report_decisions', { p_org: org, p_report: id });
+      if (answer === null) return;
+      if (!Array.isArray(answer?.findings) || !Array.isArray(answer.decisions)) throw badAnswer();
+      const known = entry.known.reports.get(id);
+      if (known && signatureOf(known) === signature) entry.histories.set(id, { signature, answer });
+    }
+  }
   /** The histories of ids that are decided and not known: a few reports at a time. */
-  async function loadHistories(entry, { org, call }, ids) {
-    const reports = entry.known?.reports ?? new Map();
-    const missing = [...new Set(ids)].filter(id => reports.has(id) && !entry.histories.has(id));
-    for (let at = 0; at < missing.length; at += AT_ONCE)
-      await Promise.all(
-        missing.slice(at, at + AT_ONCE).map(async id => {
-          const signature = signatureOf(reports.get(id));
-          const answer = await call('report_decisions', { p_org: org, p_report: id });
-          if (answer === null) return;
-          if (!Array.isArray(answer?.findings) || !Array.isArray(answer.decisions))
-            throw badAnswer();
-          entry.histories.set(id, { signature, answer });
-        }),
-      );
+  async function loadHistories(entry, place, ids) {
+    const wanted = [...new Set(ids)];
+    for (let at = 0; at < wanted.length; at += AT_ONCE)
+      await Promise.all(wanted.slice(at, at + AT_ONCE).map(id => loadHistory(entry, place, id)));
   }
 
   /** The decision that is there although its answer was lost, or null. */
@@ -263,11 +285,7 @@ function createOrganizationDecisions({
     return {
       latest({ ifUnknown = false } = {}) {
         const entry = entryOf(place);
-        if (ifUnknown && entry.known) return Promise.resolve(entry.known);
-        entry.reading ??= read(entry, place).finally(() => {
-          entry.reading = null;
-        });
-        return entry.reading;
+        return ifUnknown && entry.known ? Promise.resolve(entry.known) : latest(entry, place);
       },
       known: () => entryOf(place).known,
       load: ids => loadHistories(entryOf(place), place, ids),
@@ -286,7 +304,10 @@ function createOrganizationDecisions({
           })),
         };
       },
-      record: request => record(place, request),
+      record: request =>
+        record(place, request).finally(() => {
+          entryOf(place).recorded++;
+        }),
     };
   }
 

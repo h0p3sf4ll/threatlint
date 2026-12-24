@@ -55,6 +55,7 @@ const CHANGES = [
   ...['#dashboard-new', '#management-connections button:text-matches("^(Connect|Manage|Edit)")'],
   ...['#report-list button:text("Delete…")', '#organization-settings button'],
   ...['#view-agents button:text-matches("pipeline")', '#detail-footer button'],
+  '#report-dialog button:text-matches("^(Work on|Triage finding|Resolve|Push|Create tracker)")',
 ].join(', ');
 
 /** What computer() takes of a test's context: end() runs its after() hooks and puts its mocks back. */
@@ -487,6 +488,7 @@ async function viewer(browser, { harness, acme }) {
     .first()
     .click();
   await says('#report-dialog', 'SQL injection');
+  await nothingToChange('The report reader');
   await page.keyboard.press('Escape');
   await at.go('metrics');
   await at.numbers([41, 7, 100, 6]);
@@ -565,13 +567,17 @@ async function withoutProject(browser, { harness, project }) {
     /These numbers of Acme were complete .* the page tries again every minute/,
   );
   await at.numbers([41, 7, 100, 6]);
+  // Findings asks once, when it is opened, whether anything was decided since.
+  const changes = '/api/organization/changes';
+  const asked = at.page.waitForResponse(answered => new URL(answered.url()).pathname === changes);
   await at.go('reports');
+  assert.equal((await asked).status(), 503);
   await says('#view-reports', 'Acme cannot be reached.');
   await says('#report-list', 'The reports of Acme are shown when it can be reached again.');
   assert.doesNotMatch(await at.text('#view-reports'), /There are no reports/);
   assert.equal(await at.page.locator('#report-list .report-card').count(), 0);
   await at.laidOut('Findings while Acme cannot be reached');
-  at.clean('while Acme cannot be reached', ['503 /api/management/connections']);
+  at.clean('while Acme cannot be reached', ['503 /api/management/connections', `503 ${changes}`]);
   for (const name of all) delete failures[callName(`threatlint_${name}`)];
 
   answer(configuration, () => ({

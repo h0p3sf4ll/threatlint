@@ -1775,6 +1775,43 @@
     $('finding-filters').insertBefore(pushButton, $('report-resolve-selected'));
     return pushButton;
   }
+  /** The report whose cards the reader shows, and the place in it of the finding of each card. */
+  let drawnReport = null;
+  const cardPlaces = new WeakMap();
+  /** What tells a control of a card from the others after the card was drawn again. */
+  const controlName = control =>
+    control.closest('.decision-history')
+      ? 'decided'
+      : control.getAttribute('aria-label') || control.textContent;
+  /**
+   * What the person has open and where the keyboard is, before the cards of the same report are drawn
+   * again. Answers the function that puts both back; it says whether it moved the focus.
+   */
+  function keepPlace(list) {
+    if (drawnReport !== state.report) return () => false;
+    const active = document.activeElement;
+    const isOpen = card => card.querySelector('.decision-history')?.open;
+    const before = [...list.children].map(card => ({
+      ...{ place: cardPlaces.get(card), isOpen: isOpen(card) },
+      focus: active && active !== card && card.contains(active) ? controlName(active) : null,
+    }));
+    return () => {
+      let moved = false;
+      for (const card of list.children) {
+        const kept = before.find(each => each.place === cardPlaces.get(card));
+        if (!kept || kept.place === undefined) continue;
+        const history = card.querySelector('.decision-history');
+        if (history && kept.isOpen) history.open = true;
+        if (kept.focus === null) continue;
+        const control = [
+          ...card.querySelectorAll('.decision-history > summary, button, input, a'),
+        ].find(each => controlName(each) === kept.focus);
+        control?.focus();
+        moved = !!control;
+      }
+      return moved;
+    };
+  }
   /** Lists the open report's findings as the reader's filters allow; returns the focused card. */
   function renderFindings() {
     const severity = $('severity-filter').value,
@@ -1788,7 +1825,9 @@
     const target = readerFocus?.report === state.report ? readerFocus.findingId : '';
     // A render replaces the cards: the focus on the target card moves to its replacement.
     const refocus = !!target && !!document.activeElement && list.contains(document.activeElement);
+    const putBack = keepPlace(list);
     list.replaceChildren();
+    drawnReport = state.report;
     if (state.report?.decisionNote)
       list.append(el('p', 'report-shared-note', state.report.decisionNote));
     const own = !state.report?.example && state.report?.id && workable(state.report);
@@ -1808,6 +1847,7 @@
     );
     for (const finding of findings) {
       const card = el('article', 'finding-card');
+      cardPlaces.set(card, state.report.findings.indexOf(finding));
       if (target && finding.id === target && !focused) {
         focused = card;
         card.tabIndex = -1;
@@ -1890,6 +1930,15 @@
               tuneSourceScanner(finding, origin),
             ),
           );
+        // A copy does not say which scanner a finding came from; an AVIT it names can still be closed.
+        else if (!origin && state.report.copyOf && !/\bAVIT\d{7,15}\b/i.test(finding.body))
+          actions.append(
+            el(
+              'span',
+              'small subtle',
+              'This copy does not say which scanner the finding came from. Its owner can tune it from the original report.',
+            ),
+          );
         else if (!origin || /semgrep/.test(origin))
           actions.append(
             button('Close FP & tune Semgrep…', 'button primary small-button', () =>
@@ -1956,7 +2005,7 @@
       );
       list.append(empty);
     }
-    if (refocus) focused?.focus?.();
+    if (!putBack() && refocus) focused?.focus?.();
     return focused;
   }
   /** The Findings page (findings table and Report library) and the reader. */

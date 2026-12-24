@@ -385,6 +385,25 @@ describe('Feature: the page follows what colleagues change', () => {
     assert.equal(note.hidden, true);
   });
 
+  it('Scenario: Given numbers without the decisions, when they are shown, then the page says so, and reads them again until they are there', async () => {
+    const page = await metricsPage(ACME);
+    const query = page.answers['/api/metrics/query'];
+    page.answers['/api/metrics/query'] = () => ({
+      ...query(),
+      ...{ decisions: null, decisionsUnread: true },
+    });
+    await page.show();
+    const note = page.$('metrics-as-of');
+    assert.match(note.textContent, /^The decisions of Acme could not be read, so these numbers/);
+    page.answers['/api/metrics/query'] = () => ({ ...query(), decisions: 4 });
+    page.answers['/api/organization/changes'] = () => ({ changes: { library: 1, decisions: 4 } });
+    await page.minute();
+    assert.equal(note.hidden, true);
+    const counted = page.asked('/api/metrics/query');
+    await page.minute();
+    assert.equal(page.asked('/api/metrics/query'), counted, 'and then only when something changed');
+  });
+
   it('Scenario: Given nothing complete to show, when Metrics is opened without a connection, then every widget says what it needs, and no number is there', async () => {
     const page = await metricsPage(ACME);
     page.down = name => (name === '/api/metrics/query' ? outage : null);

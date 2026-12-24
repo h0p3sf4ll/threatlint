@@ -2287,6 +2287,7 @@ given(
         same,
         same,
         finding('AR-005'),
+        finding('AR-001', { body: 'It looks like the first one.' }),
       ],
     });
     assert.equal((await octocat.publish(acme, next)).status, 200);
@@ -2294,20 +2295,28 @@ given(
       'r-1 2': 'TRUE POSITIVE',
       'r-1 3': 'TRUE POSITIVE',
     });
-    const read = await octocat.ask('report_decisions', { ...place, p_report: 'r-1' });
-    assert.deepEqual(
-      read.findings.map(({ position, alike, decisions }) => [position, alike, decisions]),
-      [
-        [2, 2, [1]],
-        [3, 2, [1]],
-      ],
-    );
+    const histories = async () =>
+      (await octocat.ask('report_decisions', { ...place, p_report: 'r-1' })).findings.map(
+        ({ position, alike, decisions }) => [position, alike, decisions],
+      );
+    assert.deepEqual(await histories(), [
+      [2, 3, [1]],
+      [3, 3, [1]],
+    ]);
     const late = await record(old, 1, 2);
     refused(late, 'conflict');
     assert.match(late.body.message, /this report was published again after you opened it$/);
     refused(await record(next, 0, 2), 'conflict');
     refused(await record(next, 9), 'not_found');
-    assert.equal((await record(next, 2, 1)).status, 200);
+    // One that only looks the same has its own decisions; two that say the same share theirs.
+    refused(await record(next, 5, 1), 'conflict');
+    const { id: other } = (await record(next, 5)).body;
+    const { id: newest } = (await record(next, 2, 1)).body;
+    assert.deepEqual(await histories(), [
+      [2, 3, [1, newest]],
+      [3, 3, [1, newest]],
+      [5, 3, [other]],
+    ]);
     await octocat.ask('delete_report', { ...place, p_id: 'r-1' });
     assert.deepEqual((await octocat.ask('decisions', place)).reports, []);
     assert.equal(await octocat.ask('report_decisions', { ...place, p_report: 'r-1' }), null);

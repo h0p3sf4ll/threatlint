@@ -10,9 +10,10 @@
  * decisions, and review() and resolveMany() record them at the project and answer once they are there.
  * With none open both write to this computer, as before.
  *
- *   refresh({ repoId, ifUnknown })   reads the decisions about the findings of a repository (without
- *                                    repoId, all), before they are shown, and answers what is known
- *                                    (shared-decisions.cjs). With none open: null, and nothing is read
+ *   refresh({ repoId, ifUnknown, orUnread })   reads the decisions about the findings of a repository
+ *                                    (without repoId, all), before they are shown, and answers what is
+ *                                    known (shared-decisions.cjs). With none open: null, and nothing is
+ *                                    read
  *   organizationFor(), copyOf(id, repoId)  as shared-decisions.cjs takes them
  */
 const { createHash } = require('node:crypto');

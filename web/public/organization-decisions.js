@@ -16,7 +16,9 @@
  *     said(decision)     '@login, date'
  *     list(decisions)    a list of decisions, newest first, as elements
  *   }
- *   threatlint:decisions   dispatched on document when the decisions or the note changed
+ *   threatlint:decisions   dispatched on document when the decisions or the note changed. Its detail is
+ *                          { reports }: the ids of the reports with another decision than before, or
+ *                          null when it may be any
  *
  * Reasons and evidence were written by other people: they are only ever set as text.
  */
@@ -84,15 +86,28 @@
     });
   }
 
+  /** The reports whose decisions differ between two such Maps of findings. */
+  function changedReports(before, after) {
+    const differs = key => JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key));
+    const changed = [...new Set([...before.keys(), ...after.keys()])].filter(differs);
+    return [...new Set(changed.map(key => (after.get(key) ?? before.get(key)).report))];
+  }
+
   async function checkNow() {
-    const shown = () => JSON.stringify([[...state.findings], note()]);
-    const before = shown();
+    const before = { findings: state.findings, note: note() };
     try {
       await read();
     } catch (error) {
       Object.assign(state, { isCurrent: false, failure: error.message });
     }
-    if (before !== shown()) document.dispatchEvent(new CustomEvent('threatlint:decisions'));
+    const reports = changedReports(before.findings, state.findings);
+    const isSaidOtherwise = before.note !== note();
+    if (reports.length || isSaidOtherwise)
+      document.dispatchEvent(
+        new CustomEvent('threatlint:decisions', {
+          detail: { reports: isSaidOtherwise ? null : reports },
+        }),
+      );
   }
 
   function check() {

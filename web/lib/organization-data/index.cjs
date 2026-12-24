@@ -16,7 +16,9 @@
  *     id, name,
  *     metricFacts()  the facts Metrics counts (metric-facts.cjs read()), each with the newest decision
  *                    of the organization on its finding, and decisions: the 'decisions' number they
- *                    were complete at, or null for a project that has none
+ *                    were complete at, or null for a project that has none. When the decisions cannot
+ *                    be read and none are known, the facts come without them: decisions is null then,
+ *                    and decisionsUnread true
  *     changes()      the change numbers of threatlint_organization_state, one for each part of the
  *                    organization ({ library, members, ... }): a page reloads only what has another
  *                    number than before. Asking writes no event
@@ -30,7 +32,7 @@
  */
 const { HttpError } = require('../http.cjs');
 const { createOrganizationDecisions } = require('./decisions.cjs');
-const { createMetricFacts } = require('./metric-facts.cjs');
+const { createMetricFacts, isAccessOver } = require('./metric-facts.cjs');
 const { organizationChanged } = require('./refusals.cjs');
 
 /** Whether no answer came at all (client.cjs). A project that did answer is no matter of the connection. */
@@ -72,10 +74,22 @@ function createOrganizationData({
   const metricFacts = createMetricFacts({ now, maxFindings, log });
   const decisions = createOrganizationDecisions({ now, log });
 
+  /** The newest decisions, the last known ones, or null when they cannot be read and none are known. */
+  async function decisionsIfRead(place) {
+    try {
+      return await decisions.of(place).latest();
+    } catch (error) {
+      if (error instanceof HttpError || isAccessOver(error)) throw error;
+      log(`Organization data: Metrics counts without the decisions (${error?.code || 'error'}).`);
+      return null;
+    }
+  }
+
   async function decidedFacts(place) {
     for (let round = 1; ; round++) {
       const { versions, ...numbers } = await metricFacts.read(place);
-      const known = await decisions.of(place).latest();
+      const known = await decisionsIfRead(place);
+      if (!known) return { ...numbers, decisions: null, decisionsUnread: true };
       const current = numbers.current && known.current;
       if (current && known.library !== numbers.change && round < ROUNDS) continue;
       return {

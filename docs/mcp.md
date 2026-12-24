@@ -576,7 +576,10 @@ Use stdio when a client cannot supply existing session authentication. Workspace
 to the server host, including hosted containers.
 
 `GET` and `DELETE` return 405. HTTP transports keep no independent protocol session, so clients
-should not require an `Mcp-Session-Id`. Background jobs belong to the profile worker and can
+should not require an `Mcp-Session-Id`. The one that `initialize` answers is only a name that
+tells clients apart; send it back as MCP clients do. While an organization is open, a client that
+does not can decide a finding that is undecided, but not replace a decision: Threatlint cannot
+tell that it read it. Background jobs belong to the profile worker and can
 be polled by later requests. A fresh HTTP request does not create a new job store; stopping
 the stdio process or profile worker ends its in-memory jobs.
 

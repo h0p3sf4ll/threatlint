@@ -3,6 +3,7 @@
 /** The ledger overview: latest findings per lineage and branch, repositories, trends and chain status. */
 const {
   WEIGHTS,
+  NOT_READ,
   effectiveDisposition,
   observedSeverity,
 } = require('./finding-intelligence-model.cjs');
@@ -66,11 +67,14 @@ function latestFindings(
     observedAt,
   }));
 }
+/** decisionsUnread: how many findings are in no count of open or closed ones, when there are any. */
 function summarize(findings) {
   const open = findings.filter(
-    finding => !['FALSE POSITIVE', 'REMEDIATED'].includes(finding.disposition),
+    finding => !['FALSE POSITIVE', 'REMEDIATED', NOT_READ].includes(finding.disposition),
   );
+  const unread = findings.filter(finding => finding.disposition === NOT_READ).length;
   return {
+    ...(unread ? { decisionsUnread: unread } : {}),
     findings: findings.length,
     open: open.length,
     critical: open.filter(finding => finding.severity === 'CRITICAL').length,
@@ -138,7 +142,7 @@ function trendPoints(entries, ingestions, selected) {
 }
 /**
  * The chains of the selected repository whose contributors are all selected, each marked current, historical
- * or needing reassessment. A chain is shown only through its own repository, by matchesScope, the scope rule
+ * or needing reassessment, or that the decisions on a contributor could not be read. A chain is shown only through its own repository, by matchesScope, the scope rule
  * of the findings and scans.
  */
 function assessComposites(state, filters, selected, times) {
@@ -161,16 +165,17 @@ function assessComposites(state, filters, selected, times) {
         matchesScope(item.provenance, { repoId: filters.repoId }) &&
         item.contributors.every(node => ids.has(node.findingId)),
     )
-    .map(item => ({
-      ...item,
-      assessmentStatus: item.contributors.some(
-        node => findingById.get(node.findingId)?.reviewHistory.at(-1)?.id !== node.reviewId,
-      )
-        ? 'needs-reassessment'
-        : item.contributors.some(node => !currentIds.has(node.findingId))
-          ? 'historical-revision'
-          : 'current',
-    }));
+    .map(item => {
+      const has = test =>
+        item.contributors.some(node => test(node, findingById.get(node.findingId)));
+      let assessmentStatus = 'current';
+      if (has((_node, finding) => finding?.decisionUnread)) assessmentStatus = 'decisions-not-read';
+      else if (has((node, finding) => finding?.reviewHistory.at(-1)?.id !== node.reviewId))
+        assessmentStatus = 'needs-reassessment';
+      else if (has(node => !currentIds.has(node.findingId)))
+        assessmentStatus = 'historical-revision';
+      return { ...item, assessmentStatus };
+    });
 }
 /** Counts of the current chains only; the highest priority is reported, never a sum. */
 function summarizeChains(composites) {

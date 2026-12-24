@@ -186,6 +186,19 @@ describe('Feature: a member works on another member’s report', () => {
     const tuned = await here.ok('/api/triage/scanner-tuning', tuning);
     assert.equal(tuned.appliedLocally, false);
     assert.match(tuned.content, /CVE-2026-0001/);
+    // Without the scanner in its text nothing says which one it was: the library does not keep it.
+    const unnamed = { ...tuning, reportId: `${ID.slice(0, -1)}4` };
+    const silent = markdown.replace(/- \*\*Scanner.*\n/g, '');
+    await here.publish(silent, {
+      ...{ id: unnamed.reportId, agentId: REVIEWER },
+      findings: parseReport(silent, REVIEWER).findings,
+    });
+    await here.work(unnamed.reportId);
+    refusedAs(
+      await here.api('/api/triage/scanner-tuning', unnamed),
+      [409, undefined],
+      /^The library does not keep which scanner this finding came from/,
+    );
     const attached = await here.api('/api/servicenow/attach-review', {
       ...{ reportId: id, number: 'AVIT0012345', confirm: true },
     });

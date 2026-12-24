@@ -31,21 +31,24 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   function composite(req) {
     return compositeInWorkspace(intelligence, req.params.id, () => session(req).repoPath);
   }
-  /** Reads what an organization decided about the findings of the workspace, before they are shown. */
-  async function refresh(req) {
+  /**
+   * Reads what an organization decided about the findings of the workspace, before they are shown. A page
+   * that shows them also shows them orUnread: the evidence is on this computer.
+   */
+  async function refresh(req, options) {
     const selected = store.sessions.get(req.body?.sessionId || req.query?.sessionId);
     // Without a workspace the request is refused below, with the words of what it asked for.
-    return selected ? intelligence.refresh({ repoId: selected.repoPath }) : null;
+    return selected ? intelligence.refresh({ repoId: selected.repoPath, ...options }) : null;
   }
   /** An overview, and with an organization open what is known of its decisions. */
   async function overview(req, filters) {
-    const decisions = await refresh(req);
+    const decisions = await refresh(req, { orUnread: true });
     return { ...intelligence.overview(filters()), ...(decisions ? { decisions } : {}) };
   }
-  /** work(req) once the decisions it shows are read. */
-  const decided = (work, options) =>
+  /** work(req) once the decisions it shows, or rests on, are read. */
+  const decided = (work, { orUnread = false, ...options } = {}) =>
     handle(async req => {
-      await refresh(req);
+      await refresh(req, { orUnread });
       return work(req);
     }, options);
   app.get(
@@ -54,7 +57,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   );
   app.get(
     '/api/intelligence/findings/:id',
-    decided(req => finding(req)),
+    decided(req => finding(req), { orUnread: true }),
   );
   app.post(
     '/api/intelligence/sync',

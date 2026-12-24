@@ -284,6 +284,29 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
     });
   });
 
+  describe('Rule: the decisions of one place are those of its report there', () => {
+    it('Scenario: Given a decided finding when the decisions of the organization, a report or one place are asked for then each says the same of it', async t => {
+      const { db, acme, version } = await project(t);
+      const { id } = await desk(db, ALICE, 'record_decision', recording(acme, version));
+      for (const [args, isFound] of [
+        [[acme, null, null], true],
+        [[acme, 'r-1', null], true],
+        [[acme, 'r-1', 0], true],
+        [[acme, 'r-1', 1], false],
+      ])
+        assert.deepEqual(
+          await all(
+            db,
+            `SELECT report_id, version, "position", decision_id::integer AS decision
+             FROM threatlint_private.decided_findings($1, $2, $3)`,
+            args,
+          ),
+          isFound ? [{ report_id: 'r-1', version, position: 0, decision: id }] : [],
+          String(args),
+        );
+    });
+  });
+
   describe('Rule: a decision never changes and is never deleted', () => {
     it('Scenario: Given the project owner when rows are deleted, truncated or changed, or a decision is tied to a finding of another organization, then the database refuses, also as a replica', async t => {
       const { db, acme, beta, version } = await project(t);

@@ -169,8 +169,8 @@ When the library has migration 0006, a decision about a finding (**TRUE POSITIVE
 - **A decision is about one finding of one report.** The same weakness in another report, or in a new review, is decided on its own. If a report is published again and a finding in it says something else, that finding is undecided again.
 - **The pages follow** what others decide within about a minute while you see them.
 - **Only findings of the organization's reports** can be decided while it is open, once the report is delivered. A finding of a scan or an import that is on this computer only cannot.
-- **Offline**, the last decisions that Threatlint read stay on the page, with their time, until you close it. Nothing can be decided.
-- **Decisions you made on this computer** without an organization stay here. They are never uploaded, and do not show while an organization is open.
+- **Offline**, the pages show the last decisions that Threatlint read, with their time, or say that the decisions could not be read. Nothing can be decided.
+- **Decisions you made on this computer** without an organization stay here. They are never uploaded, and do not show while an organization is open. The same is true of decisions that an earlier version kept on this computer under an organization: they are no longer shown.
 
 Reasons and quoted evidence are stored like the reports, so every member can read them. Do not put secrets in them.
 

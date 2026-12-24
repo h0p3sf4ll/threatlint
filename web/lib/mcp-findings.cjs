@@ -10,7 +10,20 @@ const {
   workspaceFindings,
 } = require('./finding-intelligence-scope.cjs');
 
-function registerFindingTools({ tool, z, id, workspace, intelligence }) {
+/**
+ * findingTool is a tool whose answer states what was decided: with an organization open its decisions are
+ * read first, and it refuses without them. tool needs none. openedWith(ids) says from which decisions
+ * this client starts a review (mcp-decisions-seen.cjs).
+ */
+function registerFindingTools({
+  tool,
+  findingTool = tool,
+  z,
+  id,
+  workspace,
+  intelligence,
+  openedWith = () => ({}),
+}) {
   const text = max => z.string().max(max);
   const required = max => z.string().trim().min(1).max(max);
   const at = z.union([z.number().min(0).max(8640000000000000), required(100)]).optional();
@@ -88,6 +101,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     reviewCount: finding.reviewHistory.length,
     evidenceCount: finding.evidence.length,
   });
+  const told = reviewed => reviewed.map(({ id: finding, reviewId }) => [finding, reviewId]);
 
   tool(
     'sync_reports',
@@ -160,7 +174,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     write,
   );
 
-  tool(
+  findingTool(
     'review_finding',
     'Record an explicitly attested, evidence-backed disposition. Verification must describe work actually performed. False-positive and remediation evidence gates remain enforced.',
     {
@@ -169,12 +183,15 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
       confirm: z.literal(true),
       review,
     },
-    async ({ sessionId, findingId, review: input }) =>
-      reviewSummary(await intelligence.review(selectedFinding(sessionId, findingId).id, input)),
-    write,
+    async ({ sessionId, findingId, review: input }) => {
+      const { id: selected } = selectedFinding(sessionId, findingId);
+      const opened = openedWith([selected]);
+      return reviewSummary(await intelligence.review(selected, { ...input, ...opened }));
+    },
+    { ...write, told: result => told([result]) },
   );
 
-  tool(
+  findingTool(
     'resolve_findings',
     'Atomically mark 1–100 selected workspace findings remediated, with new verified remediation evidence for every decision.',
     {
@@ -186,13 +203,14 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     async ({ sessionId, findingIds, review: input }) => {
       workspace(sessionId);
       for (const findingId of findingIds) selectedFinding(sessionId, findingId);
-      const resolved = await intelligence.resolveMany(findingIds, input);
+      const opened = openedWith(findingIds);
+      const resolved = await intelligence.resolveMany(findingIds, { ...input, ...opened });
       return { resolved: resolved.map(reviewSummary) };
     },
-    write,
+    { ...write, told: ({ resolved }) => told(resolved) },
   );
 
-  tool(
+  findingTool(
     'correlate_findings',
     'Save an evidence-backed attack chain without changing standalone dispositions or adding component severities. Contributors must belong to this workspace and the same known revision.',
     {
@@ -248,7 +266,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     write,
   );
 
-  tool(
+  findingTool(
     'get_composite',
     'Read one saved attack chain and its evidence links within the selected workspace.',
     {
@@ -258,7 +276,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     ({ sessionId, compositeId }) => selectedComposite(sessionId, compositeId),
   );
 
-  tool(
+  findingTool(
     'preview_composite_servicenow',
     'Build an offline ServiceNow mapping preview for a reviewed attack chain. No network writes occur; stale contributing decisions require reassessment.',
     {
@@ -272,7 +290,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
       ),
   );
 
-  tool(
+  findingTool(
     'preview_developer_risk',
     'Build an explicitly opted-in private coaching preview using verified introduction evidence. Does not persist scores, rank people, or infer responsibility from authorship.',
     {

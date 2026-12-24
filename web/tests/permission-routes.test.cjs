@@ -70,6 +70,7 @@ const ROUTES = {
     GET /api/issue-trackers/:id/settings
     GET /api/scanners
     GET /api/scanners/:tool/settings
+    GET /api/triage/scanner-tuning
     GET /api/security-scanner/scans
     GET /api/security-scanner/scans/:id
     GET /api/detect-xshell/scans

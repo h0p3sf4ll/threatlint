@@ -121,10 +121,14 @@ function registerOrganizationMetricsRoutes(app, { organizationFor }) {
   /** The facts to count, and what an answer says about them. Every report has the source 'report'. */
   async function numbersOf(open, chosen) {
     // First, so that a page without a connection says that, whatever sources were chosen on it.
-    const { facts, change, decisions = null, at, current } = await open.metricFacts();
+    const { facts, change, decisions = null, ...read } = await open.metricFacts();
     if (chosen !== 'all' && chosen.some(id => id !== 'report'))
       throw refusal(notYet(open.name), 'not_yet_available');
-    const about = { ...whose(open), change, decisions, ...(current ? {} : { completeAt: at }) };
+    const about = {
+      ...{ ...whose(open), change, decisions },
+      ...(read.decisionsUnread ? { decisionsUnread: true } : {}),
+      ...(read.current ? {} : { completeAt: read.at }),
+    };
     return { facts, about };
   }
 
@@ -214,7 +218,8 @@ function registerOrganizationMetricsRoutes(app, { organizationFor }) {
       const asOf = about.completeAt
         ? `-as-of-${new Date(about.completeAt).toISOString().slice(0, 16).replace(':', '')}Z`
         : '';
-      sendCsv(res, facts, `threatlint-findings-${inFileName(open)}${asOf}.csv`);
+      const without = about.decisionsUnread ? '-without-decisions' : '';
+      sendCsv(res, facts, `threatlint-findings-${inFileName(open)}${asOf}${without}.csv`);
     }),
   );
 

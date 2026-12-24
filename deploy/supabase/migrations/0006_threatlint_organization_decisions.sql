@@ -78,8 +78,11 @@ create table if not exists threatlint_private.finding_decisions (
 create index if not exists finding_decisions_org_at_idx
   on threatlint_private.finding_decisions (org_id, decided_at);
 
--- The findings a decision is about, each as the version that was current then says it. org_id is part
--- of both foreign keys, so a decision never names a finding of another organization.
+-- The findings a decision is about, each as the version that was current then says it. The decision
+-- alone gives org_id, and with the report version, so both depend on a part of the key. They are here
+-- because the key of a finding has them: without org_id in both foreign keys a decision could name a
+-- finding of another organization, and without version none at all. No row of either table changes, so
+-- they cannot come apart.
 create table if not exists threatlint_private.finding_decision_findings (
   decision_id bigint not null,
   org_id text not null,
@@ -221,11 +224,13 @@ as $$
 $$;
 
 -- The findings of the current versions of p_org's live reports that have decisions, one row for each
--- decision of each: all of them, or those of report p_report. The newest decision of a finding is
--- the one with the largest id.
+-- decision of each: all of them, those of report p_report, or the one at p_position of it. The newest
+-- decision of a finding is the one with the largest id. same_finding() alone says what is the same; it
+-- reads whole texts, so the joins leave it only the pairs with the same id and fingerprint.
 create or replace function threatlint_private.decided_findings(
   p_org text,
-  p_report text default null
+  p_report text default null,
+  p_position integer default null
 )
 returns table (report_id text, version text, "position" integer, decision_id bigint)
 language sql
@@ -242,8 +247,9 @@ as $$
         and d.position = n.position
     join public.threatlint_findings c
       on c.org_id = r.org_id and c.report_id = r.id and c.version = r.version
-        and c.finding_id = d.finding_id
+        and c.finding_id = d.finding_id and c.fingerprint = d.fingerprint
   where n.org_id = p_org and (p_report is null or n.report_id = p_report)
+    and (p_position is null or c.position = p_position)
     and threatlint_private.same_finding(c, d)
 $$;
 
@@ -837,8 +843,7 @@ begin
     end if;
     select coalesce(array_agg(d.decision_id order by d.decision_id), array[]::bigint[])
       into v_history
-      from threatlint_private.decided_findings(p_org, v_item.report_id) d
-      where d.position = v_item.place;
+      from threatlint_private.decided_findings(p_org, v_item.report_id, v_item.place) d;
     v_newest := v_history[cardinality(v_history)];
     if v_newest is distinct from v_item.seen then
       perform threatlint_private.refuse('conflict', coalesce('@' || (
