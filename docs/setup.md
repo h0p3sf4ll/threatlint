@@ -146,6 +146,8 @@ py -3 -m venv .venv
 $env:THREATLINT_PYTHON = (Resolve-Path '.venv\Scripts\python.exe').Path
 ```
 
+On a Mac with an Intel processor, pip has to build one dependency, [cryptography](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos): its releases from version 49 on have no ready-made package for Intel Macs, and Threatlint requires version 50 or later because older ones have a known vulnerability. Install a Rust toolchain and OpenSSL first, as that page describes. The desktop app installs without this.
+
 Use the same environment for later commands. If it is not activated, replace `threatlint` with the environment's Python followed by `-m threatlint`. The Windows setting above also selects that interpreter for local Workbench CLI workflows and PDF export.
 
 For the local browser Workbench:
