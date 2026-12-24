@@ -84,8 +84,10 @@ until CodeQL has analyzed the commit in every category that the last three analy
 `main` have.
 
 On a pull request, an open Dependabot alert does not block when the pull request removes the
-vulnerable version, and a vulnerable package that the pull request adds does block. Every other open
-Dependabot alert of `main` still blocks, so fix all of them in one pull request.
+vulnerable version and leaves no other version with the same advisory in that file. A lockfile can
+hold several versions of one package, so update all of them. A vulnerable package that the pull
+request adds does block. Every other open Dependabot alert of `main` still blocks, so fix all of them
+in one pull request.
 
 **What the run shows.** The repository is public, and so are the logs, summaries, annotations and
 artifacts of its runs. GitHub shows open code scanning and Dependabot alerts only to people with
@@ -103,6 +105,8 @@ its results as a public artifact.
 - GitHub refuses or garbles an answer, a CodeQL analysis ended with an error, or CodeQL did not
   finish in time. After a language is removed from the CodeQL setup, this lasts until three later
   commits were analyzed: the gate cannot tell a removed language from one that failed.
+- GitHub marks its comparison of the dependencies as incomplete, three times within a minute. Run the
+  gate again in a few minutes.
 - A newer commit of the branch was analyzed first. The alerts then describe that commit, so use its
   run. For a desktop release, start **Desktop release** on `main`: a newer commit that changes only
   the docs starts none.
@@ -115,7 +119,12 @@ its results as a public artifact.
 - Secret scanning alerts: the workflow's token cannot read them. Push protection stops new secrets.
 - On a pull request, CodeQL may report only on the lines that changed. The gate on `main` reads
   every open alert.
-- Alerts of other code scanning tools count when they are there, but the gate does not wait for them.
+- Alerts of other code scanning tools, such as the model reviews of this repository, count when they
+  are there, but the gate does not wait for them. Run it again when such a review ends after the gate.
+- On a pull request, GitHub knows no advisories for a package that a file names with a range of
+  versions, as `pyproject.toml` does. The gate therefore passes a pull request that adds a vulnerable
+  one, and the gate on `main` reads its alert after the merge. For the same reason, an open alert for
+  such a package also blocks the pull request that fixes it: the owner decides about that merge.
 
 **Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With
 it, a gate that found something starts Claude Code once per commit, on the 10 most severe findings
@@ -136,9 +145,9 @@ run, also when an earlier proposal still waits for its review. The same secret a
   says so.
 - A script refuses the patch when it is empty or too large, deletes a file, removes or skips a test,
   silences a scanner, or touches `.github/`, `.claude/`, an instruction file, an agent, skill or
-  command, a package manifest, a lockfile, `conftest.py` or another test configuration, a git file or
-  a link. It knows the usual ways to skip a test, not all of them, so read what the patch changes in
-  tests.
+  command, a package manifest, a lockfile, `conftest.py` or another test configuration, the settings
+  of ESLint or Ruff, a git file or a link. It knows the usual ways to skip a test, not all of them, so
+  read what the patch changes in tests.
 - The script runs before the patch becomes an artifact, so a refused patch is not published, and the
   reason names no file. A second job, without model or key, checks the patch again and opens the pull
   request.

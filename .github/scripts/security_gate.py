@@ -12,12 +12,13 @@ and 2 when the gate could not be evaluated: an answer that is missing, refused o
 analysis with an error, or a CodeQL run that did not finish in time is never a pass.
 
 GitHub's default CodeQL setup analyzes the head commit of a pull request under refs/pull/N/head; a
-CodeQL workflow would analyze the merge commit under refs/pull/N/merge. Either is accepted, and the
-alerts are read for the ref that was analyzed. They describe the last commit analyzed there, so a
-commit is judged only while it is that one.
+CodeQL workflow would analyze the merge commit under refs/pull/N/merge. Either is accepted. CodeQL's
+alerts describe the last commit analyzed there, so a commit is judged only while it is that one. The
+alerts of both refs are read, because other tools upload theirs under refs/pull/N/merge.
 
 Dependabot alerts belong to the default branch. On a pull request the ones it fixes do not block it,
-and a vulnerable package that it adds does.
+and a vulnerable package that it adds does. An alert is fixed when the pull request removes a version
+with that advisory and no other version with it is left in the file.
 
 Anyone can read the log, the summary, the annotations and the outputs of a run, and GitHub shows an
 open alert only to people with write access. So what is printed here holds counts by severity and
@@ -55,6 +56,13 @@ ATTEMPTS = 3
 # The newest commit may lack a category: its upload is late, or that language failed. With one commit
 # to compare with, the next one would then pass without that language.
 EARLIER_COMMITS = 3
+
+# The first commit of this repository. It has no package file, so GitHub's comparison with it lists
+# every package of a later commit, with its advisories.
+FIRST_COMMIT = "c0655f04b8256fb039b0a958866abb24e041c073"
+# GitHub sends this header with every comparison of dependencies, and fills it when a part is missing.
+INCOMPLETE = re.compile(r"(?im)^x-github-dependency-graph-snapshot-warnings:[ \t]*\S")
+HEADERS = re.compile(r"(?m)^HTTP/\S+ \d{3}.*\n(?:.+\n)*\n")
 
 AI_SCAN = "AI Scan"
 AI_SCAN_HINT = (
@@ -97,10 +105,11 @@ PROTECTED_NAMES = {
     "skills",
 }
 # .git* covers .github, .githooks, .gitattributes, .gitignore and .gitmodules.
-PROTECTED_PREFIXES = (".git", ".semgrep")
-# What a build installs or runs, and how the tests are collected.
+PROTECTED_PREFIXES = (".git", ".semgrep", ".eslint", "eslint.config.")
+# What a build installs or runs, how the tests are collected and what the linter checks.
 MANIFESTS = {
     ".npmrc",
+    ".ruff.toml",
     "bun.lockb",
     "go.mod",
     "go.sum",
@@ -110,6 +119,7 @@ MANIFESTS = {
     "pnpm-lock.yaml",
     "pyproject.toml",
     "pytest.ini",
+    "ruff.toml",
     "setup.cfg",
     "setup.py",
     "tox.ini",
@@ -141,10 +151,15 @@ class NotEvaluated(Exception):
     """The gate has no answer. Never a pass."""
 
 
-def github(endpoint, *, pages=False, run=subprocess.run, sleep=time.sleep):
-    """One GET through gh; with pages, every page of a list as one list."""
+def github(endpoint, *, pages=False, comparison=False, run=subprocess.run, sleep=time.sleep):
+    """
+    One GET through gh; with pages, every page of a list as one list.
+
+    A comparison of dependencies has pages too, and is no answer while GitHub marks it as incomplete.
+    """
     name = endpoint.split("?")[0]
-    args = ["gh", "api", *(["--paginate", "--slurp"] if pages else []), endpoint]
+    options = ["--paginate", "--include" if comparison else "--slurp"]
+    args = ["gh", "api", *(options if pages or comparison else []), endpoint]
     for attempt in range(1, ATTEMPTS + 1):
         status = ""
         try:
@@ -152,16 +167,30 @@ def github(endpoint, *, pages=False, run=subprocess.run, sleep=time.sleep):
         except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
             result = None
         if result is not None and result.returncode == 0:
-            break
-        if result is not None:
-            status = "".join(re.findall(r"\(HTTP (\d{3})\)", result.stderr or "")[-1:])
-        # A refusal stays one; a server error or a lost connection may not.
+            if not (comparison and INCOMPLETE.search(result.stdout)):
+                break
+            problem = (
+                "GitHub marks its comparison of the dependencies as incomplete. Run the gate again "
+                "in a few minutes."
+            )
+        else:
+            if result is not None:
+                status = "".join(re.findall(r"\(HTTP (\d{3})\)", result.stderr or "")[-1:])
+            problem = f"GitHub gave no answer for {name} (HTTP {status or 'unknown'})."
+        # A refusal stays one; a server error, a lost connection or a missing part may not.
         if status.startswith("4") or attempt == ATTEMPTS:
-            raise NotEvaluated(f"GitHub gave no answer for {name} (HTTP {status or 'unknown'}).")
+            raise NotEvaluated(problem)
         sleep(POLL_SECONDS)
     try:
-        answer = json.loads(result.stdout)
-        if pages:
+        if comparison:
+            # Without the headers nothing says that the comparison is complete.
+            start, *bodies = HEADERS.split(result.stdout)
+            answer = [json.loads(body) for body in bodies]
+            if start or not bodies:
+                raise ValueError
+        else:
+            answer = json.loads(result.stdout)
+        if pages or comparison:
             answer = [item for page in answer for item in listed(page, name)]
     except (TypeError, ValueError):
         raise NotEvaluated(f"The answer for {name} is not the JSON that was asked for.") from None
@@ -342,13 +371,10 @@ def dependency(level, tool, url=None):
     return {"severity": level if level in RANK else "medium", "tool": tool, "url": url}
 
 
-def dependency_changes(api, env):
-    """The advisories a pull request brings in, and the ones it ends, by manifest and package."""
+def compared(api, repository, base, head):
+    """The advisories that a commit adds and removes, by manifest, package and advisory."""
     found = {"added": {}, "removed": {}}
-    commits = f"{env['BASE_SHA']}...{env['HEAD_SHA']}"
-    changes = api(
-        f"repos/{env['GITHUB_REPOSITORY']}/dependency-graph/compare/{commits}", pages=True
-    )
+    changes = api(f"repos/{repository}/dependency-graph/compare/{base}...{head}", comparison=True)
     for change in changes:
         kind, manifest, package = (change.get(key) for key in ("change_type", "manifest", "name"))
         if kind not in found or not isinstance(manifest, str) or not isinstance(package, str):
@@ -358,8 +384,19 @@ def dependency_changes(api, env):
             if not re.fullmatch(r"GHSA(-\w{4}){3}", text(advisory)):
                 raise NotEvaluated("An advisory of a changed dependency has no identifier.")
             found[kind][manifest, package, advisory] = dependency(item.get("severity"), ADDED)
-    added, removed = found["added"], found["removed"]
-    return [added[key] for key in added if key not in removed], removed.keys() - added.keys()
+    return found["added"], found["removed"]
+
+
+def dependency_changes(api, env, alerted):
+    """What a pull request brings in, and which of the advisories with an alert it ends."""
+    repository = env["GITHUB_REPOSITORY"]
+    added, removed = compared(api, repository, env["BASE_SHA"], env["HEAD_SHA"])
+    ended = removed.keys() & alerted
+    if ended:
+        # A removed version says nothing about the others that the file locks. The merge commit has
+        # what the base branch will have.
+        ended -= compared(api, repository, FIRST_COMMIT, env["GITHUB_SHA"])[0].keys()
+    return [added[key] for key in added if key not in removed], ended
 
 
 def judged_code_alerts(api, env, **timing):
@@ -367,10 +404,16 @@ def judged_code_alerts(api, env, **timing):
     repository, server = env["GITHUB_REPOSITORY"], env["GITHUB_SERVER_URL"]
     refs, base = target(env)
     expected = expected_categories(api, repository, base, {commit for _, commit in refs})
-    ref, commit, results = wait_for_codeql(api, repository, refs, expected, **timing)
-    found = code_alerts(api, repository, server, ref, results)
-    still_the_newest(api, repository, ref, commit, expected)
-    return found
+    analyzed, commit, results = wait_for_codeql(api, repository, refs, expected, **timing)
+    found = {}
+    # An alert that is open on either ref is open.
+    for ref, _ in refs:
+        count = results if ref == analyzed else 0
+        found.update(
+            (item["url"], item) for item in code_alerts(api, repository, server, ref, count)
+        )
+    still_the_newest(api, repository, analyzed, commit, expected)
+    return list(found.values())
 
 
 def worst_first(found):
@@ -384,7 +427,7 @@ def evaluate(api, env, **timing):
     dependencies = dependency_alerts(api, env["GITHUB_REPOSITORY"], env["GITHUB_SERVER_URL"])
     notes = []
     if env["EVENT_NAME"] == "pull_request":
-        new, ended = dependency_changes(api, env)
+        new, ended = dependency_changes(api, env, {key for key, _ in dependencies})
         kept = [(key, item) for key, item in dependencies if key not in ended]
         if len(kept) < len(dependencies):
             count = len(dependencies) - len(kept)

@@ -1,9 +1,9 @@
 """Feature: the security gate passes only when every answer was read and no alert blocks.
 
 .github/scripts/security_gate.py waits for CodeQL, reads the open alerts and judges a proposed
-patch, and publishes no detail of an open alert. GitHub is a dictionary of answers here, time is a counter, and only the patch scenarios
-start a program: git, on a scratch repository. The workflow around the script is read in
-tests/test_ci_github_workflows_invariants.py.
+patch, and publishes no detail of an open alert. GitHub is a dictionary of answers here, time is a
+counter, and only the patch scenarios start a program: git, on a scratch repository. The workflow
+around the script is read in tests/test_ci_github_workflows_invariants.py.
 """
 
 import json
@@ -60,9 +60,9 @@ def code_alert(number=1, level="high", severity="error", state="open", ref=MAIN,
     }
 
 
-def dependency_alert(level="high"):
+def dependency_alert(level="high", number=4):
     return {
-        "number": 4,
+        "number": number,
         "dependency": {"package": {"name": "left-pad"}, "manifest_path": "web/package-lock.json"},
         "security_advisory": {"ghsa_id": ADVISORY},
         "security_vulnerability": {"severity": level},
@@ -82,9 +82,12 @@ def dependency_change(kind, advisory=ADVISORY, severity="high", **changes):
 
 
 class GitHub:
-    """Answers by kind and ref. A list of lists of analyses is given out one poll at a time."""
+    """
+    Answers by kind and ref. A list of lists of analyses is given out one poll at a time, and a
+    dictionary of alerts by ref. Left is what a comparison with the first commit lists.
+    """
 
-    def __init__(self, analyses, alerts=(), dependencies=(), branches=(), changes=()):
+    def __init__(self, analyses, alerts=(), dependencies=(), branches=(), changes=(), left=None):
         self.analyses = {ref: list(polls) for ref, polls in analyses.items()}
         self.answers = {
             "code-scanning/alerts": alerts,
@@ -92,17 +95,23 @@ class GitHub:
             "git/matching-refs": branches,
             "dependency-graph/compare": changes,
         }
+        self.left = changes if left is None else left
         self.asked = []
         self.now = 0
 
-    def __call__(self, endpoint, pages=False):
-        self.asked.append((endpoint, pages))
+    def __call__(self, endpoint, pages=False, comparison=False):
+        self.asked.append((endpoint, pages or comparison))
         path, _, query = endpoint.partition("?")
         kind = "/".join(path.split("/")[3:5])
         if kind == "code-scanning/analyses":
             polls = self.analyses.get(query.split("ref=")[1], [[]])
             return polls.pop(0) if len(polls) > 1 else polls[0]
         answer = self.answers[kind]
+        assert comparison is (kind == "dependency-graph/compare")
+        if comparison and f"/{GATE.FIRST_COMMIT}..." in path:
+            answer = [item for item in self.left if item["change_type"] == "added"]
+        if isinstance(answer, dict):
+            answer = answer.get(query.split("ref=")[1], ())
         if isinstance(answer, Exception):
             raise answer
         return list(answer)
@@ -211,14 +220,28 @@ def test_given_a_base_commit_without_one_language_when_compared_then_earlier_com
 
 
 @pytest.mark.parametrize("ref,commit", [(PR_HEAD, HEAD), (PR_MERGE, MERGE)])
-def test_given_a_pull_request_when_codeql_used_either_ref_then_its_alerts_are_read_there(
-    ref, commit
+@pytest.mark.parametrize(
+    "states,code",
+    [
+        ({PR_HEAD: "open"}, 1),
+        # What a workflow of this repository uploads for a pull request.
+        ({PR_MERGE: "open"}, 1),
+        ({PR_HEAD: "open", PR_MERGE: "open"}, 1),
+        ({PR_HEAD: "open", PR_MERGE: "fixed"}, 1),
+        ({PR_HEAD: "fixed", PR_MERGE: "open"}, 1),
+        ({PR_HEAD: "fixed", PR_MERGE: "fixed"}, 0),
+    ],
+)
+def test_given_a_pull_request_when_codeql_used_either_ref_then_the_alerts_of_both_are_judged_once(
+    ref, commit, states, code
 ):
     analyses = {MAIN: [[analysis("python", OLD)]], ref: [[analysis("python", commit)]]}
-    api = GitHub(analyses, [code_alert(ref=ref)])
+    alerts = {place: [code_alert(state=state, ref=place)] for place, state in states.items()}
 
-    assert check(api, PULL_REQUEST)[0] == GATE.BLOCKED
-    assert (f"repos/fixture/repo/code-scanning/alerts?per_page=100&ref={ref}", True) in api.asked
+    result, report, _ = check(GitHub(analyses, alerts), PULL_REQUEST)
+
+    assert result == code
+    assert ("| high | CodeQL | 1 | [1](" in report) is bool(code)
 
 
 @pytest.mark.parametrize(
@@ -298,6 +321,25 @@ def test_given_an_open_dependabot_alert_when_a_pull_request_is_judged_then_only_
     assert (compared, True) in api.asked
 
 
+def test_given_another_vulnerable_version_stays_when_one_is_removed_then_all_its_alerts_block():
+    # A lockfile can hold several versions of a package, and one advisory several ranges of them. The
+    # comparison of the pull request lists the removed version only.
+    api = pulled(
+        dependencies=[dependency_alert(), dependency_alert(number=5)],
+        changes=[dependency_change("removed")],
+        left=[dependency_change("added")],
+    )
+
+    code, report, _ = check(api, PULL_REQUEST)
+
+    assert code == GATE.BLOCKED
+    assert "| high | Dependabot | 2 | [4](" in report
+    assert "this pull request fixes" not in report
+    # What is left is read where the pull request is merged with its base.
+    compared = f"repos/fixture/repo/dependency-graph/compare/{GATE.FIRST_COMMIT}...{MERGE}"
+    assert (compared, True) in api.asked
+
+
 @pytest.mark.parametrize("tool", ["AI Scan", "CodeQL"])
 def test_given_an_ai_scan_alert_when_it_blocks_then_the_summary_says_how_a_fixed_one_closes(tool):
     code, report, _ = check(ready([code_alert(tool=tool)]))
@@ -350,7 +392,7 @@ def answered(stdout="[]", returncode=0, stderr=""):
     return SimpleNamespace(stdout=stdout, returncode=returncode, stderr=stderr)
 
 
-def ask(*answers, pages=False):
+def ask(*answers, **options):
     """github() over programs that end like this, in turn; the calls and the pauses it made."""
     left, calls, pauses = list(answers), [], []
 
@@ -362,7 +404,7 @@ def ask(*answers, pages=False):
         return answer
 
     try:
-        found = GATE.github("repos/x/y/alerts?a=1", pages=pages, run=run, sleep=pauses.append)
+        found = GATE.github("repos/x/y/alerts?a=1", **options, run=run, sleep=pauses.append)
     except GATE.NotEvaluated as error:
         found = str(error)
     return found, calls, pauses
@@ -403,6 +445,39 @@ def test_given_a_page_that_is_no_list_of_records_when_read_then_nothing_is_guess
         "not a list of records"
         in ask(answered(page if page[0] == "[" else f"[{page}]"), pages=True)[0]
     )
+
+
+def compared(body, warning=""):
+    """One page as gh prints it with its headers. GitHub sends the warning header empty too."""
+    name = "X-Github-Dependency-Graph-Snapshot-Warnings"
+    return f"HTTP/2.0 200 OK\nEtag: x\n{name}: {warning}\nServer: github.com\n\n{body}\n"
+
+
+@pytest.mark.parametrize(
+    "outputs,expected",
+    [
+        ([compared('[{"name": "a"}]') + compared('[{"name": "b"}]')], ["a", "b"]),
+        ([compared("[]")], []),
+        ([compared("[]", "Tm8="), compared('[{"name": "a"}]')], ["a"]),
+        # A warning on a later page counts too.
+        ([compared("[]") + compared("[]", "Tm8=")] * 3, "as incomplete"),
+        (['[{"name": "a"}]'], "not the JSON"),
+        ([""], "not the JSON"),
+        ([compared("{}")], "not a list of records"),
+    ],
+    ids=["pages", "no-change", "late", "incomplete", "no-headers", "nothing", "no-list"],
+)
+def test_given_a_comparison_of_dependencies_when_read_then_only_a_complete_one_is_an_answer(
+    outputs, expected
+):
+    found, calls, pauses = ask(*map(answered, outputs), comparison=True)
+
+    if isinstance(expected, list):
+        assert [item["name"] for item in found] == expected
+    else:
+        assert expected in found
+    assert calls == [["gh", "api", "--paginate", "--include", "repos/x/y/alerts?a=1"]] * len(calls)
+    assert (len(calls), len(pauses)) == (len(outputs), len(outputs) - 1)
 
 
 HOSTILE = "x|y`z` <img src=a> [a](b) @someone\n::set-output name=a::b\r%0A\x1b[1m"
@@ -633,6 +708,10 @@ def test_given_an_ordinary_patch_when_judged_then_it_is_accepted(diff):
         ".gitmodules",
         ".githooks/pre-commit",
         ".semgrepignore",
+        "eslint.config.cjs",
+        "web/.eslintrc.json",
+        "ruff.toml",
+        "tests/.ruff.toml",
     ],
 )
 def test_given_a_protected_path_when_a_patch_touches_it_then_it_is_refused(path):
