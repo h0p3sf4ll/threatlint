@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 
@@ -37,6 +38,10 @@ KNOWN_TOKENS = (
     r"|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
 )
 _KNOWN_SECRET = re.compile(KNOWN_TOKENS)
+# A run of token characters that is not a JWT's first part, since the two dotted parts do not follow it.
+_NO_JWT = re.compile(
+    r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{11,}(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})"
+)
 # Source in these languages names a variable with an unquoted value; elsewhere (XML, YAML, .properties, .env, shell)
 # an unquoted value is the literal itself.
 _CODE_SUFFIXES = _JS_SUFFIXES | {
@@ -99,6 +104,12 @@ _REFERENCE = re.compile(
     r"[\s/\\<>`]|\$\{|\{\{|\}\}|\$\(|%\(|%\{|\[REDACTED\]|^\$[A-Za-z_][A-Za-z0-9_]*$"
     r"|^%[A-Za-z_][A-Za-z0-9_]*%$|^!"
 )
+
+
+def token_matches(pattern: re.Pattern, text: str) -> Iterator[re.Match]:
+    """The matches in text of a pattern that holds KNOWN_TOKENS; read them by their positions. The JWT part would
+    try each "eyJ" of a long run up to the run's end, so one that cannot start a JWT is first made another letter."""
+    return pattern.finditer(_NO_JWT.sub(lambda run: run[0].replace("eyJ", "eyK"), text))
 
 
 def _assignment_candidates(line: str, suffix: str) -> list[str]:
@@ -180,9 +191,18 @@ def _named(attributes: str) -> bool:
     )
 
 
-def _in_string(line: str, index: int) -> bool:
-    before = line[:index]
-    return any(before.count(quote) % 2 for quote in "\"'`")
+def _string_test(line: str) -> Callable[[int], bool]:
+    """Whether an index of line is inside a string; the indexes asked for ascend, so the line is read once."""
+    counts, read = dict.fromkeys("\"'`", 0), 0
+
+    def in_string(index: int) -> bool:
+        nonlocal read
+        for quote in counts:
+            counts[quote] += line.count(quote, read, index)
+        read = index
+        return any(count % 2 for count in counts.values())
+
+    return in_string
 
 
 def _structured_candidates(line: str, code: bool) -> list[str]:
@@ -192,10 +212,11 @@ def _structured_candidates(line: str, code: bool) -> list[str]:
         for match in _AUTH_SCHEME.finditer(line)
         if re.search(r"[A-Za-z]", match[1]) and re.search(r"[0-9+/=]", match[1])
     ]
+    in_string = _string_test(line)
     for match in _NAMED_VALUE.finditer(line):
         if match[1] is not None or match[2] is not None:
             value = match[1] if match[1] is not None else match[2]
-        elif not code or _in_string(line, match.start()):
+        elif not code or in_string(match.start()):
             value = match[3]
         else:
             continue  # an unquoted name in source code is a variable or an expression
@@ -238,7 +259,7 @@ def _jmeter_values(source: str) -> list[str]:
 def credential_values(source: str, suffix: str) -> set[str]:
     """Credential-like values in one file's text; suffix (".jmx", ".py") tells source code from data."""
     code = suffix in _CODE_SUFFIXES
-    values = set(_KNOWN_SECRET.findall(source))
+    values = {source[slice(*match.span())] for match in token_matches(_KNOWN_SECRET, source)}
     for line in source.splitlines():
         for value in _assignment_candidates(line, suffix):
             if (

@@ -24,7 +24,7 @@ from types import MappingProxyType
 from . import servicenow as sn, tls
 from .kernel import secret_box, transport
 from .kernel.program_search import with_program_search
-from .avit_redaction import KNOWN_TOKENS
+from .avit_redaction import KNOWN_TOKENS, token_matches
 from .avit_report import ResolveError, verdict_for
 from .finding_review import _structure, is_conservative, report_fields
 from .scm import handoff
@@ -37,12 +37,12 @@ _SHA = re.compile(r"[a-f0-9]{40}")
 # the evidence follow-up prompt. A matched authorization scheme or XML tag stays readable: only the value is masked.
 _SECRET = re.compile(
     KNOWN_TOKENS + r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
-    r"|(?i:(?:password|passwd|secret|token|api[_-]?key|connection[_-]?string)[\w.-]*[\"']?\s*[:=]\s*[\"'][A-Za-z0-9+/=._~-]{16,}[\"'])"
+    r"|(?i:(?:password|passwd|secret|token|api[_-]?key|connection[_-]?string)[\w.-]{0,64}[\"']?\s*[:=]\s*[\"'][A-Za-z0-9+/=._~-]{16,}[\"'])"
     # Authorization: Bearer <token> or SSWS <Okta API token>, with a digit so prose ("Bearer authentication") is not.
     r"|(?i:\b(?:bearer|basic|ssws)[ \t]+)(?P<scheme>(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,})"
     # <password>…</password>, <con:clientSecret>…, <stringProp name="password">…: a credential-named XML element's text.
     r"|(?i:(?:<[\w.:-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.:-]{0,64}(?:\s[^<>]*)?"
-    r"|\b(?:name|key)\s*=\s*[\"'][\w.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]{0,64}[\"'][^<>]*)>)"
+    r"|\b(?:name|key)\s*=\s*[\"'][\w.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]{0,64}[\"'][^<>]{0,1000})>)"
     r"(?P<xml>[^<>\s${}]{8,})(?=<)"
 )
 # A diff that removes a hardcoded credential must repeat it on its removed lines, which the reviewer may never
@@ -73,13 +73,16 @@ SECRETS_REMEDIATION = (
 def mask_secrets(text: str) -> str:
     """Replace each _SECRET match with [REDACTED], keeping a matched scheme word or XML tag in front of it."""
 
-    def replace(match: re.Match) -> str:
-        for group in ("scheme", "xml"):
-            if match[group] is not None:
-                return match[0][: match.start(group) - match.start()] + "[REDACTED]"
-        return "[REDACTED]"
+    masked, read = "", 0
+    for match in token_matches(_SECRET, text):
+        value = max(match.start(), match.start("scheme"), match.start("xml"))
+        masked += text[read:value] + "[REDACTED]"
+        read = match.end()
+    return masked + text[read:]
 
-    return _SECRET.sub(replace, text)
+
+def _has_secret(text: str) -> bool:
+    return any(token_matches(_SECRET, text))
 
 
 def _skip(reason: str) -> dict:
@@ -92,8 +95,8 @@ def _summary(value: str) -> str:
     # The raw value too: an XML credential element is only recognizable before its brackets are removed.
     if (
         not text
-        or _SECRET.search(raw)
-        or _SECRET.search(text)
+        or _has_secret(raw)
+        or _has_secret(text)
         or re.search(r"[A-Za-z0-9_+/.=-]{24,}", text)
     ):
         return "Remediate the reviewed security finding"
@@ -176,7 +179,7 @@ def _patch(report: str) -> str:
     patch = match["patch"]
     if not patch.strip() or len(patch.encode()) > _MAX_PATCH or "\x00" in patch:
         raise ResolveError("The proposed fix patch is empty, binary, or too large")
-    if _SECRET.search(patch) or "[REDACTED]" in patch:
+    if _has_secret(patch) or "[REDACTED]" in patch:
         raise ResolveError(
             "The proposed fix contains credential-like or redacted content; prepare a safe patch manually"
         )
@@ -295,7 +298,7 @@ def _prepare(repo: Path, patch: str, head: str) -> tuple[list[dict], str]:
                     content = raw.decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise ResolveError("The proposed fix requires UTF-8 text files") from exc
-                if "\x00" in content or _SECRET.search(content):
+                if "\x00" in content or _has_secret(content):
                     raise ResolveError(
                         "The proposed fix contains binary or credential-like content"
                     )

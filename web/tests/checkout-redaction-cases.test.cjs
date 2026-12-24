@@ -87,11 +87,25 @@ describe('Feature: Secrets credentials never reach a review report', () => {
     ['a run of spaces', 'a.txt', `${' '.repeat(1_000_000)}!`],
     ['one long attribute name', 'a.xml', `<a ${'b'.repeat(1_000_000)}>`],
     ['a repeated credential word', 'a.py', `${'secret'.repeat(170_000)}!`],
+    ['a repeated JWT prefix', 'a.txt', 'eyJaaaaaaaa-'.repeat(80_000)],
+    ['many values outside a string', 'a.js', 'token=aa '.repeat(110_000)],
   ])
     it(`Scenario: Given ${name}, when values are collected, then the credential after it is still found`, () => {
       const secret = VALUES.EVIDENCE_SECRET;
       assert.deepEqual([...credentialValues(`${line}\npassword: "${secret}"`, file)], [secret]);
     });
+
+  it('Scenario: Given a JWT next to other token characters, when values are collected, then it is found from the first part that can start it', () => {
+    const [head, body, signature] = [`eyJ${'a'.repeat(9)}`, 'b'.repeat(9), 'c'.repeat(9)];
+    const jwt = `${head}.${body}.${signature}`;
+    for (const [source, expected] of [
+      [`x-${jwt}`, jwt],
+      [`eyJshort-${jwt}`, `eyJshort-${jwt}`],
+      [`${head} ${jwt}`, jwt],
+      [`${head}.${jwt}`, `${head}.${head}.${body}`],
+    ])
+      assert.deepEqual([...credentialValues(source, 'a.txt')], [expected]);
+  });
 
   it('Scenario: Given no evidence argument, when a report is redacted, then a value only the evidence named is kept', t => {
     const [testCase] = CASES.cases;

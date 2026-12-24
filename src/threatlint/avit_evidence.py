@@ -42,7 +42,7 @@ _FIX_FIELDS = {
     "Regression assertions": ("Regression assertions", "Regression Tests", "Acceptance Criteria"),
 }
 _SENSITIVE_ASSIGNMENT = re.compile(
-    r"(?im)((?:password|passwd|secret|token|api[_-]?key|private[_-]?key|connection[_-]?string)[\w.-]*[\"']?\s*[:=]\s*)"
+    r"(?im)((?:password|passwd|secret|token|api[_-]?key|private[_-]?key|connection[_-]?string)[\w.-]{0,64}[\"']?\s*[:=]\s*)"
     r"(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s,;]+)"
 )
 

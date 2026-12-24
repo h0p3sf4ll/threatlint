@@ -15,6 +15,9 @@ const path = require('node:path');
 // characters) and a JWT, which is what an Okta OAuth access token is.
 const KNOWN_TOKENS =
   /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b|\b00(?=[A-Za-z0-9_-]{0,39}[A-Za-z])[A-Za-z0-9_-]{40}(?![A-Za-z0-9_-])|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+// A run of token characters that is not a JWT's first part, since the two dotted parts do not follow it.
+const NO_JWT =
+  /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{11,}(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g;
 // Source in these languages names a variable with an unquoted value; elsewhere (XML, YAML, .properties, .env, shell)
 // an unquoted value is the literal itself.
 const CODE_FILE =
@@ -78,18 +81,36 @@ const named = attributes =>
       NAME_ATTRIBUTES.has(name.toLowerCase()) && CREDENTIAL.test(double || single || ''),
   );
 
-const inString = (line, index) =>
-  ['"', "'", '`'].some(quote => (line.slice(0, index).split(quote).length - 1) % 2 === 1);
+/**
+ * The known tokens in the text. The JWT part of the pattern would try each "eyJ" of a long run up to the run's end,
+ * so one that cannot start a JWT is made another letter for the search.
+ */
+const knownTokens = source =>
+  [...source.replace(NO_JWT, run => run.replaceAll('eyJ', 'eyK')).matchAll(KNOWN_TOKENS)].map(
+    match => source.slice(match.index, match.index + match[0].length),
+  );
+
+/** Whether an index of line is inside a string; the indexes asked for ascend, so the line is read once. */
+function stringTest(line) {
+  const open = { '"': false, "'": false, '`': false };
+  let read = 0;
+  return index => {
+    for (; read < index; read++)
+      if (Object.hasOwn(open, line[read])) open[line[read]] = !open[line[read]];
+    return Object.values(open).includes(true);
+  };
+}
 
 /** Credentials in authorization headers, credential-named keys, and XML elements and attributes. */
 function structuredCandidates(line, code) {
   const found = [...line.matchAll(AUTH_SCHEME)]
     .map(match => match[1])
     .filter(value => /[A-Za-z]/.test(value) && /[0-9+/=]/.test(value));
+  const inString = stringTest(line);
   for (const match of line.matchAll(NAMED_VALUE)) {
     let value;
     if (match[1] !== undefined || match[2] !== undefined) value = match[1] ?? match[2];
-    else if (!code || inString(line, match.index)) value = match[3];
+    else if (!code || inString(match.index)) value = match[3];
     else continue; // an unquoted name in source code is a variable or an expression
     if (plausible(value)) found.push(value);
   }
@@ -153,7 +174,7 @@ function credentialValues(source, file) {
   const javascript = /\.[cm]?[jt]sx?$/i.test(file);
   const pythonSource = /\.pyi?$/i.test(file);
   const code = CODE_FILE.test(file);
-  const values = new Set(source.match(KNOWN_TOKENS) || []);
+  const values = new Set(knownTokens(source));
   for (const line of source.split(/\r?\n/)) {
     for (const variant of new Set([line, unescapeXml(line)]))
       for (const value of structuredCandidates(variant, code)) values.add(value);

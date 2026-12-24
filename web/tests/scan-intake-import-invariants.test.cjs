@@ -537,6 +537,14 @@ describe('Feature: one redaction for scan evidence, the sandbox and ticket inges
     assert.equal(scan.redactHttp, redaction.redactHttp);
     assert.equal(scan.describeSecret, redaction.describeSecret);
   });
+
+  it('Scenario: Given a long run that could be a URL scheme, when it is redacted, then the credentials of the URL after it are hidden', () => {
+    const run = 'a.'.repeat(500_000);
+    assert.equal(
+      scan.redactText(`${run} https://user:pass1234@host`),
+      `${run} https://user:<redacted: 8 chars, alphanumeric>@host`,
+    );
+  });
 });
 
 describe('Feature: scan-import.cjs is a facade over the modules under lib/scan-import/', () => {

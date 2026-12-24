@@ -66,14 +66,28 @@ def test_given_a_shared_case_when_values_are_collected_then_each_file_yields_exa
 # Each line is long enough that a pattern which backtracks over it does not finish.
 @pytest.mark.parametrize(
     ("suffix", "line"),
-    [(".txt", " " * 1_000_000 + "!"), (".xml", "<a " + "b" * 1_000_000 + ">")],
-    ids=["spaces", "attribute name"],
+    [
+        (".txt", " " * 1_000_000 + "!"),
+        (".xml", "<a " + "b" * 1_000_000 + ">"),
+        (".txt", "eyJaaaaaaaa-" * 80_000),
+        (".js", "token=aa " * 110_000),
+    ],
+    ids=["spaces", "attribute name", "JWT prefix", "values outside a string"],
 )
 def test_given_a_long_hostile_line_when_values_are_collected_then_the_credential_after_it_is_found(
     suffix, line
 ):
     secret = VALUES["EVIDENCE_SECRET"]
     assert credential_values(f'{line}\npassword: "{secret}"', suffix) == {secret}
+
+
+@pytest.mark.parametrize("piece", ["eyJaaaaaaaa-", "token", 'key="token"'])
+def test_given_a_long_hostile_line_when_secrets_are_masked_then_the_credential_after_it_is_hidden(
+    piece,
+):
+    line = piece * (1_000_000 // len(piece))
+    masked = avit_pr.mask_secrets(f'{line}\npassword: "{VALUES["CLIENT_SECRET"]}"')
+    assert masked == f"{line}\n[REDACTED]"
 
 
 def test_given_the_fixture_values_when_built_then_each_is_visibly_synthetic():
@@ -129,7 +143,7 @@ def test_given_the_workbench_guidance_when_compared_then_it_carries_the_secrets_
 def test_given_a_credential_shape_when_a_patch_or_title_is_checked_then_it_is_refused_and_masked(
     text,
 ):
-    assert avit_pr._SECRET.search(text)
+    assert avit_pr._has_secret(text)
     assert avit_pr._summary(text) == "Remediate the reviewed security finding"
     assert "[REDACTED]" in avit_pr.mask_secrets(text)
 
@@ -144,4 +158,4 @@ def test_given_a_credential_shape_when_a_patch_or_title_is_checked_then_it_is_re
     ],
 )
 def test_given_a_reference_or_prose_when_checked_then_it_is_not_a_credential(text):
-    assert not avit_pr._SECRET.search(text)
+    assert not avit_pr._has_secret(text)
