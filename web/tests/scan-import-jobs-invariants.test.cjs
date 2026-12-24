@@ -4,9 +4,9 @@
  * Feature: the scan-import job lifecycle, pinned as it is today.
  *
  * What createScanImports does with the job index it finds after a restart, the exact keys of a job it
- * persists in scan-imports.json (a public file format), and the order and wording of the refusals
- * create() gives before any job exists. Every scenario uses a private store directory and a fake
- * report store; no model, network or Python is used.
+ * persists in scan-imports.json (a public file format), how an import goes on while that file cannot be
+ * written, and the order and wording of the refusals create() gives before any job exists. Every scenario
+ * uses a private store directory and a fake report store; no model, network or Python is used.
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -18,7 +18,9 @@ process.env.THREATLINT_HOME = path.join(SANDBOX, 'home');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const scan = require('../lib/scan-import.cjs');
+const servicenow = require('../lib/servicenow.cjs');
 const { createStore } = require('../lib/store.cjs');
+const { withEnvironment } = require('./helpers/fs-env.cjs');
 
 after(() => {
   fs.rmSync(SANDBOX, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
@@ -361,6 +363,170 @@ describe('Feature: a scan-imports.json that has no room for more', () => {
     assert.equal(refused.status, 413);
     assert.match(refused.message, /no room/);
     assert.deepEqual(saved, []);
+  });
+});
+
+describe('Feature: an import goes on while its state cannot be saved', () => {
+  const NUMBER = 'ISST0012345';
+  const FIELDS = { provider: 'lmstudio', model: 'stub', number: NUMBER };
+  const ATTACHED = { attachments: [{ name: 'review.md' }] };
+
+  /** A model that reads source twice, then confirms every finding. */
+  async function reviewed({ userMessage, onEvent }) {
+    for (const tool of ['Read', 'Grep']) onEvent({ type: 'tool_executing', tool });
+    const ids = new Set([...userMessage.matchAll(/"id":"(FR-\d{3,})"/g)].map(match => match[1]));
+    const supported = { unverified: false, evidence: 'app.js:1', rationale: 'It is reachable.' };
+    const verdicts = [...ids].map(id => ({ id, disposition: 'TRUE POSITIVE', ...supported }));
+    return JSON.stringify({ verdicts });
+  }
+
+  /**
+   * Imports with ServiceNow connected, on a disk that refuses `disk.refusals` saves of the list from the
+   * first one whose last job `from` matches. saved() is that job as the file has it.
+   */
+  function onFullDisk(t, { from, refusals = Infinity, index, attach, reports, ...options }) {
+    withEnvironment(t, {
+      THREATLINT_SNOW_INSTANCE: 'https://example.service-now.com',
+      THREATLINT_SNOW_CLIENT_ID: 'fixture-client',
+      THREATLINT_SNOW_CLIENT_SECRET: 'fixture-secret',
+    });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const root = storeDirectory(t, index);
+    const file = path.join(root, 'scan-imports.json');
+    const lastJob = name => JSON.parse(fs.readFileSync(name, 'utf8')).at(-1);
+    const disk = { refusals };
+    let begun = false;
+    const { renameSync } = fs;
+    t.mock.method(fs, 'renameSync', (temporary, target) => {
+      if (target === file) begun ||= from(lastJob(temporary));
+      if (target === file && begun && disk.refusals-- > 0)
+        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      return renameSync.call(fs, temporary, target);
+    });
+    const sent = t.mock.method(servicenow, 'attachReview', attach ?? (async () => ATTACHED));
+    const report = { id: 'report-1' };
+    const found = { ...fakeReports(), find: () => ({ report }), ...reports };
+    const { imports: running } = imports(t, root, {}, { reports: found, ...options });
+    const upload = (fields = FIELDS) =>
+      running.create({ filename: 'invicti.json', content: INVICTI, fields });
+    return { running, upload, disk, sent, saved: () => lastJob(file) };
+  }
+
+  const outcome = job => [job.status, job.error, job.reportId, job.counts, job.upload?.state];
+
+  for (const [stage, from] of [
+    ['it starts', job => job.status === 'parsing'],
+    ['its findings are listed', job => job.findings.length > 0],
+    ['triage starts', job => job.status === 'triaging'],
+    ['a batch starts', job => job.detail.startsWith('Triaging findings')],
+    ['the model reads source', job => job.detail.startsWith('Reading source')],
+    ['its report is saved', job => job.status === 'done'],
+    ['its upload starts', job => job.upload !== null],
+    ['ServiceNow took the report', job => job.upload?.records[0].state === 'succeeded'],
+  ])
+    for (const [times, refusals] of [
+      ['one save', 1],
+      ['several saves', 3],
+      ['every save', Infinity],
+    ])
+      it(`Scenario: Given a disk that refuses ${times} from when ${stage}, when the import goes on, then it ends done with its verdicts and its upload, and that is saved with the next change or a little later`, async t => {
+        const { running, upload, disk, sent, saved } = onFullDisk(t, {
+          ...{ from, refusals, override: reviewed },
+        });
+        const { job, done } = await upload();
+        await done;
+        const ended = running.get(job.id);
+        const { total } = ended.counts;
+        assert.ok(total > 0);
+        const counts = { total, tp: total, fp: 0, unverified: 0 };
+        assert.deepEqual(outcome(ended), ['done', undefined, 'report-1', counts, 'succeeded']);
+        assert.equal(sent.mock.callCount(), 1);
+        if (refusals === 1) assert.deepEqual(outcome(saved()), outcome(ended));
+        disk.refusals = 0;
+        t.mock.timers.tick(5000);
+        assert.deepEqual(outcome(saved()), outcome(ended));
+        assert.deepEqual(saved().findings, ended.findings);
+      });
+
+  for (const [end, status, error] of [
+    ['is stopped', 'cancelled', STOPPED],
+    ['cannot save its report', 'error', 'No report'],
+  ])
+    it(`Scenario: Given a disk that refuses every save, when an import that reads source ${end}, then it ends so, and close() saves that once there is room`, async t => {
+      const { running, upload, disk, saved } = onFullDisk(t, {
+        from: job => job.detail.startsWith('Reading source'),
+        override: async call => {
+          const verdicts = await reviewed(call);
+          if (status === 'cancelled') running.cancel(running.list()[0].id);
+          return verdicts;
+        },
+        reports: { save: () => Promise.reject(new Error('No report')) },
+      });
+      const { job, done } = await upload();
+      await done;
+      const ended = running.get(job.id);
+      assert.deepEqual([ended.status, ended.error], [status, error]);
+      assert.equal(saved().status, 'triaging');
+      disk.refusals = 0;
+      await running.close();
+      assert.deepEqual(outcome(saved()), outcome(ended));
+    });
+
+  it('Scenario: Given a disk that refuses every save, when a finished import is uploaded again and the runner closes meanwhile, then the upload runs, close() ends it as interrupted, and the file stays as it was', async t => {
+    const attach = (_to, _number, _report, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    const finished = { id: 'job-1', status: 'done', number: NUMBER, reportId: 'report-1' };
+    const index = JSON.stringify([{ ...finished, findings: [], createdAt: 1 }]);
+    const { running, sent, saved } = onFullDisk(t, { from: () => true, index, attach });
+    const { upload } = await running.upload('job-1', { confirm: true });
+    assert.equal(upload.state, 'pending');
+    assert.equal(sent.mock.callCount(), 1);
+    await running.close();
+    const { state, message } = running.get('job-1').upload;
+    assert.deepEqual([state, /^Interrupted: /.test(message)], ['failed', true]);
+    assert.equal(saved().upload, undefined);
+  });
+
+  it('Scenario: Given a full list of imports, when a new one cannot be saved, then it is refused and the oldest stays', async t => {
+    const list = Array.from({ length: 200 }, (_, n) => ({ id: `i${n}`, status: 'done' }));
+    const { running, upload } = onFullDisk(t, { from: () => true, index: JSON.stringify(list) });
+    await assert.rejects(upload(), { code: 'ENOSPC' });
+    assert.deepEqual(
+      running.list().map(({ id }) => id),
+      list.map(({ id }) => id),
+    );
+  });
+
+  it('Scenario: Given a list with no room to record an upload, when a finished import begins one after triage or on request, then the import stays done, and nothing is sent', async t => {
+    const id = 'r'.repeat(5000); // so that the finished import needs more room than the one under way
+    const reports = { save: async () => ({ id, pdfPath: null }) };
+    const from = () => false;
+    const fields = { number: NUMBER };
+    const measured = onFullDisk(t, { from, reports });
+    await (
+      await measured.upload(fields)
+    ).done;
+    t.mock.timers.reset();
+    t.mock.restoreAll();
+    const warning = `${measured.saved().warning} The saved list of imports has no room for these findings: they are only in the report.`;
+    const job = { ...measured.saved(), findings: [], upload: null, warning };
+    const indexLimit = Buffer.byteLength(JSON.stringify([job], null, 2)) + 50;
+    const { running, upload, sent, saved } = onFullDisk(t, { from, reports, indexLimit });
+    const created = await upload(fields);
+    await created.done;
+    const ended = running.get(created.job.id);
+    assert.deepEqual(
+      [ended.status, ended.warning, ended.upload.state],
+      ['done', warning, 'failed'],
+    );
+    assert.match(ended.upload.message, /^Not uploaded: The saved list of imports has no room/);
+    for (const ask of [running.upload, running.post])
+      await assert.rejects(ask(ended.id, { confirm: true }), { status: 413, message: /no room/ });
+    assert.deepEqual(running.get(ended.id), ended);
+    assert.equal(sent.mock.callCount(), 0);
+    assert.deepEqual([saved().status, saved().upload], ['done', null]);
   });
 });
 

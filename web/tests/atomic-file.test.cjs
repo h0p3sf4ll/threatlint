@@ -136,6 +136,35 @@ describe('Feature: writeFileAtomic replaces a file through a private temporary f
     assert.deepEqual(leftovers(root), []);
   });
 
+  for (const [platform, code, refusals, tries] of [
+    ['win32', 'EPERM', 2, 3],
+    ['win32', 'EACCES', 1, 2],
+    ['win32', 'EBUSY', 1, 2],
+    ['win32', 'EPERM', Infinity, 6],
+    ['linux', 'EPERM', 1, 1],
+  ])
+    it(`Scenario: Given ${platform} and a rename that is refused with ${code} (times: ${refusals}) when it writes then it is tried ${tries} times, with short pauses only, and no temporary file remains`, t => {
+      const root = directory(t);
+      const file = path.join(root, 'store.json');
+      fs.writeFileSync(file, 'old');
+      const { renameSync } = fs;
+      let left = refusals;
+      const rename = t.mock.method(fs, 'renameSync', (from, to) => {
+        if (left-- > 0) throw Object.assign(new Error('injected refusal'), { code });
+        renameSync.call(fs, from, to);
+      });
+      const pause = t.mock.method(Atomics, 'wait', () => 'timed-out');
+      const write = () => onPlatform(platform, () => writeFileAtomic(file, 'new'));
+      if (tries > refusals) write();
+      else assert.throws(write, { code });
+      assert.equal(rename.mock.callCount(), tries);
+      const paused = pause.mock.calls.map(call => call.arguments[3]);
+      assert.equal(paused.length, tries - 1);
+      assert.ok(paused.reduce((sum, ms) => sum + ms, 0) < 200);
+      assert.equal(fs.readFileSync(file, 'utf8'), tries > refusals ? 'new' : 'old');
+      assert.deepEqual(leftovers(root), []);
+    });
+
   it('Scenario: Given a parent directory that does not exist when it writes then ENOENT surfaces and nothing is created', t => {
     const root = directory(t);
     const file = path.join(root, 'missing', 'store.json');

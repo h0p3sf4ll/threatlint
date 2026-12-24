@@ -46,6 +46,7 @@ const BATCH_CONCURRENCY = environmentLimit('THREATLINT_BATCH_CONCURRENCY', 3, 8)
 
 const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
+const SAVE_AGAIN_MS = 5000;
 // The final statuses. A job found in any other one on reload was cut short by a restart.
 const TERMINAL = ['done', 'error', 'cancelled'];
 const NO_ROOM = `The saved list of imports has no room for the findings of this report. Split the report, or try again when older imports have left the list, which keeps the last ${MAX_JOBS}.`;
@@ -211,6 +212,10 @@ function createScanImports({
   // The signals cancel() aborted. close() aborts the rest at shutdown, and those end as errors.
   const stopped = new WeakSet();
   let closed = false;
+  /** The timer of a save that is still to be done, because the file could not be written; else null. */
+  let again = null;
+  /** Whether something is only here, because the file could not be written or had no room. */
+  let waiting = false;
   let recovered = false;
   if (index && fs.existsSync(index)) {
     try {
@@ -241,13 +246,7 @@ function createScanImports({
   }
   // An interrupted import or upload is saved as such at once, so it reads the same after every start
   // (its upload time feeds the Report library's version of the report).
-  if (recovered) {
-    try {
-      persist();
-    } catch {
-      /* unwritable: the next update saves it, and the recovered time above does not change */
-    }
-  }
+  if (recovered) save();
 
   function persist() {
     if (!index) return;
@@ -255,6 +254,54 @@ function createScanImports({
     // Neither could a file with more bytes be read again, and an unreadable index starts empty.
     if (Buffer.byteLength(text) > indexLimit) throw new RangeError('Invalid string length');
     writeFileAtomic(index, text, { ifModeRefused: 'continue' });
+  }
+
+  /**
+   * Work goes on when its state cannot be saved: a report that ServiceNow took is there all the same.
+   * The jobs are then saved with the next change, or on their own a little later. Waiting makes no room in
+   * a list that is too long, so that one is left to the next change, or to close().
+   */
+  function save() {
+    try {
+      write();
+    } catch (error) {
+      if (error instanceof RangeError) waiting = true;
+      else saveLater();
+    }
+  }
+  function saveLater() {
+    waiting = true;
+    again ??= setTimeout(saveLatest, SAVE_AGAIN_MS);
+    again.unref();
+  }
+  function saveLatest() {
+    clearTimeout(again);
+    again = null;
+    save();
+  }
+  /** Saves the jobs after a change of job, or of several without one; or throws. */
+  function write(job) {
+    saveWithRoom(job);
+    clearTimeout(again);
+    again = null;
+    waiting = false;
+  }
+
+  /**
+   * Saves the jobs. When they are too long for one JSON text, no later save of any import could work
+   * either, so the findings of job, which its change may have added, leave the list.
+   */
+  function saveWithRoom(job) {
+    try {
+      persist();
+    } catch (error) {
+      if (!(error instanceof RangeError) || !job?.findings?.length) throw error;
+      job.findings = [];
+      // A finished import has its report, and an upload or a post may have changed its record: it stays finished.
+      if (job.status === 'done')
+        job.warning = [job.warning, ONLY_IN_REPORT].filter(Boolean).join(' ');
+      persist();
+    }
   }
 
   /**
@@ -282,21 +329,35 @@ function createScanImports({
     };
   }
 
-  function update(job, changes) {
+  /**
+   * Changes, saves and announces a job. A list that has no room for the change ends a running import: only
+   * then does it throw. What has ended is kept here until the next change or close() finds room, and any
+   * change that cannot be saved for another reason is saved later. claim: the change begins an upload. It
+   * throws, and the job stays as it was, when the list has no room to record it.
+   */
+  function update(job, changes, { claim = false } = {}) {
+    const before = { ...job };
     Object.assign(job, changes, { updatedAt: Date.now() });
+    const listed = job.findings?.length > 0;
+    let full;
     try {
-      persist();
+      write(job);
     } catch (error) {
-      // Too long for one JSON text: with these findings in it, no later save of any import could work either.
-      // After any other failure they stay, and the next save writes them.
-      if (!(error instanceof RangeError)) throw error;
-      const listed = job.findings.length > 0;
-      job.findings = [];
-      // A finished import has its report, and an upload or a post may have changed its record: it stays finished.
-      if (job.status !== 'done' || !listed) throw new Error(NO_ROOM, { cause: error });
-      job.warning = [job.warning, ONLY_IN_REPORT].filter(Boolean).join(' ');
-      persist();
+      if (error instanceof RangeError) full = error;
+      if (claim && full) {
+        for (const key of Object.keys(job)) delete job[key];
+        Object.assign(job, before);
+        fail(NO_ROOM, 413);
+      }
+      if (full) waiting = true;
+      else saveLater();
     }
+    if (!TERMINAL.includes(job.status) && (full || (listed && !job.findings.length)))
+      throw new Error(NO_ROOM, { cause: full });
+    tell(job);
+  }
+
+  function tell(job) {
     const event = {
       type: 'scan_import_update',
       id: job.id,
@@ -601,14 +662,17 @@ function createScanImports({
       updatedAt: Date.now(),
       ...(context ? { organization: context } : {}),
     };
+    const before = [...jobs];
     jobs.set(id, job);
     // The limit counts one scope at a time: a full organization never pushes out own imports.
     const kept = [...jobs.values()].filter(item => sameScope(item.organization, context));
     for (const old of kept.slice(0, -MAX_JOBS)) jobs.delete(old.id);
     try {
-      persist();
+      write();
     } catch (error) {
-      jobs.delete(id); // refused, so nothing would run it
+      // Refused: nothing would run it, and none makes room for it.
+      jobs.clear();
+      for (const [key, old] of before) jobs.set(key, old);
       if (error instanceof RangeError) fail(NO_ROOM, 413);
       throw error;
     }
@@ -735,6 +799,8 @@ function createScanImports({
     // An aborted upload stops where it was; it is recorded as interrupted, as after a restart.
     for (const job of jobs.values())
       if (liveUpload(job.upload)) update(job, { upload: interruptedUpload(job) });
+    if (waiting) saveLatest();
+    clearTimeout(again);
   };
   return {
     create,
