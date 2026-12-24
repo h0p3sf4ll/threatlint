@@ -284,6 +284,62 @@ describe('Feature: an administrator changes who is in the open organization', ()
     assert.deepEqual(p.toasts, ['Member role updated.', 'Organization access removed.']);
   });
 
+  for (const [what, login, after, announced] of [
+    ['the person is not in the list any more', 'Bob', members => members.slice(0, 1), true],
+    ['the person is still in the list', 'Bob', members => members, false],
+    [
+      'the person who waited is not in the list any more',
+      '@carol-beta',
+      members => members.slice(0, 1),
+      true,
+    ],
+    ['the person who waits is still in the list', '@carol-beta', members => members, false],
+    [
+      'the person who waited has just accepted',
+      '@carol-beta',
+      members => members.map(item => ({ ...item, accepted: true, githubId: item.githubId || '9' })),
+      false,
+    ],
+  ])
+    it(`Scenario: Given a removal of ${login}, when the server answers with a notice and ${what}, then the notice is shown and the removal is ${announced ? '' : 'not '}announced`, async t => {
+      const p = await pageIn(t, 'administrator', {
+        people: (project, acme) => {
+          project.member(acme, BOB_GITHUB, 'analyst');
+          project.member(acme, CAROL_GITHUB, 'analyst', { accepted: false, addedBy: OCTOCAT });
+        },
+      });
+      const { body } = await p.api(`${MEMBERS}?organization=${p.org}`);
+      const answer = { ...body, members: after(body.members), notice: 'Check the list.' };
+      p.instead.set(`${MEMBERS}/remove`, () => ({ status: 200, body: answer }));
+      await p.press(p.row(login), 'Remove access');
+      assert.match(p.list.textContent, /Check the list\./);
+      assert.equal(p.removed.length, announced ? 1 : 0);
+      assert.deepEqual(p.toasts, []);
+    });
+
+  it('Scenario: Given an account that is being added, when another username is typed and found meanwhile, then what was typed and its account stay', async t => {
+    const p = await pageIn(t);
+    const offer = await p.find(CAROL_GITHUB.login);
+    const [field] = p.form().querySelectorAll('input');
+    let answer;
+    const waiting = new Promise(resolve => {
+      answer = resolve;
+    });
+    const { body } = await p.api(`${MEMBERS}?organization=${p.org}`);
+    p.instead.set(`${MEMBERS}/add`, () => waiting);
+    offer.querySelector('button').click();
+    field.value = 'mona-cat_octo';
+    field.dispatchEvent(new Event('input'));
+    const [find] = [...p.form().querySelectorAll('button')].filter(b => b.textContent === 'Find');
+    find.click();
+    await until(() => /@mona-cat_octo/.test(offer.textContent), 'the second look-up');
+    answer({ status: 200, body });
+    await until(() => p.toasts.length, 'the first one is added');
+    await settle(20);
+    assert.equal(field.value, 'mona-cat_octo');
+    assert.deepEqual(p.labels(offer), ['Invite @mona-cat_octo']);
+  });
+
   it('Scenario: Given a removal that was made while the list could not be read, when it is answered, then the reason is shown and the removal is announced; one that was refused is not', async t => {
     const p = await pageIn(t);
     const said = (status, code) => () => ({ status, body: { error: `${code}.`, code } });

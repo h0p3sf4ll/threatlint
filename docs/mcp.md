@@ -598,9 +598,13 @@ that is open in that Workbench, as its page does. With none open, it works with 
 - Your role there applies to each tool. A viewer's client can connect, list and read. A tool that
   starts or changes something, or asks a source host or a model provider, is refused with the
   sentence the Workbench shows.
-- While Threatlint cannot tell which organization is open, for example because your saved sign-in
-  cannot be read, every tool is refused. It does not fall back to
+- While Threatlint cannot tell which organization is open, for example because your saved sign-in or
+  the settings of the team library cannot be read, every tool is refused. It does not fall back to
   your own work.
+- If the library ends your sign-in while an organization is open, every tool is refused from then on,
+  also after a restart, until you sign in again. If you cannot sign in, choose **Continue without
+  signing in** in the sign-in dialog to go on with your own work. With no organization open, the
+  tools go on with your own work.
 
 Stdio messages and HTTP requests are bounded to 36 MiB; HTTP permits eight concurrent requests
 per profile, and tools permit eight active operations across transports. Tool result

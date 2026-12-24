@@ -86,14 +86,17 @@
     return named(button(label, press, style), name);
   }
 
-  /** One person or invitation: { key, name, lines, steps }, and role or change for a member. */
-  function row(className, { key, name, lines, role, change, steps = [] }) {
+  /**
+   * One person or invitation: { key, name, lines, steps }, and role or change for a member. who tells
+   * people apart in the label of the role when name does not.
+   */
+  function row(className, { key, name, who = name, lines, role, change, steps = [] }) {
     const item = node('div', className);
     const info = node('div');
     info.append(node('strong', '', name), ...lines.map(small));
     item.append(info);
     if (change) {
-      const select = named(roleSelect(`Role for ${name}`, role), `${key} role`);
+      const select = named(roleSelect(`Role for ${who}`, role), `${key} role`);
       const { label, ask, run } = change;
       item.append(
         select,
@@ -156,8 +159,11 @@
               label: chosen,
               primary: true,
               run: async () => {
+                const current = asked;
                 say('');
                 await run(role.value);
+                // What was typed or looked up meanwhile is about somebody else, and stays.
+                if (current !== asked) return;
                 field.value = '';
                 clear();
                 if (focusLost()) field.focus();
@@ -231,6 +237,7 @@
     function memberRow(member) {
       const { subject, userId, displayName, email, role, blocked } = member;
       const name = displayName || email || 'Organization member';
+      const who = displayName || email || subject || userId;
       const lines = [email || subject || userId];
       if (blocked)
         lines.push('Access removed. Restore access explicitly to let this member return.');
@@ -258,7 +265,7 @@
         },
       };
       const key = subject || userId;
-      return { key, name, lines, role, change, steps: subject ? [remove] : [] };
+      return { key, name, who, lines, role, change, steps: subject ? [remove] : [] };
     }
 
     /** The account that opened an invitation link, as the administrator is asked to approve it. */
@@ -439,11 +446,28 @@
         label: 'Remove access',
         ask: `Remove ${shown} from ${orgName}? They will lose access to this organization.`,
         run: async () => {
-          const removed = () => announce({ githubId, login });
+          // Without a list the server only says that the change was made: that is sure for a number.
+          const removed = list => {
+            if (list ? !list.some(item => isEntry(item, member)) : githubId)
+              announce({ githubId, login });
+          };
           await send('remove', { member: target }, 'Organization access removed.', removed);
         },
       };
       return { ...about, change, steps: you ? [] : [remove] };
+    }
+    /**
+     * Whether item of a later list is still the entry member: the same account, or, for one who had not
+     * accepted, the same username that waits or the same grant that was accepted meanwhile.
+     */
+    function isEntry(item, member) {
+      if (member.githubId) return item.githubId === member.githubId;
+      if (!item.accepted && item.login === member.login) return true;
+      return (
+        Boolean(member.addedAt) &&
+        item.addedAt === member.addedAt &&
+        item.addedBy?.githubId === member.addedBy?.githubId
+      );
     }
     function announce(member) {
       document.dispatchEvent(
@@ -572,7 +596,10 @@
         throw error;
       }
     };
-    /** A change. done() also runs when it was made and only the list could not be read again. */
+    /**
+     * A change. done(members) gets the list after it, or nothing when the change was made and only the
+     * list could not be read again.
+     */
     async function send(name, body, message, done = () => {}) {
       const current = ++version;
       let answer;
@@ -586,7 +613,7 @@
       drawAnswer(answer, current);
       // A notice says that something else happened than was asked, or more.
       if (!answer.notice) toast(message);
-      done();
+      done(answer.members);
     }
 
     async function show() {

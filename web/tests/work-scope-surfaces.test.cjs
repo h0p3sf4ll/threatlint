@@ -21,6 +21,7 @@ const {
   OCTOCAT,
   ALICE_GITHUB,
 } = require('./helpers/organizations-computer.cjs');
+const { startWorkbench } = require('./helpers/workbench.cjs');
 const onePager = require('../lib/one-pager.cjs');
 const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { ACCESS_ENDED } = require('../lib/work-scope.cjs');
@@ -466,6 +467,38 @@ describe('Feature: an MCP client may do what the person may do in the open organ
     });
     assert.match(saved.refused, /^Acme is suspended by the library owner\./);
     assert.deepEqual((await mcp(c)('list_reports', { sessionId })).result, []);
+  });
+
+  it('Scenario: Given a viewer of Acme, when the library ends their sign-in, then their MCP client is refused and starts no own work, until they choose to work signed out', async t => {
+    const c = await inAcme(t);
+    c.project.member(c.acme, OCTOCAT, 'viewer');
+    await c.refresh();
+    const args = { filename: 'invicti.json', content: INVICTI, confirm: true };
+    assert.equal((await mcp(c)('import_scan_report', args)).refused, viewerText('Acme'));
+    c.project.stub.refreshTokens.clear();
+    c.project.stub.tokens.clear();
+    await c.harness.api(`/api/shared-library/members?organization=${c.acme.id}`);
+    assert.equal((await c.harness.api('/api/shared-library')).body.state, 'signed_out');
+    for (const [name, given] of [
+      ['import_scan_report', args],
+      ['list_workspaces', {}],
+      ['list_sources', {}],
+    ])
+      assert.equal((await mcp(c)(name, given)).refused, SCOPE_UNKNOWN, name);
+    await c.harness.api('/api/shared-library/welcome', {});
+    assert.deepEqual((await mcp(c)('list_imports', {})).result.items, [], 'nothing was queued');
+  });
+
+  it('Scenario: Given settings of the team library that are not valid, when an MCP client asks the running Workbench, then it is refused; the stdio server, which never has an organization, is not', async t => {
+    const harness = await startWorkbench(t, {
+      env: { THREATLINT_SUPABASE_URL: 'https://example.com' },
+    });
+    assert.equal((await mcp({ harness })('list_workspaces', {})).refused, SCOPE_UNKNOWN);
+    await harness.close();
+    const { isError } = await harness.workbench
+      .createMcpServer()
+      ._registeredTools.list_workspaces.handler({}, {});
+    assert.equal(isError, undefined);
   });
 
   it('Scenario: Given a sign-in whose project has not said yet whether it has organizations, when an MCP client asks, then it is refused, and does not get the person’s own work', async t => {

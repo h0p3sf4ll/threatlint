@@ -44,9 +44,9 @@
  *                 for a page that names another organization than the open one
  *     scope(), endsWork(scope): whose items show now, and which running work must stop
  *                 (organizations.cjs); openOrganization(): { id, slug, name, role }, or null
- *     scopeKnown(): false while that null may be wrong: the saved sign-in cannot be read, or the
- *                 project has not said yet whether it has organizations (session.cjs knowsPerson()).
- *                 Before start() no organization is open here, and that is known
+ *     scopeKnown(): false while that null may be wrong: the saved sign-in cannot be read, the project
+ *                 has not said yet what organizations there are, or it ended the sign-in while one was
+ *                 open (session.cjs knowsPerson()). Before start() no organization is open here, and that is known
  *     onOrganizationsChange(listener): called at every change of the person's organizations
  *   }
  *

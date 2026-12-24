@@ -57,7 +57,10 @@
  *     membership?: 'none' (0004), person: { githubId, login, name } | null, welcome,
  *     signIn?: { expiresAt, opened, link, finishing? }, confirm?: { githubId, login, name, expiresAt },
  *     error?: { code, message }, user, consent?, restricted, active, bannerDismissed, lastSync?,
- *     notice?, unshared?, protection, organizations?, organization? }
+ *     notice?, unshared?, protection, organizations?, organization?, organizationEnded? }
+ *
+ * organizationEnded is true while the project, not the person, ended the last sign-in with an
+ * organization open: AI tools get nothing until a sign-in or the welcome step below.
  *
  * lastSync is the last complete pass to a library without organizations; with one open,
  * organization.waiting says what it has not got yet.
