@@ -1420,8 +1420,13 @@ const userOnlyGrant = user => [...OWNER_ONLY_GRANT.slice(0, -1), `*${user}:(OI)(
  */
 function protectFolder(folder, user = null) {
   const grant = user === null ? OWNER_ONLY_GRANT : userOnlyGrant(user);
-  runIcacls(folder, [folder, '/reset', ON_THE_ENTRY]);
+  resetFolder(folder);
   runIcacls(folder, [folder, ...grant, ON_THE_ENTRY]);
+}
+
+/** Removes the folder's own access list, so that it inherits its parent's; see protectFolder. */
+function resetFolder(folder) {
+  runIcacls(folder, [folder, '/reset', ON_THE_ENTRY]);
 }
 
 // The closing word of every icacls call on the base: act on the entry the path names itself.
@@ -1961,6 +1966,8 @@ module.exports = {
   outsideFolderLink,
   createShadowBuilder,
   protectFolder,
+  resetFolder,
+  sameFile,
   privateDacl,
   WRITE_RIGHTS,
   PRIVATE_FOLDER,

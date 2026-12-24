@@ -39,17 +39,25 @@ function sharedFolder(disk, name) {
   return folder;
 }
 
+/** The one message that names a folder which other accounts may be able to open. */
+const openFolder = folder =>
+  `Threatlint Workbench: other accounts may be able to open ${folder}, where Threatlint keeps your reports or saved connections. Close it to them, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`;
+
 /** The folders that sayOpenFolders() names, each in the one message there is. */
 function openOnes(folders) {
   return folders.filter(folder => {
     const lines = [];
     sayOpenFolders([folder], { say: line => lines.push(line) });
-    if (lines.length)
-      assert.deepEqual(lines, [
-        `Threatlint Workbench: other accounts may be able to open ${folder}, where Threatlint keeps your reports or saved connections. Close it to them, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`,
-      ]);
+    if (lines.length) assert.deepEqual(lines, [openFolder(folder)]);
     return lines.length > 0;
   });
+}
+
+/** What the console is told while the test runs, instead of on the console. */
+function consoleLines(t) {
+  const lines = [];
+  t.mock.method(console, 'error', line => lines.push(line));
+  return lines;
 }
 
 describe('Feature: the files that open a running Workbench are never in a folder that other accounts may read', () => {
@@ -117,6 +125,96 @@ describe('Feature: a data folder outside the Windows profile is closed to other 
       makers['the session history'](shared).save();
       assert.deepEqual(openOnes([shared]), [shared]);
       assert.equal(readAccessListInto(shared, disk), before);
+    },
+  );
+
+  /** What another account may do to the new folder before it is closed to it. */
+  const intruders = {
+    'puts a link to a folder of the user in its place': (folder, users) => {
+      fs.renameSync(folder, `${folder}-aside`);
+      fs.symlinkSync(users, folder, 'junction');
+    },
+    'puts a folder of its own in its place': folder => {
+      fs.renameSync(folder, `${folder}-aside`);
+      fs.mkdirSync(folder);
+    },
+    'puts a file in it': folder => fs.writeFileSync(path.join(folder, 'secrets.key'), 'known'),
+  };
+  for (const [what, intrude] of Object.entries(intruders))
+    it(
+      `Scenario: Given a new data folder that is not closed yet, when another account ${what}, then no key is made there, the user is told, and the access list of the user's folder stays`,
+      ON_WINDOWS,
+      t => {
+        const { disk } = computer(t);
+        const users = sharedFolder(disk, 'users');
+        const { readAccessListInto } = require('../lib/git-shadow.cjs');
+        const before = readAccessListInto(users, disk);
+        const folder = path.join(disk, 'data');
+        withEnvironment(t, { THREATLINT_HOME: folder });
+        const start = childProcess.execFileSync;
+        let intruded = false;
+        t.mock.method(childProcess, 'execFileSync', (...call) => {
+          if (!intruded && fs.existsSync(folder)) {
+            intruded = true;
+            intrude(folder, users);
+          }
+          return start(...call);
+        });
+        assert.throws(makers['the secrets key'], {
+          message: `Another program changed ${folder} while Threatlint was making it, so Threatlint saved nothing there. Check that folder and delete it, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`,
+        });
+        assert.equal(readAccessListInto(users, disk), before);
+        assert.deepEqual(fs.readdirSync(users), []);
+      },
+    );
+
+  it(
+    'Scenario: Given a disk whose list for the user does not let this process write, when Threatlint makes a data folder there, then the folder gets the list of the one above it again and the user is told at once',
+    ON_WINDOWS,
+    t => {
+      const { disk } = computer(t);
+      const shared = sharedFolder(disk, 'shared');
+      const folder = path.join(shared, 'data');
+      const lines = consoleLines(t);
+      const write = fs.writeFileSync;
+      t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+        if (path.dirname(String(file)) === folder)
+          throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        return write(file, ...rest);
+      });
+      makers['the session history'](folder);
+      assert.deepEqual(lines, [openFolder(folder)]);
+      const { readAccessListInto } = require('../lib/git-shadow.cjs');
+      const other = path.join(shared, 'other');
+      fs.mkdirSync(other);
+      assert.equal(readAccessListInto(folder, disk), readAccessListInto(other, disk));
+    },
+  );
+
+  it(
+    'Scenario: Given a folder on a network drive, when Threatlint makes a data folder there, then its access list is not changed and the user is told at once, and once only',
+    ON_WINDOWS,
+    t => {
+      const { disk } = computer(t);
+      const lines = consoleLines(t);
+      const share = '\\\\server.invalid\\share';
+      // Only names are made up: nothing asks a server, and no program starts.
+      const real = fs.realpathSync.native;
+      t.mock.method(fs.realpathSync, 'native', file => real(file).replace(disk, share));
+      const start = t.mock.method(
+        childProcess,
+        'execFileSync',
+        () => '"pc\\user","S-1-5-21-1-2-3-1001"',
+      );
+      const folder = path.join(disk, 'data');
+      makers['the session history'](folder);
+      sayOpenFolders([folder]);
+      assert.deepEqual(lines, [openFolder(path.join(share, 'data'))]);
+      const words = start.mock.calls.flatMap(call => call.arguments[1]);
+      assert.deepEqual(
+        words.filter(word => ['/reset', '/grant:r'].includes(word)),
+        [],
+      );
     },
   );
 
