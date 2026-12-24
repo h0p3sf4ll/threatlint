@@ -237,6 +237,7 @@ const operations = (org, id, from) => ({
   set_default_integration: { p_org: org, p_integration: id },
   integration_history: { p_org: org, p_integration: id },
   use_integration: { p_org: org, p_integration: id, p_purpose: 'review' },
+  received_secrets: { p_org: org },
   organization_settings: { p_org: org },
   set_setting: { p_org: org, p_name: 'report_footer', p_value: 'Footer', p_from: null },
 });
@@ -1165,6 +1166,7 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
       );
       for (const [name, args] of Object.entries(operations(acme, id, 1)))
         if (READS.includes(name)) await desk(db, CAROL, name, args);
+        else if (name === 'received_secrets') await desk(db, ALICE, name, args);
         else if (name !== 'remove_integration')
           await assert.rejects(desk(db, ALICE, name, args), SUSPENDED, name);
       await desk(db, ALICE, 'remove_integration', { p_org: acme, p_integration: id });

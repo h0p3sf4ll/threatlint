@@ -2306,8 +2306,10 @@
   function showTicketSource() {
     const tracker = ticketSource();
     $('ticket-source-empty').hidden = !!tracker;
-    const noTickets = profile?.noTickets?.();
-    if (noTickets) $('ticket-source-empty').textContent = noTickets;
+    const { organization } = profile ?? {};
+    if (organization)
+      $('ticket-source-empty').textContent =
+        `${organization.name} has no tracker with a token. An administrator can add one in Settings → Integrations.`;
     for (const id of [
       'ticket-source-label',
       'ticket-source',

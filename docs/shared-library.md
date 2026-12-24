@@ -170,7 +170,11 @@ When the library has migration 0005, **Settings → Integrations** shows the con
 - **A tracker, source or model connection that somebody adds, or that goes to another address**, is announced to every other member the next time they open Threatlint, with the address and the name of the person who did it.
 - **Your own connections**, saved on this computer, stay for work without an organization. They are not listed while an organization is open.
 
-This version only keeps them: it cannot save tokens, passwords or keys for an organization yet, and does not test, import or use its connections or settings. A connection therefore shows **Saved** or **No token**, never **Connected**. See [Limits of organizations](#limits-of-organizations).
+Threatlint uses the saved connections for source control, Jira, Azure Boards and GitHub Issues for every administrator and analyst while the organization is open: in **Connect source**, in reviews that read repositories or tickets, and in **Triage tickets**. Nobody enters the token again. If the organization has no such connection, Threatlint says so and does not use your own. Administrators can **Test** a connection. A connection shows **Saved** or **No token**. What is not used yet is under [Limits of organizations](#limits-of-organizations).
+
+- **Tokens are encrypted by the library's credential service**, which the library owner sets up ([Saved tokens](../deploy/supabase/README.md#saved-tokens-the-credential-service)). Until then, a connection can be saved without its token.
+- **When you use a connection, your computer receives its token** for that request. Threatlint does not show it or write it to disk, but somebody who controls the computer could read it.
+- **When someone leaves**, administrators see **Tokens to replace** on the same page: the tokens that person's computer received. Create a new one at the service, save it here, then revoke the old one at the service. Removing a connection here does not revoke its token.
 
 **Company AWS sign-in**, under **On this computer**, is not part of the organization's configuration.
 
@@ -222,10 +226,11 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 - The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
 - **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
 - The settings of an organization are not in force yet, for example its allowed models: Threatlint shows them to every member and does not apply them.
-- Scans, reviews and models still use the keys and sign-ins of this computer, also while an organization is open. So does **Connect source**, but not with saved connections: neither yours nor the organization's can be used there, so enter a token for the session.
+- Scans, reviews and models still use the keys and sign-ins of this computer, also while an organization is open. The organization's saved connections for DefectDojo, SonarQube, Semgrep, ServiceNow and model providers are not used yet.
 - **History** is on the card of a connection, so the page does not show the history of one that was removed.
 - If the library does not have migration 0005, **Integrations** says so while an organization is open, and shows no connections.
-- **Findings** shows no tickets of an organization yet. **Issue management**, the ticket forms and **Triage tickets** (Jira, Azure Boards and GitHub Issues) say so: neither the organization's trackers nor your own can be used there.
+- **Findings** shows no tickets of an organization yet. **Issue management** and the ticket forms say so: neither the organization's trackers nor your own can be used there.
+- A source that is connected stays connected for up to 30 seconds after an administrator changes, turns off or removes its connection.
 - Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
 - Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.
 - Two Workbenches that use the same storage folder at the same time each remember the open organization. The one that saves last wins.

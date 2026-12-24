@@ -42,6 +42,7 @@ const DATA_FUNCTIONS = Object.freeze({
   threatlint_set_default_integration: { p_org: 'text', p_integration: 'uuid' },
   threatlint_integration_history: { p_org: 'text', p_integration: 'uuid' },
   threatlint_use_integration: { p_org: 'text', p_integration: 'uuid', p_purpose: 'text' },
+  threatlint_received_secrets: { p_org: 'text' },
   threatlint_organization_settings: { p_org: 'text' },
   threatlint_set_setting: { p_org: 'text', p_name: 'text', p_value: 'jsonb', p_from: 'bigint?' },
 });
@@ -322,7 +323,7 @@ function organizationData(project, tools) {
           ended_at: null,
           ended_by: null,
           end_reason: null,
-          received_by: [],
+          received_by: new Map(),
         });
         log(context, orgId, 'integration_secret_set', id, name);
       } else if (before && fieldsDiffer(boundFields(row.provider, name), before, value.fields))
@@ -443,7 +444,7 @@ function organizationData(project, tools) {
     if (!revision.enabled && purpose !== 'test') refuse('invalid', 'this connection is turned off');
     const secrets = liveSecrets(row);
     for (const { received_by: receivers } of secrets)
-      if (!receivers.includes(actor)) receivers.push(actor);
+      if (!receivers.has(actor)) receivers.set(actor, now);
     const lately = project.events.some(
       event =>
         event.integration_id === id &&
@@ -460,6 +461,48 @@ function organizationData(project, tools) {
       revision: row.revision,
       fields: { ...revision.fields },
       secrets: Object.fromEntries(secrets.map(secret => [secret.name, secret.ciphertext])),
+    };
+  }
+
+  /** op_received_secrets */
+  function received({ actor }, { p_org: orgId }) {
+    if (memberRole(actor, orgId) !== 'administrator')
+      deny('forbidden', 'only an administrator of this organization can do this');
+    const of = person =>
+      [...project.memberships.values()].filter(
+        row => row.org_id === orgId && row.github_id === person,
+      );
+    const people = new Map();
+    for (const row of [...integrations.values()].filter(each => each.org_id === orgId))
+      for (const secret of liveSecrets(row))
+        for (const [person, at] of secret.received_by) {
+          if (of(person).some(each => each.ended_at === null && each.accepted_at !== null))
+            continue;
+          const { name } = currentOf(row);
+          people.set(person, [
+            ...(people.get(person) ?? []),
+            {
+              ...{ integration: row.id, name, provider: row.provider, secret: secret.name },
+              receivedAt: timestamp(at),
+            },
+          ]);
+        }
+    const left = person => Math.max(...of(person).map(each => each.ended_at ?? 0));
+    return {
+      people: [...people.keys()]
+        .sort((a, b) => left(b) - left(a) || Number(a) - Number(b))
+        .map(person => ({
+          person: personRef(person),
+          endedAt: timestamp(left(person)),
+          secrets: people
+            .get(person)
+            .sort(
+              (a, b) =>
+                compare(a.name.toLowerCase(), b.name.toLowerCase()) ||
+                compare(a.integration, b.integration) ||
+                compare(a.secret, b.secret),
+            ),
+        })),
     };
   }
 
@@ -533,6 +576,7 @@ function organizationData(project, tools) {
     threatlint_set_default_integration: setDefault,
     threatlint_integration_history: history,
     threatlint_use_integration: use,
+    threatlint_received_secrets: received,
     threatlint_organization_settings: readSettings,
     threatlint_set_setting: setSetting,
   };

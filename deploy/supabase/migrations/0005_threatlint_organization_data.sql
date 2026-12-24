@@ -1121,6 +1121,60 @@ begin
 end
 $$;
 
+-- What the computers of people who are no longer members received and is still saved: {people:
+-- [{person, endedAt, secrets: [{integration, name, provider, secret, receivedAt}]}]}, the last to leave
+-- first. Administrators only. Each of these secrets has to be replaced at its service; saving the new
+-- one here ends the old one, and it leaves the list.
+create or replace function threatlint_private.op_received_secrets(p_actor bigint, p_org text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  perform threatlint_private.check_actor(p_actor);
+  if threatlint_private.member_role(p_actor, p_org) <> 'administrator' then
+    perform threatlint_private.deny(
+      'forbidden', 'only an administrator of this organization can do this'
+    );
+  end if;
+  return jsonb_build_object('people', (
+    select coalesce(jsonb_agg(jsonb_build_object(
+        'person', threatlint_private.person_ref(r.github_id),
+        'endedAt', r.ended_at,
+        'secrets', r.secrets
+      ) order by r.ended_at desc, r.github_id), '[]'::jsonb)
+    from (
+      select c.github_id,
+        (
+          select max(m.ended_at) from threatlint_private.memberships m
+          where m.org_id = p_org and m.github_id = c.github_id
+        ) as ended_at,
+        jsonb_agg(jsonb_build_object(
+          'integration', i.id,
+          'name', v.name,
+          'provider', i.provider,
+          'secret', s.name,
+          'receivedAt', c.received_at
+        ) order by lower(v.name) collate "C", i.id, s.name) as secrets
+      from threatlint_private.integration_secret_receipts c
+        join threatlint_private.integration_secrets s
+          on s.id = c.secret_id and s.ended_at is null
+        join threatlint_private.integrations i on i.id = s.integration_id and i.org_id = p_org
+        join threatlint_private.integration_revisions v
+          on v.integration_id = i.id and v.revision = i.revision
+      where not exists (
+        select 1 from threatlint_private.memberships m
+        where m.org_id = p_org and m.github_id = c.github_id and m.ended_at is null
+          and m.accepted_at is not null
+      )
+      group by c.github_id
+    ) r
+  ));
+end
+$$;
+
 -- ── Operations: settings ─────────────────────────────────────────────────────
 
 -- The newest row of a setting: {id, value, setBy, setAt}, or null when it was never set. value is a
@@ -1327,6 +1381,17 @@ as $$
   )
 $$;
 
+create or replace function public.threatlint_received_secrets(p_org text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+set statement_timeout = '25s'
+as $$
+  select threatlint_private.op_received_secrets(threatlint_private.desktop_actor(), p_org)
+$$;
+
 create or replace function public.threatlint_organization_settings(p_org text)
 returns jsonb
 language sql
@@ -1453,6 +1518,16 @@ as $$
   )
 $$;
 
+create or replace function public.threatlint_gw_received_secrets(p_actor bigint, p_org text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select threatlint_private.op_received_secrets(threatlint_private.gw_actor(p_actor), p_org)
+$$;
+
 create or replace function public.threatlint_gw_organization_settings(p_actor bigint, p_org text)
 returns jsonb
 language sql
@@ -1500,10 +1575,10 @@ begin
         'end_integration_secret', 'end_organization_secrets', 'put_integration_default',
         'integration_changes', 'setting_entry', 'op_integrations', 'op_save_integration',
         'op_remove_integration', 'op_set_default_integration', 'op_integration_history',
-        'op_use_integration', 'op_organization_settings', 'op_set_setting'
+        'op_use_integration', 'op_received_secrets', 'op_organization_settings', 'op_set_setting'
       ))
       or (p.pronamespace = 'public'::regnamespace
-        and p.proname ~ '^threatlint_(gw_)?(integrations|(save|remove|set_default|use)_integration|integration_history|organization_settings|set_setting)$')
+        and p.proname ~ '^threatlint_(gw_)?(integrations|(save|remove|set_default|use)_integration|integration_history|received_secrets|organization_settings|set_setting)$')
   loop
     execute format('revoke all on function %s from %s', v_name, v_roles);
   end loop;
@@ -1526,6 +1601,7 @@ grant execute on function public.threatlint_integrations(text),
   public.threatlint_set_default_integration(text, uuid),
   public.threatlint_integration_history(text, uuid),
   public.threatlint_use_integration(text, uuid, text),
+  public.threatlint_received_secrets(text),
   public.threatlint_organization_settings(text),
   public.threatlint_set_setting(text, text, jsonb, bigint)
   to authenticated;
@@ -1536,6 +1612,7 @@ grant execute on function public.threatlint_gw_integrations(bigint, text),
   public.threatlint_gw_set_default_integration(bigint, text, uuid),
   public.threatlint_gw_integration_history(bigint, text, uuid),
   public.threatlint_gw_use_integration(bigint, text, uuid, text),
+  public.threatlint_gw_received_secrets(bigint, text),
   public.threatlint_gw_organization_settings(bigint, text),
   public.threatlint_gw_set_setting(bigint, text, text, jsonb, bigint)
   to threatlint_gateway;

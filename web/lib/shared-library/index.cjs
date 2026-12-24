@@ -36,8 +36,9 @@
  *                 null with none open
  *     configuration: { open(), read, save, remove, setDefault, history, setSetting }: the connections
  *                 and settings of the open organization (organization-configuration.cjs), what
- *                 lib/routes/organization-integrations.cjs answers. integrations.sharedLibrary.sealer
- *                 encrypts its secrets; without one they cannot be saved
+ *                 lib/routes/organization-integrations.cjs answers; and list(org) and
+ *                 use(org, id, purpose), which connections.rows() (organization-connections.cjs) calls
+ *                 for the runs and requests that use one
  *     workContext(named): the organization and person that work started now is for (organizations.cjs),
  *                 asked by the report writer (lib/report-writer.cjs); null before start() and with no
  *                 organization open. Synchronous, and never asks the project. Throws for a viewer, and
@@ -73,6 +74,7 @@
  * plus timings for tests ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }, and
  * requestMs: the client's base timeout of one request).
  */
+const { createOrganizationConnections } = require('./organization-connections.cjs');
 const { sharedLibraryConfig } = require('./config.cjs');
 const { createLibrarySwitch } = require('./switch.cjs');
 const { isAuthorizeUrl } = require('./github-sign-in.cjs');
@@ -200,7 +202,6 @@ function createSharedLibrary({
       session,
       client,
       organizations,
-      sealer: options.sealer ?? null,
       log,
     });
     parts = { client, session, publisher, organizations, members, reads, configuration };
@@ -328,6 +329,8 @@ function createSharedLibrary({
    */
   const live = () => (parts && !closed ? parts.session : null);
 
+  const openOrganization = () => (closed ? null : (parts?.organizations.active() ?? null));
+
   const api = {
     method: config.signIn === 'github' ? 'github' : 'email',
     active: () => Boolean(parts) && !closed && parts.publisher.reading(),
@@ -335,7 +338,7 @@ function createSharedLibrary({
     workContext: named => (closed ? null : (parts?.organizations.workContext(named) ?? null)),
     scope: () => (closed ? null : (parts?.organizations.scope() ?? null)),
     endsWork: scope => !closed && Boolean(parts?.organizations.endsWork(scope)),
-    openOrganization: () => (closed ? null : (parts?.organizations.active() ?? null)),
+    openOrganization,
     onOrganizationsChange: listener => build().organizations.onChange(listener),
     organizationData: () => (closed ? null : (parts?.reads.open() ?? null)),
     changed: () => parts?.publisher.changed(),
@@ -393,8 +396,14 @@ function createSharedLibrary({
       setDefault: async (org, id) => build().configuration.setDefault(org, id),
       history: async (org, id) => build().configuration.history(org, id),
       setSetting: async (org, setting) => build().configuration.setSetting(org, setting),
+      list: async org => build().configuration.list(org),
+      use: async (org, id, purpose) => build().configuration.use(org, id, purpose),
     },
   };
+  api.connections = createOrganizationConnections({
+    configuration: api.configuration,
+    open: openOrganization,
+  });
   return api;
 }
 

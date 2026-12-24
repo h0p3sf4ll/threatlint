@@ -13,7 +13,8 @@
 // these functions use; no browser global but window is defined here (see eslint.config.cjs). A
 // saved secret is never read back into the page, and a hidden field or secret is never sent.
 // With an organization open the same cards and dialog are for its connections
-// (management-organization.js): nothing is tested, and who may not change them sees them.
+// (management-organization.js): nothing is tested before it is saved, and who may not change them
+// sees them.
 (window.ThreatlintManagement ||= {}).createConnections = function createConnections({
   $,
   document,
@@ -110,7 +111,9 @@
     if (state.organization) card.append(organization.factsOf(connection));
     else if (scope) card.append(node('p', 'management-connection-scope subtle small', scope));
     const actions = node('div', 'management-actions');
-    if (connection.kind === 'scm' && !state.organization) {
+    // One of an organization is used and tested with the secret it has.
+    const ready = !state.organization || connection.secrets.length > 0;
+    if (connection.kind === 'scm' && ready) {
       const activate = button('Use in Connect source', async b => {
         b.disabled = true;
         try {
@@ -205,7 +208,8 @@
         return card;
       }
     }
-    const admin = state.organization ? [] : [test];
+    const testable = ready && (!state.organization || ['scm', 'tracker'].includes(connection.kind));
+    const admin = testable ? [test] : [];
     if (connection.enabled !== false && connection.isDefault !== true) admin.push(setDefault);
     admin.push(edit, remove);
     for (const control of admin) {

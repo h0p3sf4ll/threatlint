@@ -3,20 +3,21 @@
 /**
  * A whole Workbench whose person is signed in with GitHub and has the organization Acme open, for
  * the tests of its connections and settings. The project is the one in memory of
- * supabase-orgs-fake.cjs (0004 and 0005); nothing reaches the network. Every answer, log line and
- * request to the project is searched for MARKER, the secret these tests type.
+ * supabase-orgs-fake.cjs (0004 and 0005) with the real credential service in front of it
+ * (credential-service.cjs); nothing reaches the network. Every answer, log line and request to the
+ * database is searched for MARKER, the secret these tests type.
  */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { createRecordCodec } = require('../../lib/organization-records/codec.cjs');
+const { codec, credentialService } = require('./credential-service.cjs');
 const { OCTOCAT, ALICE_GITHUB } = require('./supabase-auth-stub.cjs');
 const { startOrganizationsProject } = require('./supabase-orgs-fake.cjs');
 const { startWorkbench } = require('./workbench.cjs');
 
 const BASE = '/api/management/connections';
 const MARKER = 'marker-secret-1f9c';
+const SERVICE_PATH = '/functions/v1/threatlint-credentials';
 const QUIET = Object.freeze({ debounceMs: 3_600_000, intervalMs: 3_600_000 });
-const codec = createRecordCodec({ key: crypto.randomBytes(32) });
 
 const JIRA = Object.freeze({
   ...{ provider: 'jira', kind: 'tracker', name: 'Jira', enabled: true, isDefault: true },
@@ -28,8 +29,16 @@ const ROW = Object.freeze({
   fields: { baseUrl: JIRA.baseUrl, username: JIRA.username, project: 'SEC', issueType: 'Task' },
 });
 
-/** The octocat's Workbench, with Acme open, where Alice administers and the octocat has role. */
-async function inAcme(t, role = 'administrator', { sealer = codec, env = {} } = {}) {
+/**
+ * The octocat's Workbench, with Acme open, where Alice administers and the octocat has role. service
+ * makes the project's credential service (credential-service.cjs); integrations and options
+ * are more of the Workbench's test seams.
+ */
+async function inAcme(
+  t,
+  role = 'administrator',
+  { service = credentialService, env = {}, integrations = {}, ...options } = {},
+) {
   const project = await startOrganizationsProject(t);
   const { stub } = project;
   const acme = project.organization({ name: 'Acme' });
@@ -37,9 +46,18 @@ async function inAcme(t, role = 'administrator', { sealer = codec, env = {} } = 
   project.member(acme, OCTOCAT, role);
   const logged = [];
   t.mock.method(console, 'error', (...parts) => logged.push(parts.join(' ')));
+  /** What the credential service was asked. */
+  const served = [];
+  const handle = await service(stub.fetchImpl);
+  const fetchImpl = async (url, init) => {
+    if (new URL(url).pathname !== SERVICE_PATH) return stub.fetchImpl(url, init);
+    served.push(JSON.parse(init.body));
+    return handle(new Request(url, init));
+  };
   const harness = await startWorkbench(t, {
+    ...options,
     env: { ...stub.env, THREATLINT_PROFILE_WORKER: undefined, ...env },
-    integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl, timings: QUIET, sealer } },
+    integrations: { ...integrations, sharedLibrary: { fetchImpl, timings: QUIET } },
   });
   const answers = [];
   /** Every answer and log line, and every request to the project, is searched for what was typed. */
@@ -52,7 +70,7 @@ async function inAcme(t, role = 'administrator', { sealer = codec, env = {} } = 
     return { status, body: answered };
   };
   // sealed: a secret as the database takes it from another computer.
-  const here = { project, stub, acme, harness, api, sealed: codec.seal('x', 'y') };
+  const here = { project, stub, acme, harness, api, served, sealed: codec.seal('x', 'y') };
   here.signIn = async () => {
     const started = await harness.api('/api/shared-library/sign-in', {});
     await stub.browse(started.body.signIn.link, { user: OCTOCAT });
@@ -75,6 +93,13 @@ async function inAcme(t, role = 'administrator', { sealer = codec, env = {} } = 
       ...{ p_integration: id, p_revision: from },
       ...{ p_connection: { ...ROW, ...change }, p_secrets: secrets },
     });
+  /** person joins as an analyst, and their own computer uses the connection. */
+  here.uses = async (person, id) => {
+    project.member(acme, person, 'analyst');
+    const args = { p_org: acme.id, p_integration: id, p_purpose: 'review' };
+    const used = await project.call(person, 'threatlint_use_integration', args);
+    assert.equal(used.status, 200, JSON.stringify(used.body));
+  };
   /** The octocat is removed, added again and accepts: from now on they joined just now. */
   here.joinsAgain = async as => {
     project.end(acme, OCTOCAT, 'removed');
@@ -101,4 +126,4 @@ async function inAcme(t, role = 'administrator', { sealer = codec, env = {} } = 
   return here;
 }
 
-module.exports = { BASE, MARKER, JIRA, ROW, codec, inAcme };
+module.exports = { BASE, MARKER, JIRA, ROW, inAcme };

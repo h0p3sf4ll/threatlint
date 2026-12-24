@@ -20,6 +20,8 @@ const {
 const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { FormAwareElement, aggregateForm, loadManagementPage } = require('./helpers/management.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
+const { noService } = require('./helpers/credential-service.cjs');
+const { BOB_GITHUB } = require('./helpers/supabase-orgs-fake.cjs');
 const { BASE, MARKER, inAcme } = require('./helpers/organization-workbench.cjs');
 
 const NOT_YET = 'A token cannot be saved for an organization yet. You can save the rest.';
@@ -169,8 +171,8 @@ describe('Feature: an administrator changes the organization’s connections', (
     assert.equal(page.$('management-connection-dialog').open, true);
   });
 
-  it('Scenario: Given an application that cannot save secrets yet, when a connection is entered, then its secret is closed with one sentence and the rest is saved', async t => {
-    const here = await inAcme(t, 'administrator', { sealer: null });
+  it('Scenario: Given a project without the credential service, when a connection is entered, then its secret is closed with one sentence and the rest is saved', async t => {
+    const here = await inAcme(t, 'administrator', { service: noService });
     const page = await pageOf(here);
     page.action('semgrep').click();
     const token = page.$('management-connection-token');
@@ -308,8 +310,8 @@ describe('Feature: the connections of the open organization cannot be read', () 
       });
 });
 
-describe('Feature: nothing says that Threatlint uses the configuration of Acme before it does', () => {
-  it('Scenario: Given a connection with a token and one without, when the rows are read, then the one is Saved and the other has No token, never Connected, and the note says that none is used yet', async t => {
+describe('Feature: the page says which connections of Acme Threatlint uses', () => {
+  it('Scenario: Given a connection with a token and one without, when the rows are read, then the one is Saved and the other has No token, never Connected, only the first can be tested, and the note says which are used', async t => {
     const here = await inAcme(t);
     await here.aliceSaves({}, { token: here.sealed });
     await here.aliceSaves({
@@ -319,7 +321,30 @@ describe('Feature: nothing says that Threatlint uses the configuration of Acme b
     const page = await pageOf(here);
     const badge = id => page.row(id).querySelector('.integration-status').textContent;
     assert.deepEqual([badge('jira'), badge('azure-devops')], ['Saved', 'No token']);
-    assert.match(page.$('organization-note').textContent, /Threatlint does not use them yet\./);
+    const tested = id => page.buttons(page.card(id)).includes('Test');
+    assert.deepEqual([tested('jira'), tested('azure-devops')], [true, false]);
+    assert.match(
+      page.$('organization-note').textContent,
+      /uses the ones for source control, Jira, Azure Boards and GitHub Issues/,
+    );
+  });
+
+  it('Scenario: Given a person who left after their computer received a token, when an administrator reads the page, then it lists what to replace until a new one is saved', async t => {
+    const here = await inAcme(t);
+    const { id } = await here.aliceSaves({}, { token: here.sealed });
+    await here.uses(BOB_GITHUB, id);
+    const page = await pageOf(here);
+    assert.equal(page.$('organization-received').hidden, true);
+    here.project.end(here.acme, BOB_GITHUB, 'removed');
+    page.section('integrations');
+    await until(() => !page.$('organization-received').hidden, 'the list');
+    assert.match(
+      page.$('organization-received-list').textContent,
+      new RegExp(`^@${BOB_GITHUB.login} left on .*Jira: API token, received on `),
+    );
+    await here.aliceSaves({}, { token: here.sealed }, { id, from: 1 });
+    page.section('integrations');
+    await until(() => page.$('organization-received').hidden, 'the list to end');
   });
 
   const TICKETS = ['management-sync', 'management-create', 'management-import'];

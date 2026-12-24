@@ -550,6 +550,7 @@ const DATA_CALLS = Object.freeze({
   set_default_integration: { p_integration: CONNECTION },
   integration_history: { p_integration: CONNECTION },
   use_integration: { p_integration: CONNECTION, p_purpose: 'review' },
+  received_secrets: {},
   organization_settings: {},
   set_setting: { p_name: 'report_footer', p_value: 'Acme', p_from: null },
 });
@@ -557,7 +558,7 @@ const EVERY_CALL = Object.freeze({ ...ORGANIZATION_CALLS, ...LIBRARY_CALLS, ...D
 const ADMINISTRATORS_ONLY = [
   ...['delete_organization', 'add_member', 'invite', 'revoke_invitation', 'set_role'],
   ...['remove_member', 'save_integration', 'remove_integration', 'set_default_integration'],
-  'set_setting',
+  ...['set_setting', 'received_secrets'],
 ];
 // ── The cases: people, organizations, members and invitations ────────────────
 
@@ -1956,6 +1957,45 @@ given(
     answers.push(await side.events());
     assert.ok(!JSON.stringify(answers).includes(SEALED));
     assert.deepEqual((await alice.ask('organization_state', place)).changes.settings, 8);
+  },
+);
+
+given(
+  'secrets that people received on their computers, when some leave, then an administrator is told which of them are still saved, until each is replaced or the person is back',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const save = (id, name, from, p_secrets) =>
+      alice.ask('save_integration', {
+        ...{ ...place, p_integration: id, p_revision: from, p_secrets },
+        p_connection: { ...JIRA, name },
+      });
+    const [first, second] = [CONNECTION, 'dddddddd-0000-4000-8000-00000000000d'];
+    await save(first, 'beta', 0, { token: SEALED });
+    await save(second, 'Alpha', 0, { token: SEALED });
+    const received = async () => (await alice.ask('received_secrets', place)).people;
+    for (const id of [first, second, first])
+      await octocat.ask('use_integration', { ...place, p_integration: id, p_purpose: 'review' });
+    assert.deepEqual(await received(), []);
+    await removeMember(alice, acme, OCTOCAT);
+    const [left, ...others] = await received();
+    assert.deepEqual(others, []);
+    assert.equal(left.person.login, OCTOCAT.login);
+    assert.ok(Date.parse(left.endedAt) >= Date.parse(left.secrets[0].receivedAt));
+    assert.deepEqual(
+      left.secrets.map(({ receivedAt: _at, ...secret }) => secret),
+      [
+        { integration: second, name: 'Alpha', provider: 'jira', secret: 'token' },
+        { integration: first, name: 'beta', provider: 'jira', secret: 'token' },
+      ],
+    );
+    await save(second, 'Alpha', 1, { token: SEALED });
+    assert.deepEqual(
+      (await received())[0].secrets.map(({ integration }) => integration),
+      [first],
+    );
+    await join(side, alice, acme, OCTOCAT, 'viewer');
+    assert.deepEqual(await received(), []);
   },
 );
 

@@ -296,19 +296,31 @@ Migration 0005 keeps what an organization has configured: its connections to Git
 
 The database holds no key. It accepts a secret only already encrypted, and keeps nothing of one that was replaced or removed, or whose organization was deleted, but who set it and when. A database backup made before that still holds the encrypted secret, so revoke a leaked secret at the service it belongs to.
 
-To see whose computer received which saved secret, for example after you removed someone:
+After you remove someone, **Settings → Integrations** lists for administrators the secrets that person's computer received and that are still in use. Create a new one at the service, save it in Threatlint, then revoke the old one at the service. Removing a connection in Threatlint does not revoke its token.
 
-```sql
-select p.login, r.name as connection, s.name as secret, c.received_at, s.ended_at
-from threatlint_private.integration_secret_receipts c
-  join threatlint_private.integration_secrets s on s.id = c.secret_id
-  join threatlint_private.integrations i on i.id = s.integration_id
-  join threatlint_private.integration_revisions r
-    on r.integration_id = i.id and r.revision = i.revision
-  join threatlint_private.people p on p.github_id = c.github_id
-where p.login = 'octocat'
-order by c.received_at;
-```
+### Saved tokens: the credential service
+
+Until this is set up, an organization can save its connections but no tokens, passwords or keys. The credential service is one Edge Function, `threatlint-credentials`. It holds the key that encrypts them, and the database holds only the encrypted text, so neither is enough alone. You need the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), signed in (`supabase login`) as someone who may deploy to the project, and this repository.
+
+1. Apply migration 0005, as above.
+2. Make a key: 32 random bytes, in base64. Write it to a file outside the repository, so that it stays out of your shell history:
+
+   ```sh
+   node -e "require('node:fs').writeFileSync(process.argv[1], 'THREATLINT_CREDENTIALS_KEY=' + require('node:crypto').randomBytes(32).toString('base64') + '\n', { flag: 'wx', mode: 0o600 })" ../threatlint-credentials.env
+   ```
+
+3. Store it in the project, then deploy the function, both from the root of this repository, with your project's reference for `<ref>`:
+
+   ```sh
+   supabase secrets set --env-file ../threatlint-credentials.env --project-ref <ref>
+   supabase functions deploy threatlint-credentials --project-ref <ref> --workdir deploy
+   ```
+
+4. Keep the key in your password manager and delete the file. Without the key, every saved token has to be entered again.
+
+Leave the function's JWT verification on, which is the default. In Threatlint, load **Settings → Integrations** again: the token fields can be filled in now.
+
+**Change the key.** Put the new one in `THREATLINT_CREDENTIALS_KEY` and the old one in `THREATLINT_CREDENTIALS_PREVIOUS_KEYS` (several are separated by commas), and set both. New tokens use the new key; older ones stay readable while their key is listed. After a leak, revoke the tokens at their services too: a new key does not protect a copy that somebody already has.
 
 If someone put a token or password into a field that is no secret, such as the username, or into the connection's name, every member can read it, also after the field was corrected or the connection removed: **History** keeps what it was. Revoke it at the service it belongs to first; removing it here does not make it safe again. Then have an administrator correct the field, or remove the connection, and find the connection's id and the field:
 

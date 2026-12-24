@@ -5,35 +5,48 @@
  * settings (deploy/supabase/organizations-contract.md §11). Every member reads it; an administrator
  * changes it, and the project decides that again on every call.
  *
- *   createOrganizationIntegrations({ sealer }) -> { of(place) }
- *     sealer  { seal(text, binding) -> the sealed text, or a promise of it }, in the format of
- *             organization-records/codec.cjs. null: secrets cannot be saved yet, and everything else can
- *   place = { org, name, role, reader, call, change }
+ *   createOrganizationIntegrations() -> { of(place) }
+ *   place = { org, name, role, reader, call, change, credentials }
  *     name, role   what the organization is called, and the person's role in it, as known here
  *     reader       the person's GitHub number, a string
  *     call(function, args)            asks the project; functions are named without their prefix
  *     change({ send, read, shown })   sends a change and answers read() after it
  *                                     (shared-library/organization-turns.cjs)
+ *     credentials  the project's credential service (deploy/supabase/functions/threatlint-credentials),
+ *                  the only place with the key of the saved secrets:
+ *       ready()        whether it is there. Without it secrets cannot be saved, and everything else can
+ *       seal({ integration, provider, fields, secrets })  -> { <name>: <sealed text> }
+ *       open({ integration, purpose })                    -> the connection with its secrets, in plain
  *   of(place) -> { read(), save(form), remove(id), setDefault(id), history(id),
- *                  setSetting({ name, value, from }) }
+ *                  setSetting({ name, value, from }), list(), use(id, purpose) }
  *
- * All but history() answer the whole configuration, read again after a change:
+ * All but history(), list() and use() answer the whole configuration, read again after a change:
  *
- *   { organization: { id, name, role, canChange, savesSecrets, moved }, connections, providers, settings }
+ *   { organization: { id, name, role, canChange, savesSecrets, moved, received }, connections,
+ *     providers, settings }
  *   connection  the shape of a connection saved on a computer (publicConnection in
  *               integration-management.cjs), and { revision, changedBy, changedAt, secrets: [{ label,
  *               setBy, setAt }] }. A person is their GitHub username, or null
  *   moved       [{ id, at, text }]: model, tracker and source connections that go to a new place since
  *               the person joined, because someone else added them or changed their address. The page
  *               shows each once
+ *   received    [{ login, leftAt, secrets: [{ id, name, label, receivedAt }] }]: the people who are no
+ *               longer members, and the secrets still saved here that their computer received (id and
+ *               name are the connection's). They have to be replaced at the service. For an
+ *               administrator; empty for the others
  *   setting     a row of ORGANIZATION_SETTINGS (settings.cjs) and { id, value, setBy, setAt }
  *
  * form is what the connection dialog sends (integration-providers.cjs checkedConnection()), with the id
  * and the revision it was opened with when it changes one. history(id) is { id, name, entries: [{ at,
  * by, text, changes: [{ label, from, to }] }] }, the newest first.
  *
- * No answer, message or log line holds a secret or its sealed text: the project does not send them
- * here, and a secret that was typed goes to the sealer alone.
+ * list() is the connections alone. use(id, purpose) is one of them as this computer's own ones are
+ * read (integration-management.cjs), with its secrets: { id, name, kind, provider, enabled, revision,
+ * ...fields, ...secrets }. It is for the request that needs it, and is never kept, answered to a page or logged;
+ * the project records that this person's computer received it.
+ *
+ * No other answer, and no message or log line, holds a secret or its sealed text; a secret that was
+ * typed goes to the credential service alone.
  */
 const crypto = require('node:crypto');
 const { HttpError } = require('../http.cjs');
@@ -45,7 +58,6 @@ const {
   providerOf,
   addressFields,
   boundFields,
-  sealBinding,
   checkedConnection,
 } = require('./integration-providers.cjs');
 const { ORGANIZATION_SETTINGS, checkedSetting } = require('./settings.cjs');
@@ -62,10 +74,19 @@ const ANNOUNCED = Object.freeze({
 const REVISION_LABELS = Object.freeze({ name: 'Name', enabled: 'Turned on' });
 
 const refusal = (message, status, code) => Object.assign(new HttpError(message, status), { code });
+const noService = () =>
+  refusal(
+    'Tokens, passwords and keys cannot be saved for an organization yet: this library has no credential service. Leave them empty to save the rest.',
+    409,
+    'secrets_unavailable',
+  );
 const gone = () =>
   refusal('This connection is no longer there. Load the page again.', 404, 'not_found');
 const loginOf = person => person?.login ?? null;
 const labelOf = (rows, name) => rows.find(row => row.name === name)?.label ?? name;
+
+/** Whether the project has no credential service, or one without a usable key. */
+const isServiceMissing = error => ['NOT_FOUND', 'http_404', 'not_configured'].includes(error?.code);
 
 /** The HttpError for a refusal that says something of its own about a connection or setting, or error. */
 function toldAs(error, { name }) {
@@ -76,6 +97,7 @@ function toldAs(error, { name }) {
       409,
       'library_outdated',
     );
+  if (isServiceMissing(error)) return noService();
   if (error?.kind !== 'refused') return error;
   switch (error.code) {
     case 'not_found':
@@ -85,6 +107,12 @@ function toldAs(error, { name }) {
         `${CHANGED_BY.exec(error.message)?.[1] ?? 'Another administrator'} changed this after you opened it. Nothing was saved. Load the page again, then make your change.`,
         409,
         'changed_meanwhile',
+      );
+    case 'unreadable':
+      return refusal(
+        'The saved secret of this connection could not be opened. An administrator has to enter it again.',
+        409,
+        'unreadable',
       );
     case 'suspended':
       return refusal(
@@ -206,18 +234,16 @@ function requireSecretAgain(previous, value) {
   }
 }
 
-function createOrganizationIntegrations({ sealer = null } = {}) {
+function createOrganizationIntegrations() {
+  /** The typed secrets, sealed for this connection by the credential service. */
   async function sealed(place, id, { provider, fields, secrets }) {
-    const rows = {};
-    for (const [name, text] of Object.entries(secrets)) {
-      const binding = { organization: place.org, integration: id, provider, name, fields };
-      const value = await sealer.seal(text, sealBinding(binding));
-      // Whatever a sealer does, a secret never leaves here as it was typed.
-      if (typeof value !== 'string' || !SEALED.test(value))
-        throw refusal('The secret could not be encrypted. Nothing was saved.', 503, 'not_sealed');
-      rows[name] = value;
-    }
-    return rows;
+    const names = Object.keys(secrets);
+    if (!names.length) return {};
+    const rows = await place.credentials.seal({ integration: id, provider, fields, secrets });
+    // Whatever the service answers, a secret never goes to the database as it was typed.
+    if (names.some(name => typeof rows?.[name] !== 'string' || !SEALED.test(rows[name])))
+      throw refusal('The secret could not be encrypted. Nothing was saved.', 503, 'not_sealed');
+    return Object.fromEntries(names.map(name => [name, rows[name]]));
   }
 
   function of(place) {
@@ -227,12 +253,26 @@ function createOrganizationIntegrations({ sealer = null } = {}) {
     const told = work => work.catch(error => Promise.reject(toldAs(error, place)));
     const call = (called, args) => told(place.call(called, args));
 
-    /** What the project answers: { integrations, memberSince, settings }. */
+    /** What the project answers: { integrations, memberSince, settings, people, savesSecrets }. */
     async function load() {
       const { integrations, memberSince } = await call('integrations');
       const { settings } = await call('organization_settings');
-      return { integrations, memberSince, settings };
+      const { people } = canChange ? await call('received_secrets') : { people: [] };
+      const savesSecrets = canChange ? await place.credentials.ready() : true;
+      return { integrations, memberSince, settings, people, savesSecrets };
     }
+
+    /** One person who left, and what their computer received that is still saved here. */
+    const shownReceiver = ({ person, endedAt, secrets }) => ({
+      login: loginOf(person),
+      leftAt: endedAt,
+      secrets: secrets.map(({ integration, name: called, provider, secret, receivedAt }) => ({
+        id: integration,
+        name: called,
+        label: labelOf(providerOf(provider)?.secrets ?? [], secret),
+        receivedAt,
+      })),
+    });
 
     /** How a connection came to go where it goes: { id, at, by, text }. */
     function lastMove(entry) {
@@ -254,15 +294,16 @@ function createOrganizationIntegrations({ sealer = null } = {}) {
       };
     }
 
-    function answer({ integrations, memberSince, settings }) {
+    function answer({ integrations, memberSince, settings, people, savesSecrets }) {
       const moved = integrations
         .filter(entry => Object.hasOwn(ANNOUNCED, providerOf(entry.provider)?.kind ?? ''))
         .map(lastMove)
         .filter(({ at, by }) => !isReader(by) && Date.parse(at) > Date.parse(memberSince));
       return {
         organization: {
-          ...{ id: org, name, role, canChange, savesSecrets: sealer !== null },
+          ...{ id: org, name, role, canChange, savesSecrets },
           moved: moved.map(({ id, at, text }) => ({ id, at, text })),
+          received: people.map(shownReceiver),
         },
         connections: integrations.map(shownConnection),
         providers: ORGANIZATION_PROVIDERS,
@@ -300,12 +341,6 @@ function createOrganizationIntegrations({ sealer = null } = {}) {
     async function save({ id: opened, revision = 0, ...form }) {
       requireChange();
       const value = checkedConnection(form);
-      if (Object.keys(value.secrets).length && !sealer)
-        throw refusal(
-          'Tokens, passwords and keys cannot be saved for an organization yet. Leave them empty to save the rest.',
-          409,
-          'secrets_unavailable',
-        );
       requireNumber(revision);
       const { integrations } = await call('integrations');
       const previous = opened === undefined ? null : entryIn({ integrations }, requireId(opened));
@@ -320,7 +355,7 @@ function createOrganizationIntegrations({ sealer = null } = {}) {
       );
       if (previous) requireSecretAgain(previous, value);
       const id = previous?.id ?? crypto.randomUUID();
-      const secrets = await sealed(place, id, value);
+      const secrets = await told(sealed(place, id, value));
       const { provider, name: called, enabled, isDefault, fields } = value;
       return change(
         'save_integration',
@@ -366,6 +401,20 @@ function createOrganizationIntegrations({ sealer = null } = {}) {
             return Boolean(saved) && saved.id !== from && isReader(saved.setBy);
           },
         );
+      },
+      async list() {
+        return (await call('integrations')).integrations.map(shownConnection);
+      },
+      async use(raw, purpose) {
+        const id = requireId(raw);
+        const opened = await told(place.credentials.open({ integration: id, purpose }));
+        const { provider } = opened;
+        return {
+          ...{ id, name: opened.name, kind: providerOf(provider)?.kind, provider, enabled: true },
+          revision: opened.revision,
+          ...opened.fields,
+          ...opened.secrets,
+        };
       },
       async history(raw) {
         const id = requireId(raw);

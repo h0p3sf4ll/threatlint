@@ -64,7 +64,6 @@ const { registerScannerRoutes } = require('./lib/routes/scanners.cjs');
 const { registerManagementRoutes } = require('./lib/routes/management.cjs');
 const {
   registerOrganizationIntegrationRoutes,
-  connectionsNotUsed,
 } = require('./lib/routes/organization-integrations.cjs');
 const { createSavedSourceActivator, pickActivation } = require('./lib/saved-sources.cjs');
 const { activationInput, activationAuth } = require('./lib/connection-activation.cjs');
@@ -182,11 +181,8 @@ function createWorkbench(options = {}) {
   const designInputs = createDesignInputs();
   const intelligence = createScopedIntelligence({ directory: store.directory, work });
   let securityScanner;
-  // The person's own trackers do not stand in for those of an open organization, older files included.
-  const refuseOwnTrackers = () => {
-    const open = shared?.openOrganization();
-    if (open) throw connectionsNotUsed(open);
-  };
+  /** The open organization's connections (shared-library/organization-connections.cjs), or null. */
+  const organizationRows = async asked => (shared ? shared.connections.rows(asked) : null);
   const pipeline = createPipeline({
     sessions: store.sessions,
     reports,
@@ -195,7 +191,8 @@ function createWorkbench(options = {}) {
     designInputs,
     isSessionBusy: sessionId => securityScanner?.isBusy(sessionId) || false,
     work,
-    refuseOwnTrackers,
+    ownTrackers: () => !work.current(),
+    trackerConnections: asked => trackerConnections(asked),
   });
   securityScanner = createSecurityScanner({
     store,
@@ -293,18 +290,23 @@ function createWorkbench(options = {}) {
   // /internal/management/scm, below), held in memory only, replaced on every post and used only while
   // fresh (heldRows: no expired token, nothing older than HELD_MS).
   let hostedScm = { rows: [], at: 0 };
+  // What requests to a server someone typed go through: address-checked and pinned without a fetchImpl.
+  const network = {
+    fetchImpl: options.integrations?.fetchImpl,
+    lookup: options.integrations?.lookup,
+    allowPrivate: privateHostsAllowed(),
+  };
   const scmCredentials =
     options.integrations?.scmCredentials ||
-    (async () => {
+    (async ({ work: started } = {}) => {
       if (process.env.THREATLINT_PROFILE_WORKER === '1') return handoffFor(heldRows(hostedScm));
+      const auth = activationAuth(network);
+      const rows = await organizationRows({ kind: 'scm', purpose: 'checkout', work: started });
+      if (rows)
+        return scmHandoff(rows, { resolve: async row => activationInput(await row.open(), auth) });
       if (!management) return NO_HANDOFF;
-      const network = {
-        fetchImpl: options.integrations?.fetchImpl,
-        lookup: options.integrations?.lookup,
-        allowPrivate: privateHostsAllowed(),
-      };
       return scmHandoff((await management.storeFor({})).liveConnections(), {
-        resolve: row => activationInput(row, activationAuth(network)),
+        resolve: row => activationInput(row, auth),
       });
     });
   const runIntegrations = { ...options.integrations, scmCredentials };
@@ -431,6 +433,9 @@ function createWorkbench(options = {}) {
     activateSavedSource,
     integrations: { managedSources, ...options.integrations },
     ownSources: () => !work.current(),
+    openOrganization: () => work.current()?.org ?? null,
+    organizationSources: async () =>
+      (await organizationRows({ kind: 'scm', purpose: 'source' })) ?? [],
   });
   registerRuntimeRoutes(app, { runtime, history });
   // Ticket triage and Metrics use the encrypted Integrations connections (routes/management.cjs,
@@ -440,9 +445,11 @@ function createWorkbench(options = {}) {
   // tracker-<id>.json is still read when there is no row.
   let hostedTrackers = [],
     hostedTrackerChoices = [];
-  const trackerConnections = async () => {
+  const trackerConnections = async ({ provider, work: started } = {}) => {
     if (process.env.THREATLINT_PROFILE_WORKER === '1') return hostedTrackers;
-    refuseOwnTrackers();
+    const asked = { kind: 'tracker', provider, purpose: 'tickets', work: started };
+    const rows = await organizationRows(asked);
+    if (rows) return rows;
     return management ? (await management.storeFor({})).state.connections : [];
   };
   registerInsightRoutes(app, { conversations });
@@ -524,6 +531,8 @@ function createWorkbench(options = {}) {
     registerOrganizationIntegrationRoutes(app, {
       configuration: shared.configuration,
       localConnections: async () => (await management.storeFor({})).listConnections().length,
+      activateSource: sources.activateShared,
+      network,
     });
   management = registerManagementRoutes(app, {
     directory: store.directory,

@@ -179,7 +179,7 @@
         ? '1 connection saved on this computer is your own: it is not listed here.'
         : `${count} connections saved on this computer are your own: they are not listed here.`;
     return [
-      `These are the connections and settings of ${name}. Every member sees the same. Threatlint does not use them yet.`,
+      `These are the connections and settings of ${name}. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues for everyone who can start work here. It does not use the others, or the settings, yet.`,
       canChange
         ? 'Administrators change them. A connection is not tested when it is saved.'
         : `Only an administrator of ${name} can change them.`,
@@ -214,6 +214,26 @@
     $('organization-moved').hidden = true;
   });
 
+  // ── What the computers of people who left received ───────────────────────────────────────────
+
+  /** For administrators: each saved secret that somebody who is no longer a member received. */
+  function renderReceived() {
+    const people = current()?.received || [];
+    $('organization-received').hidden = !people.length;
+    $('organization-received-list').replaceChildren(
+      ...people.map(({ login, leftAt, secrets }) => {
+        const entry = node('li');
+        const who = login ? `@${login}` : 'A former member';
+        entry.append(node('strong', '', `${who} left${dayOf(leftAt)}`));
+        const list = node('ul');
+        for (const { name, label, receivedAt } of secrets)
+          list.append(node('li', '', `${name}: ${label}, received${dayOf(receivedAt)}`));
+        entry.append(list);
+        return entry;
+      }),
+    );
+  }
+
   /** Shows text about the open organization in place of what is said of this computer's connections. */
   function renderNote(text) {
     for (const own of ['integration-settings-about', 'management-scope'])
@@ -229,6 +249,7 @@
     renderNote(current() ? noteText(current()) : '');
     renderSettings(current() ? answer.settings : []);
     renderMoved();
+    renderReceived();
   }
 
   /** After a read that failed: what an earlier one answered stays, and nothing else takes its place. */

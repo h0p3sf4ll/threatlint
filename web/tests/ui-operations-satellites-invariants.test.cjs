@@ -508,11 +508,11 @@ describe('Feature: the *-Shell fleet scan', () => {
   );
 
   for (const [what, saved] of [
-    ['a connection', [{ ...SAVED[1], unusable: true, reason: 'not used yet' }]],
+    ['a connection', [{ ...SAVED[1], reason: 'Could not connect.' }]],
     ['no connection', []],
   ])
-    it(`Scenario: Given Acme open with ${what}, when sources load, then the page says why none is used, not that something needs a repair in Settings`, async () => {
-      const notUsed = 'Threatlint cannot use the connections of Acme yet.';
+    it(`Scenario: Given Acme open with ${what}, when sources load and none connects, then the page says so in the words for an organization`, async () => {
+      const notUsed = 'No source of Acme is connected.';
       const page = twoShellPage({
         ...{ sources: async () => saved, notUsed },
         route: router([

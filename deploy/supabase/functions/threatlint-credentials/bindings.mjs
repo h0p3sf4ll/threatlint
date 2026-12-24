@@ -1,0 +1,25 @@
+// Made by web/scripts/credential-bindings.cjs from integration-providers.cjs. Do not edit it.
+// For each provider: its kind, and the fields each of its secrets is bound to, in their order.
+export const BINDINGS = Object.freeze({
+  "jira": {"kind":"tracker","secrets":{"token":["baseUrl","project"]}},
+  "azure-boards": {"kind":"tracker","secrets":{"token":["project","organization"]}},
+  "github-issues": {"kind":"tracker","secrets":{"token":["repository"]}},
+  "github": {"kind":"source","secrets":{"token":["organization"]}},
+  "github-enterprise-cloud": {"kind":"source","secrets":{"token":["baseUrl","organization"]}},
+  "github-enterprise-server": {"kind":"source","secrets":{"token":["baseUrl","organization"]}},
+  "github-app": {"kind":"source","secrets":{"privateKey":["baseUrl","appId"]}},
+  "azure-devops": {"kind":"source","secrets":{"token":["organization","signIn"],"password":["organization","signIn","username","tenantId","clientId"]}},
+  "gitlab": {"kind":"source","secrets":{"token":["baseUrl","organization"]}},
+  "bitbucket": {"kind":"source","secrets":{"token":["organization","email"]}},
+  "bitbucket-server": {"kind":"source","secrets":{"token":["baseUrl"]}},
+  "defectdojo": {"kind":"tracker","secrets":{"token":["baseUrl"]}},
+  "servicenow": {"kind":"records","secrets":{"clientSecret":["instance","clientId"]}},
+  "semgrep": {"kind":"scanner","secrets":{"token":["baseUrl","deployment"]}},
+  "sonarqube": {"kind":"scanner","secrets":{"token":["baseUrl","repositoryUrl"]}},
+  "claude": {"kind":"model","secrets":{"apiKey":["baseUrl"]}},
+  "bedrock": {"kind":"model","secrets":{"apiKey":["region"]}},
+  "foundry": {"kind":"model","secrets":{"apiKey":["resource"]}},
+  "openai": {"kind":"model","secrets":{"apiKey":[]}},
+  "gemini": {"kind":"model","secrets":{"apiKey":[]}},
+  "grok": {"kind":"model","secrets":{"apiKey":[]}},
+});

@@ -22,7 +22,6 @@ const {
   ALICE_GITHUB,
 } = require('./helpers/organizations-computer.cjs');
 const onePager = require('../lib/one-pager.cjs');
-const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { ACCESS_ENDED } = require('../lib/work-scope.cjs');
 
 const REVIEWER = 'appsec-findings-reviewer';
@@ -253,12 +252,12 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     asked.length = 0;
     await c.open(c.acme);
     assert.equal(await connected(), false);
-    const { message } = connectionsNotUsed({ name: 'Acme' });
-    refusedAs(await triage(c.acme.id), 409, new RegExp(`^${message}$`), 'triage');
+    const none = /^Acme has no Jira Cloud connection with a token\./;
+    refusedAs(await triage(c.acme.id), 412, none, 'triage');
     const tool = await mcp(c)('triage_tickets', {
       ...{ tracker: 'jira', references: 'SEC-7', ...MODEL, confirm: true },
     });
-    assert.match(tool.refused, /^Threatlint cannot use the connections of Acme/);
+    assert.match(tool.refused, none);
     // A review with tickets reads the older file by itself (pipeline.cjs).
     const tickets = { tracker: 'jira', references: 'SEC-7' };
     const review = async organization => {
@@ -269,7 +268,7 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
       });
       return events.at(-1);
     };
-    assert.equal((await review(c.acme.id)).message, message);
+    assert.match((await review(c.acme.id)).message, none);
     assert.deepEqual(asked, []);
     await c.closeOrganization();
     assert.equal(await connected(), true);

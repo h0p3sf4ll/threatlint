@@ -1575,18 +1575,18 @@ describe('Feature: the Workbench triages tickets from a configured issue tracker
   );
 
   it(
-    'Scenario: Given an open organization whose trackers cannot be used, when none is listed, then ' +
-      'the note gives that reason instead of the link to Settings',
+    'Scenario: Given an open organization without a tracker that has a token, when none is ' +
+      'listed, then the note says who can add one',
     async () => {
       const f = await bootShell({
         ...options({}, {}),
-        profile: { noTickets: 'No tracker of Acme can be used yet.' },
+        profile: { organization: { id: 'org_acme', name: 'Acme' } },
       });
       await f.flush();
       assert.equal(f.node('ticket-source-empty').hidden, false);
       assert.equal(
         f.node('ticket-source-empty').textContent,
-        'No tracker of Acme can be used yet.',
+        'Acme has no tracker with a token. An administrator can add one in Settings → Integrations.',
       );
     },
   );

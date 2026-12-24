@@ -478,6 +478,7 @@ function registerWorkflowTools({
         const context = scanImports.startWork?.();
         const items = await fetchTickets(tracker, ticketReferences(tracker, references), {
           connections: trackerConnections,
+          work: context,
           fetchImpl: integrations.fetchImpl || fetch,
         });
         return (

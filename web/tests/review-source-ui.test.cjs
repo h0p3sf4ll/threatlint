@@ -297,8 +297,8 @@ describe('Feature: the repository picker draws the selection and applies a choic
     },
   );
 
-  it('Scenario: Given Acme open, whose connections are not used yet, when the picker opens, then it says so and leads to Connect source, not to Settings', async () => {
-    const reason = 'Threatlint cannot use the connections of Acme yet.';
+  it('Scenario: Given Acme open, none of whose sources is connected, when the picker opens, then it says so and leads to Connect source, not to Settings', async () => {
+    const reason = 'No source of Acme is connected.';
     const saved = { id: 'settings:s1', provider: 'github', connected: false, reason };
     for (const list of [[saved], []]) {
       const p = picker({

@@ -43,11 +43,11 @@ const OWN = 'own-private-repo';
 const VIEWER =
   'You are a viewer in Acme: you can look at everything, but not start or change anything. Ask an administrator of Acme if you need to.';
 const NOTE =
-  'These are the connections and settings of Acme. Every member sees the same. Threatlint does not use them yet.';
+  'These are the connections and settings of Acme. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues for everyone who can start work here. It does not use the others, or the settings, yet.';
 const NO_TICKETS =
   'Threatlint cannot use the connections of Acme for this yet, and does not use your own while it is open.';
 const NO_SOURCES =
-  'Threatlint cannot use the connections of Acme yet. To connect for this session, enter a token.';
+  'No source of Acme is connected. An administrator can add one or check its token in Settings → Integrations. To connect for this session, enter a token.';
 /** What starts, changes or deletes something, on the pages this test opens. */
 const CHANGES = [
   ...['#start-run', '#choose-repo', '#security-scan-start', '#scm-add-connection', '#scm-connect'],
@@ -405,7 +405,7 @@ async function analyst(browser, { harness, project, acme }) {
 
   await at.go('workbench');
   await page.locator('#view-workbench [data-go-view="sources"]:visible').last().click();
-  await says('#scm-connections', NO_SOURCES);
+  await says('#scm-connections', 'No connected accounts yet.');
   await says('#scm-status', NO_SOURCES);
   await at.laidOut('Connect source');
   await at.go('twoshell');

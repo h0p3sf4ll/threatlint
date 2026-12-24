@@ -8,6 +8,7 @@
  *                  string code (else the x-sb-error-code header); a call may shorten its timeout;
  * - rpc(name)      POST /rest/v1/rpc/<name> (PostgREST);
  * - rest(path)     /rest/v1<path> (PostgREST);
+ * - invoke(name)   POST /functions/v1/<name> (an Edge Function, answering in PostgREST's form);
  * - upload, download, removeObjects   objects of the threatlint-reports bucket (Storage).
  *
  * Every request carries the apikey header, adds Authorization: Bearer only with a token, refuses
@@ -50,6 +51,7 @@ const DETAIL_CHARS = 300;
 
 const PATH = /^(?:\/[A-Za-z0-9_.-]+)*\/?$/;
 const RPC_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 const OBJECT_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/;
 const SQL_STATE = /^[0-9A-Z]{5}$/;
 /** '<code>: <text>' as the library's SQL raises a refusal; the code may carry ':<detail>'. */
@@ -219,7 +221,12 @@ function storageFailure(status, body) {
   return { kind: 'unavailable', code: name || `http_${effective}` };
 }
 
-const SERVICE_NAMES = { auth: 'sign-in service', rest: 'database', storage: 'file storage' };
+const SERVICE_NAMES = {
+  auth: 'sign-in service',
+  rest: 'database',
+  storage: 'file storage',
+  functions: 'credential service',
+};
 
 /** The SupabaseError of an answer that is not a success. */
 function failureOf(service, response, bytes, secrets) {
@@ -230,9 +237,10 @@ function failureOf(service, response, bytes, secrets) {
   const failure =
     service === 'auth'
       ? authFailure(status, body, header)
-      : service === 'rest'
-        ? restFailure(status, body)
-        : storageFailure(status, body);
+      : service === 'storage'
+        ? storageFailure(status, body)
+        : // The project's Edge Function answers its refusals in the database's form.
+          restFailure(status, body);
   const detail = redacted(bytes.toString('utf8'), secrets);
   const said = failure.text ? redacted(failure.text, secrets).trim() : '';
   const message =
@@ -263,7 +271,7 @@ function createSupabaseClient({
   const shutdown = new AbortController();
 
   /**
-   * One request. service is auth, rest or storage; target the path under the origin. Resolves with
+   * One request. service is auth, rest, storage or functions; target the path under the origin. Resolves with
    * { status, bytes, headers } for a 2xx answer, else throws a SupabaseError.
    */
   async function request(
@@ -423,6 +431,24 @@ function createSupabaseClient({
     return jsonOf('rest', answer);
   }
 
+  /**
+   * An Edge Function of the project: POST /functions/v1/<name> with json; resolves its JSON. secrets
+   * are the texts in json that no error may repeat.
+   */
+  async function invoke(name, json, { token, secrets = [] } = {}) {
+    if (typeof name !== 'string' || !FUNCTION_NAME.test(name))
+      throw new TypeError('An Edge Function name is required');
+    const { body, headers } = jsonRequest(json);
+    const answer = await request('functions', `/functions/v1/${name}`, {
+      method: 'POST',
+      body,
+      headers: { Accept: 'application/json', ...headers },
+      token,
+      secrets,
+    });
+    return jsonOf('functions', answer);
+  }
+
   /** Stores buffer as object name of the bucket (replacing it when upsert). */
   async function upload(name, buffer, { token, contentType, upsert = true } = {}) {
     if (!Buffer.isBuffer(buffer)) throw new TypeError('An upload needs binary content');
@@ -474,7 +500,7 @@ function createSupabaseClient({
     shutdown.abort();
   }
 
-  return { origin, auth, rpc, rest, upload, download, removeObjects, close };
+  return { origin, auth, rpc, rest, invoke, upload, download, removeObjects, close };
 }
 
 module.exports = {

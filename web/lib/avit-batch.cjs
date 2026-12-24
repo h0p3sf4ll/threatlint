@@ -328,7 +328,7 @@ function createAvitBatch({
     const semgrep = await semgrepVersion();
     const env = cliEnv(message);
     const instance = snowInstance(env);
-    scm = await scmCredentials();
+    scm = await scmCredentials({ work: organization });
     const setup = await missingSetup(env, scm);
     const missingSemgrepToken = setup.some(item => item.name === 'Semgrep API token');
     const missing = setup.filter(item => item.name !== 'Semgrep API token');
