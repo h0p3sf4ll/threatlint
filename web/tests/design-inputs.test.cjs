@@ -166,6 +166,24 @@ describe('design inputs: extraction', () => {
     assert.equal((await extract('handler.py', 'def handler(): pass')).kind, 'Source or text (.py)');
   });
 
+  it('reads the text of nested paragraphs once, each paragraph in its own line', async () => {
+    const box = '<w:p><w:t>Browser</w:t></w:p><w:p><w:t>API</w:t></w:p>';
+    const nested = `${'<w:p>'.repeat(190)}<w:t>${'x'.repeat(100_000)}</w:t>${'</w:p>'.repeat(190)}`;
+    for (const [body, text] of [
+      [`<w:p><w:t>Fig</w:t><w:box>${box}</w:box><w:t>ure</w:t></w:p>`, 'Figure\nBrowser\nAPI'],
+      [nested, 'x'.repeat(100_000)],
+    ]) {
+      const document = `<w:document xmlns:w="w">${body}</w:document>`;
+      const result = await extract('design.docx', makeZip({ 'word/document.xml': document }));
+      assert.equal(result.text, text);
+    }
+    const page = '<PageContents><Text>Web<cp/> tier<Text>Zone</Text></Text></PageContents>';
+    assert.equal(
+      (await extract('net.vsdx', makeZip({ 'visio/pages/page1.xml': page }))).text,
+      'Page 1:\nWeb tier\nZone',
+    );
+  });
+
   it('refuses an Office part whose inflated size is not the size the archive declares', async () => {
     const parts = { 'word/document.xml': '<w:p xmlns:w="w"><w:t>Hidden</w:t></w:p>' };
     for (const declared of [() => 0, () => 1, length => length - 1, length => length + 1])

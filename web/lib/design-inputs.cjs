@@ -271,25 +271,30 @@ function xmlText(xml) {
 
 // ── Office documents ────────────────────────────────────────────────────────
 
+/**
+ * The text of each element of this name (a paragraph), without that of the ones inside it, such as a text box's:
+ * they follow as their own, so each text is read once however deep they nest.
+ */
+function paragraphTexts(node, element, texts = [], open = -1) {
+  const name = local(node.name);
+  let at = open;
+  if (name === element) at = texts.push(node.children.length ? '' : clean(node.text)) - 1;
+  if (at >= 0 && ['t', 'Text'].includes(name) && (name !== element || node.children.length))
+    texts[at] += node.text;
+  for (const child of node.children) paragraphTexts(child, element, texts, at);
+  return texts;
+}
 const officeText = (buffer, pattern, element) =>
   zip
     .readMatching(buffer, pattern)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
-    .map(entry => {
-      const paragraphs = [];
-      walk(parseXml(entry.text), node => {
-        if (local(node.name) === element)
-          paragraphs.push(node.children.length ? textOf(node) : clean(node.text));
-      });
-      return { name: entry.name, text: paragraphs.filter(Boolean).join('\n') };
-    });
-const textOf = node => {
-  let text = '';
-  walk(node, item => {
-    if (['t', 'Text'].includes(local(item.name))) text += item.text;
-  });
-  return text.replace(/\s+/g, ' ').trim();
-};
+    .map(entry => ({
+      name: entry.name,
+      text: paragraphTexts(parseXml(entry.text), element)
+        .map(text => text.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n'),
+    }));
 
 // ── Extraction ──────────────────────────────────────────────────────────────
 

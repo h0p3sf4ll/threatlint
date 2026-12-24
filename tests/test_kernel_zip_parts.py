@@ -10,7 +10,13 @@ from contextlib import contextmanager
 import pytest
 
 from threatlint import abap_scanner, design_inputs
-from threatlint.kernel.zip_parts import PartTooLarge, column_index, elements, read_part
+from threatlint.kernel.zip_parts import (
+    MAX_DEPTH,
+    PartTooLarge,
+    column_index,
+    elements,
+    read_part,
+)
 from threatlint.sidekick import xlsx
 
 SHEET = "xl/worksheets/sheet1.xml"
@@ -99,6 +105,19 @@ def test_given_many_elements_when_read_then_memory_and_each_yielded_element_are_
         list(elements("<a><b><c/><c/></b></a>", "b", limit=2))
 
 
+@pytest.mark.parametrize("tag", ["", "row"], ids=["whole tree", "rows"])
+def test_given_nested_elements_when_read_then_a_depth_over_the_limit_is_refused_before_it_fills_memory(
+    tag,
+):
+    def nested(depth: int) -> bytes:
+        return b"<a>" * depth + b"</a>" * depth
+
+    assert len(list(elements(nested(MAX_DEPTH), tag))) == (0 if tag else 1)
+    for depth in (MAX_DEPTH + 1, 200_000):
+        with _peak_below(4 * 1024 * 1024), pytest.raises(PartTooLarge, match="too deeply"):
+            list(elements(nested(depth), tag))
+
+
 @pytest.mark.parametrize(
     ("reference", "index"),
     [("A1", 0), ("Z9", 25), ("AB7", 27), ("XFD1", 16383), ("", 0), (None, 0), ("7", 0)],
@@ -112,6 +131,30 @@ def test_given_an_office_part_with_a_false_size_when_extracted_then_the_file_is_
     path.write_bytes(_zip("word/document.xml", b"<p><t>Hidden</t></p>", declared=4).getvalue())
     with pytest.raises(
         design_inputs.DesignInputError, match="design.docx: not a valid Office file"
+    ):
+        design_inputs.extract(path)
+
+
+def test_given_nested_paragraphs_when_extracted_then_each_text_is_read_once_and_in_its_own_line(
+    tmp_path,
+):
+    path = tmp_path / "design.docx"
+    box = "<p><t>Browser</t></p><p><t>API</t></p>"
+    path.write_bytes(
+        _zip(
+            "word/document.xml", f"<d><p><t>Fig</t><box>{box}</box><t>ure</t></p></d>".encode()
+        ).getvalue()
+    )
+    assert design_inputs.extract(path).text == "Figure\nBrowser\nAPI"
+
+
+def test_given_a_document_over_the_xml_limits_when_extracted_then_the_error_says_what_to_do(
+    tmp_path,
+):
+    path = tmp_path / "design.docx"
+    path.write_bytes(_zip("word/document.xml", b"<p>" * 201 + b"</p>" * 201).getvalue())
+    with pytest.raises(
+        design_inputs.DesignInputError, match="too large to read .*; split the document"
     ):
         design_inputs.extract(path)
 

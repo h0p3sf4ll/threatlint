@@ -118,7 +118,11 @@ def _xml(text: str, name: str) -> ET.Element:
     try:
         [root] = elements(text)
         return root
-    except (ET.ParseError, PartTooLarge) as exc:
+    except PartTooLarge as exc:
+        raise DesignInputError(
+            f"{name}: too large to read ({exc}); split the document or export it as text"
+        ) from exc
+    except ET.ParseError as exc:
         raise DesignInputError(f"{name}: the XML could not be parsed ({exc})") from exc
 
 
@@ -323,6 +327,22 @@ def _labels(root: ET.Element, tags: tuple[str, ...]) -> list[str]:
 # ── Office and PDF ───────────────────────────────────────────────────────────
 
 
+def _paragraph_texts(
+    node: ET.Element, paragraph: str, text_tags: tuple[str, ...], texts: list[list[str]], at: int
+) -> list[list[str]]:
+    """The text of each paragraph, without that of the ones inside it, such as a text box's: they follow as their
+    own, so each text is read once however deep they nest. at is the paragraph that holds node, or -1."""
+    name = _local(node.tag)
+    if name == paragraph:
+        at = len(texts)
+        texts.append([])
+    if at >= 0 and name in text_tags:
+        texts[at].append(node.text or "")
+    for child in node:
+        _paragraph_texts(child, paragraph, text_tags, texts, at)
+    return texts
+
+
 def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]) -> list[str]:
     """Text of each matching part (slides, pages, the document body), paragraph by paragraph."""
     try:
@@ -349,14 +369,10 @@ def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]
             except zipfile.BadZipFile as exc:
                 raise DesignInputError(f"{path.name}: not a valid Office file") from exc
             root = _xml(part.decode("utf-8", "replace"), path.name)
-            paragraphs = [
-                "".join(
-                    node.text or "" for node in block.iter() if _local(node.tag) in text_tags
-                ).strip()
-                for block in root.iter()
-                if _local(block.tag) == paragraph
-            ]
-            texts.append("\n".join(text for text in paragraphs if text))
+            paragraphs = _paragraph_texts(root, paragraph, text_tags, [], -1)
+            texts.append(
+                "\n".join(text for parts in paragraphs if (text := "".join(parts).strip()))
+            )
         return texts
 
 

@@ -14,14 +14,16 @@ import zipfile
 from collections.abc import Iterator
 
 MAX_PART = 64 * 1024 * 1024
-MAX_ELEMENTS = 500_000  # as MAX_XML_ELEMENTS in web/lib/xml.cjs
+# As MAX_XML_ELEMENTS and MAX_XML_DEPTH in web/lib/xml.cjs.
+MAX_ELEMENTS = 500_000
+MAX_DEPTH = 200
 _CHUNK = 4 * 1024  # small, so that few finished elements wait to be dropped
 # zipfile bounds what one read inflates for these methods only; Office files use no other.
 _METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 
 
 class PartTooLarge(ValueError):
-    """A part states an inflated size, or holds more XML elements, over the limit."""
+    """A part states an inflated size, or holds more or deeper nested XML elements, over the limit."""
 
 
 def read_part(
@@ -41,7 +43,8 @@ def read_part(
 
 def elements(data: bytes | str, tag: str = "", limit: int = MAX_ELEMENTS) -> Iterator[ET.Element]:
     """Each complete element named tag, outermost ones only, or the root without a tag. The rest of the tree is
-    dropped as it is read, so memory follows the largest of them: PartTooLarge when one holds over limit elements."""
+    dropped as it is read, so memory follows the largest of them: PartTooLarge when one holds over limit elements,
+    or when any element, collected or not, is nested over MAX_DEPTH deep."""
     parser = ET.XMLPullParser(("start", "end"))
     open_elements: list[ET.Element] = []
     depth = count = 0  # where the element being collected starts, and its elements so far
@@ -53,6 +56,8 @@ def elements(data: bytes | str, tag: str = "", limit: int = MAX_ELEMENTS) -> Ite
         for event, element in parser.read_events():
             if event == "start":
                 open_elements.append(element)
+                if len(open_elements) > MAX_DEPTH:
+                    raise PartTooLarge("The XML nests its elements too deeply")
                 if not depth and element.tag == (tag or element.tag):
                     depth, count = len(open_elements), 0
                 count += 1
