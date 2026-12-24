@@ -19,6 +19,7 @@
 
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const zlib = require('node:zlib');
 const { HttpError } = require('./http.cjs');
 const { parseXml } = require('./xml.cjs');
@@ -30,6 +31,8 @@ const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 25 * 1024 * 1024;
 // All compressed pages of one draw.io file together, inflated: the total an Office document may have too.
 const MAX_PAGES_TOTAL = 64 * 1024 * 1024;
+// XML elements in all files of one request together, each part and draw.io page included. parseXml bounds each of them.
+const MAX_REQUEST_ELEMENTS = 2_000_000;
 // Characters of all draw.io pages, or of all Threat Dragon diagrams, together: each flow repeats the labels of both its
 // ends. A model reads the first DOCUMENT_CHARS of them.
 const MAX_DIAGRAM_TEXT = 16 * 1024 * 1024;
@@ -103,6 +106,11 @@ function withoutScripts(html) {
   }
   return text + html.slice(at);
 }
+/** parseXml for documents that share the element budget of one request. */
+const xmlReader =
+  (budget = { elements: MAX_REQUEST_ELEMENTS }) =>
+  text =>
+    parseXml(text, undefined, budget);
 const walk = (node, visit) => {
   visit(node);
   for (const child of node.children) walk(child, visit);
@@ -129,7 +137,7 @@ function inflatePage(text, limit) {
  * draw.io stores each page either as plain XML or as base64(deflateRaw(encodeURIComponent(xml))). Pages are read one
  * at a time, so only one inflated page and its XML tree are in memory.
  */
-function* drawioPages(root) {
+function* drawioPages(root, readXml = xmlReader()) {
   let count = 0,
     left = MAX_PAGES_TOTAL;
   if (root.name === 'mxGraphModel') yield { name: `Page ${++count}`, model: root };
@@ -139,7 +147,7 @@ function* drawioPages(root) {
     if (!model && diagram.text.trim()) {
       const encoded = inflatePage(diagram.text.trim(), Math.min(MAX_FILE, left));
       left -= encoded.length;
-      model = parseXml(decodeURIComponent(encoded));
+      model = readXml(decodeURIComponent(encoded));
     }
     if (model) {
       count += 1;
@@ -295,9 +303,9 @@ function openApi(spec) {
   return lines.join('\n');
 }
 
-function svgLabels(xml) {
+function svgLabels(root) {
   const labels = [];
-  walk(parseXml(xml), node => {
+  walk(root, node => {
     if (['text', 'tspan', 'title', 'desc'].includes(local(node.name)) && node.text.trim())
       labels.push(clean(node.text));
   });
@@ -305,9 +313,9 @@ function svgLabels(xml) {
 }
 
 /** Readable text values of any XML (Threat Modeling Tool .tm7, other tool exports). */
-function xmlText(xml) {
+function xmlText(root) {
   const values = [];
-  walk(parseXml(xml), node => {
+  walk(root, node => {
     const text = clean(node.text);
     if (text && /[A-Za-z]{2}/.test(text) && text.length < 500) values.push(text);
   });
@@ -329,13 +337,13 @@ function paragraphTexts(node, element, texts = [], open = -1) {
   for (const child of node.children) paragraphTexts(child, element, texts, at);
   return texts;
 }
-const officeText = (buffer, pattern, element) =>
+const officeText = (buffer, pattern, element, readXml) =>
   zip
     .readMatching(buffer, pattern)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
     .map(entry => ({
       name: entry.name,
-      text: paragraphTexts(parseXml(entry.text), element)
+      text: paragraphTexts(readXml(entry.text), element)
         .map(text => text.replace(/\s+/g, ' ').trim())
         .filter(Boolean)
         .join('\n'),
@@ -344,7 +352,7 @@ const officeText = (buffer, pattern, element) =>
 // ── Extraction ──────────────────────────────────────────────────────────────
 
 /** { kind, text } or { kind, image } for one file; throws HttpError when it cannot be used. */
-async function extract(name, buffer) {
+async function extract(name, buffer, readXml = xmlReader()) {
   const ext = path.extname(name).toLowerCase();
   if (IMAGE_TYPES[ext]) {
     if (buffer.length > MAX_IMAGE)
@@ -367,21 +375,21 @@ async function extract(name, buffer) {
   if (ext === '.docx')
     return {
       kind: 'Word document',
-      text: officeText(buffer, /^word\/document\.xml$/, 'p')
+      text: officeText(buffer, /^word\/document\.xml$/, 'p', readXml)
         .map(part => part.text)
         .join('\n'),
     };
   if (ext === '.pptx')
     return {
       kind: 'PowerPoint deck',
-      text: officeText(buffer, /^ppt\/slides\/slide\d+\.xml$/, 'p')
+      text: officeText(buffer, /^ppt\/slides\/slide\d+\.xml$/, 'p', readXml)
         .map((part, index) => `Slide ${index + 1}:\n${part.text}`)
         .join('\n\n'),
     };
   if (ext === '.vsdx')
     return {
       kind: 'Visio diagram',
-      text: officeText(buffer, /^visio\/pages\/page\d+\.xml$/, 'Text')
+      text: officeText(buffer, /^visio\/pages\/page\d+\.xml$/, 'Text', readXml)
         .map((part, index) => `Page ${index + 1}:\n${part.text}`)
         .join('\n\n'),
     };
@@ -394,15 +402,16 @@ async function extract(name, buffer) {
   if (ext === '.drawio' || trimmed.startsWith('<mxfile') || trimmed.startsWith('<mxGraphModel')) {
     const pages = [];
     const kept = linesWithin(MAX_DIAGRAM_TEXT);
-    for (const page of drawioPages(parseXml(text))) pages.push(drawioPage(page, kept));
+    for (const page of drawioPages(readXml(text), readXml)) pages.push(drawioPage(page, kept));
     return {
       kind: 'draw.io diagram',
       text: pages.join('\n\n') || 'The diagram has no labelled shapes.',
     };
   }
   if (ext === '.svg' || trimmed.startsWith('<svg'))
-    return { kind: 'SVG diagram', text: svgLabels(text) };
-  if (ext === '.tm7') return { kind: 'Microsoft Threat Modeling Tool model', text: xmlText(text) };
+    return { kind: 'SVG diagram', text: svgLabels(readXml(text)) };
+  if (ext === '.tm7')
+    return { kind: 'Microsoft Threat Modeling Tool model', text: xmlText(readXml(text)) };
   if (DIAGRAM_SOURCE[ext]) return { kind: `${DIAGRAM_SOURCE[ext]} diagram source`, text };
   if (ext === '.json' || trimmed.startsWith('{')) {
     let value = null;
@@ -421,12 +430,12 @@ async function extract(name, buffer) {
     return { kind: 'API specification (YAML)', text };
   if (ext === '.html' || ext === '.htm')
     return { kind: 'Web page', text: clean(withoutScripts(text)) };
-  if (ext === '.xml') return { kind: 'XML', text: xmlText(text) };
+  if (ext === '.xml') return { kind: 'XML', text: xmlText(readXml(text)) };
   return { kind: TEXT_KINDS[ext] || (ext ? `Source or text (${ext})` : 'Text'), text };
 }
 
 /** Validates and extracts a set of uploads into a bundle: documents (text) and images, with limits disclosed. */
-async function buildBundle(files) {
+async function buildBundle(files, maxElements = MAX_REQUEST_ELEMENTS) {
   if (!Array.isArray(files) || !files.length) fail('Add at least one design input');
   if (files.length > MAX_FILES) fail(`Add at most ${MAX_FILES} design inputs per review`);
   if (files.some(file => !file || typeof file !== 'object' || !Buffer.isBuffer(file.content)))
@@ -437,8 +446,10 @@ async function buildBundle(files) {
     images = [],
     summary = [],
     names = new Set();
+  const readXml = xmlReader({ elements: maxElements });
   let budget = TOTAL_CHARS;
   for (const file of files) {
+    await nextTurn(); // other requests are answered between two files
     const name =
       path
         .basename(String(file.name || 'design-input'))
@@ -451,7 +462,7 @@ async function buildBundle(files) {
     names.add(name);
     if (!Buffer.isBuffer(file.content) || !file.content.length) fail(`${name} is empty`);
     if (file.content.length > MAX_FILE) fail(`${name} exceeds ${MAX_FILE / 1024 / 1024} MB`, 413);
-    const extracted = await extract(name, file.content);
+    const extracted = await extract(name, file.content, readXml);
     const sha256 = crypto.createHash('sha256').update(file.content).digest('hex');
     if (extracted.image) {
       if (images.length >= MAX_IMAGES) fail(`Add at most ${MAX_IMAGES} images`);
@@ -461,7 +472,7 @@ async function buildBundle(files) {
     }
     const full = extracted.text.trim();
     const limit = Math.max(0, Math.min(DOCUMENT_CHARS, budget));
-    const text = full.slice(0, limit);
+    const text = structuredClone(full.slice(0, limit)); // a slice alone would keep the full text in memory
     budget -= text.length;
     documents.push({
       name,

@@ -111,9 +111,11 @@ function parseTag(raw, names) {
 
 /**
  * A DOM of { name, attrs, children, text }; rejects any <!DOCTYPE>/<!ENTITY> markup before doing anything else, and
- * over `limit` elements or ATTRIBUTES_PER_ELEMENT times as many attributes.
+ * over `limit` elements or ATTRIBUTES_PER_ELEMENT times as many attributes. A caller that reads many documents passes
+ * the same `budget`, whose elements all of them share.
  */
-function parseXml(text, limit = MAX_XML_ELEMENTS) {
+function parseXml(text, limit = MAX_XML_ELEMENTS, budget = { elements: limit }) {
+  limit = Math.min(limit, budget.elements);
   const documentNode = { name: '#document', attrs: {}, children: [], text: '' };
   const stack = [documentNode];
   const top = () => stack[stack.length - 1];
@@ -180,6 +182,7 @@ function parseXml(text, limit = MAX_XML_ELEMENTS) {
   }
   if (stack.length !== 1) xmlFail(`<${top().name}> is not closed`);
   if (!documentNode.children.length) xmlFail('no root element');
+  budget.elements -= Math.max(elements, Math.ceil(attributes / ATTRIBUTES_PER_ELEMENT));
   return documentNode.children[0];
 }
 

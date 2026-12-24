@@ -290,6 +290,36 @@ describe('design inputs: bundles and prompts', () => {
     );
   });
 
+  const slide = '<a><p><t>Hi</t></p></a>';
+  const packed = zlib.deflateRawSync(DRAWIO_MODEL).toString('base64');
+  for (const [name, elements, files] of [
+    ['files', 6, [file('a.xml', slide), file('b.svg', slide)]],
+    [
+      'the parts of an Office file',
+      6,
+      [file('a.pptx', makeZip({ 'ppt/slides/slide1.xml': slide, 'ppt/slides/slide2.xml': slide }))],
+    ],
+    [
+      'the pages of a draw.io file',
+      21,
+      [file('a.drawio', `<mxfile>${`<diagram>${packed}</diagram>`.repeat(2)}</mxfile>`)],
+    ],
+  ])
+    it(`limits the XML elements that ${name} have together`, async () => {
+      assert.equal((await design.buildBundle(files, elements)).documents.length, files.length);
+      await assert.rejects(
+        () => design.buildBundle(files, elements - 1),
+        /too many elements or attributes/,
+      );
+    });
+
+  it('answers other requests between two files', async () => {
+    let answered = false;
+    setImmediate(() => (answered = true));
+    await design.buildBundle([file('a.md', 'a'), file('b.md', 'b')]);
+    assert.ok(answered);
+  });
+
   it('stores immutable evidence and a content digest without exposing the stored manifest for mutation', async () => {
     const crypto = require('node:crypto');
     const store = design.createDesignInputs({ now: () => 100, ttlMs: 1000 });
