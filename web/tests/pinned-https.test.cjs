@@ -192,20 +192,34 @@ describe('Feature: Custom hosts are reached only through the DNS pin', () => {
 
 describe('Feature: a hosted worker reaches the model server a user typed only through the DNS pin', () => {
   const WORKER = { THREATLINT_PROFILE_WORKER: '1' };
+  const OPTED_IN = { ...WORKER, THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: '1' };
   const MODELS = 'https://models.example.com/v1/models';
   for (const [where, env, url, address, outcome] of [
     ['desktop', {}, MODELS, '10.0.0.5', 'fetch'],
     ['a worker', WORKER, 'http://localhost:1234/v1/models', '127.0.0.1', 'fetch'],
+    ['a worker with the operator opt-in', OPTED_IN, MODELS, '10.0.0.5', 'pinned'],
     [
       'a worker with the operator opt-in',
-      { ...WORKER, THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: '1' },
-      MODELS,
-      '10.0.0.5',
+      OPTED_IN,
+      'https://localhost:1234/v1/models',
+      '127.0.0.1',
       'fetch',
     ],
     ['a worker', WORKER, MODELS, '140.82.112.4', 'pinned'],
     ['a worker', WORKER, MODELS, '10.0.0.5', /private network address/],
     ['a worker', WORKER, MODELS, '169.254.169.254', /cannot be reached at this address/],
+    // The opt-in is for private networks only: a reserved address stays refused, as a name or as a literal.
+    ...[
+      [MODELS, '127.0.0.1'],
+      ['https://169.254.169.254/v1/models', '169.254.169.254'],
+      ['https://[fe80::1]/v1/models', 'fe80::1'],
+    ].map(([url, address]) => [
+      'a worker with the operator opt-in',
+      OPTED_IN,
+      url,
+      address,
+      /cannot be reached at this address/,
+    ]),
   ])
     it(`Scenario: Given ${where} and ${new URL(url).host} at ${address}, when it is asked, then ${outcome instanceof RegExp ? 'it is refused before any request' : `the request goes through ${outcome}`}`, async t => {
       const requests = fakeHttps(t);
@@ -216,7 +230,7 @@ describe('Feature: a hosted worker reaches the model server a user typed only th
         {
           env,
           fetchImpl: async () => (direct++, new Response('{}')),
-          lookup: async () => [{ address, family: 4 }],
+          lookup: async () => [{ address, family: address.includes(':') ? 6 : 4 }],
         },
       );
       if (outcome instanceof RegExp) await assert.rejects(asked, outcome);
