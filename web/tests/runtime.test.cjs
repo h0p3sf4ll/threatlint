@@ -4,6 +4,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createRuntimeScanner, privateAddress, validateConfig } = require('../lib/runtime.cjs');
 const { createDemoApp } = require('../examples/demo-app.cjs');
+const { withEnvironment } = require('./helpers/fs-env.cjs');
 
 const authorization = { confirmed: true, allowPrivate: true, reason: 'owned local fixture' };
 const PATHS = ['/', '/api/health', '/api/profile', '/api/orders', '/api/admin/users', '/debug'];
@@ -74,6 +75,42 @@ describe('Runtime scanner scope and safety', () => {
     assert.equal(scan.requests[0].statusCode, null);
     assert.match(scan.requests[0].error, /private address/);
   });
+  for (const [allowed, address, outcome] of [
+    [undefined, '140.82.112.4', 'sent'],
+    [undefined, '10.1.2.3', /private address\. This deployment does not scan it/],
+    [undefined, '64:ff9b::a01:203', /private address/],
+    ['1', '10.1.2.3', 'sent'],
+    ['1', '169.254.169.254', /private address/],
+    ['1', '127.0.0.1', /private address/],
+  ])
+    it(`on a hosted worker ${allowed ? 'that allows private hosts' : 'by default'}, a scan that asks for private targets ${outcome === 'sent' ? 'reaches' : 'is refused'} ${address}`, async t => {
+      withEnvironment(t, {
+        THREATLINT_PROFILE_WORKER: '1',
+        THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: allowed,
+      });
+      const sent = [];
+      const scanner = createRuntimeScanner({
+        lookup: (_host, _options, callback) =>
+          callback(null, [{ address, family: address.includes(':') ? 6 : 4 }]),
+        request: async request => {
+          sent.push(request.address);
+          return { status: 200, headers: {}, body: '', durationMs: 1, bytes: 0 };
+        },
+      });
+      const config = { paths: ['/'], authorization, limits: { delayMs: 0 } };
+      const { id } = scanner.start({ ...config, target: 'https://app.example' });
+      const scan = await finished(scanner, id);
+      if (outcome === 'sent') assert.deepEqual(sent, [address]);
+      else {
+        assert.deepEqual(sent, []);
+        assert.match(scan.requests[0].error, outcome);
+      }
+      if (!allowed) {
+        const inside = { ...config, target: 'http://169.254.169.254' };
+        assert.throws(() => scanner.start(inside), /private or loopback\. This deployment/);
+        await assert.rejects(scanner.startBrowser(inside), /private or loopback/);
+      }
+    });
   it('validates every authentication workflow shape', () => {
     const base = { target: 'https://app.example', paths: ['/'], authorization };
     const valid = [

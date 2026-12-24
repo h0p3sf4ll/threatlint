@@ -23,12 +23,15 @@ const WORKER_TUNING = Object.freeze({ THREATLINT_REVIEW_SETS: 8, THREATLINT_REVI
 /**
  * The operator limits every worker gets, checked by the rule a worker applies: a value it would refuse throws here,
  * naming the variable, so a typo stops the gateway instead of every user's Workbench. Unset or empty ones are left
- * out, and a worker keeps its hosted defaults.
+ * out, and a worker keeps its hosted defaults. The operator's permission to reach private networks
+ * (privateHostsAllowed in pinned-https.cjs) goes with them, and only as the exact value that grants it.
  */
 function workerTuning(parent = process.env) {
   const tuning = {};
   for (const [key, maximum] of Object.entries(WORKER_TUNING))
     if (parent[key]) tuning[key] = String(environmentLimit(key, undefined, maximum, parent));
+  if (parent.THREATLINT_SCM_ALLOW_PRIVATE_HOSTS === '1')
+    tuning.THREATLINT_SCM_ALLOW_PRIVATE_HOSTS = '1';
   return tuning;
 }
 const pendingCleanup = cleanup =>

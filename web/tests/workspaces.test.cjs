@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { createWorkspaces } = require('../lib/workspaces.cjs');
 const { createStore } = require('../lib/store.cjs');
+const { withEnvironment } = require('./helpers/fs-env.cjs');
+const { gitConfig } = require('./helpers/scm-fixture.cjs');
 
 test('local workspaces normalize folders, reuse existing sessions and reject missing/file targets', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-workspaces-'));
@@ -85,3 +87,47 @@ test('failed clone cleans only its managed temporary folder and creates no works
   assert.equal(fs.existsSync(root), true);
   assert.equal(store.sessions.size, 0);
 });
+
+const WORKER = { THREATLINT_PROFILE_WORKER: '1', THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: undefined };
+const ALLOWED = { ...WORKER, THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: '1' };
+const DESKTOP = { ...WORKER, THREATLINT_PROFILE_WORKER: undefined };
+for (const [where, environment, address, outcome] of [
+  ['a hosted worker', WORKER, '140.82.112.4', 'git.example.test:8443:140.82.112.4'],
+  ['a hosted worker', WORKER, '10.0.0.5', /private network address/],
+  ['a hosted worker', WORKER, '169.254.169.254', /Clone failed/],
+  ['a hosted worker', WORKER, null, /Clone failed/],
+  ['a worker that allows private hosts', ALLOWED, '10.0.0.5', 'git.example.test:8443:10.0.0.5'],
+  ['a worker that allows private hosts', ALLOWED, '127.0.0.1', /Clone failed/],
+  ['the desktop app', DESKTOP, '10.0.0.5', undefined],
+])
+  test(`a clone on ${where} of a server at ${address} ${outcome instanceof RegExp ? 'is refused before git starts' : outcome ? 'reaches only the checked address' : "uses the computer's own git settings"}`, async t => {
+    withEnvironment(t, { ...environment, THREATLINT_TEST_INHERITED: 'yes' });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-workspace-pin-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const runs = [];
+    const workspaces = createWorkspaces({
+      store: createStore(root),
+      integrations: {
+        createRepositoryDirectory: () => fs.mkdtempSync(path.join(root, 'checkout-')),
+        execFile: async (_program, args, options) => {
+          runs.push(options.env);
+          fs.mkdirSync(args.at(-1));
+        },
+        lookup: async () => {
+          if (!address) throw new Error('ENOTFOUND');
+          return [{ address, family: 4 }];
+        },
+      },
+    });
+    const clone = workspaces.clone({ url: 'https://git.example.test:8443/org/repo.git' });
+    if (outcome instanceof RegExp) {
+      await assert.rejects(clone, outcome);
+      assert.equal(runs.length, 0);
+      return;
+    }
+    await clone;
+    const settings = gitConfig(runs[0]);
+    assert.equal(settings.get('http.curloptResolve'), outcome);
+    assert.equal(settings.get('http.followRedirects'), outcome && 'false');
+    assert.equal(runs[0].THREATLINT_TEST_INHERITED, outcome ? undefined : 'yes');
+  });

@@ -3,7 +3,8 @@
 /**
  * Cloud-only, read-only source managers. No routes, persistence, or token refresh.
  * Export: createSourceManagers({ fetch?, execFile?, lookup? }) and frozen
- * SOURCE_MANAGER_CAPABILITIES. Dependencies are trusted transport/process seams:
+ * SOURCE_MANAGER_CAPABILITIES; and pinnedGitEnvironment, the environment of a clone, which workspaces.cjs
+ * shares. Dependencies are trusted transport/process seams:
  * fetch follows the Fetch/Response contract (including a streaming body);
  * execFile and lookup accept either Node callbacks or promise-returning functions.
  * The default HTTPS transport pins validated public DNS answers without a proxy.
@@ -566,6 +567,19 @@ function pinnedResolve(host, addresses, port = 443) {
   return `${host}:${port}:${list}`;
 }
 
+/**
+ * The environment of a git clone of cloneUrl that reaches only the checked addresses (resolveHost): HTTPS alone,
+ * no redirect, no proxy and no configuration or credential of this computer; authorization is its only credential.
+ */
+function pinnedGitEnvironment(tempDir, addresses, cloneUrl, authorization) {
+  const { hostname, port } = new URL(cloneUrl);
+  // An IPv6 literal is the address itself: Git looks up no name, and curl cannot read one here.
+  const resolve = hostname.startsWith('[')
+    ? undefined
+    : pinnedResolve(hostname, addresses, Number(port) || 443);
+  return gitEnvironment(tempDir, resolve, cloneUrl, authorization);
+}
+
 function createSourceManagers(options = {}) {
   objectInput(options, [
     'fetch',
@@ -935,15 +949,13 @@ function createSourceManagers(options = {}) {
       const expectedCommit = await confirmBranch(connection, repo, branch);
       // Checked again before any name lookup or directory, so a refused clone URL causes neither.
       assertOwned(connection, repo.cloneUrl);
-      const cloneUrl = new URL(repo.cloneUrl);
-      const host = cloneUrl.hostname;
+      const host = new URL(repo.cloneUrl).hostname;
       const addresses = await deadline(connection, API_TIMEOUT_MS, signal =>
         resolveHost(lookup, host, signal, {
           allowPrivate: connection.allowPrivate,
           customHost: connection.customHost,
         }),
       );
-      const resolve = pinnedResolve(host, addresses, Number(cloneUrl.port) || 443);
       assertActive(connection);
       try {
         tempDir = await allocateDirectory('threatlint-scm-');
@@ -953,7 +965,7 @@ function createSourceManagers(options = {}) {
       const repoPath = path.join(tempDir, 'repository');
       // Git over HTTPS: a header scoped to the clone URL, never a URL credential.
       const authorization = adapter.gitAuthorization(connection);
-      const env = gitEnvironment(tempDir, resolve, repo.cloneUrl, authorization);
+      const env = pinnedGitEnvironment(tempDir, addresses, repo.cloneUrl, authorization);
       await runGit(
         connection,
         tempDir,
@@ -1070,4 +1082,4 @@ function createSourceManagers(options = {}) {
   });
 }
 
-module.exports = { createSourceManagers, SOURCE_MANAGER_CAPABILITIES };
+module.exports = { createSourceManagers, SOURCE_MANAGER_CAPABILITIES, pinnedGitEnvironment };

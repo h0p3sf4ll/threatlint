@@ -1,14 +1,40 @@
 'use strict';
 
 /** Shared workspace operations for HTTP and MCP; neither requires a browser session. */
+const { lookup: nativeLookup } = require('node:dns');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { HttpError } = require('./http.cjs');
+const { resolveHost, privateHostsAllowed } = require('./pinned-https.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
+const { pinnedGitEnvironment } = require('./scm.cjs');
 const execFileAsync = promisify(execFile);
+const CLONE_FAILED =
+  'Clone failed. Verify the HTTPS URL, network access, and existing Git credentials.';
+
+/**
+ * How git reaches the server of a typed URL, as a function from the clone's folder to its environment. On a hosted
+ * profile worker the server is checked and pinned as the source manager does it (scm.cjs), so nobody reaches the
+ * host's internal network with a clone. Elsewhere git uses this computer's own network, proxy and credentials.
+ */
+async function cloneEnvironment(url, lookup = nativeLookup) {
+  if (!process.env.THREATLINT_PROFILE_WORKER)
+    return () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' });
+  try {
+    const addresses = await resolveHost(
+      lookup,
+      url.hostname.replace(/^\[|\]$/g, ''),
+      AbortSignal.timeout(15_000),
+      { allowPrivate: privateHostsAllowed(), customHost: true },
+    );
+    return tempDir => pinnedGitEnvironment(tempDir, addresses, url.href);
+  } catch (error) {
+    throw error?.code === 'SCM_PRIVATE_HOST' ? error : new HttpError(CLONE_FAILED);
+  }
+}
 
 /** store is the one of the current scope (work-scope.cjs): a folder opened in one organization is another workspace elsewhere. */
 function createWorkspaces({ store, integrations = {} }) {
@@ -63,6 +89,7 @@ function createWorkspaces({ store, integrations = {} }) {
       )
         throw new HttpError('Invalid branch name');
       const organization = store.scope();
+      const environment = await cloneEnvironment(url, integrations.lookup);
       let tempDir;
       try {
         tempDir = (integrations.createRepositoryDirectory || createRepositoryDirectory)(
@@ -91,7 +118,7 @@ function createWorkspaces({ store, integrations = {} }) {
           {
             timeout: 300_000,
             maxBuffer: 1024 * 1024,
-            env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' },
+            env: environment(tempDir),
             windowsHide: true,
           },
         );
@@ -101,9 +128,7 @@ function createWorkspaces({ store, integrations = {} }) {
         } catch {
           /* Preserve clone failure. */
         }
-        throw new HttpError(
-          'Clone failed. Verify the HTTPS URL, network access, and existing Git credentials.',
-        );
+        throw new HttpError(CLONE_FAILED);
       }
       return { sessionId: store.create(repoPath, true, tempDir, organization), repoPath };
     },
