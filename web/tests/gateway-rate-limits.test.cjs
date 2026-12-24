@@ -10,8 +10,8 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { createRateLimiter } = require('../lib/gateway/rate-limits.cjs');
 
-function request(address = '203.0.113.1') {
-  return { socket: { remoteAddress: address } };
+function request(address = '203.0.113.1', realIp) {
+  return { socket: { remoteAddress: address }, headers: { 'x-real-ip': realIp } };
 }
 
 /** A response that records status, headers and body, and can emit finish and close. */
@@ -50,6 +50,31 @@ describe('Feature: the gateway rate limiter', () => {
     assert.equal(limiter.limit(request('203.0.113.2')), true, 'another IP has its own budget');
     assert.equal(limiter.limit(request(), 'member-search', 'profile-1'), true);
   });
+
+  const VISITOR = '198.51.100.7',
+    OTHER = '198.51.100.8';
+  for (const [name, trustProxy, first, second, separate] of [
+    [
+      'two visitors behind a trusted proxy',
+      true,
+      ['127.0.0.1', VISITOR],
+      ['127.0.0.1', OTHER],
+      true,
+    ],
+    ['one behind the proxy on ::1', true, ['::1', VISITOR], ['::ffff:127.0.0.1', VISITOR], false],
+    ['two when no proxy is trusted', false, ['127.0.0.1', VISITOR], ['127.0.0.1', OTHER], false],
+    ['one that is not the proxy', true, ['203.0.113.1', VISITOR], ['203.0.113.1', OTHER], false],
+    ['two unreadable addresses', true, ['127.0.0.1', 'a, b'], ['127.0.0.1', undefined], false],
+    ['two IPv4 visitors in IPv6 form', true, ['::1', `::ffff:${VISITOR}`], ['::1', OTHER], true],
+    ['one IPv6 network', true, ['::1', '2001:db8:1:2::1'], ['::1', '2001:DB8:1:2:ffff::9'], false],
+    ['two IPv6 networks', true, ['::1', '2001:db8:1:2::1'], ['::1', '2001:db8:1:3::1'], true],
+  ])
+    it(`Scenario: Given ${name} when the first address uses up its sign-ins then the second ${separate ? 'keeps its own' : 'has none left'}`, () => {
+      const limiter = createRateLimiter({ trustProxy });
+      for (let index = 0; index < 100; index++) limiter.limit(request(...first));
+      assert.equal(limiter.limit(request(...first)), false);
+      assert.equal(limiter.limit(request(...second)), separate);
+    });
 
   it('Scenario: Given an actor operation when it is used 100 times then only that actor and operation is refused', () => {
     const limiter = createRateLimiter();

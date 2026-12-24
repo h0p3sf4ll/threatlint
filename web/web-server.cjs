@@ -280,7 +280,9 @@ function createWebApp(options = {}) {
   app.disable('x-powered-by');
   const server = http.createServer(app);
   server.headersTimeout = 15_000;
-  const { limit, admitSignIn } = createRateLimiter();
+  const { limit, admitSignIn } = createRateLimiter({
+    trustProxy: options.trustProxy ?? process.env.THREATLINT_WEB_TRUST_PROXY === '1',
+  });
   let closing = false;
   // live-sessions.cjs and account-routes.cjs read the flag through this function, never a copy.
   const isClosing = () => closing;

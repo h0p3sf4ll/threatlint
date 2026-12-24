@@ -246,6 +246,8 @@ Auth0 controls which identities may sign in. Threatlint creates the durable prof
 
 The gateway binds to `127.0.0.1:3000` by default. Point the reverse proxy at that address and preserve the incoming Host header. The externally visible origin must match `THREATLINT_WEB_ORIGIN`, including the port when nonstandard. Forward WebSocket upgrades as well as HTTP requests. Pass the path on as the browser sent it: the gateway answers 400 to one with `..` or repeated slashes, or that hides a slash or a dot in an escape. Terminate TLS at the proxy and keep the backend listener off the public network.
 
+The gateway accepts 100 sign-in attempts per client address in 15 minutes. Behind a reverse proxy every visitor has the proxy's address, so one visitor could use up the limit for everyone. Let the proxy overwrite `X-Real-IP` with the visitor's address, as the example below does, and set `THREATLINT_WEB_TRUST_PROXY=1` in the gateway's environment. The gateway reads the header only from a proxy on its own host. Do not set it when the proxy passes on an `X-Real-IP` that the visitor sent.
+
 Two ServiceNow settings belong to the server and apply to every profile. `THREATLINT_SNOW_ISST_TABLE` names the concrete table of the Information Security tasks (ISST) that reports are uploaded to, such as `u_example_infosec_task`, for an instance on which Threatlint cannot find it by itself. `THREATLINT_SNOW_ALLOWED_HOSTS` lists, comma separated, the host names of ServiceNow instances outside `service-now.com`, such as `snow.contoso.example`. Set them in the gateway's environment: the gateway passes them on to every profile worker, in process and Docker mode alike. It passes a table name only when a worker accepts it (lowercase letters, digits and underscores, starting with a letter, and never `task`), and of the host list only the entries that are plain host names (at most 100); anything else is dropped. No ServiceNow credential is passed on: each profile keeps its own. A worker reads them when it starts, so restart the gateway after changing them.
 
 `THREATLINT_MAX_PROFILES` limits active profile workers and defaults to `8`. Workers without connected clients or background jobs are reclaimed after 15 minutes; when capacity is needed, the oldest safe idle worker can be reclaimed sooner. Named volumes and saved settings remain intact. Signing out closes that session's connections while detached jobs continue. If every slot is starting, connected, busy or cannot be checked safely, a new profile receives HTTP 503 with a 30-second retry hint. Size the limit for host resources; personal and company profiles each use their own worker.
@@ -259,6 +261,7 @@ location / {
     proxy_pass http://127.0.0.1:3000;
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_read_timeout 3600s;
