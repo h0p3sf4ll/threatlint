@@ -324,9 +324,11 @@ Until this is set up, an organization can save its connections but no tokens, pa
 3. Store it in the project, then deploy the function, both from the root of this repository, with your project's reference for `<ref>`:
 
    ```sh
-   supabase secrets set --env-file ../threatlint-credentials.env --project-ref <ref>
-   supabase functions deploy threatlint-credentials --project-ref <ref> --workdir deploy
+   supabase secrets set --env-file ../threatlint-credentials.env --remote=<ref>
+   supabase functions deploy threatlint-credentials --remote=<ref> --workdir deploy --use-api
    ```
+
+   `--use-api` bundles the function at Supabase, so you need no Docker. These are the options of CLI 3.8; an older CLI without `--remote` takes `--project-ref <ref>` instead.
 
 4. Keep the key in your password manager and delete the file. Without the key, every saved token has to be entered again.
 
