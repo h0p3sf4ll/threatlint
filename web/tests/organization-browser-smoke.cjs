@@ -10,8 +10,9 @@
  *      workspace of this computer; Integrations: a connection saved without a token, refused, looked
  *      up and removed, and a setting, each leaving the keyboard where it was; Metrics: the numbers, the
  *      file; then Beta, with its own numbers only.
- *   3. Analyst: Integrations to read only; the pages that would use a connection of Acme say that they
- *      cannot yet; signing out; a review whose results go to Acme, arrive there and are counted.
+ *   3. Analyst: Integrations to read only; the pages that would use a connection of Acme say why they
+ *      cannot, and tickets are triaged with its own; signing out; a review whose results go to Acme,
+ *      arrive there and are counted.
  *   4. Viewer: one line that says why, no control, card or form that starts, changes or deletes, nothing
  *      that loads for ever, and the server refuses a start.
  *   5. The project cannot be reached, or has no migration 0005: Metrics keeps its last numbers with
@@ -34,7 +35,8 @@ const {
   OCTOCAT,
   ALICE_GITHUB,
 } = require('./helpers/organizations-computer.cjs');
-const { ROW, codec } = require('./helpers/organization-workbench.cjs');
+const { codec } = require('./helpers/credential-service.cjs');
+const { ROW } = require('./helpers/organization-workbench.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
 
 const DAY = 86_400_000;
@@ -88,7 +90,10 @@ const finding = (severity, title) => {
   };
 };
 
-/** Three reports in Acme, one of them the octocat's, one in Beta, and three connections of Acme. */
+/**
+ * Three reports in Acme, one of them the octocat's, one in Beta, and three connections of Acme: its
+ * source has no token, and the project has no credential service, so nothing of Acme connects here.
+ */
 async function fill({ project, acme, beta }) {
   const now = Date.now();
   const publish = (person, org, title, workspace, findings) =>
@@ -104,10 +109,11 @@ async function fill({ project, acme, beta }) {
     finding('HIGH', 'Missing authorization on export'),
   ]);
   publish(ALICE_GITHUB, beta, 'Mobile review', 'beta-mobile', [finding('LOW', 'Debug logging')]);
-  const save = async (row, id = crypto.randomUUID(), from = 0) => {
+  const token = codec.seal('x', 'y');
+  const save = async (row, { id = crypto.randomUUID(), from = 0, secrets = { token } } = {}) => {
     const { status, body } = await project.call(ALICE_GITHUB, 'threatlint_save_integration', {
       ...{ p_org: acme.id, p_integration: id, p_revision: from, p_connection: row },
-      p_secrets: { token: codec.seal('x', 'y') },
+      p_secrets: secrets,
     });
     assert.equal(status, 200, JSON.stringify(body));
     return id;
@@ -120,14 +126,13 @@ async function fill({ project, acme, beta }) {
     name: 'Sonar',
     fields: { baseUrl: 'https://sonar.example.test' },
   });
-  await save({
-    ...each,
-    provider: 'azure-devops',
-    name: 'Azure',
-    fields: { organization: 'acme', signIn: 'pat' },
-  });
+  const azure = { provider: 'azure-devops', name: 'Azure' };
+  await save(
+    { ...each, ...azure, fields: { organization: 'acme', signIn: 'pat' } },
+    { secrets: {} },
+  );
   const moved = { ...ROW.fields, baseUrl: 'https://acme-tickets.atlassian.net' };
-  await save({ ...ROW, fields: moved }, jira, 1);
+  await save({ ...ROW, fields: moved }, { id: jira, from: 1 });
 }
 
 /** A page of this Workbench in a browser of its own, with what a person would see go wrong in it. */
@@ -418,9 +423,9 @@ async function analyst(browser, { harness, project, acme }) {
   assert.equal(await page.locator('#management-sync').isDisabled(), true);
   await at.go('fpreview');
   await page.locator('#triage-source').selectOption('jira');
-  await says('#unified-triage form:has(#triage-ticket-refs)', NO_TICKETS);
-  assert.doesNotMatch(await at.text('#unified-triage'), /in Settings/);
-  assert.equal(await page.getByRole('button', { name: 'Triage tickets' }).isDisabled(), true);
+  // Triage reads the tickets of Acme's own Jira.
+  await says('#unified-triage form:has(#triage-ticket-refs)', 'Results go to Acme.');
+  assert.equal(await page.getByRole('button', { name: 'Triage tickets' }).isDisabled(), false);
   await at.settings('general');
   await page.locator('#shared-library-sign-out').click({ trial: true });
   await at.go('workbench');
