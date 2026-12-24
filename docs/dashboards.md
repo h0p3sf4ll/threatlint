@@ -156,7 +156,10 @@ For a local Workbench started with `npm start` on its default port, send this la
 in the `X-Threatlint-Launch` header. `npm start` writes it to `launch-secret` in its data folder
 (`$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`), readable only by you, with the port it
 listens on in `launch-port` beside it, and removes both when it stops; each start makes a new
-secret, so read the file again after a restart. Send the secret only to that port:
+secret, so read the file again after a restart. On Windows, when the data folder is outside your
+user profile or reached by a link, both files are in a folder of your profile that `npm start` names
+(see [A data folder outside your Windows profile](workbench.md#a-data-folder-outside-your-windows-profile)).
+Send the secret only to that port:
 
 ```bash
 LAUNCH="X-Threatlint-Launch: $(cat ~/.threatlint/workbench/launch-secret)"

@@ -13,6 +13,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const http = require('node:http');
 const { describe, it } = require('node:test');
+const { profileEnvironment } = require('./helpers/fs-env.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
@@ -843,7 +844,7 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
   async function listener(t, answer = () => ({})) {
     const requests = [];
     const server = http.createServer((req, res) => {
-      requests.push({ url: req.url, launch: req.headers['x-threatlint-launch'] ?? null });
+      requests.push({ method: req.method, url: req.url, headers: req.headers });
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(answer()));
     });
@@ -880,6 +881,47 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
     });
   }
 
+  it(
+    'Scenario: Given npm start with a data folder outside the Windows profile, when Open Workbench runs, then it opens a launch link, and the launch files are in the profile, never in the data folder, and npm start says so and names the open folders',
+    { skip: process.platform !== 'win32' && 'Windows only: elsewhere the file modes do this' },
+    async t => {
+      const profile = temporary(t);
+      const said = t.mock.method(console, 'log', () => {});
+      const named = t.mock.method(console, 'error', () => {});
+      const harness = await startWorkbench(t, { env: profileEnvironment(profile) });
+      harness.workbench.enableLaunchTokens();
+      const launch = path.join(profile, '.threatlint', 'launch');
+      const [name] = fs.readdirSync(launch);
+      const folder = path.join(launch, name);
+      assert.deepEqual(fs.readdirSync(folder), [PORT_FILE, SECRET_FILE]);
+      assert.deepEqual(
+        fs.readdirSync(harness.storage).filter(file => file.startsWith('launch-')),
+        [],
+      );
+      assert.deepEqual(
+        said.mock.calls.map(call => call.arguments),
+        [
+          [
+            `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${harness.storage} is outside your Windows profile or reached by a link.`,
+          ],
+        ],
+      );
+      assert.deepEqual(
+        named.mock.calls.map(
+          call => /may be able to open (.+?), where/.exec(call.arguments[0])?.[1],
+        ),
+        [harness.storage, process.env.THREATLINT_HOME],
+      );
+      const state = extensionState({ stateDir: harness.storage });
+      state.settings.workbenchUrl = harness.base;
+      const { commands } = loadExtension(t, state);
+      await commands.get('threatlint.openWorkbench')();
+      assert.ok(opened(state)[0].startsWith(`${harness.base}/#launch=`));
+      await harness.workbench.close();
+      assert.deepEqual(fs.readdirSync(folder), []);
+    },
+  );
+
   it("Scenario: Given npm start started again (the saved secret is not this launch's), when Open Workbench runs, then the configured URL opens as given", async t => {
     const { port, data } = await npmStart(t);
     fs.writeFileSync(path.join(data, SECRET_FILE), 'A'.repeat(43));
@@ -905,6 +947,28 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
     await commands.get('threatlint.openWorkbench')();
 
     assert.deepEqual(other.requests, []);
+    assert.deepEqual(opened(state), [configured]);
+  });
+
+  it('Scenario: Given the recorded port changed to that of some other program, which the configured URL names, when Open Workbench runs, then that program is sent neither the secret nor anything the Workbench accepts, and the URL opens as given', async t => {
+    // Another account that may write in the data folder can change launch-port.
+    const { harness, data } = await npmStart(t);
+    const other = await listener(t);
+    fs.writeFileSync(path.join(data, PORT_FILE), String(other.port));
+    const configured = `http://127.0.0.1:${other.port}/`;
+    const state = extensionState({ stateDir: 'harness' });
+    state.settings.workbenchUrl = configured;
+    const { commands } = loadExtension(t, state);
+
+    await commands.get('threatlint.openWorkbench')();
+
+    assert.equal(other.requests.length, 1);
+    const [{ method, url, headers }] = other.requests;
+    const secret = fs.readFileSync(path.join(data, SECRET_FILE), 'utf8');
+    assert.equal(JSON.stringify(headers).includes(secret), false, 'the secret is not sent');
+    const { host: _host, ...passedOn } = headers;
+    const answer = await fetch(`${harness.base}${url}`, { method, headers: passedOn, body: '{}' });
+    assert.equal(answer.status, 403);
     assert.deepEqual(opened(state), [configured]);
   });
 

@@ -66,7 +66,7 @@ threatlint gitlab status          # saved instances; never prints a token
 threatlint gitlab logout --base-url https://git.example.com/gitlab
 ```
 
-Each token is validated before it's saved, and one token is kept per instance. Tokens go to the OS credential store when `keyring` is installed, otherwise to `gitlab.json` in `THREATLINT_HOME` (default `~/.threatlint`), which only you can read, with the token encrypted (see [Secrets at rest](workbench.md#secrets-at-rest)). In CI, `THREATLINT_GITLAB_TOKEN` takes precedence for the instance named by `THREATLINT_GITLAB_URL` (GitLab.com when unset); it is never sent to another instance. `threatlint gitlab logout` without `--base-url` removes every saved instance.
+Each token is validated before it's saved, and one token is kept per instance. Tokens go to the OS credential store when `keyring` is installed, otherwise to `gitlab.json` in `THREATLINT_HOME` (default `~/.threatlint`), which only you can read ([on Windows](workbench.md#a-data-folder-outside-your-windows-profile), in your user profile or a folder that you close), with the token encrypted (see [Secrets at rest](workbench.md#secrets-at-rest)). In CI, `THREATLINT_GITLAB_TOKEN` takes precedence for the instance named by `THREATLINT_GITLAB_URL` (GitLab.com when unset); it is never sent to another instance. `threatlint gitlab logout` without `--base-url` removes every saved instance.
 
 ## \*-Shell scans
 

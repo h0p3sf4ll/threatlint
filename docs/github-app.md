@@ -103,7 +103,8 @@ Copilot **model** authentication is separate; see [Workbench model settings](wor
 {"appId":"APP_ID","installationId":"INSTALLATION_ID","privateKeyFile":"/absolute/path/my-app.pem","apiUrl":"https://api.github.com"}
 ```
 
-`THREATLINT_HOME` relocates the file. POSIX permissions are `0600`; use appropriate Windows ACLs.
+`THREATLINT_HOME` relocates the file. Only you can read it; on Windows, see
+[A data folder outside your Windows profile](workbench.md#a-data-folder-outside-your-windows-profile).
 Environment overrides are field-by-field: `THREATLINT_GITHUB_APP_ID`,
 `THREATLINT_GITHUB_APP_INSTALLATION_ID`, `THREATLINT_GITHUB_APP_PRIVATE_KEY_FILE`,
 `THREATLINT_GITHUB_API_URL`.

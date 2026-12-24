@@ -126,15 +126,16 @@ function validateBaseUrl(value) {
 }
 
 /**
- * fetch for the model server a user typed (validateBaseUrl). Where private networks are refused (a hosted
- * profile worker, pinned-https.cjs), a server that is not on loopback is reached through the DNS pin, so
- * nobody reaches the host's internal network with it.
+ * fetch for the model server a user typed (validateBaseUrl). On a hosted profile worker a server that is not
+ * named as loopback is reached through the DNS pin (pinned-https.cjs), so nobody reaches the host's internal
+ * network with it. The operator's opt-in (privateHostsAllowed) lets the pin reach private networks; reserved
+ * addresses stay refused. Elsewhere it is a plain fetch.
  */
 async function modelServerFetch(url, init, { env = process.env, fetchImpl = fetch, lookup } = {}) {
-  if (privateHostsAllowed({ env }) || LOOPBACK_HOSTS.has(new URL(url).hostname))
+  if (!env.THREATLINT_PROFILE_WORKER || LOOPBACK_HOSTS.has(new URL(url).hostname))
     return fetchImpl(url, init);
   try {
-    return await pinnedFetch(url, init, { lookup });
+    return await pinnedFetch(url, init, { lookup, allowPrivate: privateHostsAllowed({ env }) });
   } catch (error) {
     if (error?.code === 'SCM_PROVIDER_FAILED')
       throw new Error('The model server cannot be reached at this address');

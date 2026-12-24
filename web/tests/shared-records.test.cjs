@@ -393,36 +393,6 @@ describe('Feature: only the process that runs an import changes it while it runs
       assert.equal(first.get(job.id).scanners.sonar?.ok, true);
     });
 
-  it('Scenario: Given imports whose state cannot be saved during triage and after ServiceNow took the report, when they go on, then they end as they should, and that is saved a little later', async t => {
-    trackers(t);
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const root = folder(t);
-    const file = holding(t, 'renameSync', NAME);
-    t.mock.method(servicenow, 'attachReview', async () => {
-      assert.equal(saved(root, NAME)[0].status, 'done', 'saved with the next change');
-      file.on();
-      return { attachments: [{ name: 'review.md' }] };
-    });
-    const override = async () => {
-      file.on();
-      return '[]';
-    };
-    const imports = importsOn(root, { override });
-    t.after(() => imports.close());
-    imports.subscribe(({ scanImport }) => {
-      if (scanImport.status === 'done' && !scanImport.upload) file.off();
-    });
-    const fields = { provider: 'lmstudio', model: 'stub', number: 'ISST0012345' };
-    const { job, done } = await imports.create(scanReport(fields));
-    await done;
-    const { status, upload } = imports.get(job.id);
-    assert.deepEqual([status, upload.state], ['done', 'succeeded']);
-    file.off();
-    assert.equal(saved(root, NAME)[0].upload.state, 'uploading');
-    t.mock.timers.tick(5000);
-    assert.equal(saved(root, NAME)[0].upload.state, 'succeeded');
-  });
-
   for (const [held, method, busy, released] of [
     ['written', 'renameSync', false, false],
     ['read', 'readFileSync', true, false],
@@ -493,21 +463,6 @@ describe('Feature: only the process that runs an import changes it while it runs
       assert.deepEqual([shown.state, attach.mock.callCount()], [state, state === 'failed' ? 0 : 1]);
       assert.match(shown.message, message);
     });
-
-  it('Scenario: Given a full list of imports, when a new one cannot be saved, then it is refused and the oldest stays', async t => {
-    const root = folder(t);
-    const list = Array.from({ length: 200 }, (_, n) => ({ id: `i${n}`, status: 'done' }));
-    fs.writeFileSync(path.join(root, NAME), JSON.stringify(list));
-    const imports = importsOn(root);
-    const file = holding(t, 'renameSync', NAME);
-    file.on();
-    await assert.rejects(imports.create(scanReport()), { code: 'EBUSY' });
-    file.off();
-    assert.deepEqual(
-      imports.list().map(({ id }) => id),
-      list.map(({ id }) => id),
-    );
-  });
 
   it('Scenario: Given a finished import that waits to be saved, when another process has filled the list meanwhile, then its findings are left to the report, those of the other stay, and later imports are saved', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });

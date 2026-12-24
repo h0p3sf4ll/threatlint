@@ -637,7 +637,9 @@ A running Workbench server exposes `POST /api/mcp` using stateless Streamable HT
 responses. Local servers retain loopback, host, and same-origin checks, and answer only requests
 that carry this launch's secret: a local HTTP client sends the header `X-Threatlint-Launch` with
 the contents of `launch-secret` in the `npm start` data folder (`$THREATLINT_STATE_DIR`, or
-`~/.threatlint/workbench`), which changes at every start. The desktop app's Workbench answers
+`~/.threatlint/workbench`; on Windows, for a data folder outside your user profile or reached by a
+link, [the folder that `npm start` names](workbench.md#a-data-folder-outside-your-windows-profile)),
+which changes at every start. The desktop app's Workbench answers
 only its own window and the [stdio server](#with-the-threatlint-app-running), so point a local
 client at `npm start` or use stdio. Hosted servers retain Auth0 session and profile
 authorization. HTTP clients need an authorized existing session

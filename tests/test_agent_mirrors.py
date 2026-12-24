@@ -68,6 +68,7 @@ GITHUB_OWN_SCRIPTS = {
     "create_issues.py",
     "main-release-notes.cjs",
     "post_pr_comment.py",
+    "security_gate.py",
     "to_sarif.py",
 }
 
