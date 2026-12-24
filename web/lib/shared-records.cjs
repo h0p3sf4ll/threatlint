@@ -13,6 +13,7 @@
  * A record that a process works on for some time names it as its owner (createOwner()). Only that one
  * changes the record until the work ends, or until it is gone (isGone()): after a crash.
  */
+const { constants } = require('node:buffer');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -102,11 +103,18 @@ function mergeRecords(
 /**
  * The file, or null for a Workbench that keeps nothing on disk. isValid(record): what is no record of
  * this file is left out. savedForm(record): how it is written now, so that one from an earlier version
- * does not count as changed. together(ours, theirs, base) and isOwn(record) as above.
+ * does not count as changed. together(ours, theirs, base) and isOwn(record) as above. limit: the bytes the
+ * file may have, which are those of the longest text that can be read again.
  */
 function createRecordFile(
   file,
-  { isValid = record => record?.id, savedForm = record => record, together, isOwn } = {},
+  {
+    isValid = record => record?.id,
+    savedForm = record => record,
+    together,
+    isOwn,
+    limit = constants.MAX_STRING_LENGTH,
+  } = {},
 ) {
   const recordsIn = found => JSON.parse(found).filter(isValid).map(savedForm);
   let text = '[]';
@@ -141,36 +149,51 @@ function createRecordFile(
     return mergeRecords(base, listed(), theirs, { together, isOwn });
   }
 
+  /** Makes records (id -> record) the merged ones. Answers those that are new or not as they were. */
+  function take(records, merged) {
+    const taken = [];
+    const kept = keyed(merged, ({ id }) => id);
+    for (const id of [...records.keys()]) if (!kept.has(id)) records.delete(id);
+    // Into the same object: work that runs holds it.
+    for (const [id, record] of kept) {
+      const held = records.get(id);
+      if (held === record) continue;
+      if (!held) records.set(id, record);
+      else {
+        for (const key of Object.keys(savedForm(held))) if (!(key in record)) delete held[key];
+        Object.assign(held, record);
+      }
+      taken.push(records.get(id));
+    }
+    return taken;
+  }
+
   return {
     /** The records of the file; throws when it cannot be read. */
     read,
+    /** The records of the file as it was last read or written here. */
+    last: () => recordsIn(text),
     /**
      * Takes over into records (id -> record) what another process wrote; listed() is what is saved.
      * Answers the records that are new or not as they were, or null when nobody wrote.
      */
     refresh(records, listed = () => [...records.values()]) {
       const merged = file && changed(listed);
-      if (!merged) return null;
-      const taken = [];
-      const kept = keyed(merged, ({ id }) => id);
-      for (const id of [...records.keys()]) if (!kept.has(id)) records.delete(id);
-      // Into the same object: work that runs holds it.
-      for (const [id, record] of kept) {
-        const held = records.get(id);
-        if (held === record) continue;
-        if (!held) records.set(id, record);
-        else {
-          for (const key of Object.keys(savedForm(held))) if (!(key in record)) delete held[key];
-          Object.assign(held, record);
-        }
-        taken.push(records.get(id));
-      }
-      return taken;
+      return merged ? take(records, merged) : null;
     },
-    /** Writes the file whole; throws when it cannot be written, or refresh() could not read it. */
+    /** Gives up what this process changed in records since it last read or wrote the file. */
+    reset(records, listed = () => [...records.values()]) {
+      take(records, mergeRecords(listed(), listed(), recordsIn(text)));
+    },
+    /**
+     * Writes the file whole; throws when it cannot be written, or refresh() could not read it. A RangeError
+     * says that the list is too long, which it stays until the caller takes something out of it.
+     */
     save(records) {
+      const next = JSON.stringify(records, null, 2); // a RangeError when it is too long for one text
+      // Neither could a file with more bytes be read again.
+      if (Buffer.byteLength(next) > limit) throw new RangeError('Invalid string length');
       if (unread) throw unread;
-      const next = JSON.stringify(records, null, 2);
       writeFileAtomic(file, next, { ifModeRefused: 'continue' });
       [text, version] = [next, versionOf(file)];
     },

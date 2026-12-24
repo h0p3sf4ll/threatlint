@@ -167,6 +167,21 @@ describe('Scan report parsing', () => {
       text: 'x & y<z>',
     });
   });
+  it('bounds the elements, the attributes and the different names of XML', () => {
+    const list = (count, item) => Array.from({ length: count }, (_, n) => item(n)).join('');
+    const tag = count => `<a${list(count, n => ` n${n}=">"`)}/>`;
+    const names = count => `<a><b/>${list(count, n => (n % 2 ? `<n${n}/>` : `<b n${n}=""/>`))}</a>`;
+    const four = ' c="" d="" e="" f=""';
+    for (const [allowed, refused, limit] of [
+      ['<a><b/></a>', '<a><b/><b/></a>', 2],
+      [`<a${four}><b${four}/></a>`, `<a${four}><b${four} f=""/></a>`, 2],
+      [tag(1000), tag(1001)],
+      [names(9998), names(9999)],
+    ]) {
+      assert.equal(scan.parseXml(allowed, limit).name, 'a');
+      assert.throws(() => scan.parseXml(refused, limit), /too many elements or attributes/);
+    }
+  });
   it('normalises Invicti XML findings', async () => {
     const parsed = await scan.parseScanReport(fixture('invicti.xml'));
     assert.equal(parsed.host, 'shop.example.test');

@@ -32,6 +32,11 @@ const NESTED = [
   'zeta/omega.md',
 ];
 
+const NO_MATCHES = '(no matches within the 20,000-file inventory limit)';
+const TOO_LONG = 'Error: the glob pattern takes too long to match; use a simpler one';
+// From seven braces (128 rows) on, too many extglobs for minimatch to merge the rows into one.
+const unmergedRows = braces => `*!(*!(${'?'.repeat(16)}))[^a]${'{a,?}'.repeat(braces)}`;
+
 describe('Feature: the asynchronous inventory walk', () => {
   it('Scenario: Given nested directories, when walkFilesAsync runs with limits 3, 5 and 20,000, then it equals walkFiles', async t => {
     const root = repository(t, NESTED);
@@ -91,4 +96,68 @@ describe('Feature: the asynchronous inventory walk', () => {
     assert.equal(order[0], 'immediate');
     assert.equal(output, tools.walkFiles(root).join('\n'));
   });
+
+  // Each took over 10 seconds, or ended the process out of memory, before the pattern was compiled
+  // once, a pattern of many rows was matched a row at a time and minimatch bounded one test.
+  for (const { shape, pattern, files, answers } of [
+    {
+      shape: 'nested negations and long file names',
+      pattern: `**/*!(*!(*!(${'?'.repeat(128)})))`,
+      files: ['a', 'b'].map(letter => letter.repeat(203)),
+      answers: ['Tool error: pattern is too complex to match'],
+    },
+    {
+      shape: 'braces that expand to many patterns and 60 files',
+      pattern: `${'{a,b}'.repeat(98)}c`,
+      files: Array.from({ length: 60 }, (_, index) => `f${index}.js`),
+      answers: [NO_MATCHES],
+    },
+    {
+      shape: 'braces that repeat a nested negation 8,192 times and one file',
+      pattern: unmergedRows(13),
+      files: ['b'.repeat(60)],
+      // About two seconds of matching; a slow computer reaches the time limit first.
+      answers: [NO_MATCHES, TOO_LONG],
+    },
+  ])
+    it(`Scenario: Given ${shape}, when Glob runs, then it answers within 10 seconds`, async t => {
+      const root = repository(t, files);
+      const started = performance.now();
+      const answer = await tools.executeTool('Glob', { pattern }, root);
+      assert.ok(answers.includes(answer), answer);
+      assert.ok(performance.now() - started < 10_000);
+    });
+
+  for (const { shape, pattern, count } of [
+    { shape: 'ten files and one row', pattern: '*.js', count: 10 },
+    { shape: 'one file and 128 rows', pattern: unmergedRows(7), count: 1 },
+  ])
+    it(`Scenario: Given ${shape} that take one second a match, when Glob runs, then it lets the event loop run after each match and stops after five seconds`, async t => {
+      const root = repository(
+        t,
+        Array.from({ length: count }, (_, index) => `f${index}.js`),
+      );
+      let clock = 0;
+      t.mock.method(performance, 'now', () => (clock += 1000));
+      const immediate = t.mock.method(globalThis, 'setImmediate');
+      assert.equal(await tools.executeTool('Glob', { pattern }, root), TOO_LONG);
+      assert.equal(immediate.mock.callCount(), 5);
+    });
+
+  // 15 of the rows are plain names, which minimatch never merges, so each row is matched alone.
+  const many = '{a,b,bc,!a,#a,x*}{.js,.ts,/z.js}';
+  for (const { shape, pattern, expected } of [
+    { shape: 'many rows', pattern: many, expected: ['!a.js', '#a.js', 'a.js', 'b/z.js', 'bc.ts'] },
+    { shape: 'many negated rows', pattern: `!${many}`, expected: ['c.js', 'c/z.js'] },
+    {
+      shape: 'many rows negated twice',
+      pattern: `!!${many}`,
+      expected: ['!a.js', '#a.js', 'a.js', 'b/z.js', 'bc.ts'],
+    },
+    { shape: 'many rows in a comment', pattern: `#${many}`, expected: [NO_MATCHES] },
+  ])
+    it(`Scenario: Given ${shape}, when Glob runs, then it lists the matching files once, in order`, async t => {
+      const root = repository(t, ['!a.js', '#a.js', 'a.js', 'b/z.js', 'bc.ts', 'c.js', 'c/z.js']);
+      assert.deepEqual((await tools.executeTool('Glob', { pattern }, root)).split('\n'), expected);
+    });
 });

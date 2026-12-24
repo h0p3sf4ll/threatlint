@@ -3,6 +3,8 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { once } = require('node:events');
+const { Worker } = require('node:worker_threads');
 const { parseReport } = require('../lib/reports.cjs');
 
 describe('Production report parser', () => {
@@ -87,6 +89,28 @@ describe('Production report parser', () => {
         .quality.issues,
       ['TM-001: proposed remediation was not detected.'],
     );
+  });
+  it('reads a large report with little memory: fenced code is not replaced a character at a time', async () => {
+    const reader = `
+      const { workerData, parentPort } = require('node:worker_threads');
+      const code = 'x'.repeat(8_000_000);
+      const text = '# Finding Review\\n#### [FR-001] — First\\n~~~~\\n' + code + '\\n~~~~\\n**Severity**: LOW';
+      const { findings } = require(workerData).parseReport(text, 'appsec-findings-reviewer');
+      parentPort.postMessage(findings.map(({ severity, body }) => [severity, body.length]));`;
+    const worker = new Worker(reader, {
+      eval: true,
+      workerData: require.resolve('../lib/reports.cjs'),
+      resourceLimits: { maxOldGenerationSizeMb: 128 },
+    });
+    const [findings] = await once(worker, 'message');
+    assert.deepEqual(findings, [['LOW', 8_000_000 + '~~~~\n\n~~~~\n**Severity**: LOW'.length]]);
+  });
+  it('removes the blank lines around a finding in linear time', () => {
+    const lines = 'x' + '\n'.repeat(100_000) + 'x';
+    const started = performance.now();
+    const { findings } = parseReport(`#### [TM-001] — First\n \n  ${lines}  \n\t\n`);
+    assert.ok(performance.now() - started < 5000);
+    assert.equal(findings[0].body, `  ${lines}  `);
   });
   it('flags duplicate IDs and never invents evidence or a clean security verdict', () => {
     const parsed = parseReport('#### [TM-001] — First\nbody\n#### [TM-001] — Second\nbody');

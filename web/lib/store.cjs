@@ -29,13 +29,14 @@ function togetherIn(ours, theirs, base) {
   return { ...ours, updatedAt: Math.max(ours.updatedAt, theirs.updatedAt), reports };
 }
 
-function createStore(directory) {
+function createStore(directory, { indexLimit } = {}) {
   const sessions = new Map();
   const index = directory ? path.join(directory, 'sessions.json') : null;
   const file = createRecordFile(index, {
     isValid: record => record?.id && record.repoPath && Array.isArray(record.reports),
     savedForm,
     together: togetherIn,
+    limit: indexLimit,
   });
   if (index) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -49,13 +50,25 @@ function createStore(directory) {
       }
     }
   }
+  /** Whether the file could not be written, so that something is only here until the next save. */
+  let waiting = false;
   const records = () => [...sessions.values()].map(savedForm);
   /** Takes over what another process saved in this folder meanwhile. */
   const refresh = () => file.refresh(sessions, records);
   function save() {
     if (!index) return;
     refresh();
-    file.save(records());
+    try {
+      file.save(records());
+      waiting = false;
+    } catch (error) {
+      // Too long: the caller takes its change out. What waited, and no caller knows of, would block every later
+      // save. After any other failure all of it stays, and the next save writes it.
+      const lasting = error instanceof RangeError;
+      if (lasting && waiting) file.reset(sessions, records);
+      waiting = !lasting;
+      throw error;
+    }
   }
   function create(
     repoPath,
@@ -76,7 +89,12 @@ function createStore(directory) {
       ...(provenance ? { provenance } : {}),
       ...(organization ? { organization } : {}),
     });
-    save();
+    try {
+      save();
+    } catch (error) {
+      if (error instanceof RangeError) sessions.delete(id); // refused, so nobody knows its id
+      throw error;
+    }
     return id;
   }
   /** Whose work the callers of this store start: the person's own (work-scope.cjs store() says otherwise). */

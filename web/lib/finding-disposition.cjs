@@ -16,6 +16,7 @@ function dispositionState(value, unverified = false) {
   };
 }
 
+/** The Markdown with its fenced code as spaces, so every offset stays the same. */
 function structure(body) {
   let fence = null;
   return body
@@ -27,7 +28,8 @@ function structure(body) {
         if (!fence) fence = marker[1];
         else if (marker[1].startsWith(fence)) fence = null;
       }
-      return masked ? line.replace(/[^\r\n]/g, ' ') : line;
+      // A run at a time: a replacement for each character takes about 25 bytes of memory.
+      return masked ? line.replace(/[^\r\n]+/g, run => ' '.repeat(run.length)) : line;
     })
     .join('');
 }
@@ -56,12 +58,8 @@ function hasFpEvidence(body) {
   return Boolean(section('Evidence') && section('Verified Safe Behavior'));
 }
 
-function normalizeReviewMarkdown(markdown) {
-  let text = String(markdown || '');
-  let renamed = false,
-    fence = null;
-  // Evidence from a different finding must not justify closing this one.
-  let finding = '';
+/** The sections of a report that start with a finding's heading, each up to the next one. */
+function findingBodies(text) {
   const boundaries = [
     0,
     ...[...structure(text).matchAll(/^#{2,6}\s+\[?[A-Z][A-Z0-9]*-\d+\b/gm)].map(
@@ -69,46 +67,62 @@ function normalizeReviewMarkdown(markdown) {
     ),
     text.length,
   ];
-  const sections = boundaries
+  return boundaries
     .slice(0, -1)
-    .map((start, index) => text.slice(start, boundaries[index + 1]));
-  const bodies = sections.filter(section => /^#{2,6}\s+\[?[A-Z][A-Z0-9]*-\d+\b/.test(section));
-  let findingIndex = 0;
-  text = text
-    .split('\n')
-    .map(line => {
-      const marker = /^\s*(`{3,}|~{3,})/.exec(line);
-      if (marker) {
-        if (!fence) fence = marker[1];
-        else if (marker[1].startsWith(fence)) fence = null;
-        return line;
-      }
-      if (fence) return line;
-      if (/^#{2,6}\s+\[?[A-Z][A-Z0-9]*-\d+\b/.test(line)) finding = bodies[findingIndex++] || '';
-      if (
-        /^#\s+(?:false[ -]+positive review|fp review|findings? triage|finding review)\b/i.test(line)
-      ) {
-        renamed = true;
-        return line.replace(
-          /^(#\s+)(?:false[ -]+positive review|fp review|findings? triage|finding review)\b/i,
-          '$1Finding Review',
-        );
-      }
-      const match =
-        /^( {0,3}(?:[-*+][ \t]+)?(?:\*\*(?:Disposition|Verdict)(?:\*\*[ \t]*:|[ \t]*:\*\*)|(?:Disposition|Verdict)[ \t]*:)[ \t]*)(.+)$/i.exec(
-          line,
-        );
-      if (!match) return line;
-      const raw = match[2].replaceAll('*', '').trim();
-      if (
-        raw.toUpperCase() !== 'AMBIGUOUS' &&
-        !(raw.toUpperCase() === 'FALSE POSITIVE' && !hasFpEvidence(finding || text))
-      )
-        return line;
-      return `${match[1]}TRUE POSITIVE\n**Decision basis**: CONSERVATIVE DEFAULT\n**Decision rationale**: ${CONSERVATIVE_NOTE}`;
-    })
-    .join('\n');
-  return renamed ? text : `# Finding Review\n\n${text}`;
+    .map((start, index) => text.slice(start, boundaries[index + 1]))
+    .filter(section => /^#{2,6}\s+\[?[A-Z][A-Z0-9]*-\d+\b/.test(section));
+}
+
+/** A large report is copied only when a line of it changes. */
+function normalizeReviewMarkdown(markdown) {
+  const text = String(markdown || '');
+  let renamed = false,
+    changed = false,
+    fence = null;
+  // Evidence from a different finding must not justify closing this one.
+  let bodies = null;
+  let finding = -1;
+  const findingBody = () => (bodies ??= findingBodies(text))[finding] || '';
+  const normalized = line => {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1].startsWith(fence)) fence = null;
+      return line;
+    }
+    if (fence) return line;
+    if (/^#{2,6}\s+\[?[A-Z][A-Z0-9]*-\d+\b/.test(line)) finding += 1;
+    if (
+      /^#\s+(?:false[ -]+positive review|fp review|findings? triage|finding review)\b/i.test(line)
+    ) {
+      renamed = true;
+      return line.replace(
+        /^(#\s+)(?:false[ -]+positive review|fp review|findings? triage|finding review)\b/i,
+        '$1Finding Review',
+      );
+    }
+    const match =
+      /^( {0,3}(?:[-*+][ \t]+)?(?:\*\*(?:Disposition|Verdict)(?:\*\*[ \t]*:|[ \t]*:\*\*)|(?:Disposition|Verdict)[ \t]*:)[ \t]*)(.+)$/i.exec(
+        line,
+      );
+    if (!match) return line;
+    const raw = match[2].replaceAll('*', '').trim();
+    if (
+      raw.toUpperCase() !== 'AMBIGUOUS' &&
+      !(raw.toUpperCase() === 'FALSE POSITIVE' && !hasFpEvidence(findingBody() || text))
+    )
+      return line;
+    return `${match[1]}TRUE POSITIVE\n**Decision basis**: CONSERVATIVE DEFAULT\n**Decision rationale**: ${CONSERVATIVE_NOTE}`;
+  };
+  const lines = text.split('\n');
+  lines.forEach((line, index) => {
+    const result = normalized(line);
+    if (result === line) return;
+    lines[index] = result;
+    changed = true;
+  });
+  const result = changed ? lines.join('\n') : text;
+  return renamed ? result : `# Finding Review\n\n${result}`;
 }
 
 module.exports = {

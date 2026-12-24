@@ -108,6 +108,7 @@ threatlint --help
 
 **If not:**
 - `git: command not found`: install Git from [git-scm.com](https://git-scm.com/downloads), then reopen the terminal.
+- On a Mac with an Intel processor, an error while pip builds `cryptography`: install Rust and OpenSSL first, as in [Install from this checkout](setup.md#install-from-this-checkout), and run the `pip install` line again.
 - On Windows, "running scripts is disabled": run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, answer `Y`, and try again.
 - Next time you open a terminal, run `cd threatlint` and then `source .venv/bin/activate` (macOS/Linux) or `.\.venv\Scripts\Activate.ps1` (Windows) before using `threatlint`.
 

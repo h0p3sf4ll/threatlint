@@ -297,6 +297,8 @@ def record_run(
     orgs = " + ".join(
         dict.fromkeys(row.get("organization", "") for row in rows if row.get("organization"))
     )
+    # Only shown, in each list of runs; the rows of an imported workbook can each name another organization.
+    orgs = orgs[:1000]
     with contextlib.closing(connect()) as db, db:
         db.execute(
             "INSERT INTO report_runs VALUES (?,?,?,?,?,?,?,?)",

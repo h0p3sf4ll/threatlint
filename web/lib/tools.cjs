@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { parse } = require('shell-quote');
-const { minimatch } = require('minimatch');
+const { Minimatch, braceExpand } = require('minimatch');
 const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
 const {
   WINDOWS_DRIVE,
@@ -1250,6 +1250,12 @@ const GREP_MAX_FILES = 3000;
 const GREP_BATCH = 100;
 const GREP_STAT_GROUP = 64;
 const OUTPUT_LIMIT = 50_000;
+const GLOB_MAX_MATCHES = 1000;
+const GLOB_SLICE_MS = 25;
+const GLOB_TIME_LIMIT_MS = 5000;
+const GLOB_COMPILED_ROWS = 1000;
+const GLOB_ROWS_AT_ONCE = 8;
+const NUMBER_RANGE = /\{-?\d+\.\.-?\d+\}/g;
 const integerOr = (value, fallback) => (Number.isInteger(value) ? value : fallback);
 
 function readTool(root, input) {
@@ -1268,13 +1274,62 @@ function readTool(root, input) {
     .join('\n');
 }
 
+/**
+ * The matchers whose matches together are the pattern's, and whether the answer is the files none
+ * of them matches (a leading '!'). minimatch bounds the work and the memory of one path against one
+ * row, a pattern without braces, but not of a call: braces make up to 100,000 rows, and one call
+ * tries them all and keeps what each of them cached. So a pattern of more than a few rows is matched
+ * a row at a time, each compiled when its turn comes and then dropped. The rows are counted without
+ * compiling them, and a number range counts as one, since minimatch compiles it as one.
+ */
+function globMatchers(pattern) {
+  if (braceExpand(pattern.replace(NUMBER_RANGE, '0')).length <= GLOB_COMPILED_ROWS) {
+    const matcher = new Minimatch(pattern, { dot: true });
+    if (matcher.set.length <= GLOB_ROWS_AT_ONCE) return { matchers: [matcher], negated: false };
+  }
+  // As minimatch reads a whole pattern: a comment matches nothing, and each leading '!' negates.
+  if (pattern.startsWith('#')) return { matchers: [], negated: false };
+  const [marks] = /^!*/.exec(pattern);
+  const options = { dot: true, nobrace: true, nocomment: true, nonegate: true };
+  const rows = braceExpand(pattern.slice(marks.length));
+  return {
+    matchers: rows.values().map(row => new Minimatch(row, options)),
+    negated: marks.length % 2 === 1,
+  };
+}
+
+/**
+ * The pattern comes from a model that has read the repository, so matching it is bounded: the event
+ * loop runs between short slices, and the whole match stops at a time limit. Both are checked after
+ * every path a matcher tests (globMatchers keeps one test short).
+ */
 async function globTool(root, input) {
   if (typeof input.pattern !== 'string' || input.pattern.length > 500)
     return 'Error: a bounded glob pattern is required';
-  const matches = (await walkFilesAsync(root)).filter(file =>
-    minimatch(file, input.pattern, { dot: true }),
-  );
-  return matches.slice(0, 1000).join('\n') || '(no matches within the 20,000-file inventory limit)';
+  const files = await walkFilesAsync(root);
+  const { matchers, negated } = globMatchers(input.pattern);
+  const matched = new Set();
+  let spent = 0;
+  let started = performance.now();
+  for (const matcher of matchers) {
+    let inOrder = 0;
+    for (const file of files) {
+      if (matched.has(file) || matcher.match(file)) {
+        matched.add(file);
+        // No later file can be among the first matches, whatever the other matchers add.
+        if (++inOrder === GLOB_MAX_MATCHES && !negated) break;
+      }
+      const elapsed = performance.now() - started;
+      if (elapsed < GLOB_SLICE_MS) continue;
+      spent += elapsed;
+      if (spent > GLOB_TIME_LIMIT_MS)
+        return 'Error: the glob pattern takes too long to match; use a simpler one';
+      await new Promise(resolve => setImmediate(resolve));
+      started = performance.now();
+    }
+  }
+  const matches = files.filter(file => matched.has(file) !== negated).slice(0, GLOB_MAX_MATCHES);
+  return matches.join('\n') || '(no matches within the 20,000-file inventory limit)';
 }
 
 /**

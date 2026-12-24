@@ -16,7 +16,7 @@ const {
   parseGenericPdf,
 } = require('../scan-import-pdf.cjs');
 const { SCAN_SOURCES, sourceEntry, sourceIds } = require('../scan-sources.cjs');
-const { MAX_UPLOAD, fail, SEVERITY_RANK } = require('./vocabulary.cjs');
+const { MAX_UPLOAD, MAX_PATH, fail, savedWithin, SEVERITY_RANK } = require('./vocabulary.cjs');
 const { parseXml, descendants, localName, child, textOf } = require('../xml.cjs');
 const zip = require('../zip.cjs');
 const {
@@ -57,6 +57,9 @@ const isXlsx = buffer =>
 const ABAP_HEADERS = ['Severity', 'Title', 'File Path', 'Line Number', 'Message'];
 // Characters of all kept cells together: a shared string counts once for every cell that names it.
 const MAX_SHEET_TEXT = 64 * 1024 * 1024;
+// Rows with text: one with all five cells has 11 XML elements, so a full report reaches the element limit first.
+const MAX_SHEET_ROWS = 50_000;
+const CONTROL = /[\p{Cc}\p{Cs}]/u; // in JSON each takes six characters
 const cellText = node =>
   node
     ? descendants(node, 't')
@@ -90,7 +93,8 @@ function xlsxRows(buffer) {
       (total, letter) => total * 26 + letter.charCodeAt(0) - 64,
       0,
     ) - 1;
-  let characters = 0;
+  let characters = 0,
+    rows = 0;
   return descendants(part(sheet), 'row').map(row => {
     const values = [];
     for (const cell of row.children.filter(item => localName(item.name) === 'c')) {
@@ -99,7 +103,7 @@ function xlsxRows(buffer) {
       const value = child(cell, 'v');
       const text =
         cell.attrs.t === 's'
-          ? (shared[Number(textOf(value))] ?? '')
+          ? (shared[Number(textOf(value) || Number.NaN)] ?? '')
           : cell.attrs.t === 'inlineStr'
             ? cellText(child(cell, 'is'))
             : textOf(value);
@@ -108,6 +112,7 @@ function xlsxRows(buffer) {
       characters += values.at(-1).length;
       if (characters > MAX_SHEET_TEXT) fail('The worksheet holds too much text');
     }
+    if (values.some(Boolean) && ++rows > MAX_SHEET_ROWS) fail('The worksheet holds too many rows');
     return values;
   });
 }
@@ -122,6 +127,9 @@ function detectXlsx(buffer, hint) {
     fail(
       'This XLSX file is not a supported scanner report. Supported: the OWASP ABAP Code Scanner report (abap_security_scan_report.xlsx).',
     );
+  const paths = rows.map(row => (row[2] || '').trim());
+  if (paths.some(path => path.length > MAX_PATH || CONTROL.test(path)))
+    fail(`A file path in the report has more than ${MAX_PATH} characters or a control character`);
   checkMatch('owasp-abap', hint);
   return { source: 'owasp-abap', format: 'xlsx', document: rows };
 }
@@ -250,7 +258,7 @@ function detect(text, hint = 'auto') {
   return detected;
 }
 
-/** Report parser for each supported source:format. */
+/** Report parser for each supported source:format: takes the document and savedWithin(), which every finding passes. */
 const PARSERS = {
   'invicti:xml': parseInvictiXml,
   'invicti:json': parseInvictiJson,
@@ -260,10 +268,10 @@ const PARSERS = {
   'tickets:json': parseTickets,
   'semgrep:json': parseSemgrep,
   'trivy:json': parseTrivy,
-  'sarif:json': parseSarif,
-  'codesonar:json': document => parseSarif(document, 'codesonar'),
-  'datadog-saist:json': document => parseSarif(document, 'datadog-saist'),
-  'owasp-abap:json': document => parseSarif(document, 'owasp-abap'),
+  'sarif:json': (document, kept) => parseSarif(document, undefined, kept),
+  'codesonar:json': (document, kept) => parseSarif(document, 'codesonar', kept),
+  'datadog-saist:json': (document, kept) => parseSarif(document, 'datadog-saist', kept),
+  'owasp-abap:json': (document, kept) => parseSarif(document, 'owasp-abap', kept),
   'owasp-abap:xlsx': parseAbapXlsx,
   'defectdojo:json': parseDojo,
   'sonarqube:json': parseSonar,
@@ -271,14 +279,15 @@ const PARSERS = {
 };
 
 /** Full parse of a detected report into redacted findings with stable FR-NNN ids (highest severity first). Every finding
- *  is reviewed: there is no count limit, and the model sees them in batches of BATCH_SIZE. */
-function extract(detected) {
+ *  is reviewed: there is no count limit, only one on what they take when saved, and the model sees them in batches of
+ *  BATCH_SIZE. */
+function extract(detected, limit) {
   const parse = PARSERS[`${detected.source}:${detected.format}`];
   if (!parse)
     fail(
       `${sourceEntry(detected.source)?.label || detected.source} ${detected.format} reports are not supported`,
     );
-  const parsed = parse(detected.document);
+  const parsed = parse(detected.document, savedWithin(limit));
   const ordered = parsed.findings
     .map((finding, index) => ({ ...finding, order: index }))
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.order - b.order);

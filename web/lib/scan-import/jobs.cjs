@@ -53,6 +53,9 @@ const MAX_JOBS = 200;
 const SAVE_AGAIN_MS = 5000;
 // The final statuses. A job in any other one whose owner is gone was cut short by a restart.
 const TERMINAL = ['done', 'error', 'cancelled'];
+const NO_ROOM = `The saved list of imports has no room for the findings of this report. Split the report, or try again when older imports have left the list, which keeps the last ${MAX_JOBS}.`;
+const ONLY_IN_REPORT =
+  'The saved list of imports has no room for these findings: they are only in the report.';
 // Posting needs a finished report, so a stopped import has never written to a tracker.
 const STOPPED = 'Stopped before triage finished. Nothing was posted.';
 // job.upload's reason (after "Not uploaded: ") when a stop arrived while the finished report was saved.
@@ -227,10 +230,13 @@ function createScanImports({
   integrations = {},
   manualWrites,
   work = OWN_WORK,
+  indexLimit,
 }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
   const owner = createOwner();
-  const saved = createRecordFile(index, { isOwn: owner.owns, together: togetherIn });
+  const saved = createRecordFile(index, {
+    ...{ isOwn: owner.owns, together: togetherIn, limit: indexLimit },
+  });
   const jobs = new Map();
   const listeners = new Set();
   const admitImport = createLimiter(BATCH_CONCURRENCY, 32);
@@ -240,6 +246,8 @@ function createScanImports({
   let closed = false;
   /** The timer of a save that is still to be done, because the file could not be written; else null. */
   let again = null;
+  /** Whether changes wait to be saved because the file could not be written. */
+  let waiting = false;
   /** The ids of the jobs that the file, as last written here, says this process works on. */
   let claimed = new Set();
   if (index && fs.existsSync(index)) {
@@ -264,16 +272,18 @@ function createScanImports({
 
   /**
    * Work goes on when its state cannot be saved: a report that ServiceNow took is there all the same.
-   * The jobs are then saved with the next change, or on their own a little later.
+   * The jobs are then saved with the next change, or on their own a little later. Waiting makes no room in
+   * a list that is too long, so that one is left to the next change.
    */
   function save() {
     try {
       write();
-    } catch {
-      saveLater();
+    } catch (error) {
+      if (!(error instanceof RangeError)) saveLater();
     }
   }
   function saveLater() {
+    waiting = true;
     again ??= setTimeout(saveLatest, SAVE_AGAIN_MS);
     again.unref();
   }
@@ -283,13 +293,56 @@ function createScanImports({
     latest();
     save();
   }
-  /** Saves the jobs, or throws. */
-  function write() {
+  /** Saves the jobs after a change of job, or of several without one; or throws. */
+  function write(job) {
     if (!index) return;
-    saved.save([...jobs.values()]);
+    const gaveWay = saveWithRoom(job);
     claimed = new Set([...jobs.values()].filter(owner.owns).map(({ id }) => id));
     clearTimeout(again);
     again = null;
+    waiting = false;
+    for (const one of gaveWay) if (one !== job) tell(one);
+  }
+
+  /** The jobs with findings that the file does not have. It parses the whole file. */
+  function unsavedFindings() {
+    const known = new Map(saved.last().map(({ id, findings }) => [id, JSON.stringify(findings)]));
+    return [...jobs.values()].filter(
+      ({ id, findings }) => findings?.length && JSON.stringify(findings) !== known.get(id),
+    );
+  }
+
+  /**
+   * Saves the jobs, and answers those that gave way. A list that is too long stays too long however often it
+   * is saved, so findings that only wait to be saved leave it, those of job first, and then what is saved of
+   * job's. The findings of the other jobs, which another process may have saved, stay.
+   */
+  function saveWithRoom(job) {
+    const save = () => saved.save([...jobs.values()]);
+    try {
+      save();
+      return [];
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      const unsaved = waiting ? unsavedFindings() : [];
+      const first = unsaved.includes(job) ? [job] : [];
+      const gaveWay = [];
+      for (const one of new Set([...first, ...unsaved, job])) {
+        if (!one?.findings?.length) continue;
+        one.findings = [];
+        // A finished import has its report, and an upload or a post may have changed its record: it stays finished.
+        if (one.status === 'done')
+          one.warning = [one.warning, ONLY_IN_REPORT].filter(Boolean).join(' ');
+        gaveWay.push(one);
+        try {
+          save();
+          return gaveWay;
+        } catch (still) {
+          if (!(still instanceof RangeError)) throw still;
+        }
+      }
+      throw error;
+    }
   }
 
   /**
@@ -339,8 +392,10 @@ function createScanImports({
   /**
    * Changes, saves and announces a job; changes.scanners holds only the posts that are new. claim: the
    * change begins an upload, which another process must see before anything is sent. It throws, and the
-   * job stays as it was, when one is under way there, or when the file cannot be saved and does not
-   * already say that this process works on the job.
+   * job stays as it was, when one is under way there, when the list has no room for it, or when the file
+   * cannot be saved and does not already say that this process works on the job. Any other change is
+   * then saved later, but not one that has no room: a running import ends with that, and what has ended
+   * is kept here only.
    */
   function update(job, changes, { claim = false } = {}) {
     latest();
@@ -351,16 +406,22 @@ function createScanImports({
     Object.assign(job, changes, changes.scanners && { scanners }, { updatedAt: Date.now() });
     if (!isLive(job)) delete job.owner;
     else if (changes.status || changes.upload) job.owner = owner.name;
+    const listed = job.findings?.length > 0;
+    let full;
     try {
-      write();
+      write(job);
     } catch (error) {
-      if (claim && !claimed.has(job.id)) {
+      if (error instanceof RangeError) full = error;
+      if (claim && (full || !claimed.has(job.id))) {
         for (const key of Object.keys(job)) delete job[key];
         Object.assign(job, before);
+        if (full) fail(NO_ROOM, 413);
         throw error;
       }
-      saveLater();
+      if (!full) saveLater();
     }
+    if (!TERMINAL.includes(job.status) && (full || (listed && !job.findings.length)))
+      throw new Error(NO_ROOM, { cause: full });
     tell(job);
   }
 
@@ -686,6 +747,7 @@ function createScanImports({
       // Refused: nothing would run it, and none makes room for it.
       jobs.clear();
       for (const [key, old] of before) jobs.set(key, old);
+      if (error instanceof RangeError) fail(NO_ROOM, 413);
       throw error;
     }
     // The caller's answer describes the job as accepted; the background run starts mutating `job` immediately.

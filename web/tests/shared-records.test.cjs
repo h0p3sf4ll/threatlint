@@ -173,6 +173,31 @@ describe('Feature: a store takes over what another process saved', () => {
     );
   });
 
+  it('Scenario: Given a workspace that waits to be saved, when another process has filled the history meanwhile, then it is given up, nothing saved is lost, and later saves work', async t => {
+    const root = folder(t);
+    const store = createStore(root, { indexLimit: 6000 });
+    const reports = createReportWriter(store, { convertToPdf });
+    const id = store.create(root);
+    const mine = await reports.save('appsec-code-reviewer', '# Review\n', id);
+    const file = holding(t, 'renameSync', 'sessions.json');
+    file.on();
+    assert.throws(() => store.create('x'.repeat(4000)), { code: 'EBUSY' });
+    file.off();
+    const theirs = createStore(root).create('y'.repeat(4000));
+    const before = saved(root, 'sessions.json');
+    // Neither a deletion nor a new workspace makes the list short enough while the first one waits.
+    assert.throws(() => reports.remove(mine), RangeError);
+    assert.deepEqual(saved(root, 'sessions.json'), before);
+    assert.deepEqual([...store.sessions.keys()], [id, theirs]);
+    assert.deepEqual(
+      store.sessions.get(id).reports.map(item => item.id),
+      [mine.id],
+    );
+    assert.ok(fs.existsSync(mine.mdPath));
+    const next = store.create('/repo/next');
+    assert.deepEqual(idsIn(root, 'sessions.json'), [id, theirs, next].sort());
+  });
+
   it('Scenario: Given conversations and scan imports in two processes, when each changes its own, then the files have both', async t => {
     const root = folder(t);
     const list = ['c1', 'c2', 'c3'].map(id => ({ id, sessionId: 's', title: id, messages: [] }));
@@ -439,6 +464,118 @@ describe('Feature: only the process that runs an import changes it while it runs
       imports.list().map(({ id }) => id),
       list.map(({ id }) => id),
     );
+  });
+
+  it('Scenario: Given a finished import that waits to be saved, when another process has filled the list meanwhile, then its findings are left to the report, those of the other stay, and later imports are saved', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const threatlintFindings = Array.from({ length: 40 }, (_, n) => ({
+      id: `T-${n}`,
+      title: 'Flaw',
+    }));
+    const large = {
+      ...{ filename: 'tickets.json', content: Buffer.from(JSON.stringify({ threatlintFindings })) },
+    };
+    const measured = folder(t);
+    await (
+      await importsOn(measured).create(large)
+    ).done;
+    const size = fs.statSync(path.join(measured, NAME)).size;
+    const root = folder(t);
+    const options = { indexLimit: 2 * size - 100 };
+    const [first, second] = [1, 2].map(() => importsOn(root, options));
+    const file = holding(t, 'renameSync', NAME);
+    const stop = first.subscribe(({ status }) => status === 'parsing' && file.on());
+    const ours = await first.create(large);
+    await ours.done;
+    stop();
+    file.off();
+    const theirs = await second.create(large);
+    await theirs.done;
+    const [, kept] = saved(root, NAME);
+    assert.ok(kept.findings.length);
+    assert.equal(saved(root, NAME)[0].status, 'parsing');
+    t.mock.timers.tick(5000);
+    const [done, other] = saved(root, NAME);
+    assert.deepEqual([done.status, done.findings], ['done', []]);
+    assert.match(done.warning, /they are only in the report\.$/);
+    assert.deepEqual(other, kept);
+    await (
+      await first.create(scanReport())
+    ).done;
+    const [, still, later] = saved(root, NAME);
+    assert.deepEqual([still, later.status], [kept, 'done']);
+    assert.ok(later.findings.length);
+  });
+
+  for (const during of ['triaging', 'done'])
+    it(`Scenario: Given a list that another process made too long while the import was ${during}, when an upload is to begin after triage or on request, then nothing is sent or written and nothing is tried again, and once there is room it works`, async t => {
+      trackers(t);
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const attach = t.mock.method(servicenow, 'attachReview', async () => ({
+        attachments: [{ name: 'review.md' }],
+      }));
+      const root = folder(t);
+      const imports = importsOn(root, { indexLimit: 20_000 });
+      t.after(() => imports.close());
+      const theirs = { id: 'theirs', status: 'done', findings: [{ id: 'x'.repeat(20_000) }] };
+      const write = list => fs.writeFileSync(path.join(root, NAME), JSON.stringify(list));
+      let full;
+      imports.subscribe(({ scanImport }) => {
+        if (scanImport.status !== during || full) return;
+        full = [...saved(root, NAME), theirs];
+        write(full);
+      });
+      const { job, done } = await imports.create(scanReport({ number: 'ISST0012345' }));
+      await done;
+      const { status, upload } = imports.get(job.id);
+      assert.deepEqual([status, upload.state], ['done', 'failed']);
+      assert.match(upload.message, /^Not uploaded: The saved list of imports has no room/);
+      for (const ask of [imports.upload, imports.post])
+        await assert.rejects(ask(job.id, { confirm: true }), { status: 413, message: /no room/ });
+      assert.deepEqual(saved(root, NAME), full);
+      assert.equal(attach.mock.callCount(), 0);
+      write(full.slice(0, 1));
+      t.mock.timers.tick(60_000);
+      assert.deepEqual(saved(root, NAME), full.slice(0, 1), 'not saved on its own');
+      await imports.upload(job.id, { confirm: true });
+      await imports.idle();
+      assert.equal(attach.mock.callCount(), 1);
+      assert.equal(saved(root, NAME)[0].upload.state, 'succeeded');
+    });
+
+  it('Scenario: Given an import that a crashed process left in a list that is too long, when it is read, then it shows as interrupted, and that is not saved on its own', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const root = folder(t);
+    const crashed = { id: 'crashed', status: 'triaging' };
+    const write = list => fs.writeFileSync(path.join(root, NAME), JSON.stringify(list));
+    write([crashed, { id: 'theirs', status: 'done', title: 'x'.repeat(1000) }]);
+    const imports = importsOn(root, { indexLimit: 1000 });
+    assert.equal(imports.get('crashed').status, 'error');
+    write([crashed]);
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(saved(root, NAME), [crashed]);
+  });
+
+  it('Scenario: Given a full list, when a process uploads the report of a finished import, then the findings of that import make room for the upload, and the other imports stay as they are', async t => {
+    trackers(t);
+    const attach = t.mock.method(servicenow, 'attachReview', async () => ({ attachments: [] }));
+    const root = folder(t);
+    const first = importsOn(root);
+    const { job, done } = await first.create(scanReport());
+    await done;
+    await (
+      await first.create(scanReport())
+    ).done;
+    const [, other] = saved(root, NAME);
+    const second = importsOn(root, { indexLimit: fs.statSync(path.join(root, NAME)).size + 10 });
+    await second.upload(job.id, { confirm: true, number: 'ISST0012345' });
+    await second.idle();
+    assert.equal(attach.mock.callCount(), 1);
+    const shown = first.get(job.id);
+    assert.deepEqual([shown.status, shown.upload.state], ['done', 'succeeded']);
+    assert.deepEqual(shown.findings, []);
+    assert.match(shown.warning, /they are only in the report\.$/);
+    assert.deepEqual(saved(root, NAME)[1], other);
   });
 
   it('Scenario: Given an upload under way, when its process closes and cannot save that, then the next one on the folder reads it as interrupted', async t => {
