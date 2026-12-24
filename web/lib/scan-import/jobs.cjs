@@ -9,6 +9,11 @@
  * import), and posts verdicts to ServiceNow, DefectDojo or SonarQube only on an explicit, confirmed
  * second call. A job belongs to the organization that was open when it started (work-scope.cjs):
  * every list, read, stop and post finds only the jobs of the scope shown now.
+ *
+ * Another process may have imports under way in the same store: a stdio MCP server that began one
+ * before the app opened. While an import runs or its report is uploaded, the job names the runner that
+ * does it (job.owner, shared-records.cjs), and nobody else changes that. When its process is gone, the
+ * next runner that reads the job ends it as interrupted.
  */
 
 const crypto = require('node:crypto');
@@ -16,7 +21,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { providerRequest, redact } = require('../pipeline.cjs');
-const { createRecordFile } = require('../shared-records.cjs');
+const { createOwner, createRecordFile, isGone } = require('../shared-records.cjs');
 const { ACCESS_ENDED, OWN_WORK, sameScope } = require('../work-scope.cjs');
 const { requireRepository } = require('../working-copies.cjs');
 const servicenow = require('../servicenow.cjs');
@@ -45,7 +50,7 @@ const BATCH_CONCURRENCY = environmentLimit('THREATLINT_BATCH_CONCURRENCY', 3, 8)
 
 const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
-// The final statuses. A job found in any other one on reload was cut short by a restart.
+// The final statuses. A job in any other one whose owner is gone was cut short by a restart.
 const TERMINAL = ['done', 'error', 'cancelled'];
 // Posting needs a finished report, so a stopped import has never written to a tracker.
 const STOPPED = 'Stopped before triage finished. Nothing was posted.';
@@ -74,6 +79,9 @@ const postInterrupted = upload =>
   `Interrupted: the Workbench restarted before the post finished. ${repostAdvice(upload)}`;
 const LIVE_UPLOAD = new Set(['pending', 'uploading']);
 const liveUpload = upload => Boolean(upload && LIVE_UPLOAD.has(upload.state));
+const isLive = job => !TERMINAL.includes(job.status) || liveUpload(job.upload);
+const RUNS_ELSEWHERE =
+  'Another Threatlint program on this computer runs this import. It cannot be stopped here.';
 
 /**
  * An upload ended without finishing: it and every record still pending or uploading failed with
@@ -110,6 +118,24 @@ function interruptedUpload(job, now = Date.now()) {
   return retryRedoes(job, ended)
     ? ended
     : endedUpload(job.upload, postInterrupted(job.upload), now);
+}
+
+/** Ends a live job whose runner is gone: the import, its upload, or both say that they were interrupted. */
+function interrupt(job) {
+  if (!TERMINAL.includes(job.status))
+    Object.assign(job, {
+      status: 'error',
+      error: 'Interrupted: the Workbench restarted before this import finished; upload it again.',
+    });
+  if (liveUpload(job.upload)) {
+    // The upload stopped no later than the job's last update, so every start reads the same time.
+    const stoppedAt =
+      Number.isInteger(job.updatedAt) && job.updatedAt >= (job.upload.startedAt || 0)
+        ? job.updatedAt
+        : Date.now();
+    job.upload = interruptedUpload(job, stoppedAt);
+  }
+  delete job.owner;
 }
 
 /**
@@ -169,6 +195,7 @@ function interruptedUpload(job, now = Date.now()) {
  * @property {number} createdAt
  * @property {number} updatedAt
  * @property {{project: string, githubId: string, org: string}} [organization] whose job it is; never answered
+ * @property {{id: string, pid: number, since: number}} [owner] the runner of a live import or upload; never answered
  * @property {number} [reviewedCount]
  * @property {string} [error]
  */
@@ -201,7 +228,8 @@ function createScanImports({
   work = OWN_WORK,
 }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
-  const saved = createRecordFile(index);
+  const owner = createOwner();
+  const saved = createRecordFile(index, { isOwn: owner.owns });
   const jobs = new Map();
   const listeners = new Set();
   const admitImport = createLimiter(BATCH_CONCURRENCY, 32);
@@ -209,47 +237,35 @@ function createScanImports({
   // The signals cancel() aborted. close() aborts the rest at shutdown, and those end as errors.
   const stopped = new WeakSet();
   let closed = false;
-  let recovered = false;
   if (index && fs.existsSync(index)) {
     try {
-      for (const job of saved.read()) {
-        if (!TERMINAL.includes(job.status)) {
-          Object.assign(job, {
-            status: 'error',
-            error:
-              'Interrupted: the Workbench restarted before this import finished; upload it again.',
-          });
-          recovered = true;
-        }
-        if (liveUpload(job.upload)) {
-          // The upload stopped no later than the job's last update, so every start reads the same time.
-          const stoppedAt =
-            Number.isInteger(job.updatedAt) && job.updatedAt >= (job.upload.startedAt || 0)
-              ? job.updatedAt
-              : Date.now();
-          job.upload = interruptedUpload(job, stoppedAt);
-          recovered = true;
-        }
-        jobs.set(job.id, job);
-      }
+      for (const job of saved.read()) jobs.set(job.id, job);
+      latest();
     } catch {
       /* an unreadable index starts empty; reports themselves are unaffected */
     }
   }
-  // An interrupted import or upload is saved as such at once, so it reads the same after every start
-  // (its upload time feeds the Report library's version of the report).
-  if (recovered) {
-    try {
-      persist();
-    } catch {
-      /* unwritable: the next update saves it, and the recovered time above does not change */
-    }
+
+  function save() {
+    if (index) saved.save([...jobs.values()]);
   }
 
-  function persist() {
-    if (!index) return;
-    saved.refresh(jobs);
-    saved.save([...jobs.values()]);
+  /** The jobs, with what another process saved since; asked before each read and change. */
+  function latest() {
+    if (!index) return jobs;
+    // The report of an import that ended there is in the store.
+    if (saved.refresh(jobs)) store.refresh();
+    const left = [...jobs.values()].filter(job => isLive(job) && isGone(job.owner));
+    if (!left.length) return jobs;
+    for (const job of left) interrupt(job);
+    // Saved as such at once, so it reads the same after every start (its upload time feeds the Report
+    // library's version of the report).
+    try {
+      save();
+    } catch {
+      /* unwritable: the next update saves it, and the time in interrupt() does not change */
+    }
+    return jobs;
   }
 
   /**
@@ -260,7 +276,7 @@ function createScanImports({
    */
   function summary(job, withFindings = true) {
     const located = job.reportId ? reports.find(job.reportId) : null;
-    const { findings, organization: _organization, ...rest } = job;
+    const { findings, organization: _organization, owner: _owner, ...rest } = job;
     return {
       ...rest,
       upload: rest.upload
@@ -278,8 +294,11 @@ function createScanImports({
   }
 
   function update(job, changes) {
+    latest();
     Object.assign(job, changes, { updatedAt: Date.now() });
-    persist();
+    if (!isLive(job)) delete job.owner;
+    else if (changes.status || changes.upload) job.owner = owner.name;
+    save();
     const event = {
       type: 'scan_import_update',
       id: job.id,
@@ -584,12 +603,13 @@ function createScanImports({
       createdAt: Date.now(),
       updatedAt: Date.now(),
       ...(context ? { organization: context } : {}),
+      owner: owner.name,
     };
-    jobs.set(id, job);
+    latest().set(id, job);
     // The limit counts one scope at a time: a full organization never pushes out own imports.
     const kept = [...jobs.values()].filter(item => sameScope(item.organization, context));
     for (const old of kept.slice(0, -MAX_JOBS)) jobs.delete(old.id);
-    persist();
+    save();
     // The caller's answer describes the job as accepted; the background run starts mutating `job` immediately.
     const accepted = { id: job.id, status: job.status };
     // Independent uploads may overlap. Supporting evidence and session keys remain only in this closure; admission is bounded.
@@ -639,7 +659,7 @@ function createScanImports({
   }
 
   function jobFor(id) {
-    const job = jobs.get(id);
+    const job = latest().get(id);
     return work.owns(job) ? job : fail('Scan import not found', 404);
   }
 
@@ -649,10 +669,12 @@ function createScanImports({
    * 404. A stop that arrives while the finished report is being saved does not undo the save; that
    * import still ends done, and its report is not attached to its record (uploadAfterTriage). An
    * import whose triage is done has ended even while it attaches its report to its record (still
-   * pending): that upload is not stopped here, as a retried one is not.
+   * pending): that upload is not stopped here, as a retried one is not. An import that another process
+   * runs is refused (409): only that one can stop it.
    */
   function cancel(id) {
     const job = jobFor(id);
+    if (!TERMINAL.includes(job.status) && !owner.owns(job)) fail(RUNS_ELSEWHERE, 409);
     const live = pending.get(id);
     if (!live || TERMINAL.includes(job.status)) return { id, accepted: false };
     stopped.add(live.controller.signal);
@@ -712,7 +734,9 @@ function createScanImports({
     await idle();
     // An aborted upload stops where it was; it is recorded as interrupted, as after a restart.
     for (const job of jobs.values())
-      if (liveUpload(job.upload)) update(job, { upload: interruptedUpload(job) });
+      if (liveUpload(job.upload) && owner.owns(job))
+        update(job, { upload: interruptedUpload(job) });
+    owner.release();
   };
   return {
     create,
@@ -728,9 +752,9 @@ function createScanImports({
     },
     upload: retryUpload,
     get: id => summary(jobFor(id)),
-    list: () => summaries([...jobs.values()].filter(work.owns)),
+    list: () => summaries([...latest().values()].filter(work.owns)),
     /** Every job of this computer, for the report library, which decides itself what it shows. */
-    listAll: () => summaries([...jobs.values()]),
+    listAll: () => summaries([...latest().values()]),
     subscribe: listener => {
       listeners.add(listener);
       return () => listeners.delete(listener);

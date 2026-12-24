@@ -811,11 +811,14 @@ describe("Feature: a listed data folder must still be the user's", () => {
 
 describe('Feature: the app and the stdio server on one data folder', () => {
   /** A tool on the harness's folder; its own Workbenches are made there, as scripts/mcp.cjs does. */
-  function onOneFolder(harness, options = {}) {
+  function onOneFolder(harness, { isBusy = () => false, ...options } = {}) {
     const { createWorkbench } = require('../server.js');
     const made = [];
     const call = toolOver({
-      findPlace: () => findPlace({ home: harness.home, ownFolder: harness.storage, chosen: false }),
+      findPlace: async () =>
+        isBusy()
+          ? { unknown: true } // as for an app that does not answer in time
+          : findPlace({ home: harness.home, ownFolder: harness.storage, chosen: false }),
       callApp,
       openLocal: async answer => {
         const storageDir = harness.storage;
@@ -859,6 +862,20 @@ describe('Feature: the app and the stdio server on one data folder', () => {
     assert.deepEqual(ids(saved()), [before, inApp, inAcme, after].sort());
     assert.equal(saved().find(({ id }) => id === inAcme).organization.org, here.acme.id);
     assert.equal(made.length, 2);
+  });
+
+  it('Scenario: Given an app too busy to answer, when a tool connects, and the person works in the app and closes it, then the next call knows that work', async t => {
+    const harness = await startWorkbench(t);
+    const stop = harness.workbench.enableStdioMcp();
+    let busy = true;
+    const { call, made } = onOneFolder(harness, { isBusy: () => busy });
+    t.after(() => Promise.all(made.map(workbench => workbench.close())));
+    assert.equal((await call('list_workspaces', {})).refused, SCOPE_UNKNOWN);
+    assert.equal(made.length, 1, 'it named the tools itself');
+    const { sessionId } = await harness.createWorkspace('in-the-app');
+    stop();
+    busy = false;
+    assert.deepEqual(ids((await call('list_workspaces', {})).result), [sessionId]);
   });
 
   it('Scenario: Given a review that the stdio server started, when the app opens, saves and closes before it ends, then the review ends there and the history has the work of both', async t => {

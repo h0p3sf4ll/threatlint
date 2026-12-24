@@ -407,7 +407,7 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     );
   });
 
-  it('Scenario: Given the ScanImportJob typedef in jobs.cjs, when its properties are read, then they are the recorded keys in order, with number after avit, an organization’s after updatedAt and error last', () => {
+  it('Scenario: Given the ScanImportJob typedef in jobs.cjs, when its properties are read, then they are the recorded keys in order, with number after avit, an organization’s and the owner of a live one after updatedAt, and error last', () => {
     const source = fs.readFileSync(
       path.join(__dirname, '..', 'lib', 'scan-import', 'jobs.cjs'),
       'utf8',
@@ -416,7 +416,7 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     const properties = [...typedef.matchAll(/@property \{[^\n]*\} \[?(\w+)\]?/g)].map(m => m[1]);
     const expected = [...JOB_KEYS, 'error'];
     expected.splice(expected.indexOf('avit') + 1, 0, 'number');
-    expected.splice(expected.indexOf('updatedAt') + 1, 0, 'organization');
+    expected.splice(expected.indexOf('updatedAt') + 1, 0, 'organization', 'owner');
     assert.deepEqual(properties, expected);
   });
 });

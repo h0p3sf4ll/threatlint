@@ -108,6 +108,9 @@ folder that `workbench-folders.json` lists (below).
 A relative `repoPath` starts in the folder in which the AI tool started the stdio server, also when
 the app takes the call. A job that the stdio server started itself is not known to an app that opens
 later. It goes on, and the app shows its reports the next time it saves something or starts.
+A scan import is the exception: the app shows it while it runs, also its upload to ServiceNow. It can be
+stopped only where it was started, and nobody else can upload its report until that upload ends. If its
+process ends without finishing it, the import is shown as interrupted.
 
 `npm start` and a stdio server without `THREATLINT_STATE_DIR` use the same data folder. After the app
 has used it, the stdio server reads it again before it answers a call, so the workspaces, reports and

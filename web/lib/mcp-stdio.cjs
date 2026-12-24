@@ -9,7 +9,8 @@
  *
  * The app and this process may keep their data in the same folder, and a Workbench reads most of it only
  * when it is made. So once an app has used the folder, the own Workbench is closed and made anew at the
- * next message that needs it (localServer() isCurrent()).
+ * next message that needs it (localServer() isCurrent()). So is one that was made while no call belonged
+ * here, only to name the tools: an app may have been at work in the folder already.
  */
 const crypto = require('node:crypto');
 const { SCOPE_UNKNOWN, SIGN_IN_FIRST } = require('./desktop-access.cjs');
@@ -82,6 +83,7 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
   const waiting = new Map();
   /** The answers still to come from the app. */
   const answering = new Set();
+  /** This process's own: { server (a promise), onlyNames (it was made while calls were refused) }. */
   let local = null;
   /** Calls that this process's own server has not answered yet: request id -> that server. */
   const here = new Map();
@@ -114,12 +116,14 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
     }
   }
 
-  async function sendLocal(message) {
-    const held = (local ??= open());
-    const before = await held;
+  /** onlyNames: no call belongs here now, and the message only names the tools. */
+  async function sendLocal(message, onlyNames) {
+    const held = (local ??= { server: open(), onlyNames });
+    const before = await held.server;
+    const isStale = (held.onlyNames && !onlyNames) || !before.isCurrent();
     // Two messages may come here at once: only the first replaces it.
-    if (local === held && !before.isCurrent()) local = open(before);
-    const server = await local;
+    if (local === held && isStale) local = { server: open(before), onlyNames };
+    const server = await local.server;
     if (message.id !== undefined && message.method !== undefined) here.set(message.id, server);
     await server.pass(message);
   }
@@ -143,7 +147,8 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
     } catch (error) {
       if (control.signal.aborted) return;
       // The app says nothing to anyone who is signed out; this process can name the tools too.
-      if (error.code === SIGN_IN_FIRST.code && onlyDescribes(message)) await sendLocal(message);
+      if (error.code === SIGN_IN_FIRST.code && onlyDescribes(message))
+        await sendLocal(message, true);
       else await refuse(message, error.message);
     } finally {
       if (waiting.get(message.id) === control) waiting.delete(message.id);
@@ -162,7 +167,7 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
     }
     const refusal = refusalOf(found);
     if (refusal && !onlyDescribes(message)) return refuse(message, refusal);
-    return sendLocal(message);
+    return sendLocal(message, Boolean(refusal));
   }
 
   return {
@@ -184,7 +189,7 @@ function createMcpStdio({ client, findPlace, callApp, openLocal }) {
     async close() {
       for (const control of waiting.values()) control.abort();
       await client.close();
-      await (await local?.catch(() => null))?.close();
+      await (await local?.server.catch(() => null))?.close();
     },
   };
 }
