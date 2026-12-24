@@ -89,6 +89,7 @@ const EXPORTS = {
     ['runOpenAi', 'function'],
     ['runResponses', 'function'],
     ['validateBaseUrl', 'function'],
+    ['modelServerFetch', 'function'],
     ['openAiTurn', 'function'],
     ['responsesTurn', 'function'],
     ['TOOL_SCHEMAS', 'object'],

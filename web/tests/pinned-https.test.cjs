@@ -6,6 +6,8 @@ const { EventEmitter } = require('node:events');
 const https = require('node:https');
 const { Readable } = require('node:stream');
 const { pinnedFetch, privateHostsAllowed } = require('../lib/pinned-https.cjs');
+const { modelServerFetch, runOpenAi } = require('../lib/providers.cjs');
+const { listConfiguredModels } = require('../lib/model-discovery.cjs');
 
 // No socket opens here: https.request is replaced per test and every DNS answer is injected.
 const URL_TEXT = 'https://git.example.com/api/v3/user';
@@ -186,4 +188,68 @@ describe('Feature: Custom hosts are reached only through the DNS pin', () => {
         code: 'SCM_PROVIDER_FAILED',
       });
     });
+});
+
+describe('Feature: a hosted worker reaches the model server a user typed only through the DNS pin', () => {
+  const WORKER = { THREATLINT_PROFILE_WORKER: '1' };
+  const MODELS = 'https://models.example.com/v1/models';
+  for (const [where, env, url, address, outcome] of [
+    ['desktop', {}, MODELS, '10.0.0.5', 'fetch'],
+    ['a worker', WORKER, 'http://localhost:1234/v1/models', '127.0.0.1', 'fetch'],
+    [
+      'a worker with the operator opt-in',
+      { ...WORKER, THREATLINT_SCM_ALLOW_PRIVATE_HOSTS: '1' },
+      MODELS,
+      '10.0.0.5',
+      'fetch',
+    ],
+    ['a worker', WORKER, MODELS, '140.82.112.4', 'pinned'],
+    ['a worker', WORKER, MODELS, '10.0.0.5', /private network address/],
+    ['a worker', WORKER, MODELS, '169.254.169.254', /cannot be reached at this address/],
+  ])
+    it(`Scenario: Given ${where} and ${new URL(url).host} at ${address}, when it is asked, then ${outcome instanceof RegExp ? 'it is refused before any request' : `the request goes through ${outcome}`}`, async t => {
+      const requests = fakeHttps(t);
+      let direct = 0;
+      const asked = modelServerFetch(
+        url,
+        { headers: {} },
+        {
+          env,
+          fetchImpl: async () => (direct++, new Response('{}')),
+          lookup: async () => [{ address, family: 4 }],
+        },
+      );
+      if (outcome instanceof RegExp) await assert.rejects(asked, outcome);
+      else assert.equal((await asked).status, 200);
+      assert.equal(direct, outcome === 'fetch' ? 1 : 0);
+      assert.equal(requests.length, outcome === 'pinned' ? 1 : 0);
+    });
+
+  it('Scenario: Given a worker and a model server on a private address, when its models are listed or a review runs, then neither sends a request', async t => {
+    const requests = fakeHttps(t);
+    t.mock.method(globalThis, 'fetch', async () => assert.fail('fetched directly'));
+    const before = process.env.THREATLINT_PROFILE_WORKER;
+    process.env.THREATLINT_PROFILE_WORKER = '1';
+    t.after(() => {
+      if (before === undefined) delete process.env.THREATLINT_PROFILE_WORKER;
+      else process.env.THREATLINT_PROFILE_WORKER = before;
+    });
+    const baseUrl = 'https://10.0.0.5/v1';
+    await assert.rejects(
+      listConfiguredModels({ provider: 'lmstudio', baseUrl }),
+      /private network address/,
+    );
+    await assert.rejects(
+      runOpenAi({
+        provider: 'lmstudio',
+        baseUrl,
+        model: 'm',
+        systemPrompt: 's',
+        userMessage: 'u',
+        onEvent() {},
+      }),
+      /private network address/,
+    );
+    assert.equal(requests.length, 0);
+  });
 });

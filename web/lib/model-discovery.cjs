@@ -3,7 +3,7 @@
 /** Shared, headless model discovery. Only public source labels and model IDs leave this module. */
 const catalog = require('./model-catalog.cjs');
 const { modelPolicy } = require('./model-policy.cjs');
-const { validateBaseUrl } = require('./providers.cjs');
+const { validateBaseUrl, modelServerFetch } = require('./providers.cjs');
 const { HttpError } = require('./http.cjs');
 
 // The frozen provider list in Workbench order comes from the route registry, re-exported unchanged.
@@ -68,10 +68,11 @@ async function listConfiguredModels(input = {}, integrations = {}, { refreshCli 
       const baseUrl = validateBaseUrl(input.baseUrl);
       let data;
       try {
-        const response = await (integrations.fetchImpl || fetch)(`${baseUrl}/models`, {
-          signal: AbortSignal.timeout(5000),
-          redirect: 'error',
-        });
+        const response = await modelServerFetch(
+          `${baseUrl}/models`,
+          { signal: AbortSignal.timeout(5000), redirect: 'error' },
+          { env: integrations.env, fetchImpl: integrations.fetchImpl },
+        );
         if (!response.ok) throw new Error(`Model server returned HTTP ${response.status}`);
         data = await response.json();
       } catch (error) {
