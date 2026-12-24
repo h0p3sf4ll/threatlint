@@ -90,6 +90,36 @@ def test_given_a_long_hostile_line_when_secrets_are_masked_then_the_credential_a
     assert masked == f"{line}\n[REDACTED]"
 
 
+LONG = ".client" * 200
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        (f'call(db.token{LONG}="{{{{CLIENT_SECRET}}}}")', "call(db.[REDACTED])"),
+        (
+            f'<entry key="password" comment="{LONG}">{{{{CLIENT_SECRET}}}}</entry>',
+            f'<entry key="password" comment="{LONG}">[REDACTED]</entry>',
+        ),
+        ('-----BEGIN PRIVATE KEY-----token="{{CLIENT_SECRET}}"', "[REDACTED][REDACTED]"),
+        (
+            '<a token="{{CLIENT_SECRET}}" name="token">{{CLIENT_SECRET}}</a>',
+            '<a [REDACTED] name="token">[REDACTED]</a>',
+        ),
+    ],
+    ids=["long name", "long tag", "name after a key header", "attribute and text"],
+)
+def test_given_a_name_or_tag_of_any_length_when_secrets_are_masked_then_only_the_credential_is_hidden(
+    text, masked
+):
+    assert avit_pr._has_secret(fill(text))
+    assert avit_pr.mask_secrets(fill(text)) == masked
+
+
+def test_given_a_long_name_when_the_follow_up_evidence_is_redacted_then_a_short_value_is_hidden():
+    assert avit_evidence._redact(f"db.token{LONG}: hunter2") == f"db.token{LONG}: [REDACTED]"
+
+
 def test_given_the_fixture_values_when_built_then_each_is_visibly_synthetic():
     # A real credential must never be pasted into the shared fixture.
     for name, value in VALUES.items():
