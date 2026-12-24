@@ -11,6 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 
 import pytest
 from helpers.ci_workflows import rendered
@@ -72,7 +73,10 @@ def dependency_alert(level="high", number=4, **changes):
         "state": "open",
         "dependency": {"package": {"name": "left-pad"}, "manifest_path": "web/package-lock.json"},
         "security_advisory": {"ghsa_id": ADVISORY},
-        "security_vulnerability": {"severity": level},
+        "security_vulnerability": {
+            "severity": level,
+            "vulnerable_version_range": changes.pop("limits", ">= 1.0.0, < 1.4.2"),
+        },
         **changes,
     }
 
@@ -87,6 +91,7 @@ def package(*advisories, severity="high", **changes):
         "change_type": "added",
         "manifest": "web/package-lock.json",
         "name": "left-pad",
+        "version": "1.4.1",
         "vulnerabilities": [
             {"advisory_ghsa_id": advisory, "severity": severity} for advisory in advisories
         ],
@@ -94,18 +99,33 @@ def package(*advisories, severity="high", **changes):
     }
 
 
+def pinned(*identifiers, severity="high", **changes):
+    """What GitHub's advisory database answers for one version of a package."""
+    return [{"ghsa_id": name, "severity": severity, **changes} for name in identifiers]
+
+
 CLEAN = (package(),)
+LOCKFILES = {"web/package-lock.json": ""}
 
 
 class GitHub:
     """
     Answers by kind and ref. A list of lists of analyses is given out one poll at a time, and a
     dictionary of alerts by ref. Packages are those of the commit under test, and base those of the
-    base branch of a pull request.
+    base branch of a pull request. Files are the tracked files of the commit under test, and known is
+    what the advisory database has, by ecosystem and package@version.
     """
 
     def __init__(
-        self, analyses, alerts=(), dependencies=(), branches=(), packages=CLEAN, base=CLEAN
+        self,
+        analyses,
+        alerts=(),
+        dependencies=(),
+        branches=(),
+        packages=CLEAN,
+        base=CLEAN,
+        files=(),
+        known=(),
     ):
         self.analyses = {ref: list(polls) for ref, polls in analyses.items()}
         self.answers = {
@@ -113,7 +133,9 @@ class GitHub:
             "dependabot/alerts": dependencies,
             "git/matching-refs": branches,
             "dependency-graph/compare": packages,
+            **{f"advisories {name}": answer for name, answer in dict(known).items()},
         }
+        self.files = {**LOCKFILES, **dict(files)}
         self.base = base
         self.asked = []
         self.now = 0
@@ -125,6 +147,10 @@ class GitHub:
         if kind == "code-scanning/analyses":
             polls = self.analyses.get(query.split("ref=")[1], [[]])
             return polls.pop(0) if len(polls) > 1 else polls[0]
+        if path == "advisories":
+            asked = parse_qs(query, strict_parsing=True)
+            kind = f"advisories {asked['ecosystem'][0]} {asked['affects'][0]}"
+            self.answers.setdefault(kind, ())
         answer = self.answers[kind]
         assert comparison is (kind == "dependency-graph/compare")
         if comparison and path.endswith(f"/{GATE.FIRST_COMMIT}...{OLD}"):
@@ -134,6 +160,11 @@ class GitHub:
         if isinstance(answer, Exception):
             raise answer
         return list(answer)
+
+    def tracked(self, commit):
+        # The files of the very commit whose packages were compared.
+        assert any(endpoint.endswith(f"...{commit}") for endpoint, _ in self.asked)
+        return self.files
 
     def clock(self):
         return self.now
@@ -155,7 +186,7 @@ def pulled(alerts=(), dependencies=(), **options):
 
 
 def check(api, env=PUSH):
-    return GATE.check(env, api, clock=api.clock, sleep=api.sleep)
+    return GATE.check(env, api, api.tracked, clock=api.clock, sleep=api.sleep)
 
 
 @pytest.mark.parametrize(
@@ -329,13 +360,41 @@ def dependency_rows(report):
         ([package(ADVISORY)], [dependency_alert(state="auto_dismissed")], [ALERT]),
         # Somebody dismissed another advisory, package or file.
         *(
-            ([package(*listed, **changes)], [dismissed_alert()], [ADVISORIES.format("high", 1)])
+            (
+                [package(), package(*listed, **changes)],
+                [dismissed_alert()],
+                [ADVISORIES.format("high", 1)],
+            )
             for listed, changes in (
                 ([OTHER], {}),
                 ([ADVISORY], {"name": "right-pad"}),
                 ([ADVISORY], {"manifest": "docs-site/package-lock.json"}),
+                # Or another version of the package.
+                ([ADVISORY], {"version": "3.2.2"}),
+                ([ADVISORY], {"version": "1.4.2"}),
+                ([ADVISORY], {"version": "0.9.0"}),
+                ([ADVISORY], {"version": "latest"}),
             )
         ),
+        ([package(ADVISORY, version="1.4.2-rc.1")], [dismissed_alert()], []),
+        # The file has two versions, and a person judged one of them, or each with its own alert.
+        (
+            [package(ADVISORY), package(ADVISORY, version="3.2.2")],
+            [dismissed_alert()],
+            [ADVISORIES.format("high", 1)],
+        ),
+        (
+            [package(ADVISORY), package(ADVISORY, version="3.2.2")],
+            [dismissed_alert(), dismissed_alert(limits="<= 3.2.2")],
+            [],
+        ),
+        *(
+            ([package(ADVISORY)], [dismissed_alert(limits=limits)], [ADVISORIES.format("high", 1)])
+            for limits in (None, "", "= 1.4", "> 1.4.1", "all")
+        ),
+        ([package(ADVISORY)], [dismissed_alert(limits="= 1.4.1")], []),
+        # The first commit had it, and this one does not.
+        ([package(), package(ADVISORY, change_type="removed")], [], []),
     ],
 )
 def test_given_the_packages_of_a_commit_when_judged_then_each_advisory_blocks_once_or_was_dismissed(
@@ -353,6 +412,100 @@ def test_given_the_packages_of_a_commit_when_judged_then_each_advisory_blocks_on
     assert (comparison, True) in api.asked
     alerts_asked = "repos/fixture/repo/dependabot/alerts?state=open,dismissed&per_page=100"
     assert (alerts_asked, True) in api.asked
+
+
+WORKFLOW, REQUIREMENTS = ".github/workflows/a.yml", "tools/requirements-dev.txt"
+PINNED_ACTION = f"steps:\n  - uses: some/action/sub@{HEAD} # v1.2.3\n"
+
+
+@pytest.mark.parametrize(
+    "files,known,alerts,blocking",
+    [
+        # GitHub's comparison lists neither file, and says nothing about it.
+        ({WORKFLOW: PINNED_ACTION}, {"actions some/action@1.2.3": pinned(ADVISORY)}, [], 1),
+        ({REQUIREMENTS: "left-pad==1.4.1\n"}, {"pip left-pad@1.4.1": pinned(ADVISORY)}, [], 1),
+        (
+            {WORKFLOW: PINNED_ACTION, ".github/workflows/b.yml": PINNED_ACTION},
+            {"actions some/action@1.2.3": pinned(ADVISORY, OTHER)},
+            [],
+            4,
+        ),
+        ({WORKFLOW: PINNED_ACTION}, {"actions some/action@1.2.4": pinned(ADVISORY)}, [], 0),
+        (
+            {WORKFLOW: PINNED_ACTION},
+            {"actions some/action@1.2.3": pinned(ADVISORY, severity="low")},
+            [],
+            0,
+        ),
+        (
+            {WORKFLOW: PINNED_ACTION},
+            {"actions some/action@1.2.3": pinned(ADVISORY, withdrawn_at="2026-12-01T00:00:00Z")},
+            [],
+            0,
+        ),
+        # A person dismissed its alert, which spells the name in another way.
+        (
+            {REQUIREMENTS: "Left_Pad==1.4.1\n"},
+            {"pip Left_Pad@1.4.1": pinned(ADVISORY)},
+            [
+                dismissed_alert(
+                    dependency={"package": {"name": "left-pad"}, "manifest_path": REQUIREMENTS}
+                )
+            ],
+            0,
+        ),
+    ],
+    ids=["action", "python", "two-files", "other-version", "low", "withdrawn", "dismissed"],
+)
+def test_given_an_exact_version_in_a_file_when_judged_then_the_advisory_database_is_asked(
+    files, known, alerts, blocking
+):
+    code, report, _ = check(ready(dependencies=alerts, files=files, known=known))
+
+    assert code == (GATE.BLOCKED if blocking else GATE.PASSED)
+    assert dependency_rows(report) == ([ADVISORIES.format("high", blocking)] if blocking else [])
+
+
+@pytest.mark.parametrize(
+    "path,content,expected",
+    [
+        (WORKFLOW, f"uses: a/b@{HEAD} # v1.2.3", [("actions", "a/b", "1.2.3")]),
+        (WORKFLOW, f'- "uses": "a/b/c/d@{HEAD}"  # 1.2.3', [("actions", "a/b", "1.2.3")]),
+        (WORKFLOW, "- {uses: a/b@v1.2.3}", [("actions", "a/b", "1.2.3")]),
+        ("x/action.yml", "uses: a/b@v1.2.3", [("actions", "a/b", "1.2.3")]),
+        # Without an exact version, every advisory of the action counts.
+        (WORKFLOW, f"uses: a/b@{HEAD} # v1", [("actions", "a/b", "")]),
+        (WORKFLOW, f"uses: a/b@{HEAD}\n# v1.2.3", [("actions", "a/b", "")]),
+        (WORKFLOW, "uses: a/b@main", [("actions", "a/b", "")]),
+        (WORKFLOW, "# uses: a/b@v1.2.3\nuses: ./.github/actions/c\nuses: docker://a/b:1", []),
+        ("docs/a.yml", "uses: a/b@v1.2.3", []),
+        (REQUIREMENTS, "a.b == 1.0\n c[d]===2.0rc1 ; python_version == '3.8'\n", ["1.0", "2.0rc1"]),
+        ("requirements/dev.txt", "a==1.0 --hash=sha256:00\n#b==1\nc>=2\nd==3.*\n", ["1.0"]),
+        ("pyproject.toml", 'version = "9"\ndev = ["a>=8", "b==1.0", "c == 2.0"]\n', ["1.0", "2.0"]),
+        ("notes.txt", "a==1.0\n", []),
+    ],
+)
+def test_given_a_file_when_its_exact_versions_are_read_then_ranges_and_comments_are_left_out(
+    path, content, expected
+):
+    found = GATE.pins({path: content})
+
+    assert sorted(pin if pin[0] == "actions" else pin[2] for pin in found) == expected
+    assert all(paths == {path} for paths in found.values())
+
+
+def test_given_the_actions_of_this_repository_when_read_then_each_names_its_exact_version():
+    # Without one, the gate blocks on every advisory that the action ever had.
+    folder = ROOT / ".github"
+    files = {
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for path in folder.rglob("*.yml")
+    }
+
+    found = GATE.pins(files)
+
+    assert len(found) > 5
+    assert {pin: sorted(paths) for pin, paths in found.items() if not pin[2]} == {}
 
 
 @pytest.mark.parametrize(
@@ -381,6 +534,19 @@ def test_given_an_open_dependabot_alert_when_a_pull_request_is_judged_then_only_
     assert ("this pull request fixes: 1" in report) is (ALERT not in blocking)
 
 
+@pytest.mark.parametrize("files,blocking", [({REQUIREMENTS: "left-pad>=1\n"}, [ALERT]), ({}, [])])
+def test_given_an_alert_whose_file_is_left_out_when_judged_then_only_a_deleted_file_fixes_it(
+    files, blocking
+):
+    place = {"package": {"name": "left-pad"}, "manifest_path": REQUIREMENTS}
+    base = [package(ADVISORY, manifest=REQUIREMENTS)]
+    api = pulled(dependencies=[dependency_alert(dependency=place)], base=base, files=files)
+
+    _, report, _ = check(api, PULL_REQUEST)
+
+    assert dependency_rows(report) == blocking
+
+
 @pytest.mark.parametrize(
     "alerts,earlier,handed",
     [
@@ -402,19 +568,27 @@ def test_given_an_open_dependabot_alert_when_a_pull_request_is_judged_then_only_
             [2],
         ),
         ({PR_MERGE: [code_alert(ref=PR_MERGE, commit=OLD, level="low")]}, 0, None),
+        # On main a push starts no AI Scan. CodeQL has analyzed the commit, so its alerts are current.
+        ({MAIN: [code_alert(tool="AI Scan", commit=OLD)]}, 1, []),
+        ({MAIN: [code_alert(tool="AI Scan")]}, 0, [1]),
+        ({MAIN: [code_alert(commit=OLD), code_alert(2, tool="AI Scan", commit=OLD)]}, 1, [1]),
     ],
-    ids=["earlier", "unknown", "current", "on-both", "mixed", "low"],
+    ids=[
+        *("earlier", "unknown", "current", "on-both", "mixed", "low"),
+        *("main-earlier", "main-current", "main-mixed"),
+    ],
 )
-def test_given_an_alert_of_an_earlier_push_when_judged_then_it_blocks_and_starts_no_fix(
+def test_given_an_alert_of_an_earlier_commit_when_judged_then_it_blocks_and_starts_no_fix(
     tmp_path, alerts, earlier, handed
 ):
     file = tmp_path / "findings.json"
+    github, env = (ready, PUSH) if MAIN in alerts else (pulled, PULL_REQUEST)
 
-    code, report, fix = check(pulled(alerts), PULL_REQUEST)
-    GATE.write_findings(PULL_REQUEST, file, pulled(alerts))
+    code, report, fix = check(github(alerts), env)
+    GATE.write_findings(env, file, github(alerts))
 
     assert (code, fix) == (GATE.PASSED if handed is None else GATE.BLOCKED, bool(handed))
-    note = f"Alerts from an earlier commit of this pull request: {earlier}."
+    note = f"Alerts from an earlier commit: {earlier}."
     assert (note in report) is bool(earlier)
     assert ("Run the gate again when the review ends" in report) is bool(earlier)
     found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else []
@@ -431,6 +605,7 @@ def test_given_an_ai_scan_alert_when_it_blocks_then_the_summary_says_how_a_fixed
 
 REFUSED = GATE.NotEvaluated("GitHub gave no answer")
 BASE = analysis("python", OLD)
+PINNED = "actions some/action@1.2.3"
 
 
 @pytest.mark.parametrize(
@@ -452,6 +627,20 @@ BASE = analysis("python", OLD)
         (pulled(dependencies=[dependency_alert()], base=REFUSED), "gave no answer", PULL_REQUEST),
         # This repository has packages, so an empty list is no answer.
         (ready(packages=[]), "lists no packages", PUSH),
+        (ready(packages=[package(change_type="removed")]), "lists no packages", PUSH),
+        # GitHub does not say which files its comparison leaves out.
+        *(
+            (ready(files={path: ""}), f"leaves out {path}", PUSH)
+            for path in ("docs-site/package-lock.json", "uv.lock", "a/pnpm-lock.yaml")
+        ),
+        *(
+            (ready(files={WORKFLOW: PINNED_ACTION}, known={PINNED: answer}), reason, PUSH)
+            for answer, reason in (
+                (REFUSED, "gave no answer"),
+                (pinned("x](y)"), "no identifier"),
+                (pinned(None), "no identifier"),
+            )
+        ),
         *(
             (ready(packages=[package(), item]), reason, PUSH)
             for item, reason in (
@@ -632,8 +821,8 @@ def command_line(monkeypatch, tmp_path, api, env, *arguments):
         monkeypatch.setenv(name, content)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
-    # Both read GitHub through their default argument.
-    monkeypatch.setattr(GATE.check, "__defaults__", (api,))
+    # Both read GitHub and the commit through their default arguments.
+    monkeypatch.setattr(GATE.check, "__defaults__", (api, api.tracked))
     monkeypatch.setattr(GATE.write_findings, "__defaults__", (api,))
     code = GATE.main(list(arguments))
     files = [tmp_path / name for name in ("summary.md", "output")]
@@ -885,6 +1074,25 @@ def scratch(tmp_path_factory):
 @pytest.fixture(scope="module")
 def repo(scratch):
     return scratch.repo("target")
+
+
+def test_given_a_commit_when_its_files_are_read_then_all_are_named_and_no_other_commit_is_read(
+    scratch,
+):
+    root = scratch.repo("versions")
+    for path, content in (("a é/requirements.txt", "x==1\n"), (WORKFLOW, PINNED_ACTION)):
+        scratch.write(root / path, content)
+    scratch.git(root, "add", "--all")
+    scratch.git(root, "commit", "-q", "-m", "versions")
+    commit = scratch.git(root, "rev-parse", "HEAD")
+    scratch.write(root / WORKFLOW, "changed later")
+
+    assert GATE.tracked(commit, root) == {
+        **{WORKFLOW: PINNED_ACTION, "a é/requirements.txt": "x==1\n"},
+        **{"a.txt": "", "b.txt": ""},
+    }
+    with pytest.raises(GATE.NotEvaluated, match="cannot be read"):
+        GATE.tracked(OLD, root)
 
 
 def staged(scratch, repo, change):

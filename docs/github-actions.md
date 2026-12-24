@@ -86,11 +86,23 @@ analyzed the commit in every category that the last three analyzed commits of `m
 **Vulnerable packages.** GitHub can list an advisory for a package and still have no Dependabot alert
 for it, so an empty list of alerts is not enough. On `main`, before a release and on a pull request,
 the gate also reads GitHub's comparison of the dependencies of the repository's first commit, which
-had none, with the commit under test. Every critical, high or medium advisory in it blocks, unless
-a person dismissed the Dependabot alert for the same package, file and advisory. An alert that a rule
-or an app dismissed does not count. An advisory with an open alert counts once. An advisory without
-an alert cannot be dismissed: update the package. To see these advisories, run `npm audit` in `web`
-and in `docs-site`.
+had no lockfile, with the commit under test. That comparison leaves out files without saying so: of
+all workflows, it lists one. The gate therefore fails when a lockfile is missing from it, and looks up
+these exact versions in GitHub's advisory database itself:
+
+- actions in `.github/workflows` and in `action.yml` files;
+- Python packages with `==` in `pyproject.toml` and in requirements files.
+
+Write the exact version of an action next to its commit, as in `# v4.3.0`. With `# v4` or no version,
+every advisory that the action ever had counts.
+
+Every critical, high or medium advisory blocks, unless a person dismissed the Dependabot alert for the
+same package, file and advisory. A dismissal covers only the versions in the range that the alert
+names: another vulnerable version of the package in that file still blocks. An alert that a rule or an
+app dismissed does not count. An advisory with an open alert counts once. An advisory without an alert
+cannot be dismissed: update the package. To see these advisories, run `npm audit` in `web` and in
+`docs-site`, and look up actions and Python packages in the
+[advisory database](https://github.com/advisories).
 
 On a pull request, the gate judges the packages that `main` would have after the merge. A pull request
 passes when it fixes every vulnerable package, and is blocked while one is left, also one that it did
@@ -113,8 +125,8 @@ its results as a public artifact.
 - GitHub refuses or garbles an answer, a CodeQL analysis ended with an error, or CodeQL did not
   finish in time. After a language is removed from the CodeQL setup, this lasts until three later
   commits were analyzed: the gate cannot tell a removed language from one that failed.
-- GitHub marks its comparison of the dependencies as incomplete, three times within a minute, or lists
-  no package at all. Run the gate again in a few minutes.
+- GitHub marks its comparison of the dependencies as incomplete, three times within a minute, lists no
+  package at all, or leaves out a lockfile. Run the gate again in a few minutes.
 - A newer commit of the branch was analyzed first. The alerts then describe that commit, so use its
   run. For a desktop release, start **Desktop release** on `main`: a newer commit that changes only
   the docs starts none.
@@ -129,22 +141,23 @@ its results as a public artifact.
   every open alert.
 - Alerts of other code scanning tools, such as the model reviews of this repository, count when they
   are there, but the gate does not wait for them. Run it again when such a review ends after the gate.
-  On a pull request, an alert that such a review found on an earlier commit still blocks. The summary
-  counts these alerts, and no fix is proposed for them.
+  An alert that such a review found on an earlier commit still blocks, on a pull request and on
+  `main`. The summary counts these alerts, and no fix is proposed for them.
 - GitHub's comparison lists no advisories for a package that a file names with a range of versions, as
-  `pyproject.toml` does. For such a package only an open Dependabot alert blocks. The gate therefore
+  `pyproject.toml` does, and it can leave out a file that is no lockfile. The gate looks up only the
+  exact versions above. For any other package only an open Dependabot alert blocks. The gate therefore
   passes a pull request that adds a vulnerable one, and the gate on `main` blocks after the merge only
   when GitHub has made an alert. For the same reason, an open alert for such a package also blocks the
   pull request that fixes it: the owner decides about that merge.
 
-**Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With
-it, a gate that found something starts Claude Code once per commit, on the 10 most severe findings
-that a change to the source can fix. Vulnerable packages and alerts from an earlier commit of a pull
-request are left out. It then opens a **draft** pull request against the branch that
-was tested, from a branch named `security-fix/<commit>-<run>`. Nothing is merged.
-`THREATLINT_SCAN_MODEL` sets the model. While alerts stay open, every new commit starts another paid
-run, also when an earlier proposal still waits for its review. The same secret also turns on the
-[automatic model reviews](#included-workflows), which cost money on every run.
+**Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With it,
+a gate that found something starts Claude Code once per commit, on the 10 most severe findings that
+a change to the source can fix. Vulnerable packages and alerts from an earlier commit are left out.
+It then opens a **draft** pull request against the branch that was tested, from a branch named
+`security-fix/<commit>-<run>`. Nothing is merged. `THREATLINT_SCAN_MODEL` sets the model. While
+alerts stay open, every new commit starts another paid run, also when an earlier proposal still
+waits for its review. The same secret also turns on the [automatic model
+reviews](#included-workflows), which cost money on every run.
 
 - **The proposal is public.** The branch and the draft pull request show the code that is wrong and
   how to fix it, before the fix is merged. The patch is also a public artifact for one day.

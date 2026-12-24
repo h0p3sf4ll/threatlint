@@ -2432,11 +2432,12 @@ needs write access. Do not copy them into a pull request, an issue or a commit m
 alert is open.
 
 Fix the cause and push. For a vulnerable package, run `npm audit` in `web` and in `docs-site` and
-update it. If the alert is wrong, ask the owner: only with the owner's yes is it dismissed on
-GitHub, with the reason. A comment that silences the scanner is not a fix. When the Anthropic key is
-set, Claude Code proposes a fix as a draft pull request, which is public; read it like any other
-change, then approve its checks. An alert of GitHub's AI Scan can stay open after a correct fix:
-start an AI Scan on `main`, or close it with the owner's yes.
+update it. For an action, write its exact version next to the commit, as in `# v4.3.0`: the gate
+looks it up in GitHub's advisory database. If the alert is wrong, ask the owner: only with the
+owner's yes is it dismissed on GitHub, with the reason. A comment that silences the scanner is not a
+fix. When the Anthropic key is set, Claude Code proposes a fix as a draft pull request, which is
+public; read it like any other change, then approve its checks. An alert of GitHub's AI Scan can
+stay open after a correct fix: start an AI Scan on `main`, or close it with the owner's yes.
 [The security gate](github-actions.md#the-security-gate-of-the-threatlint-repository) says what is
 not covered, how to turn the fixing on, and how to fix a sensitive finding privately.
 
