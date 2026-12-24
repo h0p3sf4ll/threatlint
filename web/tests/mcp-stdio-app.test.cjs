@@ -36,7 +36,8 @@ const {
 const { callApp, findPlace, listedFolder } = require('../lib/mcp-app-client.cjs');
 const { localServer: ownServer } = require('../lib/mcp-stdio.cjs');
 const { viewerText } = require('../lib/permissions.cjs');
-const { withEnvironment } = require('./helpers/fs-env.cjs');
+const { secretFolder } = require('../lib/private-folder.cjs');
+const { profileEnvironment, withEnvironment } = require('./helpers/fs-env.cjs');
 
 const LAUNCH = crypto.randomBytes(32).toString('base64url');
 const SECRET = crypto.randomBytes(32).toString('base64url');
@@ -103,12 +104,17 @@ async function listener(t, answer) {
   return { seen, port: server.address().port };
 }
 
+/** The two files of an app on port. */
+function writeAccess(storage, port, secret = SECRET) {
+  fs.mkdirSync(storage, { recursive: true });
+  fs.writeFileSync(path.join(storage, 'mcp-secret'), secret, { mode: 0o600 });
+  fs.writeFileSync(path.join(storage, 'mcp-port'), String(port), { mode: 0o600 });
+}
+
 /** One on the port that a crashed app left in its files. */
 async function stranger(t, storage, answer) {
   const { seen, port } = await listener(t, answer);
-  fs.mkdirSync(storage, { recursive: true });
-  fs.writeFileSync(path.join(storage, 'mcp-secret'), SECRET, { mode: 0o600 });
-  fs.writeFileSync(path.join(storage, 'mcp-port'), String(port), { mode: 0o600 });
+  writeAccess(storage, port);
   return { seen, port };
 }
 
@@ -791,7 +797,7 @@ describe("Feature: a listed data folder must still be the user's", () => {
         signIn: false,
         access: { secret: SECRET, port: 3000 },
       };
-      assert.deepEqual(listedFolder(root, root, POSIX), expected ? content : null);
+      assert.deepEqual(listedFolder(root, POSIX), expected ? content : null);
     });
 
   for (const [whose, uid] of [
@@ -807,7 +813,7 @@ describe("Feature: a listed data folder must still be the user's", () => {
         return openSync(file, ...rest);
       });
       const unread = { folder: root, unreadable: true, signIn: false, access: null };
-      assert.deepEqual(listedFolder(root, root, POSIX), uid === 501 ? unread : null);
+      assert.deepEqual(listedFolder(root, POSIX), uid === 501 ? unread : null);
     });
 
   for (const kept of ['mcp-port', 'mcp-secret'])
@@ -831,7 +837,7 @@ describe("Feature: a listed data folder must still be the user's", () => {
       const secret = fs.readFileSync(path.join(storage, 'mcp-secret'), 'utf8');
       fs.renameSync(`${file}.kept`, file);
       tellOwners(t, storage, { '': [501, 0o775], ...FILES });
-      const { access } = listedFolder(storage, home, POSIX);
+      const { access } = listedFolder(storage, POSIX);
       assert.equal(access.port, kept === 'mcp-port' ? relay.port : live);
       await assert.rejects(callApp(access, LIST), /closed before/);
       assert.deepEqual(toApp, ['GET']);
@@ -886,24 +892,117 @@ describe("Feature: a listed data folder must still be the user's", () => {
     assert.deepEqual([...replaced].sort(), Object.keys(FILES).sort());
   });
 
-  it("Scenario: Given Windows, which tells no owner, when a folder is listed, then it is read only in the user's profile", t => {
+  it("Scenario: Given Windows, which tells no owner, when a folder is listed, then it is read only in the user's profile, and of one outside or reached by a link, or in THREATLINT_HOME, only the app's files in the profile count", t => {
     const root = folder(t);
-    const made = name => {
-      fs.mkdirSync(path.join(root, name));
-      return path.join(root, name);
-    };
-    const [profile, outside, data] = ['profile', 'outside', 'data'].map(made);
-    const inside = path.join(profile, 'workbench');
-    fs.mkdirSync(inside);
-    withEnvironment(t, { APPDATA: data, LOCALAPPDATA: undefined });
-    t.mock.method(os, 'homedir', () => profile);
+    const [profile, outside, home] = ['profile', 'outside', 'home'].map(name =>
+      path.join(root, name),
+    );
+    const [inside, linked] = ['workbench', 'linked'].map(name => path.join(profile, name));
+    for (const made of [inside, outside, home]) fs.mkdirSync(made, { recursive: true });
+    fs.symlinkSync(inside, linked, 'junction');
+    withEnvironment(t, { ...profileEnvironment(profile), THREATLINT_HOME: home });
     const windows = { platform: 'win32' };
-    const real = fs.realpathSync.native;
-    assert.equal(listedFolder(inside, profile, windows).folder, real(inside));
-    assert.equal(listedFolder(data, profile, windows).folder, real(data));
-    assert.equal(listedFolder(outside, profile, windows), null);
-    assert.equal(listedFolder(path.join(profile, 'gone'), profile, windows), null);
+    const stores = [outside, linked, home];
+    const own = stores.map(() => crypto.randomBytes(32).toString('base64url'));
+    for (const store of stores) {
+      writeAccess(store, 3000);
+      acmeOpen(store);
+      assert.equal(listedFolder(store, windows), null, store);
+    }
+    for (const [index, store] of stores.entries())
+      writeAccess(secretFolder(store, windows), 4000 + index, own[index]);
+    for (const [index, store] of stores.entries())
+      assert.deepEqual(listedFolder(store, windows), {
+        ...{ folder: store, isOutside: true, organization: null, signIn: false },
+        access: { secret: own[index], port: 4000 + index },
+      });
+    assert.deepEqual(listedFolder(inside, windows), {
+      ...{ folder: fs.realpathSync.native(inside), signIn: false },
+      organization: { id: 'org_acme', name: 'Acme' },
+      access: { secret: SECRET, port: 3000 },
+    });
+    assert.equal(listedFolder(path.join(profile, 'gone'), windows), null);
   });
+
+  it(
+    'Scenario: Given two apps whose data folders lie outside the Windows profile, when they open and close, then the files that open each are in a folder of its own in the profile, a call finds its app by them, and what the data folders say is open is not believed',
+    { skip: process.platform !== 'win32' && 'Windows only: elsewhere the file modes do this' },
+    async t => {
+      const profile = folder(t);
+      for (const print of ['log', 'error']) t.mock.method(console, print, () => {});
+      const start = async () => {
+        const harness = await startWorkbench(t, { env: profileEnvironment(profile) });
+        harness.workbench.enableLaunchTokens();
+        harness.workbench.enableStdioMcp();
+        return harness;
+      };
+      const apps = [await start(), await start()];
+      const [first, second] = apps;
+      const { home } = second;
+      // The first app wrote its own list, as THREATLINT_HOME was another folder then.
+      const list = folders =>
+        fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify(folders));
+      const names = ['launch-port', 'launch-secret', 'mcp-port', 'mcp-secret'];
+      const filesIn = store => fs.readdirSync(store).filter(name => names.includes(name));
+      const place = async (ownFolder, chosen) => {
+        const { app: found, ...other } = await findPlace({ home, ownFolder, chosen });
+        return found ? found.port : other;
+      };
+      const ports = apps.map(({ workbench }) => workbench.server.address().port);
+      const own = path.join(profile, 'own');
+      const closed = path.join(profile, 'closed');
+      list([second.storage, first.storage]);
+      for (const [index, { storage }] of apps.entries()) {
+        assert.deepEqual(filesIn(storage), []);
+        assert.deepEqual(filesIn(secretFolder(storage)), names);
+        assert.equal(await place(storage, true), ports[index]);
+        acmeOpen(storage);
+      }
+      assert.equal(await place(own, false), ports[1]);
+      assert.deepEqual(await place(own, true), {}, 'a profile the user named stays separate');
+      acmeOpen(closed);
+      list([second.storage, closed]);
+      assert.equal(await place(own, false), ports[1]);
+      assert.deepEqual(await place(own, true), { closed: 'Acme' }, 'the app may have it open');
+      list([second.storage, first.storage]);
+      await second.workbench.close();
+      assert.equal(await place(own, false), ports[0]);
+      await first.workbench.close();
+      assert.deepEqual(await place(own, false), {});
+      for (const { storage } of apps) assert.deepEqual(filesIn(secretFolder(storage)), []);
+    },
+  );
+
+  it(
+    'Scenario: Given no folder in the Windows profile that is private, when an app opens whose data folder lies outside, then it writes no secret, says so, and lets no call in; the folder still says who used it last',
+    { skip: process.platform !== 'win32' && 'Windows only: elsewhere the file modes do this' },
+    async t => {
+      const root = folder(t);
+      const [profile, target] = ['profile', 'target'].map(name => path.join(root, name));
+      for (const made of [profile, target]) fs.mkdirSync(made);
+      fs.symlinkSync(target, path.join(profile, '.threatlint'), 'junction');
+      const said = t.mock.method(console, 'error', () => {});
+      const { workbench, storage, home, base } = await startWorkbench(t, {
+        ...{ env: profileEnvironment(profile), launchSecret: LAUNCH },
+      });
+      workbench.enableStdioMcp();
+      assert.deepEqual(
+        said.mock.calls.map(call => call.arguments),
+        [
+          [
+            'Threatlint Workbench: its MCP files could not be written, so AI tools connected through stdio cannot reach it.',
+          ],
+        ],
+      );
+      assert.deepEqual(fs.readdirSync(target), []);
+      assert.equal(fs.existsSync(path.join(storage, 'mcp-secret')), false);
+      assert.ok(fs.existsSync(path.join(storage, APP_FILE)));
+      const { port } = new URL(base);
+      const challenge = { 'X-Threatlint-Mcp-Challenge': SECRET };
+      assert.equal((await raw(port, 'GET', '/api/mcp', challenge)).status, 403);
+      assert.deepEqual(await findPlace({ home, ownFolder: storage, chosen: true }), {});
+    },
+  );
 
   it("Scenario: Given a listed folder that is a link to one of the user's, when a call comes and the link is turned to another folder after the check, then only the user's is read", async t => {
     const home = folder(t);
@@ -928,15 +1027,14 @@ describe("Feature: a listed data folder must still be the user's", () => {
     assert.ok(fs.existsSync(path.join(link, 'mcp-port')), 'the link leads to the other folder now');
   });
 
-  it("Scenario: Given a listed folder that is another user's, with a program that proves its secret and an open organization, when a call comes, then that program is not asked; the folder the user named is", async t => {
+  it("Scenario: Given a listed folder that is another user's, with a program that proves its secret and an open organization, when a call comes, then that program is not asked; the folder the user named is, but on Windows only for what is open there", async t => {
     const listed = path.join(folder(t), 'listed');
     const other = await stranger(t, listed, proving);
     acmeOpen(listed);
     const home = folder(t);
     fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([listed]));
     if (process.platform === 'win32') {
-      withEnvironment(t, { APPDATA: undefined, LOCALAPPDATA: undefined });
-      t.mock.method(os, 'homedir', () => home);
+      withEnvironment(t, profileEnvironment(home));
     } else {
       const { uid } = fs.statSync(home);
       t.mock.method(process, 'getuid', () => uid + 1);
@@ -944,7 +1042,10 @@ describe("Feature: a listed data folder must still be the user's", () => {
     const place = ownFolder => findPlace({ home, ownFolder, chosen: false });
     assert.deepEqual(await place(path.join(home, 'own')), {});
     assert.equal(other.seen.length, 0);
-    assert.ok((await place(listed)).app);
+    const named = await place(listed);
+    if (process.platform === 'win32') assert.deepEqual(named, { closed: 'Acme' });
+    else assert.ok(named.app);
+    assert.equal(other.seen.length, process.platform === 'win32' ? 0 : 1);
   });
 });
 

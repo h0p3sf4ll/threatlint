@@ -8,7 +8,6 @@
  */
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { LAUNCH_VALUE, SECRET_REQUIRED, newLaunchValue, sameValue } = require('./launch-secret.cjs');
 const { SIGN_IN_FIRST } = require('./desktop-access.cjs');
@@ -21,6 +20,7 @@ const {
   readFolders,
   requiresSignIn,
 } = require('./mcp-access.cjs');
+const { secretFolder } = require('./private-folder.cjs');
 const { readRegularFile } = require('./regular-file.cjs');
 const { openOrganizationIn } = require('./shared-library/open-organization.cjs');
 const { FILE: SIGN_IN } = require('./shared-library/session-file.cjs');
@@ -31,24 +31,6 @@ const PROOF_MS = 5000;
 /** The same for one that gave no proof before: enough for an app that works again. */
 const PROOF_AGAIN_MS = 500;
 const MAX_PROOF_BYTES = 1000;
-
-/** Whether file is folder or lies in it. */
-function isWithin(folder, file) {
-  const relative = path.relative(folder, file);
-  return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..';
-}
-
-/** On Windows: whether real, a path without links, lies in the user's profile, where no one else writes. */
-function isInProfile(real, home) {
-  const { APPDATA, LOCALAPPDATA } = process.env;
-  return [os.homedir(), APPDATA, LOCALAPPDATA, home].some(own => {
-    try {
-      return Boolean(own) && isWithin(fs.realpathSync.native(own), real);
-    } catch {
-      return false;
-    }
-  });
-}
 
 /** The mode bits that let everybody write, let somebody else write, and let them do anything. */
 const EVERYBODY_WRITES = 0o002;
@@ -62,15 +44,15 @@ const NOT_THE_USERS = new Error("The file is not the user's");
 
 /**
  * Where a listed folder really is, or null when it is not the user's any more: one that is gone may have
- * been made again by another user of the computer, with a secret, a port and a sign-in of theirs.
- * Outside Windows, which tells node no owner, it must be the user's. The caller reads the answered path:
- * whoever made a link could turn it elsewhere after this. A folder that the user cannot look at is none
- * that an app of theirs works in.
+ * been made again by another user of the computer, with a secret, a port and a sign-in of theirs. The
+ * caller reads the answered path: whoever made a link could turn it elsewhere after this. A folder that
+ * the user cannot look at is none that an app of theirs works in. uid: whose it must be, undefined on
+ * Windows, which tells node no owner.
  */
-function usersFolder(folder, home, { platform, uid }) {
+function usersFolder(folder, uid) {
   try {
     const real = fs.realpathSync.native(folder);
-    if (platform === 'win32') return isInProfile(real, home) ? real : null;
+    if (uid === undefined) return real;
     fs.accessSync(real, fs.constants.X_OK);
     return isOwnedBy(uid, fs.statSync(real), EVERYBODY_WRITES) ? real : null;
   } catch {
@@ -99,46 +81,69 @@ function organizationOf({ text = null, error }) {
 }
 
 /**
- * { folder, access, signIn } and what organizationOf() says, as the files in folder have it. With uid,
- * null when one of them is not that user's: each is checked as the opened file that is then read.
+ * { text } of a file in folder, or { error } when it cannot be read. With uid, throws NOT_THE_USERS for one
+ * that is not that user's or whose mode holds one of bits: it is checked as the opened file that is then read.
+ */
+function readFrom(folder, name, bits, uid) {
+  try {
+    const text = readRegularFile(path.join(folder, name), info => {
+      if (uid !== undefined && !isOwnedBy(uid, info, bits)) throw NOT_THE_USERS;
+    });
+    return { text };
+  } catch (error) {
+    if (error === NOT_THE_USERS) throw error;
+    return { error };
+  }
+}
+
+/** The access that the files in folder give, or null; folder is null when no app could write them. */
+function accessIn(folder, uid) {
+  if (!folder) return null;
+  const secret = readFrom(folder, FILES.secretFile, OTHERS, uid);
+  const port = readFrom(folder, FILES.portFile, OTHERS_WRITE, uid);
+  return accessOf(secret.text, port.text);
+}
+
+/**
+ * { folder, access, signIn } and what organizationOf() says, as the files in folder have it, with the
+ * secret and the port from secrets (secretFolder). With uid, null when one of them is not that user's.
  * One of the folder's group may put any file of the user's at these names, also one of an earlier
  * launch, but cannot make one. So the secret must be one that nobody else could read: then only the
  * user's app can prove that it holds it, and only for the port it listens on (proofOf), whatever port
  * the other file names. An old port or sign-in file can still keep a call from the app, as taking the
  * files away does. Leaving out a folder that the group may write in would do the same, so it counts.
  */
-function readFolder(folder, uid) {
-  const read = (name, bits) => {
-    try {
-      const text = readRegularFile(path.join(folder, name), info => {
-        if (uid !== undefined && !isOwnedBy(uid, info, bits)) throw NOT_THE_USERS;
-      });
-      return { text };
-    } catch (error) {
-      if (error === NOT_THE_USERS) throw error;
-      return { error };
-    }
-  };
+function readFolder(folder, secrets, uid) {
   try {
-    const organization = organizationOf(read(SIGN_IN, OTHERS_WRITE));
+    const organization = organizationOf(readFrom(folder, SIGN_IN, OTHERS_WRITE, uid));
     const signIn = requiresSignIn(folder);
-    const secret = read(FILES.secretFile, OTHERS);
-    const port = read(FILES.portFile, OTHERS_WRITE);
-    return { folder, ...organization, signIn, access: accessOf(secret.text, port.text) };
+    return { folder, ...organization, signIn, access: accessIn(secrets, uid) };
   } catch (error) {
     if (error === NOT_THE_USERS) return null;
     throw error;
   }
 }
 
-/** readFolder() of a listed folder, or null when the folder or one of those files is not the user's. */
-function listedFolder(
-  folder,
-  home,
-  { platform = process.platform, uid = process.getuid?.() } = {},
-) {
-  const real = usersFolder(folder, home, { platform, uid });
-  return real && readFolder(real, platform === 'win32' ? undefined : uid);
+/**
+ * readFolder() of a listed folder, or null when the folder or one of those files is not the user's.
+ *
+ * On Windows another account may often change a folder outside the user's profile, but not the secret and
+ * the port of its app, which are in the profile. So that app is found, and nothing is read from the folder
+ * itself: a sign-in file there could keep calls from the user's apps, or say any name to the AI tool.
+ * isOutside then says that only its app knows whether an organization is open there.
+ */
+function listedFolder(folder, { platform = process.platform, uid = process.getuid?.() } = {}) {
+  if (platform !== 'win32') {
+    const real = usersFolder(folder, uid);
+    return real && readFolder(real, real, uid);
+  }
+  const secrets = secretFolder(folder, { platform });
+  if (secrets !== folder) {
+    const access = accessIn(secrets);
+    return access && { folder, isOutside: true, organization: null, signIn: false, access };
+  }
+  const real = usersFolder(folder);
+  return real && readFolder(real, real);
 }
 
 /**
@@ -247,14 +252,16 @@ const rankOf = ({ unreadable, unknown, organization, signIn }) =>
  * ownFolder is the store this process would use, and chosen says that the user named it
  * (THREATLINT_STATE_DIR): such a separate profile stays separate from an app with no organization
  * open, whatever a folder says whose app is closed. An app with one open always gets the call, and so
- * does one that requires a sign-in while nobody is signed in to it: it refuses.
+ * does one that requires a sign-in while nobody is signed in to it: it refuses. An app whose folder is
+ * outside the user's profile on Windows (isOutside) is not asked for such a profile: what is open in it
+ * is not known here.
  */
 async function findPlace({ home, ownFolder, chosen }) {
   const own = path.resolve(ownFolder);
   const folders = [];
   for (const named of [...readFolders(home), own]) {
     // The user names their own folder; a listed one must still be theirs.
-    const found = named === own ? readFolder(own) : listedFolder(named, home);
+    const found = named === own ? readFolder(own, secretFolder(own)) : listedFolder(named);
     if (found && !folders.some(({ folder }) => folder === found.folder)) folders.push(found);
   }
   folders.sort((a, b) => rankOf(b) - rankOf(a));
@@ -262,9 +269,9 @@ async function findPlace({ home, ownFolder, chosen }) {
   /** An app of another profile runs, with no organization open. */
   let hasNone = false;
   for (const item of folders) {
-    const { folder, signIn, access } = item;
+    const { folder, isOutside, signIn, access } = item;
     const separate = chosen && folder !== own && rankOf(item) < 2;
-    if (access && (!separate || signIn || held.length)) {
+    if (access && (!separate || signIn || (held.length && !isOutside))) {
       const { running, silent } = await stateOf(access);
       if (running && (!separate || (signIn && (await isSignedOut(access))))) return { app: access };
       hasNone ||= running;

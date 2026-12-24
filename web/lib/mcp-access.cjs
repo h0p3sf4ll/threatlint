@@ -6,8 +6,9 @@
  * `npm start`; the web gateway and its workers never call open().
  *
  * The app side. open() makes a secret for this launch and writes it, with the port, to
- * <store>/mcp-secret and <store>/mcp-port, which only the user can read; close() removes both. The
- * secret opens POST /api/mcp and nothing else (launch-secret.cjs asks opens()), and it is not the
+ * <store>/mcp-secret and <store>/mcp-port, which only the user can read; close() removes both. On
+ * Windows, for a store outside the user's profile, they are in a folder of the profile
+ * (private-folder.cjs secretFolder). The secret opens POST /api/mcp and nothing else (launch-secret.cjs asks opens()), and it is not the
  * launch secret. The desktop and `npm start` have different stores, so <home>/workbench-folders.json
  * (home: $THREATLINT_HOME or ~/.threatlint) lists the stores an app has used, the latest first. That
  * list stays when the app closes: a store also says whether an organization is open there
@@ -36,6 +37,7 @@ const {
   sameValue,
   writeSecretAndPort,
 } = require('./launch-secret.cjs');
+const { secretFolder } = require('./private-folder.cjs');
 
 const MCP_PATH = '/api/mcp';
 const MCP_HEADER = 'x-threatlint-mcp';
@@ -94,7 +96,10 @@ function rememberFolder(home, folder) {
 }
 
 function createMcpAccess() {
-  /** { directory, secret, port } while this app takes calls of a stdio MCP server, else null. */
+  /**
+   * { folder, secret, port } while this app takes calls of a stdio MCP server, else null. The secret and
+   * the port are in folder.
+   */
   let opened = null;
 
   const header = (req, name) => (typeof req.headers?.[name] === 'string' ? req.headers[name] : '');
@@ -102,19 +107,23 @@ function createMcpAccess() {
   return {
     /**
      * Lets the user's stdio MCP servers in: this Workbench listens on port and keeps its data there.
-     * signIn: it requires a sign-in, which the store says from then on.
+     * signIn: it requires a sign-in, which the store says from then on. Throws when no folder is private
+     * enough for the secret: the store then says who used it last all the same, and no call is let in.
      */
     open({ directory, home, port, signIn = false }) {
-      opened = { directory: path.resolve(directory), secret: newLaunchValue(), port };
-      const mark = (name, text) => writeFileAtomic(path.join(opened.directory, name), `${text}\n`);
+      const store = path.resolve(directory);
+      const mark = (name, text) => writeFileAtomic(path.join(store, name), `${text}\n`);
       mark(APP_FILE, crypto.randomUUID());
       if (signIn) mark(SIGN_IN_FILE, 'required');
-      writeSecretAndPort(opened.directory, FILES, opened);
-      rememberFolder(home, opened.directory);
+      const folder = secretFolder(store);
+      if (!folder) throw new Error('No folder is private');
+      opened = { folder, secret: newLaunchValue(), port };
+      writeSecretAndPort(folder, FILES, opened);
+      rememberFolder(home, store);
     },
     /** Synchronous, for process exit; never throws. */
     close() {
-      if (opened) removeSecretAndPort(opened.directory, FILES, opened);
+      if (opened) removeSecretAndPort(opened.folder, FILES, opened);
       opened = null;
     },
     /**
