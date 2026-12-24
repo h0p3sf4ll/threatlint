@@ -48,6 +48,8 @@ const MAX_JOBS = 200;
 // The final statuses. A job found in any other one on reload was cut short by a restart.
 const TERMINAL = ['done', 'error', 'cancelled'];
 const NO_ROOM = `The saved list of imports has no room for the findings of this report. Split the report, or try again when older imports have left the list, which keeps the last ${MAX_JOBS}.`;
+const ONLY_IN_REPORT =
+  'The saved list of imports has no room for these findings: they are only in the report.';
 // Posting needs a finished report, so a stopped import has never written to a tracker.
 const STOPPED = 'Stopped before triage finished. Nothing was posted.';
 // job.upload's reason (after "Not uploaded: ") when a stop arrived while the finished report was saved.
@@ -289,8 +291,12 @@ function createScanImports({
       // Too long for one JSON text: with these findings in it, no later save of any import could work either.
       // After any other failure they stay, and the next save writes them.
       if (!(error instanceof RangeError)) throw error;
+      const listed = job.findings.length > 0;
       job.findings = [];
-      throw new Error(NO_ROOM, { cause: error });
+      // A finished import has its report, and an upload or a post may have changed its record: it stays finished.
+      if (job.status !== 'done' || !listed) throw new Error(NO_ROOM, { cause: error });
+      job.warning = [job.warning, ONLY_IN_REPORT].filter(Boolean).join(' ');
+      persist();
     }
     const event = {
       type: 'scan_import_update',

@@ -342,6 +342,20 @@ describe('Feature: a scan-imports.json that has no room for more', () => {
     assert.deepEqual(saved[0].findings, []);
   });
 
+  it('Scenario: Given findings that no longer fit when the report is saved, when they are imported, then the import is done without them, and a warning says so', async t => {
+    const { saved: whole } = await uploadWithin(t);
+    const size = Buffer.byteLength(JSON.stringify([EARLIER, ...whole], null, 2));
+    const { refused, saved } = await uploadWithin(t, size - 1);
+    assert.equal(refused, null);
+    const { status, reportId, findings, warning, counts } = saved[0];
+    assert.deepEqual([status, reportId, findings], ['done', 'report-1', []]);
+    assert.deepEqual(counts, whole[0].counts);
+    assert.equal(
+      warning,
+      `${whole[0].warning} The saved list of imports has no room for these findings: they are only in the report.`,
+    );
+  });
+
   it('Scenario: Given no room for another import, when a report is uploaded, then it is refused and the list stays as it was', async t => {
     const { refused, saved } = await uploadWithin(t, 200);
     assert.equal(refused.status, 413);
