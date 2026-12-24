@@ -67,7 +67,8 @@
  * temporary folder, with first the folder, '/reset' and '/L' and nothing else (which removes every
  * explicit entry of that one folder and lets it inherit its parent's; GitHub's Windows runner gives
  * a new folder explicit copies of its parent's entries, which the grant alone keeps), then the
- * folder, the five words of OWNER_ONLY_GRANT and '/L' and nothing else. Each changes that one
+ * folder, the five words of OWNER_ONLY_GRANT and '/L' and nothing else (or, for the data folder that
+ * private-folder.cjs makes, with a user's SID in the fifth word). Each changes that one
  * folder's access list (no /T) and starts nothing. '/L' makes icacls act on the entry the folder's
  * path names itself: icacls follows a symbolic link to a folder without it (measured; it never
  * follows a junction), so neither call is allowed without it. The builder then reads that list back
@@ -83,9 +84,12 @@
  * bare name, started directly, with the folder and '/inheritance:d' and nothing else (no /T), which
  * turns that one folder's inherited entries into explicit copies of them, the state GitHub's
  * Windows runner gives every folder made in its TEMP; git-shadow.test.cjs reproduces the runner's
- * refused base with it. Any other icacls call is refused.
+ * refused base with it. The other: the folder, '/grant' and '*S-1-5-32-545:(OI)(CI)RX' and nothing
+ * else, which lets every local account read that one folder, as one under a drive's root
+ * (private-folder.test.cjs). Any other icacls call is refused.
  *
- * whoami. The same builder reads the user's own SID once per builder on Windows
+ * whoami. The same builder reads the user's own SID once per builder on Windows, and
+ * private-folder.cjs for a data folder outside the profile
  * (git-shadow.cjs currentUserSid): whoami started directly by its absolute path
  * <SystemRoot>\System32\whoami.exe (SystemRoot as this process sees it), with exactly '/user',
  * '/fo', 'csv' and '/nh', which prints the user's name and SID and changes nothing. Any other
@@ -243,6 +247,17 @@ const OWNER_ONLY_GRANT = Object.freeze([
   '*S-1-3-4:(OI)(CI)F',
 ]);
 
+/** Whether words are the builder's grant, or the same with a user's SID instead of OWNER RIGHTS. */
+function isOwnerOnlyGrant(words) {
+  if (words.length !== OWNER_ONLY_GRANT.length) return false;
+  const last = OWNER_ONLY_GRANT.length - 1;
+  return (
+    OWNER_ONLY_GRANT.every((word, index) => index === last || words[index] === word) &&
+    (words[last] === OWNER_ONLY_GRANT[last] ||
+      /^\*S-1-(?:5-21|12-1)(?:-\d+)+:\(OI\)\(CI\)F$/.test(words[last]))
+  );
+}
+
 // The file git-shadow.cjs readAccessList saves the base's access list into, directly in the base.
 const ACCESS_LIST_FILE = 'access-list';
 // The closing word of the builder's icacls calls: act on the entry the path names, not through a
@@ -305,9 +320,14 @@ function isExplicitCopies(args) {
   return args.length === 2 && args[1] === '/inheritance:d';
 }
 
+/** True for the test-only form that lets every local account read the folder (see the header). */
+function isReadableByAll(args) {
+  return args.length === 3 && args[1] === '/grant' && args[2] === '*S-1-5-32-545:(OI)(CI)RX';
+}
+
 /**
  * Why an icacls call is not the builder's owner-only grant (its /reset, then OWNER_ONLY_GRANT) or
- * its read-back, nor the test-only explicit-copies form (see the header), or null. file is what the
+ * its read-back, nor a test-only form (see the header), or null. file is what the
  * call starts, args its arguments.
  */
 function icaclsProblem(file, args) {
@@ -319,12 +339,10 @@ function icaclsProblem(file, args) {
   // The builder's /reset and grant end with /L, its read-back may (see the header).
   const closed = args.length > 2 && args[args.length - 1] === ON_THE_ENTRY;
   const words = closed ? args.slice(0, -1) : args;
-  const grant =
-    closed &&
-    words.length === OWNER_ONLY_GRANT.length + 1 &&
-    OWNER_ONLY_GRANT.every((word, index) => words[index + 1] === word);
+  const grant = closed && isOwnerOnlyGrant(words.slice(1));
   const reset = closed && words.length === 2 && words[1] === '/reset';
-  if (!grant && !reset && !isReadBack(words) && !isExplicitCopies(args)) return refused;
+  const testOnly = isExplicitCopies(args) || isReadableByAll(args);
+  if (!grant && !reset && !isReadBack(words) && !testOnly) return refused;
   const folder = args[0];
   if (!isAbsoluteEntry(folder)) return refused;
   const real = realLocation(folder);

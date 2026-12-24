@@ -13,6 +13,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const http = require('node:http');
 const { describe, it } = require('node:test');
+const { profileEnvironment } = require('./helpers/fs-env.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
@@ -879,6 +880,40 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
       assert.equal((await exchange(harness, token)).status, 403, 'it works once');
     });
   }
+
+  it(
+    'Scenario: Given npm start with a data folder outside the Windows profile, when Open Workbench runs, then it opens a launch link, and the launch files are in the profile, which npm start says, never in the data folder',
+    { skip: process.platform !== 'win32' && 'Windows only: elsewhere the file modes do this' },
+    async t => {
+      const profile = temporary(t);
+      const said = t.mock.method(console, 'log', () => {});
+      const harness = await startWorkbench(t, { env: profileEnvironment(profile) });
+      harness.workbench.enableLaunchTokens();
+      const launch = path.join(profile, '.threatlint', 'launch');
+      const [name] = fs.readdirSync(launch);
+      const folder = path.join(launch, name);
+      assert.deepEqual(fs.readdirSync(folder), [PORT_FILE, SECRET_FILE]);
+      assert.deepEqual(
+        fs.readdirSync(harness.storage).filter(file => file.startsWith('launch-')),
+        [],
+      );
+      assert.deepEqual(
+        said.mock.calls.map(call => call.arguments),
+        [
+          [
+            `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${harness.storage} is outside your Windows profile.`,
+          ],
+        ],
+      );
+      const state = extensionState({ stateDir: harness.storage });
+      state.settings.workbenchUrl = harness.base;
+      const { commands } = loadExtension(t, state);
+      await commands.get('threatlint.openWorkbench')();
+      assert.ok(opened(state)[0].startsWith(`${harness.base}/#launch=`));
+      await harness.workbench.close();
+      assert.deepEqual(fs.readdirSync(folder), []);
+    },
+  );
 
   it("Scenario: Given npm start started again (the saved secret is not this launch's), when Open Workbench runs, then the configured URL opens as given", async t => {
     const { port, data } = await npmStart(t);

@@ -5,12 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
+const { makePrivateFolder } = require('./private-folder.cjs');
 
 function createStore(directory, { indexLimit = constants.MAX_STRING_LENGTH } = {}) {
   const sessions = new Map();
   const index = directory ? path.join(directory, 'sessions.json') : null;
   if (index) {
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    makePrivateFolder(directory);
     if (fs.existsSync(index)) {
       try {
         for (const record of JSON.parse(fs.readFileSync(index, 'utf8'))) {

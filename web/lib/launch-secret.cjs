@@ -41,6 +41,8 @@
  * the 0600 file <store>/launch-secret instead, written after listen and removed at close. Beside it,
  * <store>/launch-port names the port that launch listens on, so a program that asks a Workbench for
  * something asks the one that holds the secret, not whatever else listens on the port it was told to use.
+ * On Windows both are in a folder of the user's profile when the store is outside it (private-folder.cjs
+ * secretFolder), because the mode 0600 does nothing there.
  */
 
 const crypto = require('node:crypto');

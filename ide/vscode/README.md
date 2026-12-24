@@ -59,7 +59,8 @@ machine settings: set them in your user settings, because a workspace's
 `.vscode/settings.json` cannot change them. The Workbench command opens only `http://` or
 `https://` URLs. A Workbench started with `npm --prefix web start` opens only from a one-time
 launch link: for a local `http://` URL the command reads the launch secret `npm start` saved
-(`launch-secret` in `$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`) and the port it saved
+(`launch-secret` in `$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`; on Windows, for a folder
+outside your user profile, in `%USERPROFILE%\.threatlint\launch`) and the port it saved
 beside it (`launch-port`). When the URL names that port, the command asks that Workbench on
 `127.0.0.1` for a new link and opens it. It never sends the secret, only a proof that it has it, which
 no other Workbench or port accepts. If the command cannot get a link (for example, `npm start` uses

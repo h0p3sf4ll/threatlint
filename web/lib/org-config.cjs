@@ -145,7 +145,7 @@ function saveOrgSettings(settings) {
   const merged = { ...readJson(file), ...settings };
   if (settings.parameters)
     merged.parameters = { ...readJson(file).parameters, ...settings.parameters };
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  require('./private-folder.cjs').makePrivateFolder(path.dirname(file));
   fs.writeFileSync(file, JSON.stringify(merged, null, 2), { mode: 0o600 });
   return merged;
 }

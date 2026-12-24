@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { secretFolder } = require('./launch-folder.js');
 const { discoverClaudeModels, askClaude } = require('./models.js');
 const { childOptions, resolveProgram } = require('./program.js');
 
@@ -47,7 +48,8 @@ function trusted(warn) {
 
 // `npm start` (web/server.js) answers only browser tabs opened from a one-time launch link, and saves
 // this launch's secret for the user's own programs in <data folder>/launch-secret (readable only by
-// them), with the port it listens on in <data folder>/launch-port. With them the Workbench command
+// them), with the port it listens on in <data folder>/launch-port (on Windows both may be in the
+// profile instead: launch-folder.js). With them the Workbench command
 // asks a local Workbench for a new link, on 127.0.0.1 and that recorded port, and only when the
 // configured URL names the same port. Even then the port may belong to any program, another user's
 // included, who can also have written launch-port where the data folder lets others write. So the
@@ -66,7 +68,9 @@ function launchProof(secret, port) {
 }
 
 function launchDataFolder() {
-  return process.env.THREATLINT_STATE_DIR || path.join(os.homedir(), '.threatlint', 'workbench');
+  return secretFolder(
+    process.env.THREATLINT_STATE_DIR || path.join(os.homedir(), '.threatlint', 'workbench'),
+  );
 }
 
 /**
@@ -86,9 +90,11 @@ async function launchLink(url) {
   // The secret first, then the port: npm start writes the port first, so the port read here is the
   // one that secret's Workbench recorded, or a later start's.
   let secret, port;
+  const folder = launchDataFolder();
+  if (!folder) return null;
   try {
-    secret = (await fs.readFile(path.join(launchDataFolder(), 'launch-secret'), 'utf8')).trim();
-    port = (await fs.readFile(path.join(launchDataFolder(), 'launch-port'), 'utf8')).trim();
+    secret = (await fs.readFile(path.join(folder, 'launch-secret'), 'utf8')).trim();
+    port = (await fs.readFile(path.join(folder, 'launch-port'), 'utf8')).trim();
   } catch {
     return null;
   }

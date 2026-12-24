@@ -1404,8 +1404,12 @@ const OWNER_ONLY_GRANT = [
   '*S-1-3-4:(OI)(CI)F',
 ];
 
+/** The same list for a folder of the user's own data, with the user (a SID) named instead of its owner. */
+const userOnlyGrant = user => [...OWNER_ONLY_GRANT.slice(0, -1), `*${user}:(OI)(CI)F`];
+
 /**
- * Gives folder the owner-only access list with icacls, started by its bare name through the
+ * Gives folder the owner-only access list, or with user that user's (userOnlyGrant,
+ * private-folder.cjs), with icacls, started by its bare name through the
  * program-search rule (never from a working folder), closed input, a time limit; throws when icacls
  * cannot start or fails. Windows only (on Linux and macOS mkdtemp makes the folder 0700). First
  * /reset removes every explicit entry (the folder then inherits its parent's): /inheritance:r
@@ -1414,9 +1418,10 @@ const OWNER_ONLY_GRANT = [
  * which (the runner's own account) would stay. The read-back (ownerOnlyFolder) stays the proof.
  * Each call ends with ON_THE_ENTRY, so neither ever acts on the folder a link leads to.
  */
-function protectFolder(folder) {
+function protectFolder(folder, user = null) {
+  const grant = user === null ? OWNER_ONLY_GRANT : userOnlyGrant(user);
   runIcacls(folder, [folder, '/reset', ON_THE_ENTRY]);
-  runIcacls(folder, [folder, ...OWNER_ONLY_GRANT, ON_THE_ENTRY]);
+  runIcacls(folder, [folder, ...grant, ON_THE_ENTRY]);
 }
 
 // The closing word of every icacls call on the base: act on the entry the path names itself.
@@ -1520,14 +1525,14 @@ function sddlMask(rights) {
 }
 
 /**
- * Whether a folder's access list, written as SDDL, gives a right of WRITE_RIGHTS to nobody but
+ * Whether a folder's access list, written as SDDL, gives a right of `rights` to nobody but
  * user (the process's own SID), SYSTEM, Administrators, OWNER RIGHTS and CREATOR OWNER (and LA,
  * the built-in Administrator account, when that account is the user). Every allow entry counts,
  * the ones only children inherit too; deny entries are ignored. A list that cannot be read, no
  * list at all (everyone may do everything), an entry of another type or a right that cannot be
  * read is not private. The owner is not read: the list alone decides (file_owner.private_dacl).
  */
-function privateDacl(sddl, user) {
+function privateDacl(sddl, user, rights = WRITE_RIGHTS) {
   const match = PRIVATE_DACL.exec(String(sddl).trim());
   if (!match || match[1].includes('NO_ACCESS_CONTROL') || !user) return false;
   const allowed = new Set([...ALLOWED_SIDS, String(user).toUpperCase()]);
@@ -1535,12 +1540,12 @@ function privateDacl(sddl, user) {
   for (const entry of match[2].match(/\([^()]*\)/g) ?? []) {
     const fields = entry.slice(1, -1).split(';');
     if (fields.length !== 6 && fields.length !== 7) return false;
-    const [kind, , rights, , , sid] = fields;
+    const [kind, , given, , , sid] = fields;
     if (DENY_TYPES.includes(kind)) continue;
     if (!ALLOW_TYPES.includes(kind)) return false;
     if (allowed.has(sid.toUpperCase())) continue;
-    const mask = sddlMask(rights);
-    if (mask === null || (mask & WRITE_RIGHTS) !== 0) return false;
+    const mask = sddlMask(given);
+    if (mask === null || (mask & rights) !== 0) return false;
   }
   return true;
 }
@@ -1957,6 +1962,7 @@ module.exports = {
   createShadowBuilder,
   protectFolder,
   privateDacl,
+  WRITE_RIGHTS,
   PRIVATE_FOLDER,
   currentUserSid,
   readAccessListInto,

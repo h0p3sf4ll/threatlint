@@ -48,7 +48,7 @@ function holds(record, field) {
 }
 
 function writeJson(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  require('./private-folder.cjs').makePrivateFolder(path.dirname(file));
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 

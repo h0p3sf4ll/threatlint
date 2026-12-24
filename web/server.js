@@ -96,6 +96,8 @@ const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs
 const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
 const { registerSharedMemberRoutes } = require('./lib/routes/shared-members.cjs');
 const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
+const { sayOpenFolders, secretFolder } = require('./lib/private-folder.cjs');
+const { threatlintHome } = require('./lib/secret-box.cjs');
 const {
   createLaunchGuard,
   announceLaunchLinks,
@@ -710,7 +712,8 @@ function createWorkbench(options = {}) {
   /**
    * `npm start`, before listen: every request then needs the per-launch secret (made here, in memory
    * only) and the page gets it by exchanging a one-time launch link's token. After listen the secret
-   * is written to <store>/launch-secret (0600) for scripts, and the port to <store>/launch-port;
+   * is written to <store>/launch-secret (0600) for scripts, and the port to <store>/launch-port (on
+   * Windows, for a store outside the user's profile, in a folder there: lib/private-folder.cjs);
    * close() removes both. Returns { link(),
    * removeSecretFile() }: link() issues a new one-time launch link, and removeSecretFile() is for
    * an exit that never reaches close().
@@ -718,9 +721,15 @@ function createWorkbench(options = {}) {
   function enableLaunchTokens() {
     if (launchTokens) return launchTokens;
     launch.enableTokens();
+    const folder = secretFolder(store.directory);
     const writeSecretFile = () => {
       try {
-        launch.writeSecretFile(store.directory, { port: server.address().port });
+        if (store.directory && !folder) throw new Error('No folder is private');
+        launch.writeSecretFile(folder, { port: server.address().port });
+        if (folder !== store.directory)
+          console.log(
+            `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${store.directory} is outside your Windows profile.`,
+          );
       } catch {
         console.error(
           'Threatlint Workbench: the launch secret file could not be written, so scripts cannot reach this Workbench.',
@@ -731,7 +740,7 @@ function createWorkbench(options = {}) {
     else server.once('listening', writeSecretFile);
     launchTokens = Object.freeze({
       link: launchLink,
-      removeSecretFile: () => launch.removeSecretFile(store.directory),
+      removeSecretFile: () => launch.removeSecretFile(folder),
     });
     return launchTokens;
   }
@@ -798,6 +807,7 @@ if (require.main === module) {
     // starts the Workbench runs it after listen, never createWorkbench, so a Workbench a test builds starts
     // no CLI. Never fatal.
     void sealSecretsAtStart().cli;
+    sayOpenFolders([workbench.store.directory, threatlintHome()]);
   });
   // close() removes <store>/launch-secret first, synchronously, so the file goes even if the rest of
   // the stop waits; a second signal of another kind joins the stop already under way.
