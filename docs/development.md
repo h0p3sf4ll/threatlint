@@ -202,12 +202,12 @@ the rule, the edge as `file:line`, and the allowlist entry to change.
 loads, lazy when it sits inside a function (a default parameter included).
 A JSON require is data, not an edge. The test reads files, not git.
 
-| Workbench layer | Files (relative to `web/`)                                                                                                                | May require                                                                     |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Entry           | everything outside `lib/`: `server.js`, `web-server.cjs`, `profile-worker.cjs`, `desktop/*.cjs`                                           | anything                                                                        |
-| Transport       | `lib/routes/**`, `lib/gateway/**`, `lib/mcp.cjs`, `lib/mcp-*.cjs`, `lib/http.cjs`, `lib/socket.cjs`, `lib/management-gateway.cjs`         | domain modules, Express, ws, zod, the MCP SDK, Auth0                            |
-| Domain          | every other file under `lib/`, including new ones                                                                                         | domain modules and other packages, but no transport package and no route module |
-| Kernel leaf     | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/program-search.cjs`, `lib/prompt-cache.cjs` | Node built-ins only                                                             |
+| Workbench layer | Files (relative to `web/`)                                                                                                                                        | May require                                                                     |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Entry           | everything outside `lib/`: `server.js`, `web-server.cjs`, `profile-worker.cjs`, `desktop/*.cjs`                                                                   | anything                                                                        |
+| Transport       | `lib/routes/**`, `lib/gateway/**`, `lib/mcp.cjs`, `lib/mcp-*.cjs`, `lib/http.cjs`, `lib/socket.cjs`, `lib/management-gateway.cjs`                                 | domain modules, Express, ws, zod, the MCP SDK, Auth0                            |
+| Domain          | every other file under `lib/`, including new ones                                                                                                                 | domain modules and other packages, but no transport package and no route module |
+| Kernel leaf     | `lib/atomic-file.cjs`, `lib/child-lifecycle.cjs`, `lib/concurrency.cjs`, `lib/http.cjs`, `lib/program-search.cjs`, `lib/prompt-cache.cjs`, `lib/regular-file.cjs` | Node built-ins only                                                             |
 
 Strict rules, with no exceptions:
 

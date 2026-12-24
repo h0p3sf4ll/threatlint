@@ -21,6 +21,7 @@ const {
   readFolders,
   requiresSignIn,
 } = require('./mcp-access.cjs');
+const { readRegularFile } = require('./regular-file.cjs');
 const { openOrganizationIn } = require('./shared-library/open-organization.cjs');
 const { FILE: SIGN_IN } = require('./shared-library/session-file.cjs');
 const { absoluteFolder } = require('./workspaces.cjs');
@@ -49,45 +50,93 @@ function isInProfile(real, home) {
   });
 }
 
+/** The mode bits that let everybody write, let somebody else write, and let them do anything. */
+const EVERYBODY_WRITES = 0o002;
+const OTHERS_WRITE = 0o022;
+const OTHERS = 0o077;
+/** Whether it is uid's, and its mode holds none of the bits. The mode of a link itself says nothing. */
+const isOwnedBy = (uid, info, bits) =>
+  info.uid === uid && (info.isSymbolicLink() || (info.mode & bits) === 0);
+/** Thrown for a file that somebody else may have made or changed. */
+const NOT_THE_USERS = new Error("The file is not the user's");
+
 /**
  * Where a listed folder really is, or null when it is not the user's any more: one that is gone may have
  * been made again by another user of the computer, with a secret, a port and a sign-in of theirs.
- * Outside Windows, which tells node no owner, the folder and those files must be the user's, and no one
- * else's to write. The caller reads the answered path: whoever made a link could turn it elsewhere after
- * this. A folder that the user cannot look at is none that an app of theirs works in.
+ * Outside Windows, which tells node no owner, it must be the user's. The caller reads the answered path:
+ * whoever made a link could turn it elsewhere after this. A folder that the user cannot look at is none
+ * that an app of theirs works in.
  */
-function usersFolder(folder, home, { platform = process.platform, uid = process.getuid?.() } = {}) {
-  /** others: the mode bits that let somebody else write. */
-  const isOwn = (file, others) => {
-    const info = fs.statSync(file, { throwIfNoEntry: false });
-    return !info || (info.uid === uid && (info.mode & others) === 0);
-  };
+function usersFolder(folder, home, { platform, uid }) {
   try {
     const real = fs.realpathSync.native(folder);
     if (platform === 'win32') return isInProfile(real, home) ? real : null;
-    const files = [FILES.secretFile, FILES.portFile, SIGN_IN];
-    // Who may write in the folder as one of its group still cannot make a file that is the user's.
-    const isTheirs = isOwn(real, 0o002) && files.every(name => isOwn(path.join(real, name), 0o022));
-    return isTheirs ? real : null;
+    fs.accessSync(real, fs.constants.X_OK);
+    return isOwnedBy(uid, fs.statSync(real), EVERYBODY_WRITES) ? real : null;
   } catch {
     return null;
   }
 }
 
-/** { secret, port } that an app left in folder, running or crashed, or null. */
-function accessIn(folder) {
-  const read = name => {
-    try {
-      const file = path.join(folder, name);
-      return fs.lstatSync(file).isFile() ? fs.readFileSync(file, 'utf8') : '';
-    } catch {
-      return '';
-    }
-  };
-  const secret = read(FILES.secretFile);
-  const port = read(FILES.portFile);
+/** { secret, port } of an app, running or crashed, from the text of its two files, or null. */
+function accessOf(secret, port) {
   if (!LAUNCH_VALUE.test(secret) || !/^[1-9]\d{0,4}$/.test(port) || port > 65535) return null;
   return { secret, port: Number(port) };
+}
+
+/**
+ * What the sign-in file says: { organization } (null for none), { unknown } when it leaves open whether
+ * one is open, or { unreadable } when the file cannot be read at all. A link is not followed, so it
+ * is one that cannot be read.
+ */
+function organizationOf({ text = null, error }) {
+  if (error && error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return { unreadable: true };
+  try {
+    return { organization: openOrganizationIn(text) };
+  } catch {
+    return { unknown: true };
+  }
+}
+
+/**
+ * { folder, access, signIn } and what organizationOf() says, as the files in folder have it. With uid,
+ * null when one of them is not that user's: each is checked as the opened file that is then read.
+ * One of the folder's group may put any file of the user's at these names, but cannot make one. So the
+ * secret must be one that nobody else could read: then only the user's app can prove that it holds
+ * it. The other two at most keep a call from the app, as taking them away does.
+ */
+function readFolder(folder, uid) {
+  const read = (name, bits) => {
+    try {
+      const text = readRegularFile(path.join(folder, name), info => {
+        if (uid !== undefined && !isOwnedBy(uid, info, bits)) throw NOT_THE_USERS;
+      });
+      return { text };
+    } catch (error) {
+      if (error === NOT_THE_USERS) throw error;
+      return { error };
+    }
+  };
+  try {
+    const organization = organizationOf(read(SIGN_IN, OTHERS_WRITE));
+    const signIn = requiresSignIn(folder);
+    const secret = read(FILES.secretFile, OTHERS);
+    const port = read(FILES.portFile, OTHERS_WRITE);
+    return { folder, ...organization, signIn, access: accessOf(secret.text, port.text) };
+  } catch (error) {
+    if (error === NOT_THE_USERS) return null;
+    throw error;
+  }
+}
+
+/** readFolder() of a listed folder, or null when the folder or one of those files is not the user's. */
+function listedFolder(
+  folder,
+  home,
+  { platform = process.platform, uid = process.getuid?.() } = {},
+) {
+  const real = usersFolder(folder, home, { platform, uid });
+  return real && readFolder(real, platform === 'win32' ? undefined : uid);
 }
 
 /**
@@ -173,18 +222,6 @@ async function stateOf(access) {
   return { running: Boolean(socket), silent };
 }
 
-/**
- * What the sign-in file in folder says: { organization } (null for none), { unknown } when it leaves
- * open whether one is open there, or { unreadable } when the file cannot be read at all.
- */
-function organizationIn(folder) {
-  try {
-    return { organization: openOrganizationIn(folder) };
-  } catch (error) {
-    return error?.code ? { unreadable: true } : { unknown: true };
-  }
-}
-
 /** Whether the app refuses work because nobody is signed in to it. A ping does no work. */
 async function isSignedOut(access) {
   try {
@@ -212,16 +249,12 @@ const rankOf = ({ unreadable, unknown, organization, signIn }) =>
  */
 async function findPlace({ home, ownFolder, chosen }) {
   const own = path.resolve(ownFolder);
-  // The user names their own folder; a listed one must still be theirs.
-  const listed = readFolders(home).map(folder =>
-    folder === own ? own : usersFolder(folder, home),
-  );
-  const folders = [...new Set([...listed.filter(Boolean), own])].map(folder => ({
-    folder,
-    ...organizationIn(folder),
-    signIn: requiresSignIn(folder),
-    access: accessIn(folder),
-  }));
+  const folders = [];
+  for (const named of [...readFolders(home), own]) {
+    // The user names their own folder; a listed one must still be theirs.
+    const found = named === own ? readFolder(own) : listedFolder(named, home);
+    if (found && !folders.some(({ folder }) => folder === found.folder)) folders.push(found);
+  }
   folders.sort((a, b) => rankOf(b) - rankOf(a));
   const held = folders.filter(({ unknown, organization }) => unknown || organization);
   /** An app of another profile runs, with no organization open. */
@@ -301,4 +334,4 @@ function callApp(access, message, { signal, client } = {}) {
   });
 }
 
-module.exports = { findPlace, callApp, usersFolder };
+module.exports = { findPlace, callApp, listedFolder };

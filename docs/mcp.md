@@ -103,7 +103,7 @@ app is closed.
 It cannot be told whether an organization is open when the library ended your sign-in while one was,
 before the library has first said which ones you have, and when the saved sign-in cannot be read. Open
 Threatlint and sign in. If that does not help, check that you can read `shared-library.json` in each
-folder that `workbench-folders.json` lists (below).
+folder that `workbench-folders.json` lists (below), and that it is not a link: a link is not followed.
 
 A relative `repoPath` starts in the folder in which the AI tool started the stdio server, also when
 the app takes the call. A job that the stdio server started itself is not known to an app that opens
@@ -130,10 +130,11 @@ there, which says that the folder belongs to an app that requires a sign-in, and
 
 A listed folder counts only while it is yours, because another user of the computer could make one again
 that is gone. On Linux and macOS you must own the folder and its MCP and sign-in files, only you may
-write to those files, and the folder must not be open for everyone to write in. On Windows the folder
-must be inside your user profile, or in `THREATLINT_HOME`. An app whose data folder is left out gets no
-calls, and an organization open there does not stop the stdio server from answering them itself. To use
-that app, set the same `THREATLINT_STATE_DIR` for the stdio server.
+write to those files, nobody else may read `mcp-secret`, and the folder must not be open for everyone to
+write in; your group may write in it. On Windows the folder must be inside your user profile, or in
+`THREATLINT_HOME`. An app whose data folder is left out gets no calls, and an organization open there
+does not stop the stdio server from answering them itself. To use that app, set the same
+`THREATLINT_STATE_DIR` for the stdio server.
 
 Run one app at a time on a data folder. With a second `npm start` on the same one, calls go to the
 app that started last, and when that one closes they no longer reach the first: start the first again.

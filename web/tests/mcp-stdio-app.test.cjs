@@ -33,7 +33,7 @@ const {
   APP_FILE,
   FOLDERS_FILE,
 } = require('../lib/mcp-access.cjs');
-const { callApp, findPlace, usersFolder } = require('../lib/mcp-app-client.cjs');
+const { callApp, findPlace, listedFolder } = require('../lib/mcp-app-client.cjs');
 const { localServer: ownServer } = require('../lib/mcp-stdio.cjs');
 const { viewerText } = require('../lib/permissions.cjs');
 const { withEnvironment } = require('./helpers/fs-env.cjs');
@@ -107,6 +107,12 @@ async function stranger(t, storage, answer) {
   return { seen, port };
 }
 
+/** The answer of a stranger that holds the secret and proves it. */
+function proving(req, res) {
+  const proof = proofOf(SECRET, req.headers['x-threatlint-mcp-challenge']);
+  res.end(JSON.stringify({ proof }));
+}
+
 /** A sign-in file that says that Acme is open. */
 function acmeOpen(storage, change = {}) {
   const org = { id: 'org_acme', name: 'Acme', role: 'analyst', accepted: true };
@@ -121,6 +127,15 @@ function acmeOpen(storage, change = {}) {
     }),
     { mode: 0o600 },
   );
+}
+
+/** A port on which nobody listens. */
+async function freePort() {
+  const server = net.createServer().listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  return port;
 }
 
 function localServer() {
@@ -562,10 +577,7 @@ describe('Feature: the files of a crashed app are not trusted', () => {
   it('Scenario: Given files that hold no secret or no port, or a port where nobody listens, when a call comes, then nothing is asked and this process answers', async t => {
     const home = folder(t);
     const own = path.join(home, 'own');
-    const free = net.createServer().listen(0, '127.0.0.1');
-    await new Promise(resolve => free.once('listening', resolve));
-    const { port } = free.address();
-    await new Promise(resolve => free.close(resolve));
+    const port = await freePort();
     fs.mkdirSync(own);
     for (const [secret, saved] of [
       [SECRET, String(port)],
@@ -717,29 +729,127 @@ describe('Feature: what the AI tool is told', () => {
 
 describe("Feature: a listed data folder must still be the user's", () => {
   const POSIX = { platform: 'linux', uid: 501 };
-  /** The owner and mode that fs.statSync answers for the folder and each file in it. */
-  function owned(t, root, entries) {
-    t.mock.method(fs.realpathSync, 'native', file => file);
-    t.mock.method(fs, 'statSync', file => {
-      const [uid, mode] = entries[path.relative(root, file)] ?? [];
-      return uid === undefined ? undefined : { uid, mode };
+  const FILES = {
+    'mcp-secret': [501, 0o600],
+    'mcp-port': [501, 0o644],
+    'shared-library.json': [501, 0o644],
+  };
+  /** seen(file, answer) is told of each look at a file by its name or its descriptor. */
+  function watchLooks(t, seen) {
+    const files = new Map();
+    const { openSync } = fs;
+    t.mock.method(fs, 'openSync', (file, ...rest) => {
+      const descriptor = openSync(file, ...rest);
+      files.set(descriptor, file);
+      return descriptor;
     });
-    return usersFolder(root, root, POSIX);
+    for (const call of ['statSync', 'lstatSync', 'fstatSync']) {
+      const look = fs[call];
+      t.mock.method(fs, call, (target, ...rest) => {
+        const answer = look(target, ...rest);
+        seen(files.get(target) ?? target, answer);
+        return answer;
+      });
+    }
+  }
+  /** A data folder with these entries, [owner, mode], as Linux tells them on every system. */
+  function owned(t, entries) {
+    const root = folder(t);
+    const content = { 'mcp-secret': SECRET, 'mcp-port': '3000' };
+    for (const name of Object.keys(entries).filter(Boolean))
+      if (name === 'shared-library.json') acmeOpen(root);
+      else fs.writeFileSync(path.join(root, name), content[name]);
+    t.mock.method(fs.realpathSync, 'native', file => file);
+    watchLooks(t, (file, info) => {
+      const [uid, mode] = entries[path.relative(root, String(file))] ?? [];
+      if (uid !== undefined) Object.assign(info, { uid, mode: (info.mode & ~0o777) | mode });
+    });
+    return root;
   }
   for (const [what, entries, expected] of [
-    ['a folder of the user', { '': [501, 0o700], 'mcp-secret': [501, 0o600] }, true],
-    ['one that the group may write in', { '': [501, 0o775], 'mcp-port': [501, 0o600] }, true],
+    ['a folder of the user', { '': [501, 0o700], ...FILES }, true],
+    ['one that the group may write in', { '': [501, 0o775], ...FILES }, true],
     ['a folder of another user', { '': [502, 0o700] }, false],
     ['one that everybody may write in', { '': [501, 0o777] }, false],
     ['a secret of another user', { '': [501, 0o775], 'mcp-secret': [502, 0o600] }, false],
     ['a port of another user', { '': [501, 0o775], 'mcp-port': [502, 0o600] }, false],
     ['a sign-in of another user', { '': [501, 0o775], 'shared-library.json': [502, 0o600] }, false],
+    ['a secret that others may read', { '': [501, 0o775], 'mcp-secret': [501, 0o644] }, false],
     ['a port that the group may write', { '': [501, 0o700], 'mcp-port': [501, 0o660] }, false],
   ])
     it(`Scenario: Given ${what}, when it is listed, then it is ${expected ? 'read' : 'left out'}`, t => {
-      const listed = path.resolve('listed');
-      assert.equal(owned(t, listed, entries), expected ? listed : null);
+      const root = owned(t, entries);
+      const content = {
+        folder: root,
+        organization: { id: 'org_acme', name: 'Acme' },
+        signIn: false,
+        access: { secret: SECRET, port: 3000 },
+      };
+      assert.deepEqual(listedFolder(root, root, POSIX), expected ? content : null);
     });
+
+  for (const [whose, uid] of [
+    ['the user', 501],
+    ['another user', 502],
+  ])
+    it(`Scenario: Given a sign-in file of ${whose} that cannot be opened, when its folder is listed, then ${uid === 501 ? 'nobody can tell what is open there' : 'the folder is left out'}`, t => {
+      const root = owned(t, { '': [501, 0o775], 'shared-library.json': [uid, 0o600] });
+      const { openSync } = fs;
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (path.basename(file) === 'shared-library.json')
+          throw Object.assign(new Error('refused'), { code: 'EACCES' });
+        return openSync(file, ...rest);
+      });
+      const unread = { folder: root, unreadable: true, signIn: false, access: null };
+      assert.deepEqual(listedFolder(root, root, POSIX), uid === 501 ? unread : null);
+    });
+
+  it('Scenario: Given links in place of the files, when a call comes, then none is followed, and what is open there cannot be told', async t => {
+    const home = folder(t);
+    const [listed, planted] = ['listed', 'planted'].map(name => path.join(home, name));
+    const other = await stranger(t, planted, proving);
+    acmeOpen(planted, { githubSession: null });
+    fs.mkdirSync(listed, { mode: 0o700 });
+    fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([listed]));
+    const link = name => fs.symlinkSync(path.join(planted, name), path.join(listed, name));
+    const place = () => findPlace({ home, ownFolder: path.join(home, 'own'), chosen: false });
+    try {
+      link('mcp-secret');
+    } catch (error) {
+      if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+      return t.skip('Windows lets this user make no link to a file');
+    }
+    link('mcp-port');
+    assert.deepEqual(await place(), {});
+    link('shared-library.json');
+    assert.deepEqual(await place(), { unknown: true });
+    assert.equal(other.seen.length, 0);
+  });
+
+  it('Scenario: Given a listed folder in which another program replaces each file right after it was looked at, when a call comes, then what was looked at is what counts, and that program is not asked', async t => {
+    const home = folder(t);
+    const [listed, planted] = ['listed', 'planted'].map(name => path.join(home, name));
+    const other = await stranger(t, planted, proving);
+    acmeOpen(planted);
+    acmeOpen(listed, { githubSession: null });
+    fs.chmodSync(listed, 0o700);
+    const write = (name, text) => fs.writeFileSync(path.join(listed, name), text, { mode: 0o600 });
+    write('mcp-secret', crypto.randomBytes(32).toString('base64url'));
+    write('mcp-port', String(await freePort()));
+    fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([listed]));
+    const replaced = new Set();
+    watchLooks(t, file => {
+      const name = path.basename(String(file));
+      if (path.dirname(String(file)) !== listed || replaced.has(name)) return;
+      replaced.add(name);
+      fs.renameSync(file, `${file}.before`);
+      fs.copyFileSync(path.join(planted, name), file);
+    });
+    const place = await findPlace({ home, ownFolder: path.join(home, 'own'), chosen: false });
+    assert.deepEqual(place, {});
+    assert.equal(other.seen.length, 0);
+    assert.deepEqual([...replaced].sort(), Object.keys(FILES).sort());
+  });
 
   it("Scenario: Given Windows, which tells no owner, when a folder is listed, then it is read only in the user's profile", t => {
     const root = folder(t);
@@ -754,20 +864,17 @@ describe("Feature: a listed data folder must still be the user's", () => {
     t.mock.method(os, 'homedir', () => profile);
     const windows = { platform: 'win32' };
     const real = fs.realpathSync.native;
-    assert.equal(usersFolder(inside, profile, windows), real(inside));
-    assert.equal(usersFolder(data, profile, windows), real(data));
-    assert.equal(usersFolder(outside, profile, windows), null);
-    assert.equal(usersFolder(path.join(profile, 'gone'), profile, windows), null);
+    assert.equal(listedFolder(inside, profile, windows).folder, real(inside));
+    assert.equal(listedFolder(data, profile, windows).folder, real(data));
+    assert.equal(listedFolder(outside, profile, windows), null);
+    assert.equal(listedFolder(path.join(profile, 'gone'), profile, windows), null);
   });
 
   it("Scenario: Given a listed folder that is a link to one of the user's, when a call comes and the link is turned to another folder after the check, then only the user's is read", async t => {
     const home = folder(t);
     const [theirs, planted] = ['theirs', 'planted'].map(name => path.join(home, name));
     fs.mkdirSync(theirs, { mode: 0o700 });
-    const other = await stranger(t, planted, (req, res) => {
-      const proof = proofOf(SECRET, req.headers['x-threatlint-mcp-challenge']);
-      res.end(JSON.stringify({ proof }));
-    });
+    const other = await stranger(t, planted, proving);
     const link = path.join(home, 'link');
     fs.symlinkSync(theirs, link, 'junction');
     fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([link]));
@@ -788,10 +895,7 @@ describe("Feature: a listed data folder must still be the user's", () => {
 
   it("Scenario: Given a listed folder that is another user's, with a program that proves its secret and an open organization, when a call comes, then that program is not asked; the folder the user named is", async t => {
     const listed = path.join(folder(t), 'listed');
-    const other = await stranger(t, listed, (req, res) => {
-      const proof = proofOf(SECRET, req.headers['x-threatlint-mcp-challenge']);
-      res.end(JSON.stringify({ proof }));
-    });
+    const other = await stranger(t, listed, proving);
     acmeOpen(listed);
     const home = folder(t);
     fs.writeFileSync(path.join(home, FOLDERS_FILE), JSON.stringify([listed]));
