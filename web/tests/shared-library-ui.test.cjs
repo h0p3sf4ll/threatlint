@@ -66,7 +66,7 @@ const MEMBER = status({
  * (web-profile.js read it at start); `table` answers requests by "METHOD url" (a reply, or a
  * function of the request); `web` makes the profile the web portal's; `desktop` puts the preload's
  * window.threatlintDesktop there (Electron, not npm start); `clipboard` is navigator.clipboard;
- * `now`, when given, is the page's clock (Date.now).
+ * `now`, when given, is the page's clock (Date.now); `prepare` gets the document before the script loads.
  */
 async function page({
   first = status(),
@@ -78,8 +78,10 @@ async function page({
   hidden = [],
   now = null,
   explanation = '',
+  prepare,
 } = {}) {
   const document = createDocument({ ids: IDS, focusRules: true });
+  prepare?.(document);
   // The stand-ins do not read the markup's hidden attribute: these start hidden as the markup has them.
   for (const id of hidden) document.getElementById(id).hidden = true;
   // As desktop-start.js leaves the page: covered until the script knows what to show.
@@ -1785,15 +1787,29 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
             'POST /api/shared-library/sign-out': response(SIGNED_OUT),
           },
         });
+        const login = p.node('desktop-login');
+        const { showModal } = login;
+        let shownWith;
+        login.showModal = () => {
+          shownWith = p.node('desktop-login-status').textContent;
+          showModal.call(login);
+        };
         await end(p);
         assert.equal(open(p, 'desktop-login'), true);
         assert.equal(p.node('desktop-login-status').textContent, SIGNED_OUT.notice);
+        assert.equal(shownWith, '', 'a live region is filled once it shows, or it is not read out');
         assert.equal(p.document.activeElement, p.node('desktop-login-sign-in'));
         assert.equal(p.reloads, 0, 'running work and typed text stay');
       });
 
-    for (const [who, next, reloads] of [
-      ['the same person', GITHUB_MEMBER, 0],
+    for (const [who, next, reloads, focus] of [
+      ['the same person', GITHUB_MEMBER, 0, 'main'],
+      [
+        'the same person, who has a question to answer',
+        { ...GITHUB_MEMBER, active: false, consent: { needed: true, existing: 2 } },
+        0,
+        'shared-library-banner-sign-in',
+      ],
       [
         'the same person, whose library changed',
         { ...GITHUB_MEMBER, schema: '0004', organization: { state: 'ready', list: [] } },
@@ -1806,6 +1822,10 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         const p = await page({
           first: GITHUB_MEMBER,
           desktop: true,
+          prepare: document =>
+            document
+              .getElementById('desktop-login')
+              .append(document.getElementById('desktop-login-sign-in')),
           table: { ...UNPUBLISHED, 'GET /api/shared-library': () => response(answers.shift()) },
         });
         const goesOn = p.events('threatlint:signed-in');
@@ -1815,7 +1835,28 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         assert.equal(p.reloads, reloads);
         assert.equal(open(p, 'desktop-login'), reloads === 1);
         assert.equal(goesOn.length, reloads ? 0 : 1);
+        if (focus) assert.equal(p.document.activeElement?.id, focus, 'the focus is not lost');
       });
+
+    it('Scenario: Given a desktop whose first answer took so long that desktop-start.js said so, when the answer comes, then the message goes and the way on has the focus', async () => {
+      for (const [first, focus] of [
+        [github(), 'desktop-login-sign-in'],
+        [status(), 'shared-library-email'],
+      ]) {
+        const p = await page({
+          first,
+          desktop: true,
+          prepare: document => {
+            document.getElementById('desktop-login').showModal();
+            document.getElementById('desktop-login-error').textContent =
+              'Threatlint did not start.';
+          },
+        });
+        assert.equal(open(p, 'desktop-login'), true);
+        assert.equal(p.node('desktop-login-error').textContent, '');
+        assert.equal(p.document.activeElement, p.node(focus));
+      }
+    });
 
     it('Scenario: Given an account that is not a member, when the owner has added it, then the page goes on by itself', async () => {
       const p = await page({
@@ -3178,6 +3219,7 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         'reload',
         'resultsLine',
         'signIn',
+        'signOut',
         'status',
       ]);
       assert.deepEqual(plain(seam.status()), plain(first));

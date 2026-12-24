@@ -12,8 +12,9 @@
  * openOrganization()).
  *
  * `signedIn()`, when it is there, is a Workbench that requires a sign-in (the desktop app; never `npm
- * start`): while it answers false, nothing is started or changed, over HTTP, the socket or MCP. The
- * page's login page is what a person sees of this; here it holds for every other caller too.
+ * start`): while it answers false, nothing is started or changed and no saved credential is used, over
+ * HTTP, the socket or MCP. The page's login page is what a person sees of this; here it holds for
+ * every other caller too.
  */
 const {
   ROLES,

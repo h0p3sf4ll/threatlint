@@ -440,6 +440,15 @@ describe('Feature: a member sees what this computer holds without signing out', 
       ]);
       assert.deepEqual(shared.calls, [], 'nothing is read from the project or shared with it');
     });
+
+  it('Scenario: Given a report here that is not shared, when a member opens and downloads it, then this computer’s copy answers, marked as here, and an unknown one is still a 404', async () => {
+    const { library } = setup({ answers: { get: null, artifact: null, holds: false } });
+    const { markdown, owner, here } = await library.get(REPORT_ID);
+    assert.deepEqual([markdown, owner, here], ['# Local\n', null, true]);
+    assert.equal((await library.file(REPORT_ID, 'md')).path, '/saved/report.md');
+    for (const read of [library.get('unknown'), library.file('unknown', 'md')])
+      assert.equal((await failure(read)).status, 404);
+  });
 });
 
 describe('Feature: only the owner deletes a shared report', () => {

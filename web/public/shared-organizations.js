@@ -834,9 +834,13 @@
     return step(
       'Signing out…',
       async () => {
+        if (window.threatlintDesktop) {
+          // Its login page shows then, over this page, and says so.
+          await library.signOut();
+          return false;
+        }
         await library.api('/api/shared-library/sign-out', {});
-        // The desktop's login page shows then, over this page.
-        return !window.threatlintDesktop;
+        return true;
       },
       { title: 'You are still signed in' },
     );

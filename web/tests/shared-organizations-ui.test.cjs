@@ -545,6 +545,7 @@ describe('Feature: the header names the open organization and holds its menu', (
       assert.deepEqual(p.sent('POST /api/shared-library/sign-out'), [{}]);
       assert.equal(p.reloads(), desktop ? 0 : 1);
       assert.equal(p.node('desktop-login').open === true, desktop);
+      if (desktop) assert.equal(p.text('desktop-login-status'), 'You are signed out.');
       assert.equal(p.open(), false);
     });
 });

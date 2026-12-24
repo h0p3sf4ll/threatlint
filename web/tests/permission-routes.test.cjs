@@ -299,11 +299,17 @@ describe('Feature: one permission table for the desktop and the web', () => {
     }
   });
 
-  it('Scenario: Given nobody signed in where a sign-in is required, when every listed route is checked, then every GET is answered and, of the rest, only what concerns the person and the setup link of their company', () => {
+  it('Scenario: Given nobody signed in where a sign-in is required, when every listed route is checked, then every GET that uses no saved credential is answered and, of the rest, only what concerns the person and the setup link of their company', () => {
     const allowed = LISTED.filter(entry => permissions.allowedSignedOut(entry.method, entry.route));
     assert.deepEqual(
       LISTED.filter(entry => entry.method === 'GET' && !allowed.includes(entry)),
-      [],
+      LISTED.filter(
+        entry =>
+          entry.method === 'GET' &&
+          entry.permission === 'review' &&
+          // How the company's AWS sign-in is getting on, which the page follows from its start.
+          entry.route !== '/api/aws/login',
+      ),
     );
     assert.deepEqual(
       allowed

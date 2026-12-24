@@ -2,7 +2,7 @@
 
 /**
  * Feature: a release always carries the team library's project, and the values cannot leak or misfire
- * (web/scripts/write-bundled-org.cjs and its step in .github/workflows/desktop-release.yml and
+ * (web/scripts/write-bundled-org.cjs and check-bundled-org.cjs, and their steps in .github/workflows/desktop-release.yml and
  * desktop-build.yml).
  *
  * Every push to main publishes desktop-latest, which every self-updating install takes at its next
@@ -14,7 +14,7 @@
  *
  * The workflow scenarios read the YAML; the script scenarios run the real script with node in a
  * temporary working folder, as the workflow runs it in web/, and check its exit code, its output
- * and the file. No scenario reaches the network.
+ * and the file. The project that check-bundled-org.cjs asks is a stand-in: no scenario reaches the network.
  */
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
@@ -24,12 +24,14 @@ const path = require('node:path');
 const { describe, it, after } = require('node:test');
 const yaml = require('js-yaml');
 const { writeBundledOrg, MESSAGES } = require('../scripts/write-bundled-org.cjs');
+const { checkBundledOrg, MESSAGES: CHECKS } = require('../scripts/check-bundled-org.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SCRIPT = path.resolve(__dirname, '..', 'scripts', 'write-bundled-org.cjs');
 const WORKFLOWS = path.join(ROOT, '.github', 'workflows');
 const STEP = 'Team library project (org.json)';
 const COMMAND = 'node scripts/write-bundled-org.cjs';
+const CHECK_STEP = 'Check the sign-in of the team library project';
 const ENV = Object.freeze({
   SIGN_IN: '${{ vars.THREATLINT_SUPABASE_SIGN_IN }}',
   SUPABASE_URL: '${{ vars.THREATLINT_SUPABASE_URL }}',
@@ -110,13 +112,7 @@ function assertRefused(result, line, values) {
 
 describe('Feature: the release workflows run the org.json step where the plan places it', () => {
   for (const [name, job, before, after, command] of [
-    [
-      'desktop-release.yml',
-      'build',
-      'Icons and build stamp',
-      'Build installers',
-      `${COMMAND} --require`,
-    ],
+    ['desktop-release.yml', 'build', 'Icons and build stamp', CHECK_STEP, `${COMMAND} --require`],
     ['desktop-build.yml', 'build', 'Unit tests', 'Package (unsigned)', COMMAND],
   ]) {
     it(`Scenario: Given ${name} when its ${job} job is read then the step runs exactly ${command} in web/, after ${before} and before ${after}`, () => {
@@ -153,6 +149,25 @@ describe('Feature: the release workflows run the org.json step where the plan pl
     });
   }
 
+  it('Scenario: Given desktop-release.yml when its build job is read then the project is asked before anything is packaged, and may be for members only by a variable', () => {
+    const { steps, index } = stepsOf('desktop-release.yml', 'build');
+    const { name, run: command, env, ...rest } = steps[index + 1];
+    assert.deepEqual([name, command], [CHECK_STEP, 'node scripts/check-bundled-org.cjs']);
+    assert.deepEqual(env, { MEMBERS_ONLY: '${{ vars.THREATLINT_SUPABASE_MEMBERS_ONLY }}' });
+    assert.deepEqual(rest, { 'working-directory': 'web' }, 'nothing skips it or lets it fail');
+    assert.ok(steps[index + 2].name.startsWith('Build installers'), steps[index + 2].name);
+  });
+
+  it('Scenario: Given the steps that stamp or package a published project when their env is read then the build is never taken for a company’s', () => {
+    for (const [name, step] of [
+      ['desktop-release.yml', 'Icons and build stamp'],
+      ['desktop-build.yml', 'Package (unsigned)'],
+    ]) {
+      const { env } = stepsOf(name, 'build').steps.find(item => item.name === step);
+      assert.equal(env.THREATLINT_LOCAL_DESKTOP_BUILD, '0', name);
+    }
+  });
+
   it('Scenario: Given desktop-build.yml when the step is read then a pull request build never runs it, while a push still does', () => {
     const { parsed } = workflow('desktop-build.yml');
     assert.ok('pull_request' in parsed.on, 'the build runs for pull requests');
@@ -167,6 +182,54 @@ describe('Feature: the release workflows run the org.json step where the plan pl
     for (const job of ['build', 'publish']) assert.equal(parsed.jobs[job].if, FROM_MAIN, job);
     // The step itself has no condition of its own: the job's main check covers it.
     assert.equal(stepsOf('desktop-release.yml', 'build').step.if, undefined);
+  });
+});
+
+describe('Feature: a release is built only for a project that people can sign in to', () => {
+  /** Runs the check over a project whose settings requests get replies in turn; the last one repeats. */
+  async function check(replies, { env, project = valid() } = {}) {
+    const cwd = folder();
+    if (project) writeBundledOrg({ env: project, cwd });
+    const asked = [];
+    const pauses = [];
+    const result = await checkBundledOrg({
+      env,
+      cwd,
+      pause: async ms => void pauses.push(ms),
+      fetchImpl: async (url, { headers }) => {
+        asked.push([url, headers.apikey]);
+        const [status, body] = replies[Math.min(asked.length, replies.length) - 1];
+        if (!status) throw new Error('offline');
+        return Response.json(body, { status });
+      },
+    });
+    return { ...result, asked, pauses };
+  }
+  const open = { external: { github: true }, disable_signup: false };
+  const closed = { ...open, disable_signup: true };
+
+  for (const [what, replies, env, line, requests] of [
+    ['takes new people with GitHub', [[200, open]], {}, 'ok', 1],
+    ['answers at the third try', [[0], [503, {}], [200, open]], {}, 'ok', 3],
+    ['is for members only on purpose', [[200, closed]], { MEMBERS_ONLY: '1' }, 'ok', 1],
+    ['takes no new people', [[200, closed]], { MEMBERS_ONLY: '' }, 'signups', 1],
+    ['has no GitHub sign-in', [[200, { ...open, external: { github: false } }]], {}, 'github', 1],
+    ['answers no settings', [[200, null]], {}, 'github', 1],
+    ['refuses the key', [[401, { message: 'Invalid API key' }]], {}, 'refused', 1],
+    ['never answers', [[0]], {}, 'unreachable', 3],
+  ])
+    it(`Scenario: Given a project that ${what} when the step runs then it ${line === 'ok' ? 'passes' : 'fails and says what to do'}, and echoes no value`, async () => {
+      const { code, lines, asked, pauses } = await check(replies, { env });
+      assert.deepEqual([code, lines], [line === 'ok' ? 0 : 1, [CHECKS[line]]]);
+      assert.equal(asked.length, requests);
+      assert.equal(pauses.length, requests - 1);
+      assert.deepEqual(asked[0], [`${URL_VALUE}/auth/v1/settings`, KEY_VALUE]);
+      for (const value of [HOST, KEY_VALUE]) assert.equal(lines[0].includes(value), false);
+    });
+
+  it('Scenario: Given no org.json when the step runs then it fails and asks nobody', async () => {
+    const { code, lines, asked } = await check([[200, open]], { project: null });
+    assert.deepEqual([code, lines, asked], [1, [CHECKS.file], []]);
   });
 });
 

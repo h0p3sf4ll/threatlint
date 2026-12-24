@@ -69,8 +69,8 @@ function createSplash() {
 
 // The rebuild needs the user's node/npm; user-path.cjs supplies the PATH a terminal would have.
 function userEnvironment() {
-  const env = { ...process.env, PATH: userPath() };
-  delete env.THREATLINT_LOCAL_DESKTOP_BUILD;
+  // 0: the rebuilt app goes on updating itself, also with the org.json it is given (desktop-sync.cjs).
+  const env = { ...process.env, PATH: userPath(), THREATLINT_LOCAL_DESKTOP_BUILD: '0' };
   // Absolute folders only: an empty or relative PATH entry names the working folder.
   const node = env.PATH.split(path.delimiter)
     .filter(dir => path.isAbsolute(dir))
@@ -260,9 +260,7 @@ async function updateFromRelease(info, splash, log, bundle, stageDir) {
  */
 async function updateOnLaunch(info, splash, log) {
   if (info.localBuild === true) {
-    log(
-      'Keeping the explicitly packaged local build. Upstream updates are disabled for this bundle.',
-    );
+    log('Keeping this local or company build. Upstream updates are disabled for this bundle.');
     return true;
   }
   const bundle = installedBundle();
@@ -295,6 +293,18 @@ async function updateOnLaunch(info, splash, log) {
   return updateFromSource(info, splash, log, bundle, stageDir);
 }
 
+/**
+ * Gives the checkout the org.json this app carries, for the rebuilt one: the checkout has none, and an
+ * app without its team library's project is one that nobody can sign in to.
+ */
+function keepOrgSettings(source) {
+  const installed = path.join(process.resourcesPath, 'org.json');
+  if (!fs.existsSync(installed)) return;
+  const assets = path.join(source, 'build-assets');
+  fs.mkdirSync(assets, { recursive: true });
+  fs.copyFileSync(installed, path.join(assets, 'org.json'));
+}
+
 /** THREATLINT_UPDATE_FROM_SOURCE=1: rebuild from the latest source (needs Git and Node.js), as before release updates. */
 async function updateFromSource(info, splash, log, bundle, stageDir) {
   const runtime = userEnvironment();
@@ -314,6 +324,7 @@ async function updateFromSource(info, splash, log, bundle, stageDir) {
   );
   if (current.fingerprint === info.fingerprint) return true;
   splash.status('Updating Threatlint…', `${info.commit} → ${current.commit}`);
+  keepOrgSettings(source);
   const output = await runScript(runtime, source, ['stage', stageDir], line => {
     log(line);
     splash.status('Updating Threatlint…', line.slice(0, 120));

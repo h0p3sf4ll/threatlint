@@ -467,8 +467,8 @@
   /**
    * The seam for shared-organizations.js, only in the GitHub method: api(url, body) as here, but an
    * answer that is a status is shown first (and told to onStatus's listeners); status() is the one
-   * shown now, resultsLine() what it says about the results of work, and signIn starts a GitHub
-   * sign-in. A script that loads later finds the object; one
+   * shown now, resultsLine() what it says about the results of work, signIn starts a GitHub
+   * sign-in, and signOut signs out as the header does. A script that loads later finds the object; one
    * that is already there hears the event.
    */
   function publish() {
@@ -491,6 +491,9 @@
       closeDialog,
       reload: () => location.reload(),
       signIn: startSignIn,
+      signOut: async () => {
+        await afterSignOut(await api('/api/shared-library/sign-out', {}));
+      },
     });
     document.dispatchEvent(new CustomEvent('threatlint:shared-library-ready'));
   }
@@ -1002,10 +1005,11 @@
    */
   function renderLogin() {
     if (!desktop) return;
+    const first = loginDue === null;
     const state = stateOf(status);
     const signedIn = state === 'signed_in';
     const trying = state === 'signing_in' || state === 'confirming';
-    if (loginDue === null && signedIn)
+    if (first && signedIn)
       Object.assign(loaded, { account: accountOf(status), mode: modeOf(status) });
     if (loginDue && signedIn && !goesOn(status)) {
       reloadPage(RELOADING);
@@ -1018,8 +1022,11 @@
     if (!loginDue) {
       loaded.account ||= accountOf(status);
       closeDialog(dialog);
-      // The lists were read again, or refused, while nobody was signed in.
-      if (back) document.dispatchEvent(new CustomEvent('threatlint:signed-in'));
+      if (back) {
+        // The lists were read again, or refused, while nobody was signed in.
+        document.dispatchEvent(new CustomEvent('threatlint:signed-in'));
+        focusPage();
+      }
       return;
     }
     const github = viaGitHub(status);
@@ -1039,9 +1046,11 @@
       ? 'Use another account'
       : 'Continue with GitHub';
     $('desktop-login-email').hidden = github || off || refused;
-    if (!dialog.open) {
+    // desktop-start.js opened it when the first status took long, and said so: that is over now.
+    const shows = dialog.open && !first;
+    if (!shows) {
       // What Settings said before the sign-in ended is not about the next one.
-      $('desktop-login-status').textContent = text(status.notice);
+      $('desktop-login-status').textContent = '';
       $('desktop-login-error').textContent = '';
     }
     const why = off ? wrong : refused ? remedyLine(status) : '';
@@ -1053,9 +1062,23 @@
     ]
       .filter(Boolean)
       .join(' ');
-    if (dialog.open) return;
+    if (shows) return;
     openDialog(dialog);
+    // Said once it shows: a live region that appears with its text is often not read out.
+    $('desktop-login-status').textContent = text(status.notice);
     focusLogin();
+  }
+
+  /**
+   * The login page has closed over this page. The control that opened it is mostly gone or was turned
+   * off, so the focus goes to the question that is left, else to the page.
+   */
+  function focusPage() {
+    const active = document.activeElement;
+    // A control of a dialog that has just closed can still have it, until the browser draws again.
+    const dialog = active?.closest?.('dialog');
+    if (active && active !== document.body && !(dialog && !dialog.open)) return;
+    $($('shared-library-banner').hidden ? 'main' : 'shared-library-banner-sign-in').focus();
   }
 
   /** The control of the login page to use next, or '' when it has none. */
@@ -1488,6 +1511,7 @@
     // desktop, the remedy is on its login page).
     if ((target || checking) && !loginDue) openSettings();
     if (target) focusSoon(target);
+    else if (desktop && !loginDue) focusPage();
   }
 
   /** Copy sign-in link (npm start): to the clipboard, else shown to copy by hand. */

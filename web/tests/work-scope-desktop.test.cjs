@@ -481,6 +481,13 @@ describe('Feature: the desktop starts nothing while nobody is signed in', () => 
       '/api/shared-library',
     ])
       assert.equal((await api(route)).status, 200, route);
+    for (const route of [
+      '/api/scm/connections',
+      '/api/trackers/servicenow-avit/context-values?field=x',
+    ]) {
+      const { status, body } = await api(route);
+      assert.deepEqual([status, body.code], [403, 'sign_in_required'], route);
+    }
     const preferences = await request('PUT', '/api/ui-preferences', { theme: 'dark' });
     assert.notEqual(preferences.status, 403);
     await c.signIn(OCTOCAT);

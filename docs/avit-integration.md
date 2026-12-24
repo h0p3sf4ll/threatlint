@@ -78,9 +78,10 @@ positive keeps that closure suggestion out of the comment.
 
 Or open **Finding triage** in the Workbench, select **ServiceNow** as the finding
 source, enter an AVIT, SCTASK, or ISST, and choose **Start review set** with the
-configured model. Desktop use does not require a Threatlint account; the selected model and
-connected services still need their own configured access. **These workflows can write to
-ServiceNow and Semgrep**; use records and credentials you are authorized to change.
+configured model. The desktop app requires a [sign-in](profiles.md#sign-in-to-the-desktop-app);
+`npm start` does not. The selected model and connected services still need their own configured
+access. **These workflows can write to ServiceNow and Semgrep**; use records and credentials you are
+authorized to change.
 
 For explicit control, run the underlying stages:
 

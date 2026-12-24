@@ -63,6 +63,8 @@ jobs:
         working-directory: web
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # The org.json above is the release's, not a company's (scripts/desktop-sync.cjs).
+          THREATLINT_LOCAL_DESKTOP_BUILD: '0'
         run: npm run desktop:pack
       - name: Verify package matches source
         working-directory: web

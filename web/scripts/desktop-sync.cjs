@@ -3,7 +3,8 @@
 /**
  * Keeps the packaged Electron app in step with the shared workbench code.
  *
- *   node scripts/desktop-sync.cjs stamp    write build-assets/build-info.json (run before packaging)
+ *   node scripts/desktop-sync.cjs stamp    write build-assets/build-info.json (run before packaging); a build
+ *                                          with a company's build-assets/org.json never updates itself
  *   node scripts/desktop-sync.cjs verify   exit 1 if web/release holds a build of older code
  *   node scripts/desktop-sync.cjs ensure   repackage only when stale: build into a staging folder, then swap the
  *                                          new app in, so a failed build never removes the working one
@@ -35,6 +36,7 @@ const INPUTS = [
   '../src/threatlint',
 ];
 const INFO = path.join(WEB, 'build-assets/build-info.json');
+const COMPANY_ORG = path.join(WEB, 'build-assets/org.json');
 
 function files(entry) {
   const absolute = path.join(WEB, entry);
@@ -85,6 +87,16 @@ function packagedInfo() {
     : { file: null, fingerprint: null };
 }
 
+/**
+ * Whether the bundle keeps itself as built (updater.cjs): asked for with THREATLINT_LOCAL_DESKTOP_BUILD=1,
+ * or built with a company's own org.json, which the public release would replace, and with it the
+ * project its people sign in to. THREATLINT_LOCAL_DESKTOP_BUILD=0 says that the file is no company's:
+ * the release workflow, and the rebuild from source, set it.
+ */
+function isLocalBuild(choice = process.env.THREATLINT_LOCAL_DESKTOP_BUILD) {
+  return choice === '1' || (choice !== '0' && fs.existsSync(COMPANY_ORG));
+}
+
 // `source` lets a packaged app find the checkout it was built from and rebuild itself on launch.
 function stamp() {
   const info = {
@@ -94,7 +106,7 @@ function stamp() {
     builtAt: new Date().toISOString(),
     source: WEB,
   };
-  if (process.env.THREATLINT_LOCAL_DESKTOP_BUILD === '1') info.localBuild = true;
+  if (isLocalBuild()) info.localBuild = true;
   fs.mkdirSync(path.dirname(INFO), { recursive: true });
   fs.writeFileSync(INFO, `${JSON.stringify(info, null, 2)}\n`);
   console.log(`Desktop build stamped: ${info.version} · ${info.commit} · ${info.fingerprint}`);

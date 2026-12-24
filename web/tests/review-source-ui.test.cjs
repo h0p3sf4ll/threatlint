@@ -94,7 +94,13 @@ describe('Feature: the repository picker draws the selection and applies a choic
   const EVENTS = ['review-targets', 'choose-repository', 'settings-open', 'navigate'];
 
   // Mounts the real picker on a page with one [data-review-source] element and a fake runner.
-  function picker({ mode = 'multiple', connections = [account], refuse = [], sources } = {}) {
+  function picker({
+    mode = 'multiple',
+    connections = [account],
+    refuse = [],
+    sources,
+    signedOut = false,
+  } = {}) {
     const document = createDocument();
     const root = document.createElement('section');
     root.id = 'review-source';
@@ -121,7 +127,16 @@ describe('Feature: the repository picker draws the selection and applies a choic
     }
     loadWithKernel('review-source.js', {
       document,
-      window: { localStorage: createStorage(entries), ThreatlintSources: sources },
+      window: {
+        localStorage: createStorage(entries),
+        ThreatlintSources: sources,
+        ...(signedOut
+          ? {
+              threatlintDesktop: {},
+              ThreatlintProfile: { fetch, sharedLibrary: { state: 'signed_out' } },
+            }
+          : {}),
+      },
       fetch,
       CustomEvent: DetailEvent,
       URLSearchParams,
@@ -135,7 +150,18 @@ describe('Feature: the repository picker draws the selection and applies a choic
     const find = name => root.querySelector(`.review-source-${name}`);
     const [repositoryList, branchList] = [...root.querySelectorAll('.review-source-list')];
     const use = find('footer').children[0];
-    return { root, publish, find, requests, emitted, entries, repositoryList, branchList, use };
+    return {
+      document,
+      root,
+      publish,
+      find,
+      requests,
+      emitted,
+      entries,
+      repositoryList,
+      branchList,
+      use,
+    };
   }
   const labels = list => [...list.querySelectorAll('strong')].map(label => label.textContent);
   const sent = (p, method) => p.requests.filter(request => request.method === method);
@@ -296,6 +322,19 @@ describe('Feature: the repository picker draws the selection and applies a choic
       assert.equal(p.use.disabled, false);
     },
   );
+
+  it('Scenario: Given the desktop with nobody signed in, when the page is ready, then no account is asked, and the picker opens with them once somebody has signed in', async () => {
+    const p = picker({ signedOut: true });
+    p.document.addEventListener('threatlint:request-context', () => p.publish({}));
+    p.publish({});
+    await settle(2);
+    assert.equal(p.find('picker').hidden, true);
+    assert.deepEqual(p.requests, []);
+    p.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+    await settle(2);
+    assert.equal(p.find('picker').hidden, false);
+    assert.equal(gets(p).filter(url => url === '/api/scm/connections').length, 1);
+  });
 
   it('Scenario: Given Acme open, whose connections are not used yet, when the picker opens, then it says so and leads to Connect source, not to Settings', async () => {
     const reason = 'Threatlint cannot use the connections of Acme yet.';

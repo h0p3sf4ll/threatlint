@@ -405,6 +405,28 @@ describe('Feature: the *-Shell fleet scan', () => {
     },
   );
 
+  it('Scenario: Given the scan shown while nobody was signed in, when somebody signs in, then its refused sources load again, once', async () => {
+    let signedIn = false;
+    const page = twoShellPage({
+      route: router([
+        [
+          '/api/scm/connections',
+          () => (signedIn ? response([]) : response({ error: 'Sign in first.' }, { status: 403 })),
+        ],
+        ['/api/detect-xshell/scans', response([])],
+      ]),
+    });
+    const loads = () => page.requests.filter(({ url }) => url === '/api/scm/connections').length;
+    page.open();
+    await settle(6);
+    signedIn = true;
+    for (const expected of [2, 2]) {
+      page.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+      await settle(6);
+      assert.equal(loads(), expected);
+    }
+  });
+
   const SAVED = [
     { id: 'c-gh', provider: 'github', label: 'Work GitHub', connected: true },
     {

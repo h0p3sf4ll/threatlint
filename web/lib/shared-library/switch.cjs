@@ -26,7 +26,9 @@
  * "share only new reports" are not shared (shared.unshared()), since the team library lists none of
  * them. With here=1 in the query, list() and findings() answer from this computer instead: every report
  * saved here, shared or not, so that nobody has to sign out to see one. Each is marked here: true with
- * no owner (on a store that others have used it may be theirs), and nothing is shared by it.
+ * no owner (on a store that others have used it may be theirs), and nothing is shared by it. get() and
+ * file() answer such a report from this computer too, marked the same way, once the team library has
+ * said that it does not have it.
  * The member's own report that this computer no longer holds (deleted here, still shared) opens
  * from the team library: its previewUrl is the library's and its sessionId null.
  * remove() is shared only: unreachable, it answers 503 library_unavailable. A 4xx HttpError (a bad
@@ -621,8 +623,10 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
           await shared.refresh({ urgent: true });
           report = await shared.repository.get(shared.viewer(), reportId);
         }
-        if (!report) throw notFound();
-        return detach(report);
+        if (report) return detach(report);
+        // Saved here and not shared: the cards of On this computer lead here.
+        if (here(reportId)) return savedHere(local.get(reportId));
+        throw notFound();
       },
       () => offlineRead(() => ({ ...ownReport(local.get(reportId), user), notice: OFFLINE })),
       () => localAnswer(local.get(reportId)),
@@ -640,7 +644,10 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       async () => {
         const found = await shared.repository.artifact(shared.viewer(), reportId, wanted);
         if (found) return found;
-        if (!(await shared.holds(reportId))) throw notFound();
+        if (!(await shared.holds(reportId))) {
+          if (here(reportId)) return local.file(reportId, wanted);
+          throw notFound();
+        }
         throw new HttpError(`This report has no ${model.FORMAT_NAMES[wanted]} version`, 404);
       },
       () => offlineRead(() => local.file(reportId, wanted)),
