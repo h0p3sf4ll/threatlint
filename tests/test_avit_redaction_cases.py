@@ -63,6 +63,63 @@ def test_given_a_shared_case_when_values_are_collected_then_each_file_yields_exa
         }, name
 
 
+# Each line is long enough that a pattern which backtracks over it does not finish.
+@pytest.mark.parametrize(
+    ("suffix", "line"),
+    [
+        (".txt", " " * 1_000_000 + "!"),
+        (".xml", "<a " + "b" * 1_000_000 + ">"),
+        (".txt", "eyJaaaaaaaa-" * 80_000),
+        (".js", "token=aa " * 110_000),
+    ],
+    ids=["spaces", "attribute name", "JWT prefix", "values outside a string"],
+)
+def test_given_a_long_hostile_line_when_values_are_collected_then_the_credential_after_it_is_found(
+    suffix, line
+):
+    secret = VALUES["EVIDENCE_SECRET"]
+    assert credential_values(f'{line}\npassword: "{secret}"', suffix) == {secret}
+
+
+@pytest.mark.parametrize("piece", ["eyJaaaaaaaa-", "token", 'key="token"'])
+def test_given_a_long_hostile_line_when_secrets_are_masked_then_the_credential_after_it_is_hidden(
+    piece,
+):
+    line = piece * (1_000_000 // len(piece))
+    masked = avit_pr.mask_secrets(f'{line}\npassword: "{VALUES["CLIENT_SECRET"]}"')
+    assert masked == f"{line}\n[REDACTED]"
+
+
+LONG = ".client" * 200
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        (f'call(db.token{LONG}="{{{{CLIENT_SECRET}}}}")', "call(db.[REDACTED])"),
+        (
+            f'<entry key="password" comment="{LONG}">{{{{CLIENT_SECRET}}}}</entry>',
+            f'<entry key="password" comment="{LONG}">[REDACTED]</entry>',
+        ),
+        ('-----BEGIN PRIVATE KEY-----token="{{CLIENT_SECRET}}"', "[REDACTED][REDACTED]"),
+        (
+            '<a token="{{CLIENT_SECRET}}" name="token">{{CLIENT_SECRET}}</a>',
+            '<a [REDACTED] name="token">[REDACTED]</a>',
+        ),
+    ],
+    ids=["long name", "long tag", "name after a key header", "attribute and text"],
+)
+def test_given_a_name_or_tag_of_any_length_when_secrets_are_masked_then_only_the_credential_is_hidden(
+    text, masked
+):
+    assert avit_pr._has_secret(fill(text))
+    assert avit_pr.mask_secrets(fill(text)) == masked
+
+
+def test_given_a_long_name_when_the_follow_up_evidence_is_redacted_then_a_short_value_is_hidden():
+    assert avit_evidence._redact(f"db.token{LONG}: hunter2") == f"db.token{LONG}: [REDACTED]"
+
+
 def test_given_the_fixture_values_when_built_then_each_is_visibly_synthetic():
     # A real credential must never be pasted into the shared fixture.
     for name, value in VALUES.items():
@@ -116,7 +173,7 @@ def test_given_the_workbench_guidance_when_compared_then_it_carries_the_secrets_
 def test_given_a_credential_shape_when_a_patch_or_title_is_checked_then_it_is_refused_and_masked(
     text,
 ):
-    assert avit_pr._SECRET.search(text)
+    assert avit_pr._has_secret(text)
     assert avit_pr._summary(text) == "Remediate the reviewed security finding"
     assert "[REDACTED]" in avit_pr.mask_secrets(text)
 
@@ -131,4 +188,4 @@ def test_given_a_credential_shape_when_a_patch_or_title_is_checked_then_it_is_re
     ],
 )
 def test_given_a_reference_or_prose_when_checked_then_it_is_not_a_credential(text):
-    assert not avit_pr._SECRET.search(text)
+    assert not avit_pr._has_secret(text)

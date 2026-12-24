@@ -42,7 +42,7 @@ const SECRET_VALUES = [
     (_m, key, sep, value) => `${key}${sep}${describeSecret(value)}`,
   ],
   [
-    /\b([a-z][a-z0-9+.-]*:\/\/[^:/\s@]+:)([^@\s/]+)@/gi,
+    /([a-z0-9+.-]:\/\/[^:/\s@]+:)([^@\s/]+)@/gi,
     (_m, prefix, value) => `${prefix}${describeSecret(value)}@`,
   ],
   [

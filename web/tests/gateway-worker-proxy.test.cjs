@@ -206,6 +206,42 @@ describe('Feature: the worker proxy checks the session again after the lease', (
     assert.equal(handed, 3);
   });
 
+  it('Scenario: Given a request whose forwarded address is not the one the routes read, when it is forwarded, then the role is asked about the forwarded one, and /internal or an unclear address is never sent', async t => {
+    const sent = [];
+    const request = http.request;
+    http.request = options => {
+      sent.push(options.path);
+      return { on() {} };
+    };
+    t.after(() => {
+      http.request = request;
+    });
+    const { calls, deps: options } = deps({
+      access: { permissionsFor: () => ({ role: 'viewer', permissions: { read: true } }) },
+    });
+    const { forward } = createWorkerProxy(options);
+    for (const [workbenchPath, status] of [
+      ['/api/runtime/scans', 403],
+      ['/internal/activity', 404],
+      ['/Internal', 404],
+      ['/api/shared-library/../runtime/scans', 404],
+    ]) {
+      const res = response();
+      const req = {
+        method: 'POST',
+        path: '/api/shared-library/x',
+        originalUrl: '/api/shared-library/x',
+        workbenchPath,
+        headers: {},
+        threatlintSession: { user: { id: 'u1' } },
+      };
+      await forward(req, res, error => assert.fail(error));
+      assert.equal(res.statusCode, status, workbenchPath);
+    }
+    assert.equal(calls.released, calls.acquired);
+    assert.deepEqual(sent, []);
+  });
+
   it('Scenario: Given a request whose client left while the worker was leased when acquire returns then the lease is released and nothing is answered', async () => {
     const { calls, deps: options } = deps();
     const res = response();

@@ -5,7 +5,8 @@
 
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
-const { loadPublicScript, publicSource, settle } = require('./helpers/dom.cjs');
+const { loadPublicScript, settle } = require('./helpers/dom.cjs');
+const { indexScripts } = require('./helpers/index-scripts.cjs');
 const { createPoller, createPager } = require('../public/poller-pager.js');
 
 function deferred() {
@@ -403,14 +404,12 @@ describe('Feature: createPager lets the latest load win', () => {
 
 describe('Feature: poller-pager.js runs as a classic browser script', () => {
   it('Scenario: Given index.html, when its scripts are read, then /poller-pager.js loads once, deferred, before every page script that polls or pages', () => {
-    const tags = [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
-      match => match[1],
-    );
-    const order = tags.map(attributes => /src="([^"]+)"/.exec(attributes)?.[1]);
+    const scripts = indexScripts();
+    const order = scripts.map(script => script.src);
     const own = order.indexOf('/poller-pager.js');
     assert.ok(own >= 0);
     assert.equal(order.filter(src => src === '/poller-pager.js').length, 1);
-    assert.match(tags[own], /\sdefer\b/);
+    assert.equal(scripts[own].deferred, true);
     for (const consumer of [
       '/sources-page.js',
       '/runtime-scan.js',

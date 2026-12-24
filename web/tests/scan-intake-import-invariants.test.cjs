@@ -44,7 +44,7 @@ const CONFIRMED_TP = {
   evidence: 'src/route.js:12 was inspected.',
 };
 
-function xlsx(rows) {
+function xlsx(rows, moreRows = '') {
   const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
   const strings = [];
   const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;');
@@ -60,7 +60,7 @@ function xlsx(rows) {
   return makeZip({
     '[Content_Types].xml': '<Types/>',
     'xl/workbook.xml': `<workbook ${ns}/>`,
-    'xl/worksheets/sheet1.xml': `<worksheet ${ns}><sheetData>${body}</sheetData></worksheet>`,
+    'xl/worksheets/sheet1.xml': `<worksheet ${ns}><sheetData>${body}${moreRows}</sheetData></worksheet>`,
     'xl/sharedStrings.xml': `<sst ${ns}>${shared}</sst>`,
   });
 }
@@ -287,6 +287,26 @@ describe('Feature: model code excerpts in the report', () => {
 });
 
 describe('Feature: OWASP ABAP and SARIF intake', () => {
+  it('Scenario: Given cells far to the right of the report, when it is read, then only its columns are kept', async () => {
+    const cell = (reference, text) =>
+      `<c r="${reference}2" t="inlineStr"><is><t>${text}</t></is></c>`;
+    for (const far of ['XFD', 'Z'.repeat(400)]) {
+      const read = await scan.readReport(
+        xlsx([ABAP_HEADER], `<row>${cell('B', 'Custom check')}${cell(far, 'x')}</row>`),
+      );
+      assert.deepEqual(read.document, [ABAP_HEADER, ['', 'Custom check']]);
+    }
+  });
+
+  it('Scenario: Given one long shared string named by many cells, when the report is read, then it is refused', async () => {
+    const long = [...ABAP_HEADER.slice(0, 4), 'x'.repeat(1024 * 1024)];
+    const repeated = '<row><c r="E3" t="s"><v>9</v></c></row>'.repeat(64);
+    await assert.rejects(
+      scan.readReport(xlsx([ABAP_HEADER, long], repeated)),
+      /The worksheet holds too much text/,
+    );
+  });
+
   it(
     'Scenario: Given ABAP secret-check rows, when the XLSX is imported, then every literal ' +
       'and SSN-like number is replaced, other checks keep theirs, and backslash paths become /',
@@ -516,6 +536,14 @@ describe('Feature: one redaction for scan evidence, the sandbox and ticket inges
     assert.equal(scan.redactText, redaction.redactText);
     assert.equal(scan.redactHttp, redaction.redactHttp);
     assert.equal(scan.describeSecret, redaction.describeSecret);
+  });
+
+  it('Scenario: Given a long run that could be a URL scheme, when it is redacted, then the credentials of the URL after it are hidden', () => {
+    const run = 'a.'.repeat(500_000);
+    assert.equal(
+      scan.redactText(`${run} https://user:pass1234@host`),
+      `${run} https://user:<redacted: 8 chars, alphanumeric>@host`,
+    );
   });
 });
 

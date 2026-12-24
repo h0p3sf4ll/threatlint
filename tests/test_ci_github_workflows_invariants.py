@@ -65,6 +65,32 @@ def test_given_a_workflow_file_when_read_as_bytes_then_it_is_strict_utf8_with_lf
     assert b"\r" not in data
 
 
+def test_given_dependabot_when_read_then_it_covers_every_dependency_file_after_a_waiting_period():
+    text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    entries = {
+        re.match(r"[a-z-]+", entry).group(): entry
+        for entry in re.split(r"(?m)^  - package-ecosystem: ", text)[1:]
+    }
+    npm = {
+        f"/{path.parent.relative_to(ROOT).as_posix()}"
+        for path in [*ROOT.glob("*/package.json"), *ROOT.glob("ide/*/package.json")]
+        if re.search(r'"(devD|d)ependencies"', path.read_text(encoding="utf-8"))
+    }
+    actions = {
+        f"/{path.parent.relative_to(ROOT).as_posix()}"
+        for path in (ROOT / ".github" / "actions").glob("*/action.yml")
+    }
+
+    assert set(entries) == {"npm", "pip", "github-actions", "docker"}
+    # A version published minutes ago can be malicious, so each entry waits.
+    assert all("    cooldown:\n      default-days: 7\n" in entry for entry in entries.values())
+    listed = {
+        name: set(re.findall(r"(?m)^      - (/\S*)$", entry)) for name, entry in entries.items()
+    }
+    assert listed["npm"] == npm
+    assert listed["github-actions"] == {"/", *actions}
+
+
 SCANNER = "security-scanner.yml"
 FIXER = "appsec-auto-fix.yml"
 

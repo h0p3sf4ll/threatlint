@@ -143,6 +143,22 @@ it('passes the operator review-set limits to process and container workers, and 
   assert.doesNotMatch(containerArguments(names, {}).join(' '), /THREATLINT_REVIEW_/);
 });
 
+it('passes the permission to reach private networks to a worker only as the value that grants it', () => {
+  const key = 'THREATLINT_SCM_ALLOW_PRIVATE_HOSTS';
+  for (const [value, expected] of [
+    ['1', '1'],
+    ['true', undefined],
+    [undefined, undefined],
+  ]) {
+    const parent = { PATH: '/trusted/bin', [key]: value };
+    assert.equal(profileEnvironment('/profiles/p', parent)[key], expected);
+    assert.equal(
+      containerArguments({ image: 'i' }, parent).find(item => String(item).startsWith(key)),
+      expected && `${key}=1`,
+    );
+  }
+});
+
 it('accepts exactly the review-set limits a worker accepts, and refuses the others when the gateway starts', async t => {
   const { createReviewSetRegistry } = require('../lib/review-set-registry.cjs');
   const { createReviewSlots } = require('../lib/concurrency.cjs');

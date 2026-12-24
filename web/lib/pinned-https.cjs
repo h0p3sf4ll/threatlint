@@ -249,6 +249,7 @@ function privateHostsAllowed({ hosted = false, env = process.env } = {}) {
 module.exports = {
   invoke,
   publicAddress,
+  ipv6Groups,
   reservedAddress,
   resolveHost,
   httpsFetch,

@@ -130,7 +130,10 @@ def test_parameter_store_uses_the_configured_region_in_requests_and_help(monkeyp
 
     monkeypatch.setattr(servicenow.subprocess, "run", fake_run)
     assert servicenow.read_parameter_store("appsec") == ("id", "secret")
-    assert "https://eu-west-1.console.aws.amazon.com/" in servicenow.access_help()
+    assert (
+        "  https://eu-west-1.console.aws.amazon.com/systems-manager/parameters/?region=eu-west-1&tab=Table"
+        in servicenow.access_help().splitlines()
+    )
 
 
 @pytest.mark.parametrize("failure", ["stderr", "timeout", "oserror"])

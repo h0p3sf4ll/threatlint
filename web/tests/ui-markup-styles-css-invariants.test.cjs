@@ -25,6 +25,7 @@ function readPublic(name) {
 }
 
 const { parseCss, normalise } = require('./helpers/css-reader.cjs');
+const { parseMarkup } = require('./helpers/render-proof/markup.cjs');
 
 const SHEETS = new Map(STYLESHEETS.map(name => [name, parseCss(readPublic(name))]));
 const layered = rule => rule.context.some(at => at.startsWith('@layer'));
@@ -291,44 +292,26 @@ describe('Feature: hidden elements stay hidden whatever their component display 
 });
 
 // ── The cascade against the hidden class, element by element ─────────────────────────────────
-// A small HTML reader and selector matcher, enough for index.html and the stylesheets: tags,
-// ids, classes, attribute selectors, the four combinators, :not/:is/:where, :first-child and
-// :last-child. Any other pseudo-class depends on state and is assumed to match, and is named in
-// the result; a pseudo-element never matches the element itself.
+// The rendering proof's strict HTML parser and a small selector matcher, enough for index.html
+// and the stylesheets: tags, ids, classes, attribute selectors, the four combinators,
+// :not/:is/:where, :first-child and :last-child. Any other pseudo-class depends on state and is
+// assumed to match, and is named in the result; a pseudo-element never matches the element itself.
 
-const VOID_TAGS = new Set(
-  'area base br col embed hr img input link meta source track wbr'.split(' '),
-);
-
-/** index.html as a tree of { tag, attributes, parent, children }. It has no inline script. */
+/** index.html as a tree of { tag, attributes, parent, children }, elements only. */
 function parseHtml(html) {
-  const root = { tag: '#root', attributes: {}, parent: null, children: [] };
-  let current = root;
-  const markup = html.replace(/<!--[\s\S]*?-->/g, '');
-  for (const [, closing, name, rest] of markup.matchAll(
-    /<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g,
-  )) {
-    const tag = name.toLowerCase();
-    if (closing) {
-      for (let node = current; node !== root; node = node.parent) {
-        if (node.tag === tag) {
-          current = node.parent;
-          break;
-        }
-      }
-      continue;
-    }
-    const attributes = {};
-    for (const [, key, , double, single, bare] of rest.matchAll(
-      /([^\s=/]+)(\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g,
-    )) {
-      attributes[key.toLowerCase()] = double ?? single ?? bare ?? '';
-    }
-    const node = { tag, attributes, parent: current, children: [] };
-    current.children.push(node);
-    if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(rest)) current = node;
-  }
-  return root;
+  const convert = (element, parent) => {
+    const node = {
+      tag: element.name,
+      attributes: Object.fromEntries(element.attributes),
+      parent,
+      children: [],
+    };
+    node.children = element.children
+      .filter(child => child.type === 'element')
+      .map(child => convert(child, node));
+    return node;
+  };
+  return convert(parseMarkup(html), null);
 }
 
 const classesOf = node => (node.attributes.class || '').split(/\s+/).filter(Boolean);
@@ -459,7 +442,7 @@ function matchesSimple(node, simple, assumed) {
 }
 
 function matchesSteps(node, steps, index, assumed) {
-  if (!node || node.tag === '#root') return false;
+  if (!node || node.tag === '#document') return false;
   if (!steps[index].simples.every(simple => matchesSimple(node, simple, assumed))) return false;
   if (index === 0) return true;
   const { combinator } = steps[index];
@@ -823,11 +806,12 @@ describe('Feature: selectors only scripts can match are still styled', () => {
         const inMarkup = new RegExp(`class="[^"]*\\b${selector.slice(1)}\\b`);
         assert.doesNotMatch(readPublic('index.html'), inMarkup, 'only a script adds the class');
       }
-      const pattern = new RegExp(`${selector.replace(/[.]/g, '\\.')}(?![\\w-])`);
-      assert.ok(
-        allRules().some(rule => pattern.test(rule.selector)),
-        selector,
-      );
+      const named = rule =>
+        rule.selector
+          .split(selector)
+          .slice(1)
+          .some(rest => !/^[\w-]/.test(rest));
+      assert.ok(allRules().some(named), selector);
     });
   }
 });

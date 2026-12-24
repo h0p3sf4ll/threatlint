@@ -1195,10 +1195,11 @@ def test_given_a_missing_report_when_gate_report_runs_in_fail_mode_then_it_exits
 
 
 # A remote git command as shell text (`git -c x=y fetch`) or as a Python argument list
-# (`['git', 'fetch', ...]`).
+# (`['git', 'fetch', ...]`). After a listed -c, whose value can be any expression, the verb may come at any
+# distance: the scan would rather find too much than miss a command.
 REMOTE_GIT = re.compile(
     r"\bgit(?:\s+-c\s+\S+)*\s+(?:fetch|pull|push|clone|ls-remote|submodule)\b"
-    r"|['\"]git['\"]\s*,\s*(?:['\"]-c['\"]\s*,\s*\S+\s*,\s*)*"
+    r"|['\"]git['\"]\s*,\s*(?:['\"]-c['\"]\s*,(?s:.*?))?"
     r"['\"](?:fetch|pull|push|clone|ls-remote|submodule)['\"]"
 )
 
@@ -1225,6 +1226,10 @@ def test_given_a_model_job_when_its_checkouts_are_read_then_none_persists_the_jo
         "git -c http.extraheader=x push origin HEAD",
         "run(['git', 'ls-remote', url])",
         'subprocess.run(["git", "-c", "core.x=y", "clone", url])',
+        """run(["git","-c",f'a={b["c"]},d',"-c",config("e"),"push"])""",
+        'run(["git", "-c", header(url,token), "push", "origin"])',
+        'run(["git", "-c", f(a, b), "fetch"])',
+        'run(["git", "-c", x[a,b], "clone"])',
     ],
 )
 def test_given_a_remote_git_command_when_scanned_then_it_is_found(line):

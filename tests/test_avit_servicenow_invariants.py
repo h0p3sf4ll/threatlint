@@ -276,6 +276,22 @@ def test_given_a_very_long_error_when_it_is_shown_then_it_is_cut_to_500_characte
     assert safe_error(RuntimeError("x" * 900)) == "x" * 500
 
 
+@pytest.mark.parametrize("limit", [500, tuning_backlog._MAX_TEXT])
+def test_given_a_quoted_credential_across_the_cut_when_it_is_shown_then_no_part_of_it_is_left(
+    limit,
+):
+    # The cut falls inside the quoted value, after its second word.
+    message = "x" * (limit - 30) + ' password="synthetic pass phrase value"'
+    if limit == 500:
+        shown = safe_error(RuntimeError(message))
+    else:
+        assert tuning_backlog.record(AVIT, "semgrep", message, triage_reason=message)
+        [entry] = tuning_backlog.entries()
+        shown = entry["reason"]
+        assert entry["triage_reason"] == shown
+    assert shown == "x" * (limit - 30) + " password=[REDACTED]"
+
+
 @pytest.mark.parametrize(
     ("message", "expected"),
     [

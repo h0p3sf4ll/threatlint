@@ -5,7 +5,13 @@ from __future__ import annotations
 import re
 
 _SECRET_VALUES = (
-    (re.compile(r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"), "<redacted jwt>"),
+    # Each run of token characters is tried once, from its start, so a long one cannot take quadratic time.
+    (
+        re.compile(
+            r"(?<![\w-])(?=[\w-]{11,}\.[\w-]{8,}\.[\w-]{8,})([\w-]*?)eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"
+        ),
+        r"\1<redacted jwt>",
+    ),
     (re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b"), "<redacted aws key id>"),
     (
         re.compile(
@@ -19,7 +25,7 @@ _SECRET_VALUES = (
         ),
         r"\1\2<redacted>",
     ),
-    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^:/\s@]+:)[^@\s/]+@"), r"\1<redacted>@"),
+    (re.compile(r"(?i)([a-z0-9+.-]://[^:/\s@]+:)[^@\s/]+@"), r"\1<redacted>@"),
     (re.compile(r"tl-synthetic-[0-9a-f]{16}"), "<synthetic>"),
 )
 _SENSITIVE_HEADERS = re.compile(
