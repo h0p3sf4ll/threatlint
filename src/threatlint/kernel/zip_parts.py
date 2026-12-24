@@ -9,10 +9,15 @@ its size. This module imports only the standard library, as every kernel leaf do
 from __future__ import annotations
 
 import codecs
+import contextlib
+import errno
+import os
 import re
+import struct
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Iterator
+import zlib
+from collections.abc import Iterator, Sequence
 from xml.parsers import expat
 
 MAX_PART = 64 * 1024 * 1024
@@ -41,18 +46,37 @@ class PartTooLarge(ValueError):
     """A part states an inflated size, or holds more or deeper nested XML, over the limit."""
 
 
+@contextlib.contextmanager
+def _damage_as_bad_zip() -> Iterator[None]:
+    """zipfile raises many different errors for a damaged or encrypted file: here all are zipfile.BadZipFile."""
+    try:
+        yield
+    except (RuntimeError, ValueError, OverflowError, EOFError, struct.error, zlib.error) as exc:
+        raise zipfile.BadZipFile(str(exc) or "The file is damaged") from exc
+    except OSError as exc:
+        if exc.errno != errno.EINVAL:  # that one is an offset before the start of the file
+            raise
+        raise zipfile.BadZipFile("The file is damaged") from exc
+
+
+def open_archive(path: str | os.PathLike) -> zipfile.ZipFile:
+    """The ZIP file at path; zipfile.BadZipFile when it is not one or is damaged."""
+    with _damage_as_bad_zip():
+        return zipfile.ZipFile(path)
+
+
 def read_part(
     archive: zipfile.ZipFile, name: str | zipfile.ZipInfo, limit: int = MAX_PART
 ) -> bytes:
     """The bytes of one part, inflating no more than its stated size. PartTooLarge over the limit;
-    zipfile.BadZipFile when the part does not have the size and content the archive states, or uses a
-    compression method Office files do not."""
+    zipfile.BadZipFile when the part is damaged or encrypted, does not have the size and content the archive
+    states, or uses a compression method Office files do not."""
     info = name if isinstance(name, zipfile.ZipInfo) else archive.getinfo(name)
     if info.compress_type not in _METHODS:
         raise zipfile.BadZipFile(f"{info.filename} uses an unsupported compression method")
     if info.file_size > limit:
         raise PartTooLarge(f"{info.filename} is too large")
-    with archive.open(info) as part:
+    with _damage_as_bad_zip(), archive.open(info) as part:
         return part.read(info.file_size + 1)
 
 
@@ -117,7 +141,8 @@ def elements(data: bytes | str, tag: str = "", limit: int = MAX_ELEMENTS) -> Ite
     PartTooLarge when those in memory at once, the open one and the finished ones not yet yielded, hold over limit
     elements or ATTRIBUTES_PER_ELEMENT times as many attributes, or when any element, collected or not, is nested
     over MAX_DEPTH deep, has over MAX_TAG_ATTRIBUTES attributes or brings the part over MAX_NAMES names.
-    ET.ParseError for broken XML and for a DOCTYPE, which could declare more."""
+    ET.ParseError for broken XML, for an encoding the parser does not know, and for a DOCTYPE, which could declare
+    more."""
     if isinstance(data, bytes) and (data.startswith(_UTF_16) or 0 in data[:2]):
         # Without a byte order mark, the zero byte of the first "<" tells the order.
         order = "" if data.startswith(_UTF_16) else "-be" if data[0] == 0 else "-le"
@@ -137,8 +162,18 @@ def elements(data: bytes | str, tag: str = "", limit: int = MAX_ELEMENTS) -> Ite
             parser.Parse(data[at : at + _CHUNK], at >= len(data))
             yield from collector.finished
             collector.drop_finished()
-    except expat.ExpatError as exc:
+    except PartTooLarge:
+        raise
+    except (expat.ExpatError, LookupError, ValueError) as exc:  # the last two for the encoding
         raise ET.ParseError(str(exc)) from exc
+
+
+def shared_string(strings: Sequence[str], index: str | None) -> str:
+    """The shared string a worksheet cell names by its index, or "" when the workbook has none there."""
+    index = (index or "").strip()
+    if not re.fullmatch(r"[0-9]{1,9}", index) or int(index) >= len(strings):
+        return ""
+    return strings[int(index)]
 
 
 def column_index(reference: str | None) -> int:

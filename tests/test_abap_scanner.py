@@ -7,6 +7,7 @@ import sys
 import textwrap
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -93,6 +94,50 @@ def test_xlsx_rows_map_titles_to_checks_and_redact_secrets(tmp_path, shared):
     assert "Sup3rS3cret" not in json.dumps(findings) and "[REDACTED]" in cred["snippet"]
     assert findings[1]["check"] == "CheckOSCommandInjectionCallSystem"
     assert findings[-1]["check"] == "CustomMyTeamCustomCheck" and findings[-1]["line"] == 7
+
+
+def test_a_long_title_is_cut_a_long_path_is_refused_and_a_long_line_number_is_unknown():
+    path = "p" * abap._MAX_PATH
+    row = ["Low", "\u00e9" * 5000, "/src/" + path, "9" * 400, "WRITE x."]
+    [finding] = abap.findings_from_rows([HEADER, row], "/src")
+    assert finding["title"] == "\u00e9" * 500
+    assert (finding["path"], finding["line"]) == (path, 0)
+    row[2] += "p"
+    with pytest.raises(abap.AbapError, match="more than 4096 characters"):
+        abap.findings_from_rows([HEADER, row], "/src")
+
+
+def test_each_check_takes_its_first_title_without_reading_the_findings_again():
+    class Findings(list):
+        reads = 0
+
+        def __iter__(self):
+            self.reads += 1
+            return super().__iter__()
+
+    titles = ["Check n0", "check N0", *(f"Check n{number}" for number in range(1, 9))]
+    rows = [HEADER, *(["Low", title, "a.abap", "1", ""] for title in titles)]
+    findings = Findings(abap.findings_from_rows(rows))
+    [run] = abap.to_sarif(findings)["runs"]
+    names = [rule["shortDescription"]["text"] for rule in run["tool"]["driver"]["rules"]]
+    assert names == [title for title in titles if title != "check N0"]
+    assert findings.reads == 2
+
+
+def test_convert_writes_the_sarif_without_making_it_one_text_or_escaping_it(tmp_path, monkeypatch):
+    report = write_xlsx(tmp_path / "r.xlsx", [HEADER, ["Low", "Pr\u00fcfung", "a.abap", "1", "x"]])
+    monkeypatch.setattr(abap.json, "dumps", lambda *_a, **_k: pytest.fail("one text in memory"))
+    args = SimpleNamespace(
+        abap_command="convert",
+        report=report,
+        source_root=None,
+        config=None,
+        tuning=None,
+        output=tmp_path / "o.sarif",
+    )
+    assert abap.cmd_abap(args) == 0
+    text = args.output.read_text(encoding="utf-8")
+    assert '"text": "Pr\u00fcfung: x"' in text and text.endswith("}\n")
 
 
 def test_non_abap_workbooks_and_dtds_are_refused(tmp_path):

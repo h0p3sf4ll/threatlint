@@ -25,7 +25,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
-from threatlint.kernel.zip_parts import PartTooLarge, elements, read_part
+from threatlint.kernel.zip_parts import PartTooLarge, elements, open_archive, read_part
 
 MAX_FILES = 20
 MAX_FILE = 10 * 1024 * 1024
@@ -342,7 +342,7 @@ def _paragraph_texts(
 def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]) -> list[str]:
     """Text of each matching part (slides, pages, the document body), paragraph by paragraph."""
     try:
-        archive = zipfile.ZipFile(path)
+        archive = open_archive(path)
     except zipfile.BadZipFile as exc:
         raise DesignInputError(f"{path.name}: not a valid Office file") from exc
     with archive:

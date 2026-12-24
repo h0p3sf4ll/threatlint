@@ -57,6 +57,11 @@ const isXlsx = buffer =>
 const ABAP_HEADERS = ['Severity', 'Title', 'File Path', 'Line Number', 'Message'];
 // Characters of all kept cells together: a shared string counts once for every cell that names it.
 const MAX_SHEET_TEXT = 64 * 1024 * 1024;
+// Rows with text: one with all five cells has 11 XML elements, so a full report reaches the element limit first.
+const MAX_SHEET_ROWS = 50_000;
+// As in src/threatlint/abap_scanner.py. Refused, not cut: a path also says which file a suppression is for.
+const MAX_PATH = 4096;
+const CONTROL = /[\p{Cc}\p{Cs}]/u; // in JSON each takes six characters
 const cellText = node =>
   node
     ? descendants(node, 't')
@@ -90,7 +95,8 @@ function xlsxRows(buffer) {
       (total, letter) => total * 26 + letter.charCodeAt(0) - 64,
       0,
     ) - 1;
-  let characters = 0;
+  let characters = 0,
+    rows = 0;
   return descendants(part(sheet), 'row').map(row => {
     const values = [];
     for (const cell of row.children.filter(item => localName(item.name) === 'c')) {
@@ -99,7 +105,7 @@ function xlsxRows(buffer) {
       const value = child(cell, 'v');
       const text =
         cell.attrs.t === 's'
-          ? (shared[Number(textOf(value))] ?? '')
+          ? (shared[Number(textOf(value) || Number.NaN)] ?? '')
           : cell.attrs.t === 'inlineStr'
             ? cellText(child(cell, 'is'))
             : textOf(value);
@@ -108,6 +114,7 @@ function xlsxRows(buffer) {
       characters += values.at(-1).length;
       if (characters > MAX_SHEET_TEXT) fail('The worksheet holds too much text');
     }
+    if (values.some(Boolean) && ++rows > MAX_SHEET_ROWS) fail('The worksheet holds too many rows');
     return values;
   });
 }
@@ -122,6 +129,9 @@ function detectXlsx(buffer, hint) {
     fail(
       'This XLSX file is not a supported scanner report. Supported: the OWASP ABAP Code Scanner report (abap_security_scan_report.xlsx).',
     );
+  const paths = rows.map(row => (row[2] || '').trim());
+  if (paths.some(path => path.length > MAX_PATH || CONTROL.test(path)))
+    fail(`A file path in the report has more than ${MAX_PATH} characters or a control character`);
   checkMatch('owasp-abap', hint);
   return { source: 'owasp-abap', format: 'xlsx', document: rows };
 }

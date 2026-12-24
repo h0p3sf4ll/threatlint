@@ -582,7 +582,7 @@ function parseAbapXlsx(rows) {
         .replace(/'[^']*'|`[^`]*`|"[^"]*"/g, "'[REDACTED]'")
         .replace(/\b\d{3}-?\d{2}-?\d{4}\b/g, '[REDACTED]');
     const path = file.replaceAll('\\', '/');
-    const lineNumber = /^\d+(?:\.0)?$/.test(line) ? Math.trunc(Number(line)) : undefined;
+    const lineNumber = /^\d{1,9}(?:\.0)?$/.test(line) ? Math.trunc(Number(line)) : undefined;
     findings.push({
       ...codeFinding({
         originalId: `${check}; ${path}:${lineNumber || ''}`,

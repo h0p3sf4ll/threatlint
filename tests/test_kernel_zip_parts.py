@@ -21,7 +21,9 @@ from threatlint.kernel.zip_parts import (
     PartTooLarge,
     column_index,
     elements,
+    open_archive,
     read_part,
+    shared_string,
 )
 from threatlint.sidekick import xlsx
 
@@ -90,6 +92,30 @@ def test_given_a_part_that_understates_its_size_when_read_then_it_is_refused_bef
             read_part(archive, "a.xml")
 
 
+@pytest.mark.parametrize(
+    ("signature", "offset", "value"),
+    [
+        (b"PK\x01\x02", 8, b"\x01"),
+        (b"PK\x01\x02", 8, b"\x20"),
+        (b"PK\x01\x02", 6, b"\xff"),
+        (b"PK\x01\x02", 46, b"\xff"),
+        (b"PK\x03\x04", 36, b"\xff" * 4),
+        (b"PK\x05\x06", 16, b"\xff\xff"),
+    ],
+    ids=["encrypted", "patch data", "later version", "name", "content", "offset"],
+)
+def test_given_a_damaged_or_encrypted_file_when_read_then_it_is_a_bad_zip_file(
+    tmp_path, signature, offset, value
+):
+    data = bytearray(_zip("\u00e9.xml", b"<a>1234567890</a>").getvalue())
+    at = data.rfind(signature) + offset
+    data[at : at + len(value)] = value
+    path = tmp_path / "book.xlsx"
+    path.write_bytes(data)
+    with pytest.raises(zipfile.BadZipFile), open_archive(path) as archive:
+        read_part(archive, "\u00e9.xml")
+
+
 def test_given_xml_when_its_elements_are_read_then_each_outermost_one_is_complete():
     xml = "<a><b>1<b>2</b></b>" + " " * 70_000 + "<c><b x='3'/></c>4</a>"
     assert [ET.tostring(b, "unicode").strip() for b in elements(xml, "b")] == [
@@ -98,7 +124,9 @@ def test_given_xml_when_its_elements_are_read_then_each_outermost_one_is_complet
     ]
     [root] = elements(xml.encode())
     assert [node.tag for node in root.iter()] == ["a", "b", "b", "c", "b"]
-    for broken in ("", "<a>", "<a/><b/>", "<!DOCTYPE a><a/>", "<!DOCTYPE a><a/>".encode("utf-16")):
+    unknown = [f"<?xml version='1.0' encoding='{name}'?><a/>".encode() for name in ("nope", "big5")]
+    doctype = "<!DOCTYPE a><a/>"
+    for broken in ("", "<a>", "<a/><b/>", doctype, doctype.encode("utf-16"), *unknown):
         with pytest.raises(ET.ParseError):
             list(elements(broken))
 
@@ -197,6 +225,25 @@ def test_given_a_cell_reference_when_read_then_its_column_is_zero_based(referenc
     assert column_index(reference) == index
 
 
+@pytest.mark.parametrize(
+    ("index", "text"),
+    [
+        ("1", "b"),
+        (" 0 ", "a"),
+        ("2", ""),
+        ("-1", ""),
+        ("x", ""),
+        ("\u00b2", ""),
+        ("", ""),
+        (None, ""),
+    ]
+    + [("9" * 5000, "")],
+    ids=lambda value: str(value)[:5],
+)
+def test_given_a_shared_string_index_when_read_then_a_bad_one_is_empty(index, text):
+    assert shared_string(["a", "b"], index) == text
+
+
 def test_given_an_office_part_with_a_false_size_when_extracted_then_the_file_is_refused(tmp_path):
     path = tmp_path / "design.docx"
     path.write_bytes(_zip("word/document.xml", b"<p><t>Hidden</t></p>", declared=4).getvalue())
@@ -273,12 +320,27 @@ def test_given_a_cell_past_the_last_excel_column_when_a_workbook_is_imported_the
         xlsx.read_xlsx(str(_sheet(tmp_path, _cell(far, "x"))))
 
 
-def test_given_rows_that_pad_too_many_cells_when_a_workbook_is_imported_then_it_is_refused(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("limit", "enough"), [("_MAX_CELLS", 5), ("_MAX_ROWS", 2), ("_MAX_TEXT", 5)]
+)
+def test_given_a_workbook_when_imported_then_its_padded_cells_rows_and_text_are_bounded(
+    tmp_path, monkeypatch, limit, enough
 ):
-    path = _sheet(tmp_path, _cell("C", "x"), _cell("B", "y"))
-    monkeypatch.setattr(xlsx, "_MAX_CELLS", 5)
-    assert xlsx.read_xlsx(str(path)) == [[None, None, "x"], [None, "y"]]
-    monkeypatch.setattr(xlsx, "_MAX_CELLS", 4)
+    shared = (
+        '<c r="{}1" t="s"><v>0</v></c>'.format
+    )  # its two bytes count for each cell that names it
+    path = _sheet(tmp_path, shared("C"), '<c r="A1"><v/></c><c r="A1"><v>7</v></c>' + shared("B"))
+    with zipfile.ZipFile(path, "a") as book:
+        book.writestr("xl/sharedStrings.xml", "<sst><si><t>\u00e9</t></si></sst>")
+    monkeypatch.setattr(xlsx, limit, enough)
+    assert xlsx.read_xlsx(str(path)) == [[None, None, "\u00e9"], [7, "\u00e9"]]
+    monkeypatch.setattr(xlsx, limit, enough - 1)
     with pytest.raises(ValueError, match="too large to import"):
+        xlsx.read_xlsx(str(path))
+
+
+def test_given_a_workbook_without_a_worksheet_when_imported_then_the_error_says_so(tmp_path):
+    path = tmp_path / "book.xlsx"
+    path.write_bytes(_zip("xl/workbook.xml", b"<workbook/>").getvalue())
+    with pytest.raises(ValueError, match="no worksheet"):
         xlsx.read_xlsx(str(path))

@@ -76,5 +76,7 @@ In the Workbench, **Tune source scanner…** on a reviewed ABAP false positive d
 | "is not an OWASP ABAP Code Scanner checkout" | Point `--scanner` at the folder that contains `main.py` and `checks/`. |
 | "Install its requirements" | Run `pip install -r requirements.txt` in the scanner folder, using the same Python you pass with `--python`. |
 | "… in the XLSX is too large" | A report can hold up to 400,000 rows, each part of the file up to 64 MB, and all cells together up to 128 MB of text. Text that many cells share counts for each of them. Scan the folders of the export separately. |
+| "A file path in the report has more than 4096 characters" | Threatlint does not cut a path, because two files could then look the same. Check that the report is the scanner's own. A title is cut to 500 characters, as the matched line is. |
+| A finding has no line number | A line number of more than nine digits is left out. |
 | A finding shows as `CustomSomething` | It came from a custom check; Threatlint gives it a stable ID from its title. |
 | Paths in the SARIF are absolute | Pass `--source-root` with the folder that was scanned. |
