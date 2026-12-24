@@ -115,7 +115,7 @@ Members who sign in with an email code see this too. Before it, a share-all answ
 
 - **Findings** and the **Report library** list every member's reports and findings. Each shows its owner, and yours are marked **Yours**. **Only mine** narrows either list to your own.
 - Anyone can read and download every report as Markdown, PDF or Word.
-- Asking about a report, triage, tuning, tickets, ServiceNow attachments and one-page summaries work only on your own reports saved on this computer. A report you saved on another computer is marked **Saved from another computer**: you can read and download it here, and act on it in the Workbench that saved it.
+- Asking about a report, triage, tuning, tickets, ServiceNow attachments and one-page summaries work only on your own reports saved on this computer. A report you saved on another computer is marked **Saved from another computer**: you can read and download it here, and act on it in the Workbench that saved it. In an organization you can also [work on other people's reports](#work-on-another-members-report).
 - Reports of the ServiceNow AVIT review are never shared.
 - When the library did not take one of your reports (too large, over a limit), the Report library lists it with the reason.
 
@@ -160,6 +160,32 @@ A report belongs to the organization that was open when its work **started** (a 
 
 The role applies in Threatlint Desktop as in the browser, while the organization is open. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
 
+### Shared triage decisions
+
+When the library has migration 0006, a decision about a finding (**TRUE POSITIVE**, **FALSE POSITIVE** or **REMEDIATED**) is the organization's. **Findings**, the report reader and **Evidence & paths** show every member the latest one, who made it and when. Open **Decided** on a finding in the reader to see all of them, with their reasons and evidence.
+
+- **Administrators and analysts** decide, on the evidence page, as before. The same rules hold: a false positive needs verified safe behaviour, a closed finding is reopened only with new evidence against what closed it, and a remediation needs verified evidence.
+- **If somebody else decided after you opened the finding**, nothing is saved, and Threatlint says who it was. Look at their decision, then decide again.
+- **A decision is about one finding of one report.** The same weakness in another report, or in a new review, is decided on its own. If a report is published again and a finding in it says something else, that finding is undecided again.
+- **The pages follow** what others decide within about a minute while you see them.
+- **Only findings of the organization's reports** can be decided while it is open, once the report is delivered. A finding of a scan or an import that is on this computer only cannot.
+- **Offline**, the last decisions that Threatlint read stay on the page, with their time, until you close it. Nothing can be decided.
+- **Decisions you made on this computer** without an organization stay here. They are never uploaded, and do not show while an organization is open.
+
+Reasons and quoted evidence are stored like the reports, so every member can read them. Do not put secrets in them.
+
+### Work on another member's report
+
+Administrators and analysts choose **Work on this report** in the report reader. Threatlint makes a working copy on this computer: you can then ask about the report, triage and decide its findings, tune a scanner, attach a Finding Review to ServiceNow, and download one-page summaries.
+
+- **The copy is not your report.** It is not in your lists, and is never published. A Finding Review you make from it is a new report of yours, whose source names the report it was made from.
+- **It is the version you opened.** If the report is published again, the reader says **There is a newer version of this report**, and **Work on the newest version** opens that one. What you made from the older one stays.
+- **The source code is not on this computer.** Reviews and scans that read code say so: open the repository here for them. A Finding Review works from what the report says.
+- **Tickets** still cannot be made while an organization is open, because its trackers cannot be used yet.
+- **It shows only to you, in that organization.** If you lose access, it is no longer shown. Like all other work, its files stay on this computer's disk (see [Limits of organizations](#limits-of-organizations)).
+
+Reports of the ServiceNow AVIT review are never shared, so there is nothing to work on.
+
 ### Connections and settings of an organization
 
 When the library has migration 0005, **Settings → Integrations** shows the connections and settings of the open organization. Every member sees the same.
@@ -199,6 +225,7 @@ With an organization open, **Metrics** counts every report in its library, whoev
 - The page looks for changes every minute while you see it, and when you return to it. It reads the numbers again only when the library has changed.
 - When newer numbers cannot be read, the last complete ones stay, with their time. Without any, the page says why. It never shows a part of the numbers.
 - **Export CSV** downloads the findings of the organization, whose name is in the file name.
+- The numbers use the organization's latest decisions. Without migration 0006 they use what each report says.
 - Findings synced from defect trackers, runtime scans, repository risk over time and dashboards of your own are marked as not yet available. What you have of these stays on this computer, and is there with no organization open.
 
 The numbers are kept in memory only. Threatlint drops them when you open another organization, sign out, or lose access.
@@ -220,6 +247,9 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 - Workspaces, conversations, scans, imports, review sets and findings on this computer show only to the person, and in the organization, they were made for. Anyone who uses the same operating-system account can still read the files on its disk: use separate accounts for people who share a computer.
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
 - The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
+- Attack paths and the evidence of scans stay on this computer: other members do not see them.
+- The disposition filter of **Findings** uses what the reports say, not the shared decisions.
+- If the library does not have migration 0006, the pages say that it cannot keep shared decisions yet, and nothing can be decided while an organization is open.
 - **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
 - The settings of an organization are not in force yet, for example its allowed models: Threatlint shows them to every member and does not apply them.
 - Scans, reviews and models still use the keys and sign-ins of this computer, also while an organization is open. So does **Connect source**, but not with saved connections: neither yours nor the organization's can be used there, so enter a token for the session.
