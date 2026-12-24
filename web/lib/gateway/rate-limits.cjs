@@ -21,17 +21,20 @@ function clientAddress(req, trustProxy) {
 
 /**
  * The gateway's request budgets: 100 sign-ins per client address (clientAddress) and 100 of each authenticated operation per
- * verified profile, in 15-minute buckets, at most 10000 live buckets, and at most four sign-ins in flight.
+ * verified profile, in 15-minute buckets, and at most four sign-ins in flight. Sign-ins and operations each have at
+ * most 10000 live buckets, so nobody can use up the operations' ones without an account.
  *
  * Each createRateLimiter() call owns its buckets and pending sign-ins; createWebApp makes one per gateway,
  * so two gateways in one process never share a budget. `now` is the clock (Date.now, read at call time,
  * unless a test injects one); the gateway passes none.
  */
 function createRateLimiter({ now: clock = () => Date.now(), trustProxy = false } = {}) {
-  const buckets = new Map();
+  const signIns = new Map(),
+    operations = new Map();
   let authPending = 0;
   function limit(req, operation = 'signin', actorId) {
     const now = clock();
+    const buckets = actorId ? operations : signIns;
     for (const [key, bucket] of buckets) if (bucket.expires <= now) buckets.delete(key);
     // Sign-in keeps the client-address budget. Authenticated management actions have separate,
     // verified-profile budgets, so a shared reverse proxy does not combine these operations.
@@ -40,12 +43,15 @@ function createRateLimiter({ now: clock = () => Date.now(), trustProxy = false }
       : `${operation}:ip:${clientAddress(req, trustProxy)}`;
     const existing = buckets.get(key),
       bucket = existing || { count: 0, expires: now + 15 * 60_000 };
+    const full = !existing && buckets.size >= 10000;
     if (
       bucket.count >= 100 ||
-      (!existing && buckets.size >= 10000) ||
+      (full && buckets === operations) ||
       (operation === 'signin' && authPending >= 4)
     )
       return false;
+    // One visitor can have thousands of IPv6 networks. The oldest sign-in bucket gives way, so they lock nobody out.
+    if (full) buckets.delete(buckets.keys().next().value);
     bucket.count++;
     buckets.set(key, bucket);
     return true;

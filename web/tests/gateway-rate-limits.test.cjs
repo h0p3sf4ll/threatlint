@@ -94,6 +94,18 @@ describe('Feature: the gateway rate limiter', () => {
     assert.equal(limiter.limit(request(), 'member-search', 'profile-0'), true);
   });
 
+  it('Scenario: Given sign-ins from 10000 IPv6 networks of one visitor when others arrive then a new visitor and a profile operation are allowed and only the oldest budget is forgotten', () => {
+    const limiter = createRateLimiter({ trustProxy: true });
+    const visitor = index => request('::1', `2001:db8:1:${index.toString(16)}::1`);
+    for (const index of [0, 1])
+      for (let count = 0; count < 100; count++) limiter.limit(visitor(index));
+    for (let index = 2; index < 10000; index++) limiter.limit(visitor(index));
+    assert.equal(limiter.limit(request('::1', '198.51.100.7')), true);
+    assert.equal(limiter.limit(request(), 'member-search', 'profile-1'), true);
+    assert.equal(limiter.limit(visitor(1)), false, 'the second oldest is still counted');
+    assert.equal(limiter.limit(visitor(0)), true);
+  });
+
   it('Scenario: Given four admitted sign-ins when a fifth arrives then it gets 429 with Retry-After 900 until one response finishes or closes', () => {
     const limiter = createRateLimiter();
     const pending = [0, 1, 2, 3].map(() => admit(limiter));
