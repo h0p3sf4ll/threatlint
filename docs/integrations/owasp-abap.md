@@ -75,5 +75,6 @@ In the Workbench, **Tune source scanner…** on a reviewed ABAP false positive d
 | --- | --- |
 | "is not an OWASP ABAP Code Scanner checkout" | Point `--scanner` at the folder that contains `main.py` and `checks/`. |
 | "Install its requirements" | Run `pip install -r requirements.txt` in the scanner folder, using the same Python you pass with `--python`. |
+| "… in the XLSX is too large" | A report can hold up to 400,000 rows, and each part of the file up to 64 MB. Scan the folders of the export separately. |
 | A finding shows as `CustomSomething` | It came from a custom check; Threatlint gives it a stable ID from its title. |
 | Paths in the SARIF are absolute | Pass `--source-root` with the folder that was scanned. |

@@ -6,7 +6,7 @@ import struct
 import tracemalloc
 import xml.etree.ElementTree as ET
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -114,15 +114,32 @@ def test_given_a_long_namespace_when_read_then_it_is_not_repeated_in_each_name()
 def test_given_many_elements_when_read_then_memory_and_each_yielded_element_are_bounded():
     with _peak_below(4 * 1024 * 1024):
         assert not list(elements(b"<a>" + b"<c/>" * 200_000 + b"</a>", "row"))
-    assert len(list(elements("<a><b><c/></b><b><c/></b></a>", "b", limit=2))) == 2
+    gap = (
+        " " * 5000
+    )  # more than the parser gets at a time, so what is finished before it is dropped
+    for rows in (f"<b><c/></b>{gap}<b><c/></b>", f"<b/><b>{gap}<c/></b>"):
+        assert len(list(elements(f"<a>{rows}</a>", "b", limit=2))) == 2
     row = "<a z=''><b{}><c d='' e='' f='' g=''/></b></a>".format
     assert len(list(elements(row(" h='' i='' j='' k=''"), "b", limit=2))) == 1
-    for over in ("<a><b><c/><c/></b></a>", row(" h='' i='' j='' k='' l=''")):
+    for over in (
+        "<a><b><c/><c/></b></a>",
+        "<a><b><c/></b><b><c/></b></a>",
+        f"<a><b/><b><c/>{gap}<c/></b></a>",
+        row(" h='' i='' j='' k='' l=''"),
+    ):
         with pytest.raises(PartTooLarge, match="too many elements or attributes"):
             list(elements(over, "b", limit=2))
 
 
-@pytest.mark.parametrize("encoding", ["", "utf-8", "utf-16", "utf-16-le"])
+def test_given_rows_after_a_long_comment_when_read_then_those_the_parser_held_back_are_bounded():
+    # The parser tries an unfinished comment again each time its data has doubled: this one ends just after a try.
+    xml = f"<a><!--{'x' * 2**20}-->{'<b/>' * 200_000}</a>"
+    # An older parser holds nothing back, and then every row is read.
+    with _peak_below(4 * 1024 * 1024), suppress(PartTooLarge):
+        assert sum(1 for _row in elements(xml, "b", limit=2000)) == 200_000
+
+
+@pytest.mark.parametrize("encoding", ["", "utf-8", "utf-16", "utf-16-le", "utf-16-be"])
 def test_given_a_tag_with_many_attributes_when_read_then_it_is_refused_before_they_are_made(
     encoding,
 ):
@@ -231,6 +248,17 @@ def test_given_a_cell_far_to_the_right_when_a_scanner_report_is_read_then_only_i
 ):
     path = _sheet(tmp_path, _cell("B", "Custom check") + _cell(far, "x"))
     assert abap_scanner.read_xlsx_rows(path) == [["", "Custom check"]]
+
+
+def test_given_a_scanner_report_when_read_then_only_rows_with_text_are_kept_up_to_a_limit(
+    tmp_path, monkeypatch
+):
+    path = _sheet(tmp_path, "", _cell("A", "x"), "<c/>", _cell("B", ""), _cell("A", "y"), "")
+    monkeypatch.setattr(abap_scanner, "_MAX_XLSX_ROWS", 2)
+    assert abap_scanner.read_xlsx_rows(path) == [["x"], ["y"]]
+    monkeypatch.setattr(abap_scanner, "_MAX_XLSX_ROWS", 1)
+    with pytest.raises(abap_scanner.AbapError, match="sheet1.xml in the XLSX is too large"):
+        abap_scanner.read_xlsx_rows(path)
 
 
 @pytest.mark.parametrize("far", FAR_COLUMNS, ids=len)

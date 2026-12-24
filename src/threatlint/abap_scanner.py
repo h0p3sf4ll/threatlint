@@ -251,11 +251,13 @@ def _now() -> _dt.datetime:
 # ── XLSX (stdlib only) ────────────────────────────────────────────────────────
 
 _MAX_XLSX_PART = 64 * 1024 * 1024
+_MAX_XLSX_ROWS = 400_000  # with text: a real report of five columns reaches the part limit first
 
 
 def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
     """Rows of the first worksheet as strings. Refuses oversized parts (zip bombs) and external entities, and keeps
-    only the report's own columns, so a cell reference far to the right pads nothing."""
+    only the report's own columns, so a cell reference far to the right pads nothing.
+    Rows without text are skipped."""
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
@@ -298,7 +300,10 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                     while len(values) < position:
                         values.append("")
                     values.append(text)
-                rows.append(values)
+                if any(values):
+                    rows.append(values)
+                if len(rows) > _MAX_XLSX_ROWS:
+                    raise AbapError(f"{sheet} in the XLSX is too large")
             return rows
     except (zipfile.BadZipFile, KeyError, ET.ParseError, PartTooLarge) as exc:
         raise AbapError(f"Not a readable XLSX report: {exc}") from exc

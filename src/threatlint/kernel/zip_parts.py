@@ -22,7 +22,9 @@ ATTRIBUTES_PER_ELEMENT = 4  # on average: MAX_ELEMENTS elements have at most 2,0
 MAX_TAG_ATTRIBUTES = 1_000  # of one element
 MAX_NAMES = 10_000  # different ones of elements and attributes: a parser keeps each until the end
 MAX_DEPTH = 200
-_CHUNK = 4 * 1024  # small, so that few finished elements wait to be dropped
+# Small, so that few finished elements wait to be dropped. After a long comment, tag or other token the parser still
+# holds data back and then hands over all of it at once, so the limits count the waiting elements too.
+_CHUNK = 4 * 1024
 # zipfile bounds what one read inflates for these methods only; Office files use no other.
 _METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 # A start tag over MAX_TAG_ATTRIBUTES. The parser makes all attributes of a tag before it reports the tag. A tag
@@ -62,6 +64,7 @@ class _Collector:
         self._names, self._tag, self._limit = names, tag, limit
         self._builder: ET.TreeBuilder | None = None
         self._depth = self._top = self._elements = self._attributes = 0
+        self._before = (0, 0)  # the elements and attributes counted before the open element
 
     def doctype(self, *_declaration: object) -> None:
         raise ET.ParseError("XML with a DOCTYPE or entity declarations is not accepted")
@@ -73,7 +76,7 @@ class _Collector:
         name = name.rpartition(":")[2]
         if self._builder is None and name == (self._tag or name):
             self._builder, self._top = ET.TreeBuilder(), self._depth
-            self._elements = self._attributes = 0
+            self._before = self._elements, self._attributes
         if self._builder is not None:
             self._elements += 1
             self._attributes += len(attributes)
@@ -97,15 +100,28 @@ class _Collector:
                 self._builder = None
         self._depth -= 1
 
+    def drop_finished(self) -> None:
+        """Forget the finished elements; only what the open one holds still counts."""
+        self.finished.clear()
+        if self._builder is None:
+            self._elements = self._attributes = 0
+        else:
+            self._elements -= self._before[0]
+            self._attributes -= self._before[1]
+        self._before = (0, 0)
+
 
 def elements(data: bytes | str, tag: str = "", limit: int = MAX_ELEMENTS) -> Iterator[ET.Element]:
     """Each complete element named tag, outermost ones only, or the root without a tag. Element names are given
     without their namespace prefix. Nothing is built for the rest, so memory follows the largest of them:
-    PartTooLarge when one holds over limit elements or ATTRIBUTES_PER_ELEMENT times as many attributes, or when
-    any element, collected or not, is nested over MAX_DEPTH deep, has over MAX_TAG_ATTRIBUTES attributes or brings
-    the part over MAX_NAMES names. ET.ParseError for broken XML and for a DOCTYPE, which could declare more."""
+    PartTooLarge when those in memory at once, the open one and the finished ones not yet yielded, hold over limit
+    elements or ATTRIBUTES_PER_ELEMENT times as many attributes, or when any element, collected or not, is nested
+    over MAX_DEPTH deep, has over MAX_TAG_ATTRIBUTES attributes or brings the part over MAX_NAMES names.
+    ET.ParseError for broken XML and for a DOCTYPE, which could declare more."""
     if isinstance(data, bytes) and (data.startswith(_UTF_16) or 0 in data[:2]):
-        data = data.decode("utf-16", "replace")
+        # Without a byte order mark, the zero byte of the first "<" tells the order.
+        order = "" if data.startswith(_UTF_16) else "-be" if data[0] == 0 else "-le"
+        data = data.decode(f"utf-16{order}", "replace")
     if _CROWDED[type(data)].search(data):
         raise PartTooLarge(_TOO_MANY)
     # Without namespaces, so that a long namespace is not repeated in each name that uses it.
@@ -120,7 +136,7 @@ def elements(data: bytes | str, tag: str = "", limit: int = MAX_ELEMENTS) -> Ite
         for at in range(0, len(data) + _CHUNK, _CHUNK):
             parser.Parse(data[at : at + _CHUNK], at >= len(data))
             yield from collector.finished
-            collector.finished.clear()
+            collector.drop_finished()
     except expat.ExpatError as exc:
         raise ET.ParseError(str(exc)) from exc
 
