@@ -27,6 +27,7 @@ const { registerAccountRoutes } = require('./lib/gateway/account-routes.cjs');
 const { supabaseUsersConfig, createSupabaseUsers } = require('./lib/supabase-users.cjs');
 const { createWorkerProxy } = require('./lib/gateway/worker-proxy.cjs');
 const { webOrigin, originAllowed } = require('./lib/gateway/origin-policy.cjs');
+const { requestPath, withoutParameter } = require('./lib/gateway/request-path.cjs');
 const { registerLibraryRoutes } = require('./lib/gateway/library-routes.cjs');
 const { createLibrarySync } = require('./lib/gateway/library-sync.cjs');
 const { createFileReportLibrary } = require('./lib/data/report-library-file.cjs');
@@ -303,6 +304,9 @@ function createWebApp(options = {}) {
     res.set(transportSecurity);
     if (!allowed(req, !['GET', 'HEAD', 'OPTIONS'].includes(req.method)))
       return res.status(403).json({ error: 'Use the configured same-origin web app' });
+    // From here on every reader of the path, the worker included, sees the same one.
+    if (!requestPath(req.method, req.originalUrl))
+      return res.status(400).json({ error: 'This address is not valid' });
     next();
   });
   app.get('/healthz', (_req, res) => {
@@ -373,9 +377,8 @@ function createWebApp(options = {}) {
           return res.status(409).json({ error: 'Your active profile changed. Reload this page.' });
         }
         if (linkProfile !== undefined) {
-          const target = new URL(req.originalUrl, origin);
-          target.searchParams.delete('_profile');
-          req.workbenchPath = target.pathname + target.search;
+          const { pathname, search } = requestPath(req.method, req.originalUrl);
+          req.workbenchPath = pathname + withoutParameter(search, '_profile');
         }
         const current = access.permissionsFor(session.user);
         const permission = requiredPermission(req.method, req.path);

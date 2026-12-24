@@ -2,6 +2,7 @@
 
 const http = require('node:http');
 const { requiredPermission } = require('../rbac.cjs');
+const { requestPath } = require('./request-path.cjs');
 
 /**
  * The only worker 101 headers the browser receives: the WebSocket handshake. A worker's Set-Cookie,
@@ -60,7 +61,8 @@ function relayedHeaders(reply, securityHeaders) {
 /**
  * The gateway's two proxies to a signed-in profile's worker: forward (HTTP, the last middleware before
  * the error handler) and upgrade (the server's WebSocket upgrade listener). Both lease the worker,
- * check the session and role again after the lease. workerHeaders strips Cookie, Authorization,
+ * check the session and role again after the lease, forward against the path it sends; /internal is never
+ * sent. workerHeaders strips Cookie, Authorization,
  * Forwarded/X-Forwarded-*, the client's X-Threatlint-* headers and DROPPED_CLIENT_HEADERS, adds the
  * worker's own token as X-Threatlint-Worker, and rewrites Host (and Origin, when the client sent one)
  * to the worker's loopback address. Every other client header, hop-by-hop headers included, passes
@@ -118,10 +120,16 @@ function createWorkerProxy({
           .status(401)
           .json({ error: 'Sign in to continue' });
       }
+      // The role is asked about the very path the worker is sent, whatever the routes before read.
+      const target = requestPath(req.method, req.workbenchPath || req.originalUrl);
+      if (!target || /^\/internal(?:\/|$)/i.test(target.pathname)) {
+        lease.release();
+        return res.status(404).json({ error: 'Not found' });
+      }
       if (
-        req.path.toLowerCase().startsWith('/api/') &&
+        target.pathname.toLowerCase().startsWith('/api/') &&
         !access.permissionsFor(currentSession.user).permissions[
-          requiredPermission(req.method, req.path)
+          requiredPermission(req.method, target.pathname)
         ]
       ) {
         lease.release();
@@ -134,7 +142,7 @@ function createWorkerProxy({
           hostname: '127.0.0.1',
           port: worker.port,
           method: req.method,
-          path: req.workbenchPath || req.originalUrl,
+          path: target.pathname + target.search,
           headers: workerHeaders(req, worker),
         },
         response => {
@@ -178,21 +186,12 @@ function createWorkerProxy({
     } catch {
       return reject('403 Forbidden');
     }
-    let socketUrl;
-    try {
-      socketUrl = new URL(req.url, origin);
-    } catch {
-      return reject('400 Bad Request');
-    }
-    if (
-      socketUrl.pathname !== '/' ||
-      [...socketUrl.searchParams.keys()].some(key => key !== 'profile')
-    )
+    const target = requestPath(req.method, req.url);
+    if (!target) return reject('400 Bad Request');
+    const query = new URLSearchParams(target.search);
+    if (target.pathname !== '/' || [...query.keys()].some(key => key !== 'profile'))
       return reject('404 Not Found');
-    if (
-      socketUrl.searchParams.has('profile') &&
-      socketUrl.searchParams.get('profile') !== session.user.id
-    )
+    if (query.has('profile') && query.get('profile') !== session.user.id)
       return reject('403 Forbidden');
     const tunnel = { req, socket, upstream: null, release: null };
     // Tracked before workers.acquire, so the sweep can close a revoked member's socket during a slow start.
