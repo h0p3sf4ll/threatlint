@@ -8,7 +8,7 @@
  */
 
 const { analyzeResponse } = require('../runtime.cjs');
-const { clip, norm, stripTags, cweOf, dateOf } = require('./vocabulary.cjs');
+const { clip, checkPath, norm, stripTags, cweOf, dateOf } = require('./vocabulary.cjs');
 const { describeSecret, redactText, splitHttp, redactHttp } = require('./redaction.cjs');
 const { descendants, child, textOf } = require('../xml.cjs');
 
@@ -420,6 +420,7 @@ function parseMobsf(report) {
           );
         continue;
       }
+      checkPath(entry.name);
       for (const [check, result] of Object.entries(entry)) {
         if (!result || typeof result !== 'object' || !result.severity || skipped(result.severity))
           continue;

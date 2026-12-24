@@ -13,7 +13,8 @@ process.env.THREATLINT_HOME = path.join(SANDBOX, 'home');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const scan = require('../lib/scan-import.cjs');
-const { parseAbapXlsx } = require('../lib/scan-import/parse-code-findings.cjs');
+const { detect, extract } = require('../lib/scan-import/intake.cjs');
+const { parseAbapXlsx, parseSarif } = require('../lib/scan-import/parse-code-findings.cjs');
 const { scanImportBodyParsers } = require('../lib/routes/scan-import.cjs');
 const { parseReport } = require('../lib/reports.cjs');
 const { makeZip } = require('./helpers/zip-fixture.cjs');
@@ -349,6 +350,70 @@ describe('Feature: OWASP ABAP and SARIF intake', () => {
       /hold too much text to save/,
     );
   });
+
+  it('Scenario: Given a rule with long texts and many results, when the SARIF is parsed, then they are cleaned once, and every result has the same text as before', async () => {
+    const text = 'word <b>x</b> '.repeat(70_000);
+    const clean = 'word x '.repeat(70_000).trimEnd();
+    const cut = (value, limit = 3000) =>
+      `${value.slice(0, limit)}\n… [${value.length - limit} characters truncated]`;
+    const report = JSON.parse(sarif('Datadog SAIST', Array(150).fill(result('<i>Found</i>'))));
+    Object.assign(report.runs[0].tool.driver.rules[0], {
+      shortDescription: { text },
+      fullDescription: { text },
+      help: { text },
+    });
+    const started = performance.now();
+    const { findings } = await scan.parseScanReport(Buffer.from(JSON.stringify(report)));
+    assert.ok(performance.now() - started < 5000);
+    assert.equal(findings.length, 150);
+    for (const finding of [findings[0], findings.at(-1)]) {
+      assert.equal(finding.title, clean.slice(0, 200));
+      assert.equal(finding.description, cut(`Found \n${clean}`));
+      assert.equal(finding.remediation, cut(clean));
+    }
+  });
+
+  const TICKET = { id: 'T-1', rule: 'r', title: '\u4e2d', description: '"', severity: 'LOW' };
+  const tickets = detect(JSON.stringify({ threatlintFindings: [TICKET, TICKET] }));
+  const twoResults = JSON.parse(sarif('Snyk Code', [result('\u4e2d'), result('"')]));
+  for (const [name, parse] of [
+    ['SARIF results, while they are read', limit => parseSarif(twoResults, 'sarif', limit)],
+    ['findings of any other format', limit => extract(tickets, limit)],
+  ])
+    it(`Scenario: Given ${name} that take more bytes in the saved report than the limit, when they are parsed, then the report is refused`, () => {
+      // What the report itself writes about a finding counts too: 2 KB each.
+      const size = parse()
+        .findings.map(({ id: _id, ...finding }) => finding)
+        .reduce((sum, finding) => sum + 2048 + Buffer.byteLength(JSON.stringify(finding)), 0);
+      assert.equal(parse(size).findings.length, 2);
+      assert.throws(() => parse(size - 1), /hold too much text to save/);
+    });
+
+  for (const [name, limit, report] of [
+    [
+      'SARIF rule ID',
+      1000,
+      id => ({
+        version: '2.1.0',
+        runs: [{ tool: { driver: { rules: [{ id }] } }, results: [{ ruleIndex: 0 }] }],
+      }),
+    ],
+    [
+      'Trivy target',
+      4096,
+      Target => ({ SchemaVersion: 2, Results: [{ Target, Secrets: [{ RuleID: 'r' }] }] }),
+    ],
+    [
+      'MobSF binary name',
+      4096,
+      file => ({ app_name: 'a', binary_analysis: [{ name: file, nx: { severity: 'high' } }] }),
+    ],
+  ])
+    it(`Scenario: Given a ${name} that its findings repeat, when it is longer than ${limit} characters, then the report is refused, not cut`, () => {
+      const read = length => extract(detect(JSON.stringify(report('n'.repeat(length)))));
+      assert.equal(read(limit).findings.length, 1);
+      assert.throws(() => read(limit + 1), new RegExp(`has more than ${limit} characters`));
+    });
 
   it(
     'Scenario: Given ABAP secret-check rows, when the XLSX is imported, then every literal ' +

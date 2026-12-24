@@ -15,6 +15,8 @@ const AGENT_ID = 'appsec-findings-reviewer';
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const BATCH_SIZE = 20;
 const TEXT_LIMIT = 4000;
+// As in src/threatlint/abap_scanner.py. Refused, not cut: a path also says which file a suppression is for.
+const MAX_PATH = 4096;
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
 const NOT_TRIAGED = 'not triaged: no model configured';
 
@@ -30,6 +32,11 @@ const clip = (value, limit = TEXT_LIMIT) => {
     ? `${text.slice(0, limit)}\n… [${text.length - limit} characters truncated]`
     : text;
 };
+/** A path that many findings repeat, or a refusal: each of them would clean and keep a long one again. */
+const checkPath = path =>
+  String(path ?? '').length > MAX_PATH
+    ? fail(`A file path in the report has more than ${MAX_PATH} characters`)
+    : path;
 const norm = name =>
   String(name)
     .toLowerCase()
@@ -55,6 +62,24 @@ function dateOf(value) {
   if (iso) return iso[0];
   const date = text ? new Date(text) : null;
   return date && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : '';
+}
+
+// Bytes of all findings of one report together, as JSON and with what the report itself writes about each. The report
+// and the history repeat a shared text, such as a SARIF rule's, for each finding. 45,000 SARIF results with long rule
+// texts, about the most an upload can hold, take about 240 MB; one text in V8 has room for about 512 MB.
+const MAX_SAVED_SIZE = 256 * 1024 * 1024;
+const REPORT_TEXT = 2048;
+/** Passes on each finding of one report, until they are too much to save. */
+function savedWithin(limit = MAX_SAVED_SIZE) {
+  let size = 0;
+  return finding => {
+    size += REPORT_TEXT + Buffer.byteLength(JSON.stringify(finding));
+    if (size > limit)
+      fail(
+        'The findings of this report hold too much text to save. Split the report and import each part.',
+      );
+    return finding;
+  };
 }
 
 const SEVERITY_RANK = Object.fromEntries(SEVERITIES.map((severity, index) => [severity, index]));
@@ -172,6 +197,7 @@ const onFirstUse = load => loadOnFirstUse(load, () => new ScanImportError(STAGE_
 module.exports = {
   AGENT_ID,
   MAX_UPLOAD,
+  MAX_PATH,
   BATCH_SIZE,
   SEVERITIES,
   NOT_TRIAGED,
@@ -179,10 +205,12 @@ module.exports = {
   fail,
   entryFor,
   clip,
+  checkPath,
   norm,
   stripTags,
   cweOf,
   dateOf,
+  savedWithin,
   SEVERITY_RANK,
   MAX_UPLOAD_RECORDS,
   uploadRecords,

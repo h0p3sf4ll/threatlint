@@ -16,7 +16,7 @@ const {
   parseGenericPdf,
 } = require('../scan-import-pdf.cjs');
 const { SCAN_SOURCES, sourceEntry, sourceIds } = require('../scan-sources.cjs');
-const { MAX_UPLOAD, fail, SEVERITY_RANK } = require('./vocabulary.cjs');
+const { MAX_UPLOAD, MAX_PATH, fail, savedWithin, SEVERITY_RANK } = require('./vocabulary.cjs');
 const { parseXml, descendants, localName, child, textOf } = require('../xml.cjs');
 const zip = require('../zip.cjs');
 const {
@@ -59,8 +59,6 @@ const ABAP_HEADERS = ['Severity', 'Title', 'File Path', 'Line Number', 'Message'
 const MAX_SHEET_TEXT = 64 * 1024 * 1024;
 // Rows with text: one with all five cells has 11 XML elements, so a full report reaches the element limit first.
 const MAX_SHEET_ROWS = 50_000;
-// As in src/threatlint/abap_scanner.py. Refused, not cut: a path also says which file a suppression is for.
-const MAX_PATH = 4096;
 const CONTROL = /[\p{Cc}\p{Cs}]/u; // in JSON each takes six characters
 const cellText = node =>
   node
@@ -281,14 +279,16 @@ const PARSERS = {
 };
 
 /** Full parse of a detected report into redacted findings with stable FR-NNN ids (highest severity first). Every finding
- *  is reviewed: there is no count limit, and the model sees them in batches of BATCH_SIZE. */
-function extract(detected) {
+ *  is reviewed: there is no count limit, only one on what they take when saved, and the model sees them in batches of
+ *  BATCH_SIZE. */
+function extract(detected, limit) {
   const parse = PARSERS[`${detected.source}:${detected.format}`];
   if (!parse)
     fail(
       `${sourceEntry(detected.source)?.label || detected.source} ${detected.format} reports are not supported`,
     );
   const parsed = parse(detected.document);
+  parsed.findings.forEach(savedWithin(limit));
   const ordered = parsed.findings
     .map((finding, index) => ({ ...finding, order: index }))
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.order - b.order);
