@@ -843,7 +843,7 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
   async function listener(t, answer = () => ({})) {
     const requests = [];
     const server = http.createServer((req, res) => {
-      requests.push({ url: req.url, launch: req.headers['x-threatlint-launch'] ?? null });
+      requests.push({ method: req.method, url: req.url, headers: req.headers });
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(answer()));
     });
@@ -905,6 +905,28 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
     await commands.get('threatlint.openWorkbench')();
 
     assert.deepEqual(other.requests, []);
+    assert.deepEqual(opened(state), [configured]);
+  });
+
+  it('Scenario: Given the recorded port changed to that of some other program, which the configured URL names, when Open Workbench runs, then that program is sent neither the secret nor anything the Workbench accepts, and the URL opens as given', async t => {
+    // Another account that may write in the data folder can change launch-port.
+    const { harness, data } = await npmStart(t);
+    const other = await listener(t);
+    fs.writeFileSync(path.join(data, PORT_FILE), String(other.port));
+    const configured = `http://127.0.0.1:${other.port}/`;
+    const state = extensionState({ stateDir: 'harness' });
+    state.settings.workbenchUrl = configured;
+    const { commands } = loadExtension(t, state);
+
+    await commands.get('threatlint.openWorkbench')();
+
+    assert.equal(other.requests.length, 1);
+    const [{ method, url, headers }] = other.requests;
+    const secret = fs.readFileSync(path.join(data, SECRET_FILE), 'utf8');
+    assert.equal(JSON.stringify(headers).includes(secret), false, 'the secret is not sent');
+    const { host: _host, ...passedOn } = headers;
+    const answer = await fetch(`${harness.base}${url}`, { method, headers: passedOn, body: '{}' });
+    assert.equal(answer.status, 403);
     assert.deepEqual(opened(state), [configured]);
   });
 

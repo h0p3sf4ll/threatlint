@@ -20,6 +20,7 @@ const {
   announceLaunchLinks,
   stopOnSignals,
   sameValue,
+  launchProof,
   MAX_UNUSED_TOKENS,
   TOKEN_LIFETIME_MS,
 } = require('../lib/launch-secret.cjs');
@@ -252,13 +253,18 @@ describe('Feature: with a launch secret, the Workbench answers only requests tha
     assert.deepEqual(answer.body, { error: 'Only same-origin loopback requests are accepted' });
   });
 
-  it('Scenario: Given the desktop secret and no one-time tokens, when POST /api/launch carries a token, then it is not exempt', async t => {
+  it('Scenario: Given the desktop secret and no one-time tokens, when POST /api/launch carries a token or /api/launch/link a proof, then it is not exempt', async t => {
     const { base } = await desktop(t);
-    const answer = await raw(base, 'POST', '/api/launch', {
-      'X-Threatlint-Launch-Token': crypto.randomBytes(32).toString('base64url'),
-    });
-    assert.equal(answer.status, 403);
-    assert.deepEqual(answer.body, REQUIRED);
+    const value = crypto.randomBytes(32).toString('base64url');
+    const proof = launchProof({ secret: SECRET, port: new URL(base).port }, value);
+    for (const [route, headers] of [
+      ['/api/launch', { 'X-Threatlint-Launch-Token': value }],
+      ['/api/launch/link', { 'X-Threatlint-Launch-Proof': `${value}.${proof}` }],
+    ]) {
+      const answer = await raw(base, 'POST', route, headers);
+      assert.equal(answer.status, 403, route);
+      assert.deepEqual(answer.body, REQUIRED, route);
+    }
   });
 });
 
@@ -330,6 +336,34 @@ describe('Feature: npm start exchanges one-time launch links for the secret', ()
     assert.match(copied.body.link, LINK);
     const second = await exchange(harness.base, copied.body.link);
     assert.equal(second.body.secret, secret);
+  });
+
+  it('Scenario: Given a proof of the secret instead of the secret, when it is sent, then it gets a launch link on the port it was made for, and opens nothing else', async t => {
+    const { harness, tokens } = await npmStart(t);
+    const { secret } = (await exchange(harness.base, tokens.link())).body;
+    const { port } = harness.workbench.server.address();
+    const challenge = crypto.randomBytes(32).toString('base64url');
+    const proof = access => `${challenge}.${launchProof({ secret, port, ...access }, challenge)}`;
+    const send = (value, method = 'POST', route = '/api/launch/link') =>
+      raw(harness.base, method, route, { 'X-Threatlint-Launch-Proof': value });
+    const answer = await send(proof());
+    assert.equal(answer.status, 200);
+    assert.equal((await exchange(harness.base, answer.body.link)).body.secret, secret);
+    for (const [label, ...request] of [
+      ['another port', proof({ port: port + 1 })],
+      ['another secret', proof({ secret: SECRET })],
+      ['another challenge', proof().replace(challenge, SECRET)],
+      ['no challenge', proof().replace(challenge, '')],
+      ['no proof', challenge],
+      ['more after the proof', `${proof()}.x`],
+      ['another spelling of the route', proof(), 'POST', '/api/launch/link/'],
+      ['another method', proof(), 'GET'],
+      ['another route', proof(), 'POST', '/api/shared-library/dismiss'],
+    ]) {
+      const refused = await send(...request);
+      assert.equal(refused.status, 403, label);
+      assert.deepEqual(refused.body, REQUIRED, label);
+    }
   });
 
   it('Scenario: Given the secret from a launch link, when the WebSocket connects with ?launch=, then it switches; without it, it is refused', async t => {

@@ -3,6 +3,7 @@
 // Dependency-free: only the VS Code API and Node built-ins.
 const vscode = require('vscode');
 const { execFile } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -47,13 +48,22 @@ function trusted(warn) {
 // `npm start` (web/server.js) answers only browser tabs opened from a one-time launch link, and saves
 // this launch's secret for the user's own programs in <data folder>/launch-secret (readable only by
 // them), with the port it listens on in <data folder>/launch-port. With them the Workbench command
-// asks a local Workbench for a new link. It sends the secret only to 127.0.0.1 on that recorded port,
-// and only when the configured URL names the same port: a port npm start does not hold may belong to
-// any program, another user's included. It opens only a link back to that same Workbench.
+// asks a local Workbench for a new link, on 127.0.0.1 and that recorded port, and only when the
+// configured URL names the same port. Even then the port may belong to any program, another user's
+// included, who can also have written launch-port where the data folder lets others write. So the
+// secret is never sent: the request carries a proof for that one port, which only the Workbench that
+// listens there and has the same secret accepts. It opens only a link back to that same Workbench.
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const LAUNCH_VALUE = /^[A-Za-z0-9_-]{43}$/;
 const LAUNCH_PORT = /^[1-9][0-9]{0,4}$/;
 const LAUNCH_LINK_TIMEOUT_MS = 5000;
+
+/** The proof that this program holds the secret, for the Workbench on port (web/lib/launch-secret.cjs launchProof). */
+function launchProof(secret, port) {
+  const challenge = crypto.randomBytes(32).toString('base64url');
+  const text = `threatlint-launch-link:${port}:${challenge}`;
+  return `${challenge}.${crypto.createHmac('sha256', secret).update(text).digest('base64url')}`;
+}
 
 function launchDataFolder() {
   return process.env.THREATLINT_STATE_DIR || path.join(os.homedir(), '.threatlint', 'workbench');
@@ -61,8 +71,8 @@ function launchDataFolder() {
 
 /**
  * A new one-time launch link to the local Workbench at `url`, or null: a hosted URL, no saved
- * secret (the Workbench is not running, or it is an older one), a URL whose port is not the one
- * npm start recorded, or no usable answer. Then the URL opens as given, and a local Workbench page
+ * secret (the Workbench is not running), a URL whose port is not the one npm start recorded, or no
+ * usable answer (an older Workbench refuses the proof). Then the URL opens as given, and a local Workbench page
  * says how to get a link.
  */
 async function launchLink(url) {
@@ -88,7 +98,10 @@ async function launchLink(url) {
   try {
     const response = await fetch(`${base}/api/launch/link`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Threatlint-Launch': secret },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Threatlint-Launch-Proof': launchProof(secret, port),
+      },
       body: '{}',
       redirect: 'error',
       signal: AbortSignal.timeout(LAUNCH_LINK_TIMEOUT_MS),
