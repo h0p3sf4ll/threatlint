@@ -262,7 +262,7 @@ async function noticeParkedStores(notice) {
     title: 'Reports from the previous sign-in',
     message: notice.unfinished
       ? 'Threatlint could not finish checking the reports you saved while signed in since 18 December, so it does not open them this time. They are kept on this computer, where shown below, and Threatlint tries again the next time it starts.'
-      : `Reports you saved while signed in since 18 December are kept on this computer, in a folder Threatlint does not open.${notice.signedOut ? ' Sign in to the team library again in Settings.' : ''}`,
+      : `Reports you saved while signed in since 18 December are kept on this computer, in a folder Threatlint does not open.${notice.signedOut ? ' Sign in to the team library again.' : ''}`,
     detail: notice.folders.join('\n'),
     buttons: ['Show folder', 'OK'],
     defaultId: 1,
@@ -350,6 +350,8 @@ async function startWorkbench(secretBox, storeDir, adoptedFrom = null) {
     // Every API request, every request that is not a GET or HEAD, and every WebSocket upgrade must
     // carry it, so another program or page on this computer cannot use the Workbench's port.
     launchSecret,
+    // The window opens on its login page, and the server starts no work for anyone before that.
+    requireSignIn: true,
     storageDir: process.env.THREATLINT_STATE_DIR,
     // The company sign-in page opens in a private window of the default browser; never a normal one.
     integrations: {

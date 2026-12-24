@@ -10,7 +10,7 @@ Threatlint brings all of your security scanners and their findings under one roo
 
 Threatlint can also scan code non-deterministically. A model reads your source for flaws that rules do not describe, such as missing authorization or multi-step data flows, and Threatlint adds the findings it can verify against the code to your existing scanners' results. See [Scan code with a model](code-scanning.md).
 
-Use the [web app](https://app.threatlint.dev) with a personal or company profile, or the desktop app without an account.
+Use the [web app](https://app.threatlint.dev) with a personal or company profile, or sign in to the desktop app with GitHub.
 
 ## New here? Start with one of these
 

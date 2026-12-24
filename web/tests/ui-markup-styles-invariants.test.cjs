@@ -385,7 +385,7 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
     assert.equal(has(link, 'href'), false, 'the address is filled in at run time only');
   });
 
-  it('Scenario: Given every new-tab link when read then each one is same-origin media', () => {
+  it('Scenario: Given every new-tab link when read then each one is same-origin media or the latest desktop release', () => {
     const blank = INDEX.elements.filter(element => attr(element, 'target') === '_blank');
     const filledInLater = new Set(
       ['codex-verification-url', 'github-sign-in-open'].map(id => INDEX.byId(id)),
@@ -395,6 +395,7 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
       '/media/platform/security-scanner.png',
       '/media/platform/security-fix-review.png',
       '/media/platform/repository-risk.png',
+      'https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest',
     ]);
     for (const link of blank) assert.ok(attr(link, 'rel').split(/\s+/).includes('noopener'));
   });

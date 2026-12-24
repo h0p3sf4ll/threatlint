@@ -9,7 +9,7 @@ description: Sign Threatlint Desktop in to a team library in Supabase so every m
 - **Before you start:** The library owner sets up a Supabase project (see `deploy/supabase/README.md` in the repository), adds you as a member and gives you its URL and publishable key. A library signs in with an email code, or with GitHub once the owner turns that on.
 :::
 
-Signing in is optional. Not signed in, Threatlint works exactly as before: every report stays on your computer. Signed in, the **Findings** page and the **Report library** list every member's reports and findings, each marked with its owner, and your Workbench publishes your new reports to the team library in the background.
+Threatlint Desktop requires this sign-in: it opens on its login page and starts no work before you are signed in. With `npm start`, signing in is optional: not signed in, every report stays on your computer. Signed in, the **Findings** page and the **Report library** list every member's reports and findings, each marked with its owner, and your Workbench publishes your new reports to the team library in the background.
 
 The Workbench's local server does all the talking to Supabase. The page never sees a sign-in token, and nothing is sent until you sign in.
 
@@ -26,41 +26,43 @@ Put them in `~/.threatlint/org.json`:
 }
 ```
 
-You can set the environment variables `THREATLINT_SUPABASE_URL` and `THREATLINT_SUPABASE_PUBLISHABLE_KEY` instead, or the owner can ship the values with a company installer or `org bootstrap`. Restart Threatlint after you change them.
+You can set the environment variables `THREATLINT_SUPABASE_URL` and `THREATLINT_SUPABASE_PUBLISHABLE_KEY` instead, or the owner can ship the values with a company installer or `org bootstrap`. Quit Threatlint and open it again after you change them.
 
-Threatlint refuses a secret key (`sb_secret_…`, or a `service_role` key) and a URL that is not a Supabase project address such as `https://abcdefghijklmnopqrst.supabase.co` (an administrator can allow other hosts with `THREATLINT_SUPABASE_ALLOWED_HOSTS`). **Settings → General → Team library** says what is wrong. A setup link cannot change the project.
+Threatlint refuses a secret key (`sb_secret_…`, or a `service_role` key) and a URL that is not a Supabase project address such as `https://abcdefghijklmnopqrst.supabase.co` (an administrator can allow other hosts with `THREATLINT_SUPABASE_ALLOWED_HOSTS`). The desktop app's login page and **Settings → General → Team library** say what is wrong. A setup link cannot change the project.
 
 ### Email code or GitHub
 
 A third value, `supabaseSignIn`, says how members sign in: `email` (the default) or `github`. Without it, Threatlint signs in with an email code, exactly as before GitHub sign-in existed.
 
-- **Threatlint Desktop** downloaded from the release page carries the team library's project, with `supabaseSignIn` set to `github`, once the library owner turns GitHub sign-in on. Until then it carries no project, and nothing changes.
+- **Threatlint Desktop** downloaded from the release page carries the team library's project, with `supabaseSignIn` set to `github`. A copy without a project says on its login page that it cannot sign in, and what to do.
 - **`npm start`** and other runs from a source checkout never read the desktop app's bundled settings. To sign in with GitHub there, set `THREATLINT_SUPABASE_SIGN_IN=github`, or add `"supabaseSignIn": "github"` to `~/.threatlint/org.json` beside the URL and key.
 - A company installer's `org.json`, and `org bootstrap` (the organization parameter's `supabaseSignIn` key, beside `supabaseUrl` and `supabasePublishableKey`), can carry it too. Threatlint refuses any other value.
 - A value of your own wins over the bundled one. A member who wants to keep the email code sets `"supabaseSignIn": "email"` in `~/.threatlint/org.json`. That works only while the library still offers email sign-in.
 
 ## Sign in with an email code
 
-1. Open Threatlint. In the desktop app, choose **Continue with an email code** on the login page. With `npm start`, a banner offers **Sign in to share findings and reports with your team**, and names the Supabase project your reports would be stored in. You can also go to **Settings → General → Team library**.
+1. Open Threatlint. The desktop app asks for your email address on its login page. With `npm start`, a banner offers **Sign in to share findings and reports with your team**, and names the Supabase project your reports would be stored in. You can also go to **Settings → General → Team library**.
 2. Enter the work email address the library owner added and choose **Send code**.
 3. Enter the code from the email (6 to 10 digits) and choose **Sign in**. Each code works once and expires after a few minutes. If a mail link scanner used it first, request a new one.
 4. Answer the question about your existing reports (below). Threatlint reloads, and your name appears at the top right.
 
-If the email says you have no account, or Threatlint says you are not a member yet, ask the library owner to add you, then sign out and sign in again.
+If the email says you have no account, or Threatlint says you are not a member yet, ask the library owner to add you. The desktop app then goes on by itself within about ten minutes, or at its next start; its login page also offers **Use another account**. With `npm start`, sign out and sign in again.
 
 If Settings says **Checking your membership of the library…**, the library did not answer right after you signed in. Threatlint checks again for a minute and then goes on to the question about your existing reports. If it still has not confirmed your membership, it keeps checking in the background: open **Settings → General → Team library** again in a few minutes. Until you answer the question, nothing is shared, and a banner offers **Choose reports** to finish signing in.
 
 ### Continue without signing in
 
+This is for `npm start` only; the desktop app requires a sign-in.
+
 Choose **Continue without signing in** on the banner or in Settings. The banner does not come back, and Threatlint keeps every report on this computer. You can sign in from Settings at any time.
 
 ## Sign in with GitHub
 
-**Threatlint Desktop** opens on its login page at every start while nobody is signed in. It offers **Continue with GitHub**, to use your organization's shared reports, and **Continue without signing in**: your reports then stay on this computer, and the page comes back the next time the app starts.
+**Threatlint Desktop** opens on its login page at every start while nobody is signed in. Choose **Continue with GitHub**; there is no way past the page without a sign-in.
 
-With **`npm start`**, a **Welcome to Threatlint** dialog offers the same choices the first time Threatlint opens with that project. Once you choose **Continue without signing in**, it does not come back for this project. Escape only closes it for now: it comes back the next time Threatlint opens.
+With **`npm start`**, a **Welcome to Threatlint** dialog offers **Sign in with GitHub** and **Continue without signing in** the first time Threatlint opens with that project. Once you choose **Continue without signing in**, it does not come back for this project. Escape only closes it for now: it comes back the next time Threatlint opens.
 
-Both name the Supabase project shared reports are stored in. Later, **Sign in** at the top right, or **Sign in with GitHub** in **Settings → General → Team library**, starts a sign-in whenever you want.
+Both name the Supabase project shared reports are stored in. With `npm start`, **Sign in** at the top right, or **Sign in with GitHub** in **Settings → General → Team library**, starts a sign-in later whenever you want.
 
 1. Choose **Continue with GitHub** (**Sign in with GitHub** with `npm start`). Threatlint opens GitHub in your browser and says **Finish signing in with GitHub in your browser…**. The sign-in expires in 5 minutes; **Cancel** ends it.
    - If the desktop app could not open your browser, it shows the sign-in link in a field, already selected: press ⌘C (Mac) or Ctrl+C to copy it, and open it in your browser.
@@ -69,12 +71,12 @@ Both name the Supabase project shared reports are stored in. Later, **Sign in** 
 2. Sign in at GitHub and approve the app if GitHub asks (once you have approved it, GitHub usually goes straight back). The browser page then tells you to return to Threatlint; you can close that tab.
 3. Threatlint asks **Continue as @octocat?** and names the GitHub account it signed in as: its name, `@login` and GitHub account number. Choose **Continue** only if it is your account; it takes a click only once the question has been there for a second, so a click meant for something else never chooses it. **Not me** ends that sign-in, and nothing is saved. Nothing is stored before you answer, and an unanswered question ends after 2 minutes.
 4. What happens next depends on the library:
-   - **A library of members** asks the question about your existing reports, starting with **Signed in as @octocat.** If your GitHub account is not a member yet, Settings says so: ask the library owner to add you. Supabase links your GitHub account to your membership when the verified primary email address of your GitHub account is the one the owner added.
+   - **A library of members** asks the question about your existing reports, starting with **Signed in as @octocat.** If your GitHub account is not a member yet, Threatlint says so, on the desktop app's login page or in Settings: ask the library owner to add you. Supabase links your GitHub account to your membership when the verified primary email address of your GitHub account is the one the owner added.
    - **A library of organizations** (migration 0004): you choose, join or create an organization. The results of the work you start while it is open go to it. See [Organizations](#organizations).
 
 Signed in, the top right shows `@octocat` and **Sign out**; hover over it for the name, the GitHub account number and the project.
 
-When something goes wrong (GitHub cancelled, the sign-in expired, the library does not offer GitHub sign-in yet), the dialog says why and offers **Try again** and **Continue without signing in**.
+When something goes wrong (GitHub cancelled, the sign-in expired, the library does not offer GitHub sign-in yet), the dialog says why and offers **Try again** and, with `npm start`, **Continue without signing in**. **Close** in the desktop app goes back to the login page.
 
 If it says **GitHub has not verified your email address, so a confirmation email was sent to it**, open the link in that email once, then go back to Threatlint, whatever page the link opens, and choose **Try again**. If the link says it is invalid or expired, a mail scanner may have opened it first: try again in Threatlint anyway. This can happen with a GitHub account your company manages (its username ends in an underscore and a short code, such as `mona-cat_octo`). If the dialog says no confirmation email was sent, or that the library cannot send one, verify the address at GitHub, or ask the library owner if you cannot.
 
@@ -89,11 +91,18 @@ The first time you sign in to a library, with either method, Threatlint asks whe
 
 When this computer holds no reports yet, there is nothing to choose: Settings says that every report you save from now on is shared, and **Continue** finishes signing in.
 
-While you are signed in, **Findings** and the **Report library** list the team library only. With **Share only new reports**, the reports you saved before you signed in are not shared, so they are not listed there; both sections say how many. To see them, sign out, or share them too: **Settings → General → Team library** says how many are not shared and offers **Share them too**, which publishes them at the next sync.
+While you are signed in, **Findings** and the **Report library** list the team library only. With **Share only new reports**, the reports you saved before you signed in are not shared, so they are not listed there; both sections say how many. You can:
+
+- **See them:** choose **On this computer** above either list. It then shows every report saved on this computer, shared or not, and shares nothing.
+- **Share them too:** **Settings → General → Team library** says how many are not shared and offers **Share them too**, which publishes them at the next sync.
+
+In a library of [organizations](#organizations), choose **Work without an organization** in the menu at the top right to see the reports you saved outside an organization.
 
 Threatlint asks again if you sign in to a different project, or as a different person.
 
 ### Reports saved while you were signed out
+
+Work runs without a sign-in only with `npm start`, or when it was still running as you signed out.
 
 Each time you sign in again, whether with an email code or GitHub, Threatlint shares only what you save from then on, and what you had already chosen to share. Reports saved while nobody was signed in are never published automatically, even if you chose **Also share all** before; to share them, use **Share them too** in Settings. That includes a start of Threatlint that could not read your saved sign-in (Settings then says "The saved sign-in could not be read on this computer; sign in again."): what was saved then waits for **Share them too**, also when a later start can read your sign-in again. On a computer where someone else has signed in to the library, those reports, and every report saved while someone else was signed in, stay on this computer (below).
 
@@ -112,7 +121,7 @@ Members who sign in with an email code see this too. Before it, a share-all answ
 
 ## What members see
 
-- **Findings** and the **Report library** list every member's reports and findings. Each shows its owner, and yours are marked **Yours**. **Only mine** narrows either list to your own.
+- **Findings** and the **Report library** list every member's reports and findings. Each shows its owner, and yours are marked **Yours**. **Only mine** narrows either list to your own, and **On this computer** shows what is saved here instead.
 - Anyone can read and download every report as Markdown, PDF or Word.
 - Asking about a report, triage, tuning, tickets, ServiceNow attachments and one-page summaries work only on your own reports saved on this computer. A report you saved on another computer is marked **Saved from another computer**: you can read and download it here, and act on it in the Workbench that saved it.
 - Reports of the ServiceNow AVIT review are never shared.
@@ -126,13 +135,13 @@ You can delete only your own reports. **Delete…** in the Report library remove
 
 Deleting a report or a workspace from your Workbench does not remove its shared copy. Delete it in the Report library as well, while you are signed in.
 
-Signed out, **Delete…** in the Report library removes only this computer's copy, and its confirmation says so. A copy you shared stays in the team library, where every member can still read it, until you sign in and delete it in the Report library.
+With `npm start`, signed out, **Delete…** in the Report library removes only this computer's copy, and its confirmation says so. A copy you shared stays in the team library, where every member can still read it, until you sign in and delete it in the Report library.
 
 ## When the library cannot be reached
 
 Offline, or while Supabase is down, the Findings page and the Report library show the reports saved on this computer and say so. Deleting waits until the library is back. Reports saved meanwhile are published at the next sync, as long as you stay signed in until then (see [Reports saved while you were signed out](#reports-saved-while-you-were-signed-out)).
 
-If the library ends your sign-in (the owner removed and re-added you, or your sign-in was revoked), Threatlint signs you out. Both sections then show the reports saved on this computer and say that you were signed out. Sign in again in **Settings → General → Team library**.
+If the library ends your sign-in (the owner removed and re-added you, or your sign-in was revoked), Threatlint signs you out. The desktop app returns to its login page within a minute; work that runs goes on behind it. With `npm start`, both sections then show the reports saved on this computer and say that you were signed out. Sign in again in **Settings → General → Team library**.
 
 ## Organizations
 
@@ -189,7 +198,7 @@ With the organization open, the **Report library** and **Findings** also say so.
 
 ### No organization open
 
-Signed out, or after **Work without an organization** or **Not now**, both sections show your own reports on this computer: those of work you started with no organization open. Reports made for an organization are not among them.
+After **Work without an organization** or **Not now**, or signed out with `npm start`, both sections show your own reports on this computer: those of work you started with no organization open. Reports made for an organization are not among them.
 
 ### Metrics of an organization
 
@@ -231,7 +240,7 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 
 ## Sign out
 
-Choose **Sign out** at the top right or in **Settings → General → Team library**. Threatlint reloads in local mode. Your reports stay in the library; your sign-in is removed from this computer. Signing out also ends a GitHub sign-in that is still in progress.
+Choose **Sign out** at the top right or in **Settings → General → Team library**. The desktop app returns to its login page; `npm start` loads the page again in local mode. Your reports stay in the library; your sign-in is removed from this computer. Signing out also ends a GitHub sign-in that is still in progress.
 
 ## Limits
 

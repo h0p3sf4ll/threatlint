@@ -18,11 +18,11 @@ Use the interface that fits your work. You can inspect a sample report or run th
 | Interface | What you need |
 | --- | --- |
 | Hosted web app | A permitted sign-in account; organization membership for a company profile |
-| Desktop app | macOS 13+, Windows 10+ or a current Linux distribution; [download it below](#install-the-desktop-app). Python 3 only for PDF export |
+| Desktop app | macOS 13+, Windows 10+ or a current Linux distribution; [download it below](#install-the-desktop-app). A GitHub account to sign in with. Python 3 only for PDF export |
 | CLI from source | Git and Python 3.12 or later |
 | Workbench from source | Node.js 22.12 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
 
-Desktop and the local Workbench do not require a Threatlint sign-in. Model-provider and integration credentials are needed only for the services you choose.
+The desktop app [requires a sign-in](profiles.md#sign-in-to-the-desktop-app). The Workbench you run from source with `npm start` does not. Model-provider and integration credentials are needed only for the services you choose.
 
 ## Open the web app
 
@@ -34,7 +34,7 @@ Your web profile saves its own settings and history. It cannot browse your lapto
 
 ## Install the desktop app
 
-The desktop app is an [Electron](https://www.electronjs.org/) app, so it runs on every platform Electron supports: **macOS Ventura (13) or later** on Apple Silicon or Intel, **Windows 10 or later** on x64 or Arm, and current releases of major **Linux** distributions (Ubuntu, Debian, Fedora and others) on x64 or Arm. It uses the same code as the web app, works with or without signing in, and can open folders on your computer.
+The desktop app is an [Electron](https://www.electronjs.org/) app, so it runs on every platform Electron supports: **macOS Ventura (13) or later** on Apple Silicon or Intel, **Windows 10 or later** on x64 or Arm, and current releases of major **Linux** distributions (Ubuntu, Debian, Fedora and others) on x64 or Arm. It uses the same code as the web app, asks you to sign in when it opens, and can open folders on your computer.
 
 ### 1. Download the installer for your computer
 
@@ -103,9 +103,11 @@ Threatlint checks the [latest desktop release](https://github.com/h0p3sf4ll/thre
 
 If you installed the `.deb`, or a company-built copy, on or after 18 December, install the latest download again: those copies do not update themselves.
 
-### 3. Sign in with your company
+### 3. Sign in
 
-If your team keeps its keys in AWS, open Threatlint and choose **Sign in** on the banner. Paste the setup code from your administrator if asked, and approve the sign-in in your browser. Each connect sub-card in **Settings → Integrations** can then read its secret from AWS Parameter Store. You do not need the AWS CLI. See [Company sign-in](aws-parameters.md#company-sign-in-easiest).
+Threatlint opens on its login page. Choose **Continue with GitHub**, sign in in your browser, and confirm the account in Threatlint. See [Sign in to the desktop app](profiles.md#sign-in-to-the-desktop-app).
+
+If your team keeps its keys in AWS, then choose **Sign in** on the banner about your company. Paste the setup code from your administrator if asked, and approve the sign-in in your browser. Each connect sub-card in **Settings → Integrations** can then read its secret from AWS Parameter Store. You do not need the AWS CLI. See [Company sign-in](aws-parameters.md#company-sign-in-easiest).
 
 ### 4. Install Python 3 for PDF reports (optional)
 
@@ -117,7 +119,7 @@ The app itself needs nothing else, but PDF report export and a few command-line-
 
 Restart Threatlint after installing Python. To use a specific interpreter, set `THREATLINT_PYTHON` to its path.
 
-**It worked if** the Workbench opens with **Review code** on the left. Continue with the [Quickstart](learning.md). To remove the app, delete it from Applications (macOS), use **Settings → Apps** (Windows), or delete the AppImage or run `sudo apt remove threatlint-web` (Linux).
+**It worked if** the Workbench opens, after you sign in, with **Review code** on the left. Continue with the [Quickstart](learning.md). To remove the app, delete it from Applications (macOS), use **Settings → Apps** (Windows), or delete the AppImage or run `sudo apt remove threatlint-web` (Linux).
 
 ## Install from this checkout
 
@@ -158,6 +160,8 @@ Open the link `npm start` prints (`Threatlint Workbench: http://127.0.0.1:3000/#
 ```bash
 npm --prefix web run desktop
 ```
+
+The desktop interface requires a sign-in, and a checkout carries no team library to sign in to: [set one up](shared-library.md#connect-threatlint-to-the-library) first, or use `npm --prefix web start`, which works without a sign-in.
 
 Desktop chooses an available local port and starts its backend. Most people should use the [prebuilt desktop app](#install-the-desktop-app) instead of building it.
 

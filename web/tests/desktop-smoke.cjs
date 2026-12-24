@@ -1,5 +1,11 @@
 'use strict';
-/** Optional real-runtime smoke test. Uses installed Electron; no paid model calls. */
+/**
+ * Optional real-runtime smoke test. Uses installed Electron; no paid model calls.
+ *
+ * The app requires a sign-in, so it starts first with nobody signed in, on its login page, and then
+ * with a stored email sign-in to a library that cannot be reached (.invalid never resolves), as a
+ * member who starts it offline.
+ */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,6 +14,27 @@ const http = require('node:http');
 const { _electron: electron } = require('playwright');
 const { SKILL_MAP } = require('../lib/agents.cjs');
 const { saveReportFromPage } = require('./helpers/desktop-report.cjs');
+
+const LIBRARY = 'library.invalid';
+/** <userData>/workbench/shared-library.json with a member signed in (lib/shared-library/session.cjs). */
+function storeSignIn(userData) {
+  fs.writeFileSync(
+    path.join(userData, 'workbench', 'shared-library.json'),
+    JSON.stringify({
+      version: 2,
+      project: LIBRARY,
+      session: {
+        protection: 'file',
+        email: 'sam@example.com',
+        userId: '11111111-1111-4111-8111-111111111111',
+        refreshToken: 'synthetic-refresh-token',
+        accessToken: 'synthetic-access-token',
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        member: { name: 'Sam', email: 'sam@example.com' },
+      },
+    }),
+  );
+}
 
 // Electron needs a display. Linux CI and SSH sessions have none unless run under xvfb-run.
 const headlessLinux =
@@ -25,6 +52,11 @@ else
       CLAUDE_CONFIG_DIR: path.join(userData, 'claude'),
       AWS_CONFIG_FILE: path.join(userData, 'aws-config'),
       AWS_SHARED_CREDENTIALS_FILE: path.join(userData, 'aws-credentials'),
+      // Before the project that a release under test carries (org-config.cjs).
+      THREATLINT_SUPABASE_URL: `https://${LIBRARY}`,
+      THREATLINT_SUPABASE_ALLOWED_HOSTS: LIBRARY,
+      THREATLINT_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_example',
+      THREATLINT_SUPABASE_SIGN_IN: 'email',
     };
     for (const key of Object.keys(env)) {
       if (
@@ -69,9 +101,6 @@ else
       }
       assert.ok(page, 'Workbench window did not open');
       page.on('pageerror', error => errors.push(error.message));
-      // Nobody is signed in, so the app opens on its login page at every start.
-      await page.locator('#desktop-login[open]').waitFor();
-      await page.locator('#desktop-login-continue').click();
       await page.waitForSelector('#connection-status.online');
       if (process.env.THREATLINT_DESKTOP_EXECUTABLE) {
         assert.equal(
@@ -86,6 +115,29 @@ else
     }
     try {
       let page = await launchWorkbench();
+      // Nobody is signed in: the login page, with the email field ready, and no way past it.
+      await page.locator('#desktop-login[open]').waitFor();
+      await page.locator('#desktop-login #shared-library-email:focus').waitFor();
+      for (let press = 0; press < 3; press++) await page.keyboard.press('Escape');
+      await page.locator('#desktop-login[open]').waitFor();
+      assert.equal(await page.locator('#desktop-login #shared-library-skip').isVisible(), false);
+      // The local server starts no work either.
+      assert.deepEqual(
+        await page.evaluate(async folder => {
+          const response = await fetch('/api/session/local', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repoPath: folder }),
+          });
+          return [response.status, (await response.json()).code];
+        }, userData),
+        [403, 'sign_in_required'],
+      );
+      await application.close();
+      application = null;
+      storeSignIn(userData);
+      page = await launchWorkbench();
+      assert.equal(await page.locator('#desktop-login[open]').count(), 0, 'signed in, offline');
       assert.equal(await page.locator('.agent-card').count(), Object.keys(SKILL_MAP).length);
       assert.equal(
         await page.locator('.skill-card').count(),
@@ -268,7 +320,7 @@ else
       assert.equal(await page.locator('#api-key').inputValue(), '');
       assert.deepEqual(errors, []);
       console.log(
-        `PASS: Electron startup on the login page, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, the launch cookie and the refusal of requests without it, the cookie's absence from the profile after a quit, report downloads through a link and window.open, and saved model preferences across application relaunch on a different port.`,
+        `PASS: Electron startup on the login page, with no work before a sign-in, startup with a stored sign-in and no connection, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, the launch cookie and the refusal of requests without it, the cookie's absence from the profile after a quit, report downloads through a link and window.open, and saved model preferences across application relaunch on a different port.`,
       );
     } finally {
       if (application) await application.close();

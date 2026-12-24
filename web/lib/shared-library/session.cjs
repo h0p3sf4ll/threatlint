@@ -2302,6 +2302,7 @@ function createSharedSession({
     method,
     load,
     status,
+    signedIn: () => !closed && storedState() === 'signed_in',
     requestCode,
     verifyCode,
     startGitHubSignIn,

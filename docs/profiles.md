@@ -8,10 +8,10 @@ description: Sign in to a personal or company workspace and understand where Thr
 :::info At a glance
 - **What it's for:** How sign-in works and which settings are saved where: personal, company and desktop profiles.
 - **Who it's for:** Web app users, and administrators who manage company members.
-- **Before you start:** A sign-in for the web app. The desktop app opens on a sign-in page too, and works without an account.
+- **Before you start:** A sign-in for the web app or the desktop app: both open on a login page. The Workbench you run with `npm start` works without one.
 :::
 
-The web app saves your work to a signed-in profile. The desktop app opens on a login page as well, where you sign in to your team or continue without signing in. Either way it keeps one set of settings and reports for each operating-system user on your computer.
+The web app saves your work to a signed-in profile. The desktop app asks you to sign in as well, and keeps one set of settings and reports for each operating-system user on your computer.
 
 ## Sign in to the web app
 
@@ -26,18 +26,35 @@ To end your Threatlint session, choose **Sign out** in the top bar. Logging out 
 
 ## Sign in to the desktop app
 
-Threatlint Desktop opens on its login page whenever nobody is signed in:
+Threatlint Desktop requires a sign-in. It opens on its login page whenever nobody is signed in, and starts no work before that:
 
-- **Continue with GitHub** signs in to your [team library](shared-library.md). GitHub opens in your browser, and back in Threatlint you confirm the account (**Continue as @login?**) before anything is saved. You stay signed in the next time the app opens. For a library that signs in with an email code, the button is **Continue with an email code** and leads to its fields in Settings.
-- **Continue without signing in** opens the Workbench for your own work. Your reports stay on this computer. The login page comes back the next time the app starts; **Sign in** at the top right signs in before that when the library uses GitHub.
+- **Continue with GitHub** signs in to your [team library](shared-library.md). GitHub opens in your browser, and back in Threatlint you confirm the account (**Continue as @login?**) before anything is saved.
+- For a library that signs in with an email code, the page asks for your work email address and then for the code.
 
-**Sign out** at the top right returns to the login page. When no team library is set up on the computer, the page says so and only **Continue without signing in** is offered.
+You stay signed in the next time the app opens, also when you are offline.
 
-### Use the desktop app without a sign-in
+**Sign out** at the top right returns to the login page. It also comes back when the library ends your sign-in. Work that runs goes on behind it, and what you typed is still there when you sign in again with the same account.
 
-Select a local repository: you can run local source scans without a Threatlint account or model provider. Connecting a private repository, using a model service, or updating a remote tracker may require credentials for that service. See [Install Threatlint](setup.md) and [Scan source code](security-scanner.md) for desktop setup.
+If your account is not a member of the library, the page says so. Ask the library owner to add you, or choose **Use another account**.
 
-Everyone who uses the same operating-system account on a computer shares its settings, reports and saved connections, so give each person their own operating-system account if their work must stay apart. Signing in to a [team library](shared-library.md) is separate and optional.
+### If the app says that it cannot sign in
+
+**This copy of Threatlint cannot sign in** means that the app does not know which team library to use:
+
+- If you downloaded the app, install the [latest desktop release](https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest).
+- If your administrator gave you settings for Threatlint, put `supabaseUrl`, `supabasePublishableKey` and `supabaseSignIn` in `~/.threatlint/org.json`, then quit Threatlint and open it again ([Connect Threatlint to the library](shared-library.md#connect-threatlint-to-the-library)). When the page also names a setting that is not valid, correct that one.
+
+A run from a source checkout (`npm --prefix web run desktop`) has no library until you set one the same way.
+
+### Use Threatlint without a sign-in
+
+The Workbench that you start with `npm start` needs no Threatlint account: choose **Continue without signing in** if it offers a sign-in. See [Install Threatlint](setup.md#install-from-this-checkout).
+
+### Who shares this computer
+
+Everyone who uses the same operating-system account on a computer shares its settings, reports and saved connections, so give each person their own operating-system account if their work must stay apart.
+
+Connecting a private repository, using a model service, or updating a remote tracker may require credentials for that service, besides your Threatlint sign-in.
 
 ### What signing in changes
 
@@ -48,7 +65,7 @@ Signing in or out never moves or copies your work: the Workbench keeps one set o
 From 18 December until this release, the desktop app asked for a Threatlint sign-in and kept each signed-in account's reports in a folder of its own. The first time the new release starts, it moves them back:
 
 - If one account signed in on the computer and nothing was saved outside it since, that account's folder becomes the desktop app's folder again. The folder from before the sign-in is kept beside it as `workbench-before-sign-in-<date>`.
-- Otherwise every account's folder stays where it is, under `accounts/<id>/workbench`, and Threatlint says so once, with **Show folder** to open it. Your team library sign-in is cleared when it may have been used from one of those folders: sign in again in **Settings → General → Team library**.
+- Otherwise every account's folder stays where it is, under `accounts/<id>/workbench`, and Threatlint says so once, with **Show folder** to open it. Your team library sign-in is cleared when it may have been used from one of those folders: sign in again on the login page.
 
 If another program holds one of the files at that start, so the folders cannot be moved yet, Threatlint says where the reports are and tries again the next time it starts.
 

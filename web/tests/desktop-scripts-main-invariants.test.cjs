@@ -717,6 +717,7 @@ describe('Feature: desktop Workbench boot order', () => {
       const expected = {
         storageDir: localStore(userData),
         integrations: { awsLogin: {}, sharedLibrary: { secretBox: {}, adoptedFrom: null } },
+        requireSignIn: true,
       };
       assert.equal(typeof state.workbenchOptions.integrations.awsLogin.openUrl, 'function');
       const { sharedLibrary } = state.workbenchOptions.integrations;
@@ -1036,7 +1037,7 @@ describe('Feature: desktop Workbench start-up and quit', () => {
   );
 });
 
-describe('Feature: one local store and no sign-in gate', () => {
+describe('Feature: one local store, whoever signs in on the login page', () => {
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const PROJECT = 'https://abcdefghijklmnopqrst.supabase.co';
   const parked = userData => [
@@ -1052,7 +1053,7 @@ describe('Feature: one local store and no sign-in gate', () => {
 
   it(
     'Scenario: Given a dev or packaged start when the app starts' +
-      ' then nothing asks for a sign-in and the Workbench opens on <userData>/workbench',
+      ' then no other window asks for a sign-in and the Workbench opens on <userData>/workbench',
     async t => {
       for (const packaged of [false, true]) {
         const { state, userData } = await started(t, { packaged });

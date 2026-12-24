@@ -73,8 +73,11 @@ database sit on the gateway's side of that boundary:
 | Gateway → PostgreSQL | Shared reports, findings, files, and the gateway's records (identities, organizations, company access, integration settings) | Only the gateway connects: `THREATLINT_DATABASE_URL` is removed from its environment at startup and never reaches a worker. Every statement is parameterized and every library query is filtered by scope. Migrations only add. Integration-settings encryption keys stay in gateway files, not in the database. Without a database the same data stays in gateway state files. |
 | Library → browser | Lists, reader payloads and downloads | Other members' reports open read-only from the library copy; actions that need the report in a Workbench stay with the owner. Downloads use the library's own content types and sanitized file names. Deletion is limited to the owner (with review rights) and members who manage findings, and is a tombstone that a later sync cannot undo. |
 
-The desktop Workbench serves the same `/api/library/*` answers from its local store, needs no
-database, and every report is the local user's own. One module,
+The local Workbench (`npm start`, and the desktop app with no organization open) serves the same
+`/api/library/*` answers from its local store, needs no database, and every report is the local user's
+own. The desktop app requires a sign-in: while nobody is signed in, its local server refuses to start
+or change work over HTTP, the WebSocket and MCP
+([desktop-access.cjs](../web/lib/desktop-access.cjs)); `npm start` does not ask for one. One module,
 [library-model.cjs](../web/lib/data/library-model.cjs), holds the filters, order, paging, facets,
 download names and answers for both, so the desktop and web libraries answer alike.
 

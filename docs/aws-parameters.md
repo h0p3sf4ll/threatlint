@@ -41,7 +41,7 @@ Give people one of these. Neither contains a secret.
 
   Threatlint no longer loads every key at sign-in, so `awsParameterPrefix` and a `"parameters"` list are accepted and saved but not read: tell people the parameter names to enter in each connect sub-card, for example `/your-team/threatlint/THREATLINT_DOJO_TOKEN`.
 
-- **A company installer.** Put the same JSON in `web/build-assets/org.json` before running `npm --prefix web run desktop:dist`. It is packaged as `resources/org.json`, and users see **Sign in** on first launch with nothing to paste. Settings in a user's own `~/.threatlint/org.json` take precedence.
+- **A company installer.** Put the same JSON in `web/build-assets/org.json` before running `npm --prefix web run desktop:dist`. It is packaged as `resources/org.json`, and users see **Sign in** on the company banner once they have [signed in to the app](profiles.md#sign-in-to-the-desktop-app), with nothing to paste. The desktop app requires that sign-in, so add the team library's project (`supabaseUrl`, `supabasePublishableKey` and `supabaseSignIn`, see [Connect Threatlint to the library](shared-library.md#connect-threatlint-to-the-library)) to the same file: without it, nobody can sign in to that copy. Settings in a user's own `~/.threatlint/org.json` take precedence.
 
 Grant the role `ssm:GetParameters` on the prefix and `kms:Decrypt` for SecureStrings.
 

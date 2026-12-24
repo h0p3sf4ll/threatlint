@@ -1,15 +1,16 @@
 'use strict';
 
 /**
- * Feature: release builds carry the team library's project only when the owner asks for it, and
- * the values cannot leak or misfire (web/scripts/write-bundled-org.cjs and its step in
- * .github/workflows/desktop-release.yml and desktop-build.yml).
+ * Feature: a release always carries the team library's project, and the values cannot leak or misfire
+ * (web/scripts/write-bundled-org.cjs and its step in .github/workflows/desktop-release.yml and
+ * desktop-build.yml).
  *
  * Every push to main publishes desktop-latest, which every self-updating install takes at its next
- * launch, so a bundled org.json reaches everyone. The step therefore writes nothing until the
- * repository variable THREATLINT_SUPABASE_SIGN_IN is github (that is the flip), takes the key from
- * an Actions secret (masked in the public log, never given to fork pull requests), never runs for a
- * pull request, and the release publishes from main only.
+ * launch, so a bundled org.json reaches everyone, and the app requires a sign-in, which needs it. The
+ * release's step therefore fails (--require) while the repository variable THREATLINT_SUPABASE_SIGN_IN
+ * is unset, takes the key from an Actions secret (masked in the public log, never given to fork pull
+ * requests), and publishes from main only. The unpublished build of desktop-build.yml does without a
+ * project while the variable is unset, and never runs the step for a pull request.
  *
  * The workflow scenarios read the YAML; the script scenarios run the real script with node in a
  * temporary working folder, as the workflow runs it in web/, and check its exit code, its output
@@ -108,13 +109,19 @@ function assertRefused(result, line, values) {
 }
 
 describe('Feature: the release workflows run the org.json step where the plan places it', () => {
-  for (const [name, job, before, after] of [
-    ['desktop-release.yml', 'build', 'Icons and build stamp', 'Build installers'],
-    ['desktop-build.yml', 'build', 'Unit tests', 'Package (unsigned)'],
+  for (const [name, job, before, after, command] of [
+    [
+      'desktop-release.yml',
+      'build',
+      'Icons and build stamp',
+      'Build installers',
+      `${COMMAND} --require`,
+    ],
+    ['desktop-build.yml', 'build', 'Unit tests', 'Package (unsigned)', COMMAND],
   ]) {
-    it(`Scenario: Given ${name} when its ${job} job is read then the step runs exactly the script in web/, after ${before} and before ${after}`, () => {
+    it(`Scenario: Given ${name} when its ${job} job is read then the step runs exactly ${command} in web/, after ${before} and before ${after}`, () => {
       const { steps, step, index } = stepsOf(name, job);
-      assert.equal(step.run, COMMAND);
+      assert.equal(step.run, command);
       assert.equal(step['working-directory'], 'web');
       assert.equal(steps[index - 1].name, before);
       assert.ok(steps[index + 1].name.startsWith(after), steps[index + 1].name);
@@ -134,7 +141,7 @@ describe('Feature: the release workflows run the org.json step where the plan pl
         .filter(line => line.includes('write-bundled-org') && !line.trim().startsWith('#'));
       assert.deepEqual(
         lines.map(line => line.trim()),
-        [`run: ${COMMAND}`],
+        [`run: ${command}`],
       );
     });
 
@@ -301,7 +308,7 @@ describe('Feature: the script writes org.json only for a valid GitHub project', 
     assert.ok(result.written);
   });
 
-  it('Scenario: Given --require (the flip) when THREATLINT_SUPABASE_SIGN_IN is unset then the step fails, and with github it writes as before', () => {
+  it('Scenario: Given --require, as the release runs it, when THREATLINT_SUPABASE_SIGN_IN is unset then the step fails, and with github it writes as before', () => {
     const missing = run(
       { SUPABASE_URL: URL_VALUE, SUPABASE_KEY: KEY_VALUE },
       { argv: ['--require'] },

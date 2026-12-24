@@ -163,6 +163,9 @@ The desktop app uses the same Workbench:
 npm --prefix web run desktop
 ```
 
+It requires a sign-in to a team library, which you [set up first](docs/profiles.md#if-the-app-says-that-it-cannot-sign-in)
+in a checkout; `npm --prefix web start` does not.
+
 **Next:** [your first Workbench review](docs/workbench.md).
 
 ### Already using an AI coding assistant?

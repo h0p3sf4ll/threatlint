@@ -10,17 +10,19 @@
  *   1. npm start (a browser tab): the welcome dialog; Sign in with GitHub; the waiting dialog with
  *      Open GitHub sign-in; "Continue as @octocat?"; Not me; Continue without signing in, after
  *      which the welcome does not come back.
- *   2. The desktop window (the preload's bridge, and no opener here, so the page shows the start
- *      link to copy): the header's Sign in; Continue; the header names @octocat; the offer to create
- *      an organization, closed with Escape; the header, the organization menu, the chooser and the
- *      results line with short and long names, from 320 to 1600 pixels wide; Sign out.
+ *   2. The desktop window (the preload's bridge, a Workbench that requires a sign-in, and no opener
+ *      here, so the page shows the start link to copy): the login page, with no way past it; Continue;
+ *      the header names @octocat; the offer to create an organization, closed with Escape; the header,
+ *      the organization menu, the chooser and the results line with short and long names, from 320 to
+ *      1600 pixels wide; Sign out, which brings the login page back over the page as it was, and
+ *      signing in again, which goes on with it.
  *   3. The desktop window where the browser opened: "Continue as @octocat?" replaces the waiting
  *      dialog when the page next reads the status. A click aimed at Cancel just as that happens
  *      lands on Not me, and Continue takes no click in its first second, so neither stores the
  *      sign-in. The page's clock is Playwright's here, so that second is held still while it clicks.
  *      Then a browser that came up without the link: 10 seconds on, Open it again shows inside the
  *      dialog (never over Cancel) and opens the link again; once the browser uses it, it goes.
- *   4. An email-code project: no welcome dialog and no header Sign in, as before GitHub sign-in.
+ *   4. An email-code project: its fields are on the login page, and nothing of GitHub shows.
  */
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -176,11 +178,12 @@ async function organizationLayout(page, origin, name) {
     opened.push(link);
     return opens;
   };
-  const harness = await startWorkbench(null, {
+  const github = {
     env: { ...stub.env, THREATLINT_PROFILE_WORKER: undefined },
     integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl, openExternal: opener } },
-  });
-  const origin = harness.base;
+  };
+  let harness = await startWorkbench(null, github);
+  let origin = harness.base;
   // Started once the GitHub one is closed: each Workbench sets its own environment while it runs.
   let email = null;
   const browser = await chromium.launch(browserLaunchOptions());
@@ -240,6 +243,11 @@ async function organizationLayout(page, origin, name) {
       assert.deepEqual(outside, []);
       await context.close();
     }
+
+    // The desktop's Workbench requires a sign-in; npm start's, above, does not.
+    await harness.close();
+    harness = await startWorkbench(null, { ...github, requireSignIn: true });
+    origin = harness.base;
 
     // 2. The desktop window: the login page, the start link to copy, Continue, the header, Sign out.
     {
@@ -319,12 +327,30 @@ async function organizationLayout(page, origin, name) {
       await page.reload();
       await dialog(page, 'organization-dialog');
       await page.keyboard.press('Escape');
-      await Promise.all([page.waitForEvent('load'), page.locator('#web-signout').click()]);
-      // Signed out, the window is back at its login page.
+      // Signed out, the login page is back over the page, which has not loaded again.
+      await page.evaluate(() => {
+        window.sameLoad = true;
+      });
+      await page.locator('#web-signout').click();
       await dialog(page, 'desktop-login');
-      assert.equal(await page.locator('#web-signin').isVisible(), true);
+      assert.equal(await textOf(page, '#desktop-login-status'), 'You are signed out.');
       assert.equal(await page.locator('#web-profile').isVisible(), false);
       assert.equal((await harness.api('/api/shared-library')).body.person, null);
+      assert.equal(
+        (await harness.api('/api/session/local', { repoPath: __dirname })).body.code,
+        'sign_in_required',
+      );
+      // The same person goes on where they were.
+      await page.locator('#desktop-login-sign-in').click();
+      await dialog(page, 'github-sign-in-dialog');
+      await stub.browse((await harness.api('/api/shared-library')).body.signIn.link, {
+        user: OCTOCAT,
+      });
+      await dialog(page, 'github-confirm-dialog');
+      await page.locator('#github-confirm-continue').click();
+      await dialog(page, 'desktop-login', false);
+      assert.equal(await page.evaluate(() => window.sameLoad), true);
+      assert.equal((await harness.api('/api/shared-library/sign-out', {})).status, 200);
       assert.deepEqual(errors, []);
       assert.deepEqual(outside, []);
       await context.close();
@@ -400,10 +426,12 @@ async function organizationLayout(page, origin, name) {
       await dialog(page, 'github-sign-in-dialog', false);
       now = (await harness.api('/api/shared-library')).body;
       assert.equal(now.person, null);
-      await dialog(page, 'desktop-login', false);
+      // Close goes back to the login page: there is no way past it.
+      await dialog(page, 'desktop-login');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'desktop-login-sign-in');
 
       // A browser that came up without the link: Open it again, 10 seconds on, inside the dialog.
-      await page.locator('#web-signin').click();
+      await page.locator('#desktop-login-sign-in').click();
       await page.locator('#github-sign-in-cancel').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#github-sign-in-reopen').isVisible(), false, 'not at once');
       const link = await startLink();
@@ -453,7 +481,7 @@ async function organizationLayout(page, origin, name) {
       await context.close();
     }
 
-    // 4. An email-code project: the login page leads to the email field, and nothing of GitHub shows.
+    // 4. An email-code project: its fields are on the login page, and nothing of GitHub shows.
     await harness.close();
     email = await startWorkbench(null, {
       env: {
@@ -462,36 +490,40 @@ async function organizationLayout(page, origin, name) {
         THREATLINT_PROFILE_WORKER: undefined,
       },
       integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl } },
+      requireSignIn: true,
     });
     {
       const { context, page, errors } = await localContext(browser, email.base, { desktop: true });
       await page.goto(email.base);
       await page.locator('#connection-status.online').waitFor();
       await dialog(page, 'desktop-login');
-      assert.equal(await textOf(page, '#desktop-login-sign-in'), 'Continue with an email code');
-      await page.locator('#desktop-login-sign-in').click();
-      await page.locator('#shared-library-email:focus').waitFor();
+      await page.locator('#desktop-login #shared-library-email:focus').waitFor();
+      assert.equal(await page.locator('#desktop-login-sign-in').isVisible(), false);
+      assert.equal(await page.locator('#shared-library-skip').isVisible(), false);
+      // Enter sends the code, and what comes of it is said on the login page.
+      await page.keyboard.press('Enter');
+      assert.equal(
+        await textOf(page, '#desktop-login-error'),
+        'Enter the work email address the library owner added.',
+      );
+      assert.equal(
+        await page.evaluate(() => {
+          const page = document.getElementById('desktop-login');
+          return page.scrollWidth <= page.clientWidth;
+        }),
+        true,
+        'the fields fit the window',
+      );
       assert.equal(
         await page.evaluate(() => document.getElementById('welcome-dialog').open),
         false,
       );
       assert.equal(await page.locator('#web-signin').isVisible(), false);
-      await page.reload();
-      await page.locator('#desktop-login-continue').click();
-      await dialog(page, 'desktop-login', false);
-      await page.reload();
-      await page.locator('#connection-status.online').waitFor();
-      await page.locator('#shared-library-banner').waitFor({ state: 'visible' });
-      assert.equal(
-        await page.evaluate(() => document.getElementById('desktop-login').open),
-        false,
-        'not again in this window',
-      );
       assert.deepEqual(errors, []);
       await context.close();
     }
     console.log(
-      'PASS: GitHub sign-in in a real browser: the welcome, the desktop login page, the waiting dialog and its start link, "Continue as @octocat?" with Not me and Continue, a click aimed at Cancel landing on Not me, Continue held in its first second, Open it again for a browser that came up without the link, the header and Sign out; an email-code project shows only its own login page.',
+      'PASS: GitHub sign-in in a real browser: the welcome, the desktop login page, the waiting dialog and its start link, "Continue as @octocat?" with Not me and Continue, a click aimed at Cancel landing on Not me, Continue held in its first second, Open it again for a browser that came up without the link, the header and Sign out; an email-code project has its fields on the login page.',
     );
   } finally {
     await browser.close();
