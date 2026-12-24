@@ -153,7 +153,7 @@ it('passes the permission to reach private networks to a worker only as the valu
     const parent = { PATH: '/trusted/bin', [key]: value };
     assert.equal(profileEnvironment('/profiles/p', parent)[key], expected);
     assert.equal(
-      containerArguments({ image: 'i' }, parent).find(item => item.startsWith(key)),
+      containerArguments({ image: 'i' }, parent).find(item => String(item).startsWith(key)),
       expected && `${key}=1`,
     );
   }
