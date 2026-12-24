@@ -244,7 +244,9 @@ npm run start:web
 
 Auth0 controls which identities may sign in. Threatlint creates the durable profile on the first accepted federated sign-in. Do not add a client secret to the SPA environment.
 
-The gateway binds to `127.0.0.1:3000` by default. Point the reverse proxy at that address and preserve the incoming Host header. The externally visible origin must match `THREATLINT_WEB_ORIGIN`, including the port when nonstandard. Forward WebSocket upgrades as well as HTTP requests. Terminate TLS at the proxy and keep the backend listener off the public network.
+The gateway binds to `127.0.0.1:3000` by default. Point the reverse proxy at that address and preserve the incoming Host header. The externally visible origin must match `THREATLINT_WEB_ORIGIN`, including the port when nonstandard. Forward WebSocket upgrades as well as HTTP requests. Pass the path on as the browser sent it: the gateway answers 400 to one with `..` or repeated slashes, or that hides a slash or a dot in an escape. Terminate TLS at the proxy and keep the backend listener off the public network.
+
+The gateway accepts 100 sign-in attempts per client address in 15 minutes. Behind a reverse proxy every visitor has the proxy's address, so one visitor could use up the limit for everyone. Let the proxy overwrite `X-Real-IP` with the visitor's address, as the example below does, and set `THREATLINT_WEB_TRUST_PROXY=1` in the gateway's environment. The gateway reads the header only from a proxy on its own host. Do not set it when the proxy passes on an `X-Real-IP` that the visitor sent.
 
 Two ServiceNow settings belong to the server and apply to every profile. `THREATLINT_SNOW_ISST_TABLE` names the concrete table of the Information Security tasks (ISST) that reports are uploaded to, such as `u_example_infosec_task`, for an instance on which Threatlint cannot find it by itself. `THREATLINT_SNOW_ALLOWED_HOSTS` lists, comma separated, the host names of ServiceNow instances outside `service-now.com`, such as `snow.contoso.example`. Set them in the gateway's environment: the gateway passes them on to every profile worker, in process and Docker mode alike. It passes a table name only when a worker accepts it (lowercase letters, digits and underscores, starting with a letter, and never `task`), and of the host list only the entries that are plain host names (at most 100); anything else is dropped. No ServiceNow credential is passed on: each profile keeps its own. A worker reads them when it starts, so restart the gateway after changing them.
 
@@ -259,6 +261,7 @@ location / {
     proxy_pass http://127.0.0.1:3000;
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_read_timeout 3600s;
@@ -322,6 +325,8 @@ Most runtime authentication modes use ordinary HTTP requests and remain availabl
 Profile workers run as uid 1000, without added Linux capabilities or elevated privileges, with a read-only application filesystem. Their home volume and temporary filesystem are writable. Each worker has its own network bridge, process environment, CLI configuration, in-memory caches, sockets and running jobs. The gateway's per-launch worker secret is delivered over stdin. Browser state is namespaced by account. Web profiles save integration credentials to their own volume and bypass the shared OS keyring.
 
 Container isolation is required for a shared deployment. The Workbench intentionally handles source repositories, external tools and application targets; a process with a different `HOME` directory does not provide a filesystem security boundary. Restrict profile-container network egress according to the networks and destinations your deployment is allowed to assess.
+
+A server that a member types is refused when it resolves to a private network: a repository to clone, a source, tracker or scanner connection, a model server, and the target of a runtime scan, even with its private-network option on. Set `THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1` in the gateway's environment only when every member may reach that network. Loopback and link-local addresses, such as the cloud metadata address, stay refused for these, except a model server on the worker's own loopback.
 
 Keep the gateway state directory and every named profile volume across restarts and upgrades. Do not prune these volumes as disposable containers. Repository checkouts use `/home/threatlint/tmp` in the persistent home volume, so saved sessions can reopen their repositories after a restart; `/tmp` remains disposable.
 

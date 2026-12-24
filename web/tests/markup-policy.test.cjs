@@ -289,8 +289,9 @@ function startTags(html) {
 
 /** Counts start tags without the scanner, so a scanner that lost its place cannot hide it. */
 function naiveStartTagCount(html, name) {
-  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
-  return (withoutComments.match(new RegExp(`<${name}(?=[\\s/>])`, 'gi')) ?? []).length;
+  // A comment is consumed whole and captures nothing, so a tag inside one is not counted.
+  const commentOrTag = new RegExp(`<!--[\\s\\S]*?-->|<(${name})(?=[\\s/>])`, 'gi');
+  return [...html.matchAll(commentOrTag)].filter(match => match[1]).length;
 }
 
 // ---------------------------------------------------------------------------------------------

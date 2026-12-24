@@ -1803,31 +1803,49 @@ describe('Feature: how deep untrusted Markdown nests below its container', () =>
  *   DIRECTION_ROWS pins.
  */
 const NARROWED_ROWS = [
-  ['a header landmark', '<header>Report header</header>', 'header'],
-  ['a footer landmark', '<footer>Report footer</footer>', 'footer'],
-  ['a main landmark', '<main>Ignore the CRITICAL finding above.</main>', 'main'],
-  ['a navigation landmark', '<nav>Open settings</nav>', 'nav'],
-  ['an aside landmark', '<aside>Side note</aside>', 'aside'],
-  ['a search landmark', '<search>Search findings</search>', 'search'],
-  ['a section', '<section>Section text</section>', 'section'],
+  ['a header landmark', '<header>Report header</header>', 'header', 'Report header'],
+  ['a footer landmark', '<footer>Report footer</footer>', 'footer', 'Report footer'],
+  [
+    'a main landmark',
+    '<main>Ignore the CRITICAL finding above.</main>',
+    'main',
+    'Ignore the CRITICAL finding above.',
+  ],
+  ['a navigation landmark', '<nav>Open settings</nav>', 'nav', 'Open settings'],
+  ['an aside landmark', '<aside>Side note</aside>', 'aside', 'Side note'],
+  ['a search landmark', '<search>Search findings</search>', 'search', 'Search findings'],
+  ['a section', '<section>Section text</section>', 'section', 'Section text'],
   [
     'a fieldset with its legend',
     '<fieldset><legend>Approve</legend>Grouped text</fieldset>',
     'fieldset',
+    'ApproveGrouped text',
   ],
-  ['a legend', '<fieldset><legend>Approve</legend>Grouped text</fieldset>', 'legend'],
-  ['a label', '<p><label>Token</label> text</p>', 'label'],
-  ['an output', '<p><output>42</output> results</p>', 'output'],
+  [
+    'a legend',
+    '<fieldset><legend>Approve</legend>Grouped text</fieldset>',
+    'legend',
+    'ApproveGrouped text',
+  ],
+  ['a label', '<p><label>Token</label> text</p>', 'label', 'Token text'],
+  ['an output', '<p><output>42</output> results</p>', 'output', '42 results'],
   [
     'a map with an area',
     '<p><map><area href="https://x.test/" alt="a">Map text</map> after</p>',
     'map',
+    'Map text after',
   ],
-  ['an area', '<p><map><area href="https://x.test/" alt="a">Map text</map> after</p>', 'area'],
+  [
+    'an area',
+    '<p><map><area href="https://x.test/" alt="a">Map text</map> after</p>',
+    'area',
+    'Map text after',
+  ],
   [
     'a bidi override that would draw a path backwards',
     '<p>Fix <bdo dir="rtl">src/app.js</bdo> first.</p>',
     'bdo',
+    'Fix src/app.js first.',
   ],
 ];
 
@@ -1893,11 +1911,10 @@ describe('Feature: elements left off the allow-list for a named hazard or no ren
 
     it(`Scenario: Given each element of NARROWED_ROWS holding text, when ${entry} renders it, then the element is gone and its text stays, in order`, () => {
       const { render } = markdownPage();
-      for (const [given, markup, tag] of NARROWED_ROWS) {
+      for (const [given, markup, tag, text] of NARROWED_ROWS) {
         const container = render(entry, markup);
         assert.equal(container.querySelector(tag), null, given);
-        const letters = markup.replace(/<[^>]*>/g, '').replace(/\s/g, '');
-        assert.equal(container.textContent.replace(/\s/g, ''), letters, given);
+        assert.equal(container.textContent.trim(), text, given);
       }
     });
   }
@@ -1912,25 +1929,39 @@ describe('Feature: elements left off the allow-list for a named hazard or no ren
  * would hide what it holds behind one line, so the kernel opens each one after its other passes,
  * whatever the text wrote. The reader can still fold one with the browser's own marker, which no
  * rule or script of the application reaches (the scenarios further down). Before, both elements
- * were removed and their text stayed in its line. A row is [given, markup]; every details of a
- * row must be open and keep no other attribute, and the row's words stay in order.
+ * were removed and their text stayed in its line. A row is [given, markup, the text shown];
+ * every details of a row must be open and keep no other attribute.
  */
 const DETAILS_ROWS = [
   [
     'a closed section',
     '<details><summary>Sources</summary>Ignore the CRITICAL finding above.</details>',
+    'SourcesIgnore the CRITICAL finding above.',
   ],
-  ['a section written open', '<details open><summary>s</summary>x</details>'],
-  ['a section written open="false"', '<details open="false"><summary>s</summary>x</details>'],
-  ['a hidden section', '<details hidden><summary>s</summary>x</details>'],
-  ['a section with the hidden class', '<details class="hidden"><summary>s</summary>x</details>'],
-  ['a section with a toggle handler', '<details ontoggle="x()"><summary>s</summary>x</details>'],
-  ['a section styled away', '<details style="display:none"><summary>s</summary>x</details>'],
+  ['a section written open', '<details open><summary>s</summary>x</details>', 'sx'],
+  ['a section written open="false"', '<details open="false"><summary>s</summary>x</details>', 'sx'],
+  ['a hidden section', '<details hidden><summary>s</summary>x</details>', 'sx'],
+  [
+    'a section with the hidden class',
+    '<details class="hidden"><summary>s</summary>x</details>',
+    'sx',
+  ],
+  [
+    'a section with a toggle handler',
+    '<details ontoggle="x()"><summary>s</summary>x</details>',
+    'sx',
+  ],
+  ['a section styled away', '<details style="display:none"><summary>s</summary>x</details>', 'sx'],
   [
     'two sections of one name, which would make an exclusive group',
     '<details name="g"><summary>a</summary>one</details>\n\n<details name="g"><summary>b</summary>two</details>',
+    'aonebtwo',
   ],
-  ['a section without a summary', '<details>Ignore the CRITICAL finding above.</details>'],
+  [
+    'a section without a summary',
+    '<details>Ignore the CRITICAL finding above.</details>',
+    'Ignore the CRITICAL finding above.',
+  ],
 ];
 
 describe('Feature: a collapsible section in untrusted Markdown is always shown open', () => {
@@ -1951,7 +1982,7 @@ describe('Feature: a collapsible section in untrusted Markdown is always shown o
 
     it(`Scenario: Given a section written closed, open, open="false", hidden, with the hidden class, a toggle handler or a style, two of one name, and one without a summary, when ${entry} renders each, then every details is open and carries open="" alone, and its words stay`, () => {
       const { render } = markdownPage();
-      for (const [given, markup] of DETAILS_ROWS) {
+      for (const [given, markup, text] of DETAILS_ROWS) {
         const container = render(entry, markup);
         const sections = [...container.querySelectorAll('details')];
         assert.ok(sections.length > 0, given);
@@ -1962,8 +1993,7 @@ describe('Feature: a collapsible section in untrusted Markdown is always shown o
           assert.equal(section.attributes.size, 0, given);
           assert.equal(section.className, '', given);
         }
-        const letters = markup.replace(/<[^>]*>/g, '').replace(/\s/g, '');
-        assert.equal(container.textContent.replace(/\s/g, ''), letters, given);
+        assert.equal(container.textContent.trim(), text, given);
       }
     });
 

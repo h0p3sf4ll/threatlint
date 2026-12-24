@@ -234,11 +234,10 @@ describe('Feature: Settings › Team library shows what the local server says ab
     const p = await page();
     assert.deepEqual(visible(p), ['shared-library-sign-in']);
     assert.equal(p.shown('shared-library-lead'), true);
-    assert.match(
+    assert.equal(
       p.node('shared-library-privacy').textContent,
-      new RegExp(PROJECT.replace(/\./g, '\\.')),
+      `Shared reports are stored in the Supabase project ${PROJECT}. Deleting one removes it from the library for every member, but copies may remain in that project’s backups.`,
     );
-    assert.match(p.node('shared-library-privacy').textContent, /backups/);
     assert.equal(p.shown('shared-library-privacy'), true);
     // No field takes the focus on load: the page does not move the reader.
     assert.equal(p.document.activeElement, null);

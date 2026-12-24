@@ -11,10 +11,10 @@ const {
   idsFromIndexHtml,
   loadPublicScript,
   loadWithKernel,
-  publicSource,
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { indexScripts } = require('./helpers/index-scripts.cjs');
 const { OPERATIONS_SCRIPTS } = require('./helpers/operations-scripts.cjs');
 
 /** A page with index.html's ids and only `files` loaded; `fetch` answers every request. */
@@ -26,16 +26,9 @@ function pageWith(files, fetch = async () => response({})) {
   return { document, window, context };
 }
 
-/** The src of each same-origin script of index.html, in document order. */
-function indexScripts() {
-  return [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
-    match => /src="([^"]+)"/.exec(match[1])?.[1],
-  );
-}
-
 describe('Feature: index.html loads the Operations scripts in one group', () => {
   it('Scenario: Given index.html, when its scripts are read, then the Operations scripts appear once each in OPERATIONS_SCRIPTS order, right after one another and ending with /operations.js', () => {
-    const order = indexScripts();
+    const order = indexScripts().map(script => script.src);
     const first = order.indexOf(`/${OPERATIONS_SCRIPTS[0]}`);
     assert.ok(first >= 0, `/${OPERATIONS_SCRIPTS[0]} is loaded`);
     assert.deepEqual(

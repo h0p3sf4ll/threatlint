@@ -1427,7 +1427,7 @@ describe('Feature: a GitHub sign-in from the desktop opens only the Workbench’
         assert.equal(await sharedLibraryOf(state).openExternal(url), false, String(url));
       assert.deepEqual(state.external, []);
       assert.equal(logOf(userData).includes(START_ID), false);
-      assert.equal(logOf(userData).includes(PROJECT), false);
+      assert.equal(logOf(userData).includes(new URL(PROJECT).host), false);
     },
   );
 

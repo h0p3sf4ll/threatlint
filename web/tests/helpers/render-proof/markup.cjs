@@ -306,6 +306,7 @@ function parseMarkup(text) {
   return root;
 }
 
+/** The element and every element below it, in document order. */
 function* walk(element) {
   yield element;
   for (const child of element.children) if (child.type === 'element') yield* walk(child);
@@ -582,6 +583,7 @@ function compareMarkup(before, after) {
 
 module.exports = {
   parseMarkup,
+  walk,
   compareTrees,
   compareMarkup,
   align,

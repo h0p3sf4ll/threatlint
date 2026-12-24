@@ -19,6 +19,12 @@ const { homeSecretBox, readSecret, sealInto, threatlintHome } = require('./secre
 const LABELS = { github: 'GitHub Issues', jira: 'Jira', 'azure-devops': 'Azure DevOps Boards' };
 /** The Integrations provider whose connections each tracker uses. */
 const MANAGED_PROVIDERS = { github: 'github-issues', jira: 'jira', 'azure-devops': 'azure-boards' };
+/** The file an older build saved each tracker's connection in. */
+const LEGACY_FILES = {
+  github: 'tracker-github.json',
+  jira: 'tracker-jira.json',
+  'azure-devops': 'tracker-azure-devops.json',
+};
 const MAX_ITEMS = 10000;
 const CONNECTION_ID = /^[0-9a-f-]{36}$/;
 const E = encodeURIComponent;
@@ -28,7 +34,7 @@ function spec(id) {
 }
 function configFile(id) {
   spec(id);
-  return path.join(threatlintHome(), `tracker-${id}.json`);
+  return path.join(threatlintHome(), LEGACY_FILES[id]);
 }
 /** The token's sealing scope in tracker-<id>.json: its file and destination. */
 function legacyScope(id, config, box) {

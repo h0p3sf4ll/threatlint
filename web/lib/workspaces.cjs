@@ -1,14 +1,53 @@
 'use strict';
 
 /** Shared workspace operations for HTTP and MCP; neither requires a browser session. */
+const { lookup: nativeLookup } = require('node:dns');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { HttpError } = require('./http.cjs');
+const { resolveHost, privateHostsAllowed } = require('./pinned-https.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
+const { pinnedGitEnvironment } = require('./scm.cjs');
 const execFileAsync = promisify(execFile);
+const CLONE_FAILED =
+  'Clone failed. Verify the HTTPS URL, network access, and existing Git credentials.';
+
+/**
+ * How git reaches the server of a typed URL, as a function from the clone's folder to its environment. On a hosted
+ * profile worker the server is checked and pinned as the source manager does it (scm.cjs), so nobody reaches the
+ * host's internal network with a clone. Elsewhere git uses this computer's own network, proxy and credentials.
+ */
+async function cloneEnvironment(url, lookup = nativeLookup) {
+  if (!process.env.THREATLINT_PROFILE_WORKER)
+    return () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' });
+  try {
+    const addresses = await resolveHost(
+      lookup,
+      url.hostname.replace(/^\[|\]$/g, ''),
+      AbortSignal.timeout(15_000),
+      { allowPrivate: privateHostsAllowed(), customHost: true },
+    );
+    return tempDir => pinnedGitEnvironment(tempDir, addresses, url.href);
+  } catch (error) {
+    throw error?.code === 'SCM_PRIVATE_HOST' ? error : new HttpError(CLONE_FAILED);
+  }
+}
+
+/**
+ * The address a server redirects a clone of this one to when it wants ".git" at the end, as GitLab does, or
+ * undefined when it ends that way already. Git follows no redirect on a hosted worker, so it is asked for by name.
+ */
+function dotGitAddress(url) {
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (!segments.length || segments.at(-1).endsWith('.git')) return undefined;
+  const address = new URL(url);
+  address.pathname = `/${segments.join('/')}.git`;
+  return address;
+}
+const redirected = error => /returned error: 3\d\d\b/.test(String(error?.stderr));
 
 /** The folder a person or tool named: ~ is the home folder, and a relative path starts in this process's folder. */
 const absoluteFolder = folder => path.resolve(folder.replace(/^~(?=[\\/]|$)/, os.homedir()));
@@ -66,6 +105,7 @@ function createWorkspaces({ store, integrations = {} }) {
       )
         throw new HttpError('Invalid branch name');
       const organization = store.scope();
+      const environment = await cloneEnvironment(url, integrations.lookup);
       let tempDir;
       try {
         tempDir = (integrations.createRepositoryDirectory || createRepositoryDirectory)(
@@ -78,8 +118,8 @@ function createWorkspaces({ store, integrations = {} }) {
         );
       }
       const repoPath = path.join(tempDir, 'repo');
-      try {
-        await (integrations.execFile || execFileAsync)(
+      const gitClone = address =>
+        (integrations.execFile || execFileAsync)(
           'git',
           [
             '-c',
@@ -88,25 +128,29 @@ function createWorkspaces({ store, integrations = {} }) {
             '--depth=20',
             ...(branch ? ['--branch', branch] : []),
             '--',
-            url.toString(),
+            address.toString(),
             repoPath,
           ],
           {
             timeout: 300_000,
             maxBuffer: 1024 * 1024,
-            env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' },
+            env: environment(tempDir),
             windowsHide: true,
           },
         );
+      try {
+        await gitClone(url).catch(error => {
+          const address = redirected(error) && dotGitAddress(url);
+          if (!address) throw error;
+          return gitClone(address);
+        });
       } catch {
         try {
           fs.rmSync(tempDir, { recursive: true, force: true });
         } catch {
           /* Preserve clone failure. */
         }
-        throw new HttpError(
-          'Clone failed. Verify the HTTPS URL, network access, and existing Git credentials.',
-        );
+        throw new HttpError(CLONE_FAILED);
       }
       return { sessionId: store.create(repoPath, true, tempDir, organization), repoPath };
     },

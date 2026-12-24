@@ -157,7 +157,8 @@ def report_line(report: str, avit: str, expected_path: str = "") -> int | None:
 
 def safe_error(exc: Exception) -> str:
     """Keep actionable diagnostics without echoing likely credential values."""
-    message = redact_credentials(str(exc).replace("\n", " ")[:500])
+    # Redact, then cut: a quoted value that the cut leaves open is only partly recognized.
+    message = redact_credentials(str(exc).replace("\n", " "))[:500]
     return message or type(exc).__name__
 
 

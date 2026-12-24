@@ -28,7 +28,7 @@ async function startLibraryWorker(t, { token = crypto.randomBytes(8).toString('h
     )
       return json(403, { error: 'Only same-origin loopback requests are accepted' });
     const override = overrides.get(`${req.method} ${req.url}`);
-    if (override) return override(req, res);
+    if (typeof override === 'function') return override(req, res);
     if (req.method === 'GET' && req.url === '/internal/library/manifest')
       return json(200, {
         reports: [...reports.values()].map(({ report }) => ({

@@ -718,6 +718,8 @@ describe('Feature: WebSocket upgrades outside the allowed URL are refused before
       other = bob.user.id;
     const cases = [
       ['//', 400],
+      ['/x/..', 400],
+      ['/%2e', 400],
       ['/x', 404],
       ['/api/agents', 404],
       ['/internal/activity', 404],
@@ -1155,6 +1157,41 @@ describe('Feature: account routes and the session gate keep their edge replies',
       gateway.seen.http.map(request => request.url),
       ['/api/agents?view=full'],
     );
+  });
+
+  it('Scenario: Given a signed-in viewer, when a path that the gateway and the worker could read differently is sent, with or without _profile, then it gets 400 and no worker is leased', async t => {
+    const gateway = await startGateway(t);
+    const viewer = await gateway.login('github|member', { organizationId: 'org_Acme123' });
+    const boss = await gateway.login('github|boss', { organizationId: 'org_Acme123' });
+    const change = await gateway.call('/api/access/members', {
+      cookie: boss.cookie,
+      method: 'POST',
+      json: { userId: viewer.user.id, role: 'viewer' },
+    });
+    assert.equal(change.status, 200);
+    const send = (method, route) =>
+      gateway.raw(method, route, { Cookie: viewer.cookie, Origin: gateway.origin });
+    const plain = await send('POST', '/api/runtime/scans');
+    assert.equal(plain.status, 403, 'a viewer may not start a scan');
+    assert.equal(JSON.parse(plain.body).code, 'role_forbidden');
+    for (const [method, route] of [
+      ['POST', '/api/shared-library/../runtime/scans'],
+      ['POST', '/api/shared-library/%2e%2e/runtime/scans'],
+      ['POST', '/api/shared-library\\..\\runtime\\scans'],
+      ['POST', '/api/shared-library%2f..%2fruntime/scans'],
+      ['POST', '//api/runtime/scans'],
+      ['GET', '/api/x/../../internal/activity'],
+      ['GET', '/x/../internal/activity'],
+      ['GET', '//internal/activity'],
+    ])
+      for (const query of ['', `?_profile=${viewer.user.id}`]) {
+        const response = await send(method, route + query);
+        assert.equal(response.status, 400, route + query);
+        assert.deepEqual(JSON.parse(response.body), { error: 'This address is not valid' });
+      }
+    assert.equal((await send('GET', '/INTERNAL/activity')).status, 404);
+    assert.deepEqual(gateway.seen.acquired, []);
+    assert.deepEqual(gateway.seen.http, []);
   });
 
   it('Scenario: Given a member change body over 8 KB, when it is posted to /api/access/members, then the route refuses it with 413 "Account request is too large"', async t => {

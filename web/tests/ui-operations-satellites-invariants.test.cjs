@@ -22,6 +22,7 @@ const {
   response,
   settle,
 } = require('./helpers/dom.cjs');
+const { indexScripts } = require('./helpers/index-scripts.cjs');
 const { router } = require('./helpers/ui-router.cjs');
 
 const IDS = idsFromIndexHtml();
@@ -122,10 +123,8 @@ describe("Feature: index.html loads the unit's scripts as deferred same-origin f
     'Scenario: Given index.html, when its scripts are read, then the profile script comes first ' +
       'and the twelve page scripts keep their relative order',
     () => {
-      const sources = [...publicSource('index.html').matchAll(/<script\b([^>]*)><\/script>/g)].map(
-        match => match[1],
-      );
-      const order = sources.map(attributes => /src="([^"]+)"/.exec(attributes)?.[1]);
+      const scripts = indexScripts();
+      const order = scripts.map(script => script.src);
       const UNIT = [
         '/operations-shared.js',
         '/sources-page.js',
@@ -147,8 +146,7 @@ describe("Feature: index.html loads the unit's scripts as deferred same-origin f
       const profile = order.indexOf('/web-profile.js');
       assert.ok(profile >= 0 && UNIT.every(src => order.indexOf(src) > profile));
       for (const src of UNIT) {
-        const attributes = sources[order.indexOf(src)];
-        assert.match(attributes, /\sdefer\b/, src);
+        assert.equal(scripts[order.indexOf(src)].deferred, true, src);
         assert.equal(order.filter(item => item === src).length, 1, src);
       }
     },
