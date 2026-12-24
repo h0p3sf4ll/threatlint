@@ -184,6 +184,19 @@ describe('design inputs: extraction', () => {
     );
   });
 
+  it('removes tags, scripts and styles in linear time, and keeps what never ends', async () => {
+    const [bracket, script] = ['<'.repeat(200_000), '<script'.repeat(100_000)];
+    const paragraph = `<w:p>${'&lt;'.repeat(200_000)}</w:p>`;
+    const page = `<p>Web</p><STYLE>a</style><script>b</Script>tier ${script}<style>c</style> ${bracket}`;
+    const started = performance.now();
+    for (const [name, content, text] of [
+      ['design.docx', makeZip({ 'word/document.xml': paragraph }), bracket],
+      ['design.html', page, `Web tier ${script} ${bracket}`],
+    ])
+      assert.ok((await extract(name, content)).text === text, name);
+    assert.ok(performance.now() - started < 5000);
+  });
+
   it('refuses an Office part whose inflated size is not the size the archive declares', async () => {
     const parts = { 'word/document.xml': '<w:p xmlns:w="w"><w:t>Hidden</w:t></w:p>' };
     for (const declared of [() => 0, () => 1, length => length - 1, length => length + 1])
@@ -214,6 +227,30 @@ describe('design inputs: extraction', () => {
       /draw\.io pages inflate beyond the size limit/,
     );
   });
+
+  const label = 'L'.repeat(100_000);
+  const flows = (count, flow) => Array.from({ length: count }, (_, id) => flow(id));
+  const drawio = (pages, count) => {
+    const edges = flows(count, id => `<mxCell id="${id}" edge="1" source="a" target="a"/>`);
+    const model = `<mxGraphModel><mxCell id="a" value="${label}" vertex="1"/>${edges.join('')}</mxGraphModel>`;
+    return `<mxfile>${`<diagram>${model}</diagram>`.repeat(pages)}</mxfile>`;
+  };
+  const threatDragon = (diagrams, count) => {
+    const edges = flows(count, id => ({ id, shape: 'flow', source: 'a', target: 'a' }));
+    const cells = [{ id: 'a', data: { name: label } }, ...edges];
+    return JSON.stringify({ detail: { diagrams: Array(diagrams).fill({ cells }) } });
+  };
+  for (const [name, content] of [
+    ['labels.drawio', drawio],
+    ['labels.json', threatDragon],
+  ])
+    it(`refuses a long label that the flows of ${name} repeat beyond the size limit`, async () => {
+      assert.ok((await extract(name, content(1, 50))).text.length > 100 * label.length);
+      await assert.rejects(
+        () => extract(name, content(2, 50)),
+        /labels of the diagram, repeated for each flow, go beyond the size limit/,
+      );
+    });
 
   it('keeps images as images and refuses binaries and unsafe XML', async () => {
     const png = await extract('whiteboard.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]));
@@ -251,6 +288,36 @@ describe('design inputs: bundles and prompts', () => {
         }),
       error => error.status === 413,
     );
+  });
+
+  const slide = '<a><p><t>Hi</t></p></a>';
+  const packed = zlib.deflateRawSync(DRAWIO_MODEL).toString('base64');
+  for (const [name, elements, files] of [
+    ['files', 6, [file('a.xml', slide), file('b.svg', slide)]],
+    [
+      'the parts of an Office file',
+      6,
+      [file('a.pptx', makeZip({ 'ppt/slides/slide1.xml': slide, 'ppt/slides/slide2.xml': slide }))],
+    ],
+    [
+      'the pages of a draw.io file',
+      21,
+      [file('a.drawio', `<mxfile>${`<diagram>${packed}</diagram>`.repeat(2)}</mxfile>`)],
+    ],
+  ])
+    it(`limits the XML elements that ${name} have together`, async () => {
+      assert.equal((await design.buildBundle(files, elements)).documents.length, files.length);
+      await assert.rejects(
+        () => design.buildBundle(files, elements - 1),
+        /too many elements or attributes/,
+      );
+    });
+
+  it('answers other requests between two files', async () => {
+    let answered = false;
+    setImmediate(() => (answered = true));
+    await design.buildBundle([file('a.md', 'a'), file('b.md', 'b')]);
+    assert.ok(answered);
   });
 
   it('stores immutable evidence and a content digest without exposing the stored manifest for mutation', async () => {

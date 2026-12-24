@@ -12,6 +12,7 @@ module.exports = {
     docs: { path: '../docs', routeBasePath: '/', sidebarPath: './sidebars.js',
       include: publishedIds.map(id => `${id}.md`),
       editUrl: 'https://github.com/h0p3sf4ll/threatlint/edit/main/docs/' },
+    // The blog plugin needs cheerio, which has no release that works with the domutils in "overrides".
     blog: false, theme: { customCss: './src/css/custom.css' },
   }]],
   markdown: { format: 'md',

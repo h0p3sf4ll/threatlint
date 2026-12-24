@@ -42,7 +42,14 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
-from threatlint.kernel.zip_parts import PartTooLarge, column_index, elements, read_part
+from threatlint.kernel.zip_parts import (
+    PartTooLarge,
+    column_index,
+    elements,
+    open_archive,
+    read_part,
+    shared_string,
+)
 
 TOOL = "OWASP ABAP Code Scanner"
 TOOL_URI = "https://owasp.org/abap-code-scanner/"
@@ -250,15 +257,20 @@ def _now() -> _dt.datetime:
 
 # ── XLSX (stdlib only) ────────────────────────────────────────────────────────
 
-_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _MAX_XLSX_PART = 64 * 1024 * 1024
+_MAX_XLSX_ROWS = 400_000  # with text: a real report of five columns reaches the part limit first
+# UTF-8 bytes of all kept cells: a shared string counts for each cell that names it, as each finding copies it.
+_MAX_XLSX_TEXT = 128 * 1024 * 1024
+_MAX_TEXT = 500  # characters kept of a title and of a matched line: the SARIF repeats them
+_MAX_PATH = 4096  # as on Linux. A longer path is refused: cut, two files could become the same one
 
 
 def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
     """Rows of the first worksheet as strings. Refuses oversized parts (zip bombs) and external entities, and keeps
-    only the report's own columns, so a cell reference far to the right pads nothing."""
+    only the report's own columns, so a cell reference far to the right pads nothing.
+    Rows without text are skipped."""
     try:
-        with zipfile.ZipFile(path) as archive:
+        with open_archive(path) as archive:
             names = set(archive.namelist())
             for info in archive.infolist():
                 if info.file_size > _MAX_XLSX_PART:
@@ -268,40 +280,36 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                 data = read_part(archive, name, _MAX_XLSX_PART)
                 if b"<!DOCTYPE" in data[:2048] or b"<!ENTITY" in data:
                     raise AbapError("The XLSX contains a DTD; refusing to parse it")
-                return elements(data, f"{{{_NS['m']}}}{tag}")
+                return elements(data, tag)
 
             shared = []
             if "xl/sharedStrings.xml" in names:
                 for item in xml("xl/sharedStrings.xml", "si"):
-                    shared.append(
-                        "".join(text.text or "" for text in item.iter(f"{{{_NS['m']}}}t"))
-                    )
+                    shared.append("".join(text.text or "" for text in item.iter("t")))
             sheets = sorted(n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n))
             if not sheets:
                 raise AbapError("The XLSX has no worksheet")
             sheet = "xl/worksheets/sheet1.xml" if "xl/worksheets/sheet1.xml" in names else sheets[0]
-            rows = []
+            rows, size = [], 0
             for row in xml(sheet, "row"):
                 values: list[str] = []
-                for cell in row.findall("m:c", _NS):
+                for cell in row.findall("c"):
                     position = column_index(cell.get("r"))
                     if max(position, len(values)) >= len(HEADERS):
                         continue
-                    kind, value = cell.get("t"), cell.find("m:v", _NS)
-                    if kind == "s" and value is not None:
-                        text = (
-                            shared[int(value.text)]
-                            if value.text and value.text.isdigit() and int(value.text) < len(shared)
-                            else ""
-                        )
+                    kind, text = cell.get("t"), cell.findtext("v") or ""
+                    if kind == "s":
+                        text = shared_string(shared, text)
                     elif kind == "inlineStr":
-                        text = "".join(t.text or "" for t in cell.iter(f"{{{_NS['m']}}}t"))
-                    else:
-                        text = value.text if value is not None and value.text is not None else ""
+                        text = "".join(t.text or "" for t in cell.iter("t"))
                     while len(values) < position:
                         values.append("")
                     values.append(text)
-                rows.append(values)
+                if any(values):
+                    rows.append(values)
+                    size += sum(len(text.encode()) for text in values)
+                if len(rows) > _MAX_XLSX_ROWS or size > _MAX_XLSX_TEXT:
+                    raise AbapError(f"{sheet} in the XLSX is too large")
             return rows
     except (zipfile.BadZipFile, KeyError, ET.ParseError, PartTooLarge) as exc:
         raise AbapError(f"Not a readable XLSX report: {exc}") from exc
@@ -318,7 +326,7 @@ def check_for_title(title: str) -> str:
 
 def redact(check: str, line: str) -> str:
     """Matched lines from secret checks keep their shape, not their literals."""
-    line = re.sub(r"\s+", " ", str(line or "")).strip()[:500]
+    line = re.sub(r"\s+", " ", str(line or "")).strip()[:_MAX_TEXT]
     if check in _SECRET_CHECKS:
         line = re.sub(r"'[^']*'|`[^`]*`|\"[^\"]*\"", "'[REDACTED]'", line)
         line = re.sub(r"\b\d{3}-?\d{2}-?\d{4}\b", "[REDACTED]", line)
@@ -371,11 +379,13 @@ def findings_from_rows(rows: list[list[str]], source_root: str | None = None) ->
             continue
         check = check_for_title(title)
         rel = _relative(path, source_root)
-        line_no = int(float(line)) if re.fullmatch(r"\d+(?:\.0)?", line or "") else 0
+        if len(rel) > _MAX_PATH:
+            raise AbapError(f"A file path in the report has more than {_MAX_PATH} characters")
+        line_no = int(float(line)) if re.fullmatch(r"\d{1,9}(?:\.0)?", line or "") else 0
         findings.append(
             {
                 "check": check,
-                "title": title,
+                "title": title[:_MAX_TEXT],
                 "severity": severity
                 if severity in _LEVEL
                 else CHECKS.get(check, ("", "Medium"))[1],
@@ -473,8 +483,7 @@ def _glob(path: str, pattern: str) -> bool:
     if pattern.startswith("**/") and fnmatch.fnmatchcase(path, pattern[3:]):
         return True
     return pattern.startswith("**/") and any(
-        fnmatch.fnmatchcase("/".join(path.split("/")[i:]), pattern[3:])
-        for i in range(len(path.split("/")))
+        fnmatch.fnmatchcase(path[slash.end() :], pattern[3:]) for slash in re.finditer("/", path)
     )
 
 
@@ -519,13 +528,12 @@ def to_sarif(
 ) -> dict:
     tuning, config = tuning or empty_tuning(), config or {"exclude_patterns": []}
     today = _now().date().isoformat()
-    used = sorted({f["check"] for f in findings})
+    titles: dict[str, str] = {}  # the first title of each check
+    for f in findings:
+        titles.setdefault(f["check"], f["title"])
     rules = []
-    for check in used:
-        title, severity, kind = CHECKS.get(
-            check,
-            (next((f["title"] for f in findings if f["check"] == check), check), "Medium", ""),
-        )
+    for check in sorted(titles):
+        title, severity, kind = CHECKS.get(check, (titles[check], "Medium", ""))
         tags = ["security", "abap", *([f"external/cwe/cwe-{_CWE[kind]}"] if kind in _CWE else [])]
         rules.append(
             {
@@ -1016,9 +1024,15 @@ def _write_sarif(findings: list[dict], args) -> int:
     config = read_config(args.config)
     tuning = read_tuning(args.tuning)
     document = to_sarif(findings, tuning=tuning, config=config)
-    Path(args.output).expanduser().write_text(
-        json.dumps(document, indent=2) + "\n", encoding="utf-8"
-    )
+    # In pieces, not as one text in memory, and without \u escapes, which take six bytes for each character. Only half
+    # of a surrogate pair, which UTF-8 cannot hold, is written as one: a failure here leaves a broken file.
+    with (
+        Path(args.output)
+        .expanduser()
+        .open("w", encoding="utf-8", errors="backslashreplace") as output
+    ):
+        json.dump(document, output, indent=2, ensure_ascii=False)
+        output.write("\n")
     suppressed = sum(1 for r in document["runs"][0]["results"] if r.get("suppressions"))
     print(
         f"✓ {len(findings)} finding(s) → {args.output} ({suppressed} suppressed by tuning or exclude_patterns, {len(findings) - suppressed} to review)"

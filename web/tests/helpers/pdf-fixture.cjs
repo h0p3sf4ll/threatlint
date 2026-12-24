@@ -3,7 +3,7 @@
 /**
  * Builds a small, valid PDF from positioned text so PDF-import tests are self-describing (no binary fixtures and
  * no real scan reports). pages: [[{ x, y, size, text }, ...], ...]; x/y in points from the bottom-left (US Letter).
- * One text item per entry, Helvetica, ASCII only.
+ * One text item per entry, Helvetica, ASCII only. A page can also be a string: its content stream as it is.
  */
 
 const escape = text => String(text).replace(/[\\()]/g, match => `\\${match}`);
@@ -18,12 +18,15 @@ function makePdf(pages) {
     pagesId = add(null),
     font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const kids = pages.map(items => {
-    const stream = items
-      .map(
-        ({ x, y, size = 9, text }) =>
-          `BT /F1 ${size} Tf 1 0 0 1 ${x} ${y} Tm (${escape(text)}) Tj ET`,
-      )
-      .join('\n');
+    const stream =
+      typeof items === 'string'
+        ? items
+        : items
+            .map(
+              ({ x, y, size = 9, text }) =>
+                `BT /F1 ${size} Tf 1 0 0 1 ${x} ${y} Tm (${escape(text)}) Tj ET`,
+            )
+            .join('\n');
     const content = add(
       `<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`,
     );

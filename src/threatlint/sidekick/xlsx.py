@@ -7,15 +7,25 @@ or user name starting with `=` cannot run as a formula when the workbook is open
 
 from __future__ import annotations
 
+import contextlib
 import re
 import zipfile
 from xml.sax.saxutils import escape
 
-from threatlint.kernel.zip_parts import column_index, elements, read_part
+from threatlint.kernel.zip_parts import (
+    column_index,
+    elements,
+    open_archive,
+    read_part,
+    shared_string,
+)
 
 # An Excel sheet ends at column XFD. A row is padded to its last cell, so the padded cells are counted too.
 _MAX_COLUMNS = 16_384
 _MAX_CELLS = 2_000_000
+_MAX_ROWS = 150_000  # a vReport has 15 columns, so it reaches the cell limit first
+# UTF-8 bytes of all cells: a shared string counts for each cell that names it, as each imported row stores its own copy.
+_MAX_TEXT = 64 * 1024 * 1024
 
 
 def _col(index: int) -> str:
@@ -165,44 +175,38 @@ def write_xlsx(
 
 def read_xlsx(path: str) -> list[list]:
     """Rows of the first sheet as Python values (numbers, strings, None). Handles shared and inline strings.
-    The workbook is untrusted: ValueError when a part or the sheet is too large."""
-    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-    with zipfile.ZipFile(path) as book:
+    The workbook is untrusted: ValueError when a part or the sheet is too large, or there is no sheet."""
+    with open_archive(path) as book:
         names = book.namelist()
         shared = []
         if "xl/sharedStrings.xml" in names:
             strings = read_part(book, "xl/sharedStrings.xml")
-            shared = [
-                "".join(t.text or "" for t in si.iter(f"{{{ns['m']}}}t"))
-                for si in elements(strings, f"{{{ns['m']}}}si")
-            ]
-        sheet = (
-            next((n for n in ("xl/worksheets/sheet1.xml",) if n in names), None)
-            or sorted(n for n in names if n.startswith("xl/worksheets/sheet"))[0]
-        )
+            shared = ["".join(t.text or "" for t in si.iter("t")) for si in elements(strings, "si")]
+        sheets = sorted(n for n in names if n.startswith("xl/worksheets/sheet"))
+        if not sheets:
+            raise ValueError("The workbook has no worksheet")
+        sheet = "xl/worksheets/sheet1.xml" if "xl/worksheets/sheet1.xml" in names else sheets[0]
         data = read_part(book, sheet)
-    rows, cells = [], 0
-    for row in elements(data, f"{{{ns['m']}}}row"):
+    rows, cells, size = [], 0, 0
+    for row in elements(data, "row"):
         values = {}
-        for c in row.findall("m:c", ns):
-            kind, v = c.get("t"), c.find("m:v", ns)
-            if kind == "s" and v is not None:
-                value = shared[int(v.text)]
+        for c in row.findall("c"):
+            kind, value = c.get("t"), c.findtext("v") or None
+            if kind == "s":
+                value = shared_string(shared, value)
             elif kind == "inlineStr":
-                value = "".join(t.text or "" for t in c.iter(f"{{{ns['m']}}}t"))
-            elif v is not None and v.text is not None:
-                text = v.text
-                try:
-                    value = int(text) if re.fullmatch(r"-?\d+", text) else float(text)
-                except ValueError:
-                    value = text
-            else:
-                value = None
+                value = "".join(t.text or "" for t in c.iter("t"))
+            size += len((value or "").encode())
+            if size > _MAX_TEXT:
+                raise ValueError("The worksheet is too large to import")
+            if value and kind not in ("s", "inlineStr"):
+                with contextlib.suppress(ValueError):
+                    value = int(value) if re.fullmatch(r"-?\d+", value) else float(value)
             values[column_index(c.get("r"))] = value
         if values:
             width = max(values) + 1
             cells += width
-            if width > _MAX_COLUMNS or cells > _MAX_CELLS:
+            if width > _MAX_COLUMNS or cells > _MAX_CELLS or len(rows) >= _MAX_ROWS:
                 raise ValueError("The worksheet is too large to import")
             rows.append([values.get(i) for i in range(width)])
     return rows

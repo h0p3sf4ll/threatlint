@@ -1,11 +1,12 @@
 'use strict';
 
+const { constants } = require('node:buffer');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 
-function createStore(directory) {
+function createStore(directory, { indexLimit = constants.MAX_STRING_LENGTH } = {}) {
   const sessions = new Map();
   const index = directory ? path.join(directory, 'sessions.json') : null;
   if (index) {
@@ -38,7 +39,10 @@ function createStore(directory) {
       // Whose workspace it is (work-scope.cjs); left out for the person's own.
       ...(session.organization ? { organization: session.organization } : {}),
     }));
-    writeFileAtomic(index, JSON.stringify(records, null, 2), { ifModeRefused: 'continue' });
+    const text = JSON.stringify(records, null, 2); // a RangeError when it is too long for one text
+    // Neither could a file with more bytes be read again, and the Workbench does not start without its history.
+    if (Buffer.byteLength(text) > indexLimit) throw new RangeError('Invalid string length');
+    writeFileAtomic(index, text, { ifModeRefused: 'continue' });
   }
   function create(
     repoPath,
@@ -59,7 +63,12 @@ function createStore(directory) {
       ...(provenance ? { provenance } : {}),
       ...(organization ? { organization } : {}),
     });
-    save();
+    try {
+      save();
+    } catch (error) {
+      sessions.delete(id); // refused, so nobody knows its id
+      throw error;
+    }
     return id;
   }
   /** Whose work the callers of this store start: the person's own (work-scope.cjs store() says otherwise). */

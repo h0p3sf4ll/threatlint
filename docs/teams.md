@@ -78,6 +78,20 @@ Missing source is a limitation, not permission to invent a code path.
 `CLAUDE_MODEL` overrides the bot model. Otherwise it follows the
 [scanning-model policy](setup.md#models).
 
+## Accepted security exception
+
+| Package | Advisory | Fixed in | Accepted until |
+| --- | --- | --- | --- |
+| `zod` 3, installed by `botbuilder` | GHSA-mrhx-c7xc-m3w5 (high) | 4.6.6 | 31 January 2027 |
+
+The latest `botbuilder` release does not start with `zod` 4, so the bot cannot take the
+fix. In a local test, messages with very large arrays did not reach the affected
+code. On 24 December 2026 the project owner accepted the risk until the date above.
+
+By then, move the bot to the Microsoft 365 Agents SDK (`@microsoft/agents-hosting`),
+or update `botbuilder` if a release works with the fixed `zod`. If a message can reach
+the affected code before that date, the exception ends at once.
+
 ## If it does not respond
 
 | Check | What to verify |

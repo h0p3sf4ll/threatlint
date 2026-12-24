@@ -52,6 +52,12 @@ Each command writes one JSON result to stdout; progress is JSON lines on stderr.
 Use command help for import, row filtering, stale-branch reports, and retrying
 failed rows with `report --only-failed-from RUN_ID`.
 
+An imported vReport can hold up to 150,000 rows, 2,000,000 cells, 64 MB in each part of
+the file and 64 MB of text in all cells together. Text that many cells share counts for
+each of them. A repository, project, organization, manager or director name can have up
+to 500 characters; a longer one refuses the import, because a cut name could match
+another repository. A count over 999,999,999 is imported as unknown.
+
 ## Choose the question before the view
 
 | Question | Use |

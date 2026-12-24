@@ -72,8 +72,8 @@ function publicAddress(address) {
 }
 // Expand any IPv6 spelling (compressed, expanded, zoned, dotted tail) into its eight 16-bit groups.
 function ipv6Groups(address) {
-  let text = address.replace(/%.*$/, '');
-  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  let [text] = address.split('%', 1);
+  const dotted = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text);
   if (dotted) {
     const [a, b, c, d] = dotted.slice(1).map(Number);
     text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;

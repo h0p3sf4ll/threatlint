@@ -112,6 +112,16 @@ describe('Feature: profile stores are replaced through a temporary file', () => 
     ]);
   });
 
+  it('Scenario: Given a session that makes the session index too long to be read again when it is created then it is refused, and later saves and the next start work', t => {
+    const root = directory(t);
+    const store = createStore(root, { indexLimit: 8000 });
+    const first = store.create('x'.repeat(3000));
+    // As many characters as the first one: only its bytes are too many.
+    assert.throws(() => store.create('\u4e00'.repeat(3000)), RangeError);
+    const second = store.create('repo');
+    assert.deepEqual([...createStore(root).sessions.keys()], [first, second]);
+  });
+
   it('Scenario: Given each profile store when it is written then one exclusive write goes to a UUID sibling with mode 0600, then one rename onto the store file', async t => {
     const root = directory(t);
     const { stores, background } = profileStores(root);
