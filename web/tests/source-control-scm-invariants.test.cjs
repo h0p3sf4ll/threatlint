@@ -337,6 +337,7 @@ describe('Feature: Address policy for custom hosts on private networks', () => {
     '::ffff:a9fe:a9fe',
     '::ffff:0.0.0.0',
     '::ffff:0:127.0.0.1',
+    '::ffff:127.0.0.1%eth0',
     '::127.0.0.1',
     '::169.254.169.254',
     // NAT64 (well-known and local-use prefixes), 6to4 and Teredo embeddings.
