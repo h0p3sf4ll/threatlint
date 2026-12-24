@@ -137,6 +137,30 @@ describe('PDF scan reports', () => {
     );
   });
 
+  it('finds the line of each text item in linear time', () => {
+    const rows = 100_000;
+    const item = (str, y) => ({ str, width: 1, transform: [9, 0, 0, 9, str === 'a' ? 0 : 50, y] });
+    const items = ['a', 'b'].flatMap(str =>
+      Array.from({ length: rows }, (_, row) => item(str, row * 3 + (str === 'a' ? 0 : 1.9))),
+    );
+    const started = performance.now();
+    const lines = pageLines(items);
+    assert.ok(performance.now() - started < 5000);
+    assert.equal(lines.length, rows);
+    // 1.9 above one line and 1.1 below the next: the line that came first has it.
+    assert.ok(lines.every(line => line.text === 'a b'));
+  });
+
+  for (const [name, limits, message] of [
+    ['takes too long', { maxTime: 1 }, /takes too long to read/],
+    ['needs too much memory', { maxMemory: 1 }, /needs too much memory to read/],
+    ['has too many text items', { maxItems: 1 }, /contains more text than can be imported/],
+  ])
+    it(`stops reading a PDF that ${name}, and reads the next one`, async () => {
+      await assert.rejects(() => pdfLines(INVICTI, limits), message);
+      assert.equal((await pdfLines(INVICTI))[1].text, 'Detailed Scan Report');
+    });
+
   it('parses an Invicti Detailed Scan Report PDF like the exports, with redaction', async () => {
     const parsed = await scan.parseScanReport(INVICTI);
     assert.equal(parsed.source, 'invicti');
