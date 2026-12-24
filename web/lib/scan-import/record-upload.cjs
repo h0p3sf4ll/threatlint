@@ -69,6 +69,9 @@ function listOf(numbers) {
 
 /** Whether an upload is still running (or waiting to run), so another must not start. */
 const isLiveUpload = upload => Boolean(upload && LIVE.has(upload.state));
+/** What a second upload of `job` is refused with while one is live. */
+const alreadyUploading = job =>
+  `The report is already being uploaded to ${listOf(uploadRecords(job))}; wait for that upload to finish`;
 
 const httpsUrl = value => typeof value === 'string' && /^https:\/\/\S+$/.test(value);
 // The lead of an error that names the records it could not upload to; the summary line names them itself.
@@ -102,7 +105,8 @@ function attachedBefore(error, number) {
  * retry (attachment only) cannot redo, and `mapping` one of a finding-id=AVIT mapping, which only the
  * API or an MCP client posts (the dialog posting one of its AVITs would regroup every finding under
  * it). Each tracker call is one update(job, …): it persists the job and tells the listeners, so the UI
- * follows the upload record by record.
+ * follows the upload record by record. The first one claims the upload: it throws when another process
+ * could not see it, and then nothing may be sent.
  */
 function trackUpload(
   job,
@@ -123,13 +127,13 @@ function trackUpload(
   // Each failure's reason without a "Could not upload the report to <record>" lead, for the summary
   // line; any other lead (such as "The report was attached to X, but …") stays, since it says what happened.
   const reasons = new Map();
-  const commit = (patch, extra = {}) => {
+  const commit = (patch, extra = {}, options = {}) => {
     upload = { ...upload, ...patch };
-    update(job, { ...extra, upload });
+    update(job, { ...extra, upload }, options);
   };
   const replace = (number, record) =>
     upload.records.map(item => (item.number === number ? { number, ...record } : item));
-  commit({}, changes);
+  commit({}, changes, { claim: true });
 
   // A failed step's outcome for `number`. When the report was already attached (only its one-page
   // summary or an AVIT's verdict failed), the record succeeded, keeps its link, and warns.
@@ -358,11 +362,7 @@ function createRecordUploads({
       );
     if (job.status !== 'done')
       fail(`The import is ${job.status}; upload the report once triage is done`, 409);
-    if (isLiveUpload(job.upload))
-      fail(
-        `The report is already being uploaded to ${listOf(uploadRecords(job))}; wait for that upload to finish`,
-        409,
-      );
+    if (isLiveUpload(job.upload)) fail(alreadyUploading(job), 409);
     // The records the last upload did not finish (failed, or attached with a later step missing).
     const unfinished = unfinishedRecords(job.upload).map(record => record.number);
     if (job.upload?.verdict && unfinished.length)
@@ -409,6 +409,7 @@ module.exports = {
   MAX_UPLOAD_RECORDS,
   listOf,
   isLiveUpload,
+  alreadyUploading,
   uploadRecords,
   trackUpload,
   createRecordUploads,

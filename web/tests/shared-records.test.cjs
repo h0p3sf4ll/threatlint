@@ -45,7 +45,9 @@ function holding(t, method, name) {
   t.mock.method(Atomics, 'wait', () => 'timed-out');
   t.mock.method(fs, method, (...args) => {
     if (held && args.some(arg => path.basename(String(arg)) === name))
-      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${args[0]}'`), {
+        ...{ code: 'EBUSY', path: args[0] },
+      });
     return original.apply(fs, args);
   });
   return { on: () => (held = true), off: () => (held = false) };
@@ -353,6 +355,92 @@ describe('Feature: only the process that runs an import changes it while it runs
     assert.equal(saved(root, NAME)[0].upload.state, 'succeeded');
   });
 
+  for (const [held, method, busy, released] of [
+    ['written', 'renameSync', false, false],
+    ['read', 'readFileSync', true, false],
+    ['read until the request was checked', 'readFileSync', true, true],
+  ])
+    it(`Scenario: Given a failed upload ${busy ? 'that its process has begun again' : 'of another process'}, when a process is asked to retry or post it while the file cannot be ${held}, then it refuses, sends nothing and leaves the upload to the other`, async t => {
+      trackers(t);
+      const root = folder(t);
+      const upload = gate();
+      let answer = async () => assert.fail('ServiceNow is not available');
+      const attach = t.mock.method(servicenow, 'attachReview', (...args) => answer(...args));
+      const first = importsOn(root);
+      const { job, done } = await first.create(scanReport({ number: 'ISST0012345' }));
+      await done;
+      const second = importsOn(root);
+      t.after(() => Promise.all([first.close(), second.close()]));
+      answer = (_to, _number, _report, { signal }) => upload.wait(signal);
+      if (busy) await first.upload(job.id, { confirm: true });
+      answer = async () => ({ attachments: [{ name: 'review.md' }] });
+      const before = saved(root, NAME);
+      const file = holding(t, method, NAME);
+      const body = {
+        confirm: true,
+        get number() {
+          if (released) file.off();
+          return 'ISST0012345';
+        },
+      };
+      for (const ask of [second.upload, second.post]) {
+        file.on();
+        await assert.rejects(ask(job.id, body), released ? { status: 409 } : { code: 'EBUSY' });
+        file.off();
+      }
+      assert.deepEqual(saved(root, NAME), before);
+      assert.equal(attach.mock.callCount(), busy ? 2 : 1);
+      assert.equal(second.get(job.id).upload.state, busy ? 'uploading' : 'failed');
+      if (!busy) await first.upload(job.id, { confirm: true });
+      assert.equal(attach.mock.callCount(), 2);
+    });
+
+  for (const [what, status, state, message] of [
+    ['cannot be saved since triage', 'triaging', 'succeeded', /^Uploaded to /],
+    ['cannot be saved once triage is done', 'done', 'failed', /^Not uploaded: [^,\\/]+$/],
+    ['was begun by another process', null, 'uploading', /^Uploading /],
+  ])
+    it(`Scenario: Given an import whose upload ${what}, when its turn comes, then the report is sent by one process at most`, async t => {
+      trackers(t);
+      const root = folder(t);
+      const upload = gate();
+      const attach = t.mock.method(servicenow, 'attachReview', async (...args) => {
+        if (!status && !attach.mock.callCount()) await upload.wait(args[3].signal);
+        return { attachments: [{ name: 'review.md' }] };
+      });
+      const file = holding(t, 'renameSync', NAME);
+      const [first, second] = [1, 2].map(() => importsOn(root));
+      t.after(() => Promise.all([first.close(), second.close()]));
+      let theirs;
+      first.subscribe(({ id, scanImport }) => {
+        if (scanImport.status === status) file.on();
+        if (!status && scanImport.status === 'done')
+          theirs ??= second.upload(id, { confirm: true });
+      });
+      const { job, done } = await first.create(scanReport({ number: 'ISST0012345' }));
+      await done;
+      await theirs;
+      file.off();
+      const shown = first.get(job.id).upload;
+      assert.deepEqual([shown.state, attach.mock.callCount()], [state, state === 'failed' ? 0 : 1]);
+      assert.match(shown.message, message);
+    });
+
+  it('Scenario: Given a full list of imports, when a new one cannot be saved, then it is refused and the oldest stays', async t => {
+    const root = folder(t);
+    const list = Array.from({ length: 200 }, (_, n) => ({ id: `i${n}`, status: 'done' }));
+    fs.writeFileSync(path.join(root, NAME), JSON.stringify(list));
+    const imports = importsOn(root);
+    const file = holding(t, 'renameSync', NAME);
+    file.on();
+    await assert.rejects(imports.create(scanReport()), { code: 'EBUSY' });
+    file.off();
+    assert.deepEqual(
+      imports.list().map(({ id }) => id),
+      list.map(({ id }) => id),
+    );
+  });
+
   it('Scenario: Given an upload under way, when its process closes and cannot save that, then the next one on the folder reads it as interrupted', async t => {
     trackers(t);
     const root = folder(t);
@@ -390,6 +478,12 @@ describe('Feature: only the process that runs an import changes it while it runs
     );
     const two = await second.create(scanReport());
     await two.done;
+    // The report of an import that ended elsewhere is in the store, a file of its own.
+    const store = holding(t, 'readFileSync', 'sessions.json');
+    store.on();
+    assert.equal(first.get(two.job.id).reportUnavailable, true);
+    store.off();
+    assert.equal(first.get(two.job.id).reportUnavailable, false);
     const both = [one.job.id, two.job.id].sort();
     assert.deepEqual(idsIn(root, NAME), both);
   });

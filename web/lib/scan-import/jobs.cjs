@@ -240,6 +240,8 @@ function createScanImports({
   let closed = false;
   /** The timer of a save that is still to be done, because the file could not be written; else null. */
   let again = null;
+  /** The ids of the jobs that the file, as last written here, says this process works on. */
+  let claimed = new Set();
   if (index && fs.existsSync(index)) {
     try {
       for (const job of saved.read()) jobs.set(job.id, job);
@@ -268,9 +270,12 @@ function createScanImports({
     try {
       write();
     } catch {
-      again ??= setTimeout(saveLatest, SAVE_AGAIN_MS);
-      again.unref();
+      saveLater();
     }
+  }
+  function saveLater() {
+    again ??= setTimeout(saveLatest, SAVE_AGAIN_MS);
+    again.unref();
   }
   function saveLatest() {
     clearTimeout(again);
@@ -282,6 +287,7 @@ function createScanImports({
   function write() {
     if (!index) return;
     saved.save([...jobs.values()]);
+    claimed = new Set([...jobs.values()].filter(owner.owns).map(({ id }) => id));
     clearTimeout(again);
     again = null;
   }
@@ -292,9 +298,10 @@ function createScanImports({
    */
   function latest() {
     if (!index) return jobs;
-    // The report of an import that ended there is in the store.
     const taken = saved.refresh(jobs);
-    if (taken) store.refresh();
+    // The report of an import that ended there is in the store. Asked each time: a store that could not
+    // be read when the jobs were is read by a later call.
+    store.refresh();
     const left = [...jobs.values()].filter(job => isLive(job) && isGone(job.owner));
     for (const job of left) interrupt(job);
     // Saved as such at once, so it reads the same after every start (its upload time feeds the Report
@@ -329,14 +336,31 @@ function createScanImports({
     };
   }
 
-  /** Changes, saves and announces a job; changes.scanners holds only the posts that are new. */
-  function update(job, changes) {
+  /**
+   * Changes, saves and announces a job; changes.scanners holds only the posts that are new. claim: the
+   * change begins an upload, which another process must see before anything is sent. It throws, and the
+   * job stays as it was, when one is under way there, or when the file cannot be saved and does not
+   * already say that this process works on the job.
+   */
+  function update(job, changes, { claim = false } = {}) {
     latest();
+    // The caller's own check may have read the job before that upload was seen.
+    if (claim && liveUpload(job.upload)) fail(fromUpload().alreadyUploading(job), 409);
+    const before = { ...job };
     const scanners = { ...job.scanners, ...changes.scanners };
     Object.assign(job, changes, changes.scanners && { scanners }, { updatedAt: Date.now() });
     if (!isLive(job)) delete job.owner;
     else if (changes.status || changes.upload) job.owner = owner.name;
-    save();
+    try {
+      write();
+    } catch (error) {
+      if (claim && !claimed.has(job.id)) {
+        for (const key of Object.keys(job)) delete job[key];
+        Object.assign(job, before);
+        throw error;
+      }
+      saveLater();
+    }
     tell(job);
   }
 
@@ -511,6 +535,7 @@ function createScanImports({
    * before it started): job.upload says so.
    */
   function uploadBroke(job, trigger, error) {
+    if (liveUpload(job.upload) && !owner.owns(job)) return; // another process uploads it
     const started = liveUpload(job.upload)
       ? job.upload
       : {
@@ -521,7 +546,9 @@ function createScanImports({
           startedAt: Date.now(),
           finishedAt: null,
         };
-    update(job, { upload: endedUpload(started, `Not uploaded: ${redact(error.message)}`) });
+    // The outcome is shared with the report, so a file error keeps its reason and not the path after it.
+    const reason = error.path ? error.message.split(', ')[0] : error.message;
+    update(job, { upload: endedUpload(started, `Not uploaded: ${redact(reason)}`) });
   }
 
   /**
@@ -648,14 +675,17 @@ function createScanImports({
       ...(context ? { organization: context } : {}),
       owner: owner.name,
     };
-    latest().set(id, job);
+    const before = [...latest()];
+    jobs.set(id, job);
     // The limit counts one scope at a time: a full organization never pushes out own imports.
     const kept = [...jobs.values()].filter(item => sameScope(item.organization, context));
     for (const old of kept.slice(0, -MAX_JOBS)) jobs.delete(old.id);
     try {
       write();
     } catch (error) {
-      jobs.delete(id); // refused: nothing would run it
+      // Refused: nothing would run it, and none makes room for it.
+      jobs.clear();
+      for (const [key, old] of before) jobs.set(key, old);
       throw error;
     }
     // The caller's answer describes the job as accepted; the background run starts mutating `job` immediately.
