@@ -1,17 +1,23 @@
 """Bounded reads of the parts of an untrusted ZIP file (threatlint.kernel.zip_parts), and the readers built on it."""
 
 import io
+import re
 import struct
 import tracemalloc
 import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
 from threatlint import abap_scanner, design_inputs
 from threatlint.kernel.zip_parts import (
+    ATTRIBUTES_PER_ELEMENT,
     MAX_DEPTH,
+    MAX_ELEMENTS,
+    MAX_NAMES,
+    MAX_TAG_ATTRIBUTES,
     PartTooLarge,
     column_index,
     elements,
@@ -92,17 +98,65 @@ def test_given_xml_when_its_elements_are_read_then_each_outermost_one_is_complet
     ]
     [root] = elements(xml.encode())
     assert [node.tag for node in root.iter()] == ["a", "b", "b", "c", "b"]
-    for broken in ("", "<a>", "<a/><b/>"):
+    for broken in ("", "<a>", "<a/><b/>", "<!DOCTYPE a><a/>", "<!DOCTYPE a><a/>".encode("utf-16")):
         with pytest.raises(ET.ParseError):
             list(elements(broken))
+
+
+def test_given_a_long_namespace_when_read_then_it_is_not_repeated_in_each_name():
+    names = [f"p:n{number}" for number in range(200)]
+    xml = f"<p:a xmlns:p='{'u' * 100_000}'><p:b {"='' ".join(names)}=''/></p:a>"
+    with _peak_below(2 * 1024 * 1024):
+        [found] = elements(xml, "b")
+    assert (found.tag, list(found.attrib)) == ("b", names)
 
 
 def test_given_many_elements_when_read_then_memory_and_each_yielded_element_are_bounded():
     with _peak_below(4 * 1024 * 1024):
         assert not list(elements(b"<a>" + b"<c/>" * 200_000 + b"</a>", "row"))
     assert len(list(elements("<a><b><c/></b><b><c/></b></a>", "b", limit=2))) == 2
+    row = "<a z=''><b{}><c d='' e='' f='' g=''/></b></a>".format
+    assert len(list(elements(row(" h='' i='' j='' k=''"), "b", limit=2))) == 1
+    for over in ("<a><b><c/><c/></b></a>", row(" h='' i='' j='' k='' l=''")):
+        with pytest.raises(PartTooLarge, match="too many elements or attributes"):
+            list(elements(over, "b", limit=2))
+
+
+@pytest.mark.parametrize("encoding", ["", "utf-8", "utf-16", "utf-16-le"])
+def test_given_a_tag_with_many_attributes_when_read_then_it_is_refused_before_they_are_made(
+    encoding,
+):
+    def tag(count: int) -> bytes | str:
+        xml = "<a" + "".join(f" n{number} = '>'" for number in range(count)) + "/>"
+        return xml.encode(encoding) if encoding else xml
+
+    [element] = elements(tag(MAX_TAG_ATTRIBUTES))
+    assert len(element.attrib) == MAX_TAG_ATTRIBUTES
+    for xml in (tag(MAX_TAG_ATTRIBUTES + 1), tag(50_000)):
+        with _peak_below(4 * 1024 * 1024), pytest.raises(PartTooLarge, match="or attributes"):
+            list(elements(xml))
+
+
+@pytest.mark.parametrize("element", ["<{}/>", "<b {}=''/>", "<b xmlns:{}='u'/>"])
+def test_given_many_different_names_around_the_rows_when_read_then_they_are_bounded(element):
+    def named(count: int) -> str:
+        return "<a><b/>" + "".join(element.format(f"n{number}") for number in range(count)) + "</a>"
+
+    assert not list(elements(named(MAX_NAMES - 2), "row"))
     with pytest.raises(PartTooLarge, match="too many elements"):
-        list(elements("<a><b><c/><c/></b></a>", "b", limit=2))
+        list(elements(named(MAX_NAMES - 1), "row"))
+
+
+def test_given_the_xml_limits_when_compared_then_the_workbench_has_the_same():
+    source = (Path(__file__).parents[1] / "web" / "lib" / "xml.cjs").read_text(encoding="utf-8")
+    limits = dict(re.findall(r"^const ([A-Z_]+) = ([\d_]+);", source, re.M))
+    assert {name: int(value) for name, value in limits.items()} == {
+        "MAX_XML_ELEMENTS": MAX_ELEMENTS,
+        "ATTRIBUTES_PER_ELEMENT": ATTRIBUTES_PER_ELEMENT,
+        "MAX_TAG_ATTRIBUTES": MAX_TAG_ATTRIBUTES,
+        "MAX_XML_NAMES": MAX_NAMES,
+        "MAX_XML_DEPTH": MAX_DEPTH,
+    }
 
 
 @pytest.mark.parametrize("tag", ["", "row"], ids=["whole tree", "rows"])

@@ -107,10 +107,6 @@ def _clean(text: str | None) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text).replace("&nbsp;", " ")).strip()
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
 def _xml(text: str, name: str) -> ET.Element:
     """Parse untrusted XML, refusing DTDs and entity declarations outright."""
     if re.search(r"<!(DOCTYPE|ENTITY)", text, re.I):
@@ -132,7 +128,7 @@ def _xml(text: str, name: str) -> ET.Element:
 def _drawio_pages(root: ET.Element, name: str) -> Iterator[tuple[str, ET.Element]]:
     """draw.io pages are plain XML or base64(deflateRaw(encodeURIComponent(xml))). They are read one at a time,
     and all compressed pages together have the inflated size an Office document may have."""
-    if _local(root.tag) == "mxGraphModel":
+    if root.tag == "mxGraphModel":
         yield "Page 1", root
         return
     left = MAX_ARCHIVE
@@ -154,7 +150,7 @@ def _drawio_pages(root: ET.Element, name: str) -> Iterator[tuple[str, ET.Element
 def _drawio_page(title: str, model: ET.Element) -> str:
     cells: dict[str, dict] = {}
     for node in model.iter():
-        tag = _local(node.tag)
+        tag = node.tag
         if tag == "mxCell" or (tag in ("object", "UserObject") and node.get("id")):
             inner = (
                 node
@@ -319,7 +315,7 @@ def _labels(root: ET.Element, tags: tuple[str, ...]) -> list[str]:
         dict.fromkeys(
             _clean(node.text)
             for node in root.iter()
-            if _local(node.tag) in tags and (node.text or "").strip()
+            if node.tag in tags and (node.text or "").strip()
         )
     )
 
@@ -332,7 +328,7 @@ def _paragraph_texts(
 ) -> list[list[str]]:
     """The text of each paragraph, without that of the ones inside it, such as a text box's: they follow as their
     own, so each text is read once however deep they nest. at is the paragraph that holds node, or -1."""
-    name = _local(node.tag)
+    name = node.tag
     if name == paragraph:
         at = len(texts)
         texts.append([])

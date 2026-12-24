@@ -166,30 +166,26 @@ def write_xlsx(
 def read_xlsx(path: str) -> list[list]:
     """Rows of the first sheet as Python values (numbers, strings, None). Handles shared and inline strings.
     The workbook is untrusted: ValueError when a part or the sheet is too large."""
-    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path) as book:
         names = book.namelist()
         shared = []
         if "xl/sharedStrings.xml" in names:
             strings = read_part(book, "xl/sharedStrings.xml")
-            shared = [
-                "".join(t.text or "" for t in si.iter(f"{{{ns['m']}}}t"))
-                for si in elements(strings, f"{{{ns['m']}}}si")
-            ]
+            shared = ["".join(t.text or "" for t in si.iter("t")) for si in elements(strings, "si")]
         sheet = (
             next((n for n in ("xl/worksheets/sheet1.xml",) if n in names), None)
             or sorted(n for n in names if n.startswith("xl/worksheets/sheet"))[0]
         )
         data = read_part(book, sheet)
     rows, cells = [], 0
-    for row in elements(data, f"{{{ns['m']}}}row"):
+    for row in elements(data, "row"):
         values = {}
-        for c in row.findall("m:c", ns):
-            kind, v = c.get("t"), c.find("m:v", ns)
+        for c in row.findall("c"):
+            kind, v = c.get("t"), c.find("v")
             if kind == "s" and v is not None:
                 value = shared[int(v.text)]
             elif kind == "inlineStr":
-                value = "".join(t.text or "" for t in c.iter(f"{{{ns['m']}}}t"))
+                value = "".join(t.text or "" for t in c.iter("t"))
             elif v is not None and v.text is not None:
                 text = v.text
                 try:

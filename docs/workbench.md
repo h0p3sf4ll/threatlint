@@ -150,7 +150,7 @@ Each saved workflow appears as a card after the built-in workflows. Choose it to
 
 Use **Add supporting docs** for architecture diagrams, API specifications, documents, or images. Wait for extraction to finish and inspect the listed files before running.
 
-You can add up to 20 files, 25 MB in total, and 10 MB per file. Images are limited to eight files of up to 5 MB each. Extracted text also has context limits; review any truncation notice. A diagram or an Office file can hold up to 500,000 XML elements, nested up to 200 deep, in each part: roughly 40,000 formatted paragraphs in a Word document. Split a longer document or export it as text. Uploading a document does not establish that its claims are true.
+You can add up to 20 files, 25 MB in total, and 10 MB per file. Images are limited to eight files of up to 5 MB each. Extracted text also has context limits; review any truncation notice. A diagram or an Office file can hold up to 500,000 XML elements, nested up to 200 deep, in each part: roughly 40,000 formatted paragraphs in a Word document. Each part can also hold up to 2,000,000 attributes, 1,000 in one element, and 10,000 different element and attribute names. Files saved by Office or draw.io normally stay below these. Split a longer document or export it as text. Uploading a document does not establish that its claims are true.
 
 <a name="triaging-a-scan-report"></a>
 

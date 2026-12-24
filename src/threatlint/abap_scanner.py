@@ -250,7 +250,6 @@ def _now() -> _dt.datetime:
 
 # ── XLSX (stdlib only) ────────────────────────────────────────────────────────
 
-_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _MAX_XLSX_PART = 64 * 1024 * 1024
 
 
@@ -268,14 +267,12 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                 data = read_part(archive, name, _MAX_XLSX_PART)
                 if b"<!DOCTYPE" in data[:2048] or b"<!ENTITY" in data:
                     raise AbapError("The XLSX contains a DTD; refusing to parse it")
-                return elements(data, f"{{{_NS['m']}}}{tag}")
+                return elements(data, tag)
 
             shared = []
             if "xl/sharedStrings.xml" in names:
                 for item in xml("xl/sharedStrings.xml", "si"):
-                    shared.append(
-                        "".join(text.text or "" for text in item.iter(f"{{{_NS['m']}}}t"))
-                    )
+                    shared.append("".join(text.text or "" for text in item.iter("t")))
             sheets = sorted(n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n))
             if not sheets:
                 raise AbapError("The XLSX has no worksheet")
@@ -283,11 +280,11 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
             rows = []
             for row in xml(sheet, "row"):
                 values: list[str] = []
-                for cell in row.findall("m:c", _NS):
+                for cell in row.findall("c"):
                     position = column_index(cell.get("r"))
                     if max(position, len(values)) >= len(HEADERS):
                         continue
-                    kind, value = cell.get("t"), cell.find("m:v", _NS)
+                    kind, value = cell.get("t"), cell.find("v")
                     if kind == "s" and value is not None:
                         text = (
                             shared[int(value.text)]
@@ -295,7 +292,7 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                             else ""
                         )
                     elif kind == "inlineStr":
-                        text = "".join(t.text or "" for t in cell.iter(f"{{{_NS['m']}}}t"))
+                        text = "".join(t.text or "" for t in cell.iter("t"))
                     else:
                         text = value.text if value is not None and value.text is not None else ""
                     while len(values) < position:

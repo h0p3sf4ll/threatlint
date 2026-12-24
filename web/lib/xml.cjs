@@ -2,13 +2,17 @@
 
 /**
  * Minimal safe XML parser shared by the scan-report importer and design inputs: no DTDs, no entity declarations,
- * predefined and numeric character references only, and bounded element count and depth. Untrusted input in, a
- * plain { name, attrs, children, text } tree out; nothing is fetched or expanded.
+ * predefined and numeric character references only, and bounded elements, attributes, names and depth. Untrusted
+ * input in, a plain { name, attrs, children, text } tree out; nothing is fetched or expanded.
  */
 
 const { HttpError } = require('./http.cjs');
 
+// The same limits as in src/threatlint/kernel/zip_parts.py.
 const MAX_XML_ELEMENTS = 500_000;
+const ATTRIBUTES_PER_ELEMENT = 4; // on average: MAX_XML_ELEMENTS elements have at most 2,000,000 attributes
+const MAX_TAG_ATTRIBUTES = 1_000; // of one element
+const MAX_XML_NAMES = 10_000; // different ones of elements and attributes
 const MAX_XML_DEPTH = 200;
 
 const fail = (message, status = 400) => {
@@ -21,6 +25,7 @@ const norm = name =>
 
 const XML_ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 const xmlFail = message => fail(`The XML could not be parsed: ${message}`);
+const tooMany = () => xmlFail('too many elements or attributes');
 
 function decodeEntities(text) {
   if (!text.includes('&')) return text;
@@ -67,8 +72,10 @@ function tagEnd(text, from) {
 }
 
 const NAME = /^[A-Za-z_][\w.:-]*$/;
-function parseTag(raw) {
-  let index = 0;
+/** { name, attrs, count } of a start tag; adds its names to `names`, and counts repeated attributes too. */
+function parseTag(raw, names) {
+  let index = 0,
+    count = 0;
   const skip = () => {
     while (index < raw.length && ' \t\r\n'.includes(raw[index])) index++;
   };
@@ -83,6 +90,7 @@ function parseTag(raw) {
   for (;;) {
     skip();
     if (index >= raw.length) break;
+    if (++count > MAX_TAG_ATTRIBUTES) tooMany();
     const key = word();
     if (!NAME.test(key)) xmlFail(`an invalid attribute on <${name}>`);
     skip();
@@ -94,18 +102,25 @@ function parseTag(raw) {
     const close = raw.indexOf(quote, index + 1);
     if (close < 0) xmlFail(`unterminated attribute ${key}`);
     attrs[key] = decodeEntities(raw.slice(index + 1, close));
+    names.add(key);
     index = close + 1;
   }
-  return { name, attrs };
+  names.add(name);
+  return { name, attrs, count };
 }
 
-/** A DOM of { name, attrs, children, text }; rejects any <!DOCTYPE>/<!ENTITY> markup before doing anything else. */
-function parseXml(text) {
+/**
+ * A DOM of { name, attrs, children, text }; rejects any <!DOCTYPE>/<!ENTITY> markup before doing anything else, and
+ * over `limit` elements or ATTRIBUTES_PER_ELEMENT times as many attributes.
+ */
+function parseXml(text, limit = MAX_XML_ELEMENTS) {
   const documentNode = { name: '#document', attrs: {}, children: [], text: '' };
   const stack = [documentNode];
   const top = () => stack[stack.length - 1];
+  const names = new Set();
   let index = 0,
-    count = 0;
+    elements = 0,
+    attributes = 0;
   while (index < text.length) {
     const lt = text.indexOf('<', index);
     const chunk = text.slice(index, lt < 0 ? text.length : lt);
@@ -148,9 +163,16 @@ function parseXml(text) {
       continue;
     }
     const selfClosing = raw.endsWith('/');
-    const { name, attrs } = parseTag(selfClosing ? raw.slice(0, -1) : raw);
+    const { name, attrs, count } = parseTag(selfClosing ? raw.slice(0, -1) : raw, names);
     if (stack.length === 1 && documentNode.children.length) xmlFail('more than one root element');
-    if (++count > MAX_XML_ELEMENTS) xmlFail('too many elements');
+    elements += 1;
+    attributes += count;
+    if (
+      elements > limit ||
+      attributes > limit * ATTRIBUTES_PER_ELEMENT ||
+      names.size > MAX_XML_NAMES
+    )
+      tooMany();
     if (stack.length > MAX_XML_DEPTH) xmlFail('elements nested too deeply');
     const node = { name, attrs, children: [], text: '' };
     top().children.push(node);
