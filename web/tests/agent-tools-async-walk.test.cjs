@@ -91,4 +91,41 @@ describe('Feature: the asynchronous inventory walk', () => {
     assert.equal(order[0], 'immediate');
     assert.equal(output, tools.walkFiles(root).join('\n'));
   });
+
+  // Each took over 10 seconds before the pattern was compiled once and minimatch bounded one test.
+  for (const { shape, pattern, files, expected } of [
+    {
+      shape: 'nested negations and long file names',
+      pattern: `**/*!(*!(*!(${'?'.repeat(128)})))`,
+      files: ['a', 'b'].map(letter => letter.repeat(203)),
+      expected: 'Tool error: pattern is too complex to match',
+    },
+    {
+      shape: 'braces that expand to many patterns and 60 files',
+      pattern: `${'{a,b}'.repeat(98)}c`,
+      files: Array.from({ length: 60 }, (_, index) => `f${index}.js`),
+      expected: '(no matches within the 20,000-file inventory limit)',
+    },
+  ])
+    it(`Scenario: Given ${shape}, when Glob runs, then it answers within 10 seconds`, async t => {
+      const root = repository(t, files);
+      const started = performance.now();
+      assert.equal(await tools.executeTool('Glob', { pattern }, root), expected);
+      assert.ok(performance.now() - started < 10_000);
+    });
+
+  it('Scenario: Given matching that takes one second a file, when Glob runs, then it lets the event loop run after each file and stops after five seconds', async t => {
+    const root = repository(
+      t,
+      Array.from({ length: 10 }, (_, index) => `f${index}.js`),
+    );
+    let clock = 0;
+    t.mock.method(performance, 'now', () => (clock += 1000));
+    const immediate = t.mock.method(globalThis, 'setImmediate');
+    assert.equal(
+      await tools.executeTool('Glob', { pattern: '*.js' }, root),
+      'Error: the glob pattern takes too long to match; use a simpler one',
+    );
+    assert.equal(immediate.mock.callCount(), 5);
+  });
 });

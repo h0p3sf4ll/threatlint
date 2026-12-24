@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { parse } = require('shell-quote');
-const { minimatch } = require('minimatch');
+const { Minimatch } = require('minimatch');
 const { keepAbsolutePath, withProgramSearch } = require('./program-search.cjs');
 const {
   WINDOWS_DRIVE,
@@ -1250,6 +1250,9 @@ const GREP_MAX_FILES = 3000;
 const GREP_BATCH = 100;
 const GREP_STAT_GROUP = 64;
 const OUTPUT_LIMIT = 50_000;
+const GLOB_MAX_MATCHES = 1000;
+const GLOB_SLICE_MS = 25;
+const GLOB_TIME_LIMIT_MS = 5000;
 const integerOr = (value, fallback) => (Number.isInteger(value) ? value : fallback);
 
 function readTool(root, input) {
@@ -1268,13 +1271,31 @@ function readTool(root, input) {
     .join('\n');
 }
 
+/**
+ * The pattern comes from a model that has read the repository, so matching it is bounded. It is
+ * compiled once: a pattern whose braces expand to many takes a third of a second to compile, and
+ * minimatch() does not cache one that large. The event loop runs between short slices, and the
+ * whole match stops at a time limit. minimatch itself refuses one test that is too much work.
+ */
 async function globTool(root, input) {
   if (typeof input.pattern !== 'string' || input.pattern.length > 500)
     return 'Error: a bounded glob pattern is required';
-  const matches = (await walkFilesAsync(root)).filter(file =>
-    minimatch(file, input.pattern, { dot: true }),
-  );
-  return matches.slice(0, 1000).join('\n') || '(no matches within the 20,000-file inventory limit)';
+  const files = await walkFilesAsync(root);
+  const matcher = new Minimatch(input.pattern, { dot: true });
+  const matches = [];
+  let spent = 0;
+  let started = performance.now();
+  for (const file of files) {
+    if (matcher.match(file) && matches.push(file) === GLOB_MAX_MATCHES) break;
+    const elapsed = performance.now() - started;
+    if (elapsed < GLOB_SLICE_MS) continue;
+    spent += elapsed;
+    if (spent > GLOB_TIME_LIMIT_MS)
+      return 'Error: the glob pattern takes too long to match; use a simpler one';
+    await new Promise(resolve => setImmediate(resolve));
+    started = performance.now();
+  }
+  return matches.join('\n') || '(no matches within the 20,000-file inventory limit)';
 }
 
 /**
