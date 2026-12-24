@@ -64,6 +64,35 @@ describe('Feature: Secrets credentials never reach a review report', () => {
     });
   }
 
+  it('Scenario: Given a Python call chain, when values are collected, then only numeric indexes and slices make it code', () => {
+    const call = 'request_id = uuid.uuid4().hex';
+    for (const index of [
+      '[1]',
+      '[ -1 ]',
+      '[:]',
+      '[ : ]',
+      '[ 1 : ]',
+      '[:8]',
+      '[ 1 : -8 ]',
+      '[1][:2]',
+    ])
+      assert.deepEqual([...credentialValues(`${call}${index}  # id`, 'a.py')], [], index);
+    for (const index of ['[]', '[ ]', '[a]', '[1 2]', '[1:2:3]', '[- 1]'])
+      assert.equal(credentialValues(`${call}${index}`, 'a.py').size, 1, index);
+  });
+
+  // Each line is long enough that a pattern which backtracks over it does not finish.
+  for (const [name, file, line] of [
+    ['a run of slices', 'a.py', `A=A()${'[ : ]'.repeat(800)}!`],
+    ['a run of spaces', 'a.txt', `${' '.repeat(1_000_000)}!`],
+    ['one long attribute name', 'a.xml', `<a ${'b'.repeat(1_000_000)}>`],
+    ['a repeated credential word', 'a.py', `${'secret'.repeat(170_000)}!`],
+  ])
+    it(`Scenario: Given ${name}, when values are collected, then the credential after it is still found`, () => {
+      const secret = VALUES.EVIDENCE_SECRET;
+      assert.deepEqual([...credentialValues(`${line}\npassword: "${secret}"`, file)], [secret]);
+    });
+
   it('Scenario: Given no evidence argument, when a report is redacted, then a value only the evidence named is kept', t => {
     const [testCase] = CASES.cases;
     const repo = checkout(t, testCase.files);

@@ -15,7 +15,7 @@ from pathlib import Path
 
 
 _CREDENTIAL_ASSIGNMENT = re.compile(
-    r"^\s*#?\s*[\"']?[\w.-]+[\"']?\s*[:=]\s*[\"']?([^\"'\s#,]{16,})"
+    r"^\s*(?:#\s*)?[\"']?[\w.-]+[\"']?\s*[:=]\s*[\"']?([^\"'\s#,]{16,})"
 )
 _JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 _PYTHON_CALL_CHAIN = re.compile(
@@ -79,11 +79,13 @@ _NAMED_VALUE = re.compile(
 )
 # The credential after an HTTP authorization scheme: Authorization: Bearer <token>, SSWS <Okta API token>.
 _AUTH_SCHEME = re.compile(r"\b(?:bearer|basic|ssws)[ \t]+([A-Za-z0-9._~+/=-]{8,})", re.I | re.A)
-# Attributes start with whitespace, so a tag name and its attributes never overlap: a long word run after "<"
-# cannot make either pattern backtrack quadratically.
+# Attributes start with whitespace, so a tag name and its attributes never overlap, and an attribute name is
+# tried once per word: a long word run after "<" cannot make a pattern backtrack quadratically.
 _XML_ELEMENT = re.compile(r"<([A-Za-z_][\w.:-]*)((?:\s[^<>]*)?)>([^<]*)</\1\s*>", re.A)
 _XML_TAG = re.compile(r"<[A-Za-z_][\w.:-]*((?:\s[^<>]*?)?)/?>", re.A)
-_XML_ATTRIBUTE = re.compile(r"([A-Za-z_][\w.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", re.A)
+_XML_ATTRIBUTE = re.compile(
+    r"(?<![\w.:-])[\d.:-]*([A-Za-z_][\w.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", re.A
+)
 _NAME_ATTRIBUTES = {"name", "key", "id", "property", "param"}
 # A JMeter HTTP argument or header: the credential's name and its value are sibling properties of one elementProp.
 _JMETER_BLOCK = re.compile(

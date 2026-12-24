@@ -34,11 +34,11 @@ const NAMED_VALUE = new RegExp(
 );
 // The credential after an HTTP authorization scheme: Authorization: Bearer <token>, SSWS <Okta API token>.
 const AUTH_SCHEME = /\b(?:bearer|basic|ssws)[ \t]+([A-Za-z0-9._~+/=-]{8,})/gi;
-// Attributes start with whitespace, so a tag name and its attributes never overlap: a long word run after "<"
-// cannot make either pattern backtrack quadratically.
+// Attributes start with whitespace, so a tag name and its attributes never overlap, and an attribute name is
+// tried once per word: a long word run after "<" cannot make a pattern backtrack quadratically.
 const XML_ELEMENT = /<([A-Za-z_][\w.:-]*)((?:\s[^<>]*)?)>([^<]*)<\/\1\s*>/g;
 const XML_TAG = /<[A-Za-z_][\w.:-]*((?:\s[^<>]*?)?)\/?>/g;
-const XML_ATTRIBUTE = /([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const XML_ATTRIBUTE = /(?<![\w.:-])[\d.:-]*([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const NAME_ATTRIBUTES = new Set(['name', 'key', 'id', 'property', 'param']);
 // A JMeter HTTP argument or header: the credential's name and its value are sibling properties of one elementProp.
 const JMETER_BLOCK =
@@ -142,10 +142,11 @@ function templateLiteralParts(line) {
 
 // An unquoted Python call such as uuid.uuid4().hex[:8] is executable source.
 // Limit this exception to call chains with no arguments and optional numeric indexing/slicing.
+// Each space inside the brackets has one place to match, so a long run of slices cannot backtrack.
 const COMPUTED_PYTHON_ASSIGNMENT =
-  /^\s*(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\s*=\s*(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\(\s*\)(?:\.[A-Za-z_]\w*(?:\(\s*\))?|\[\s*(?:-?\d+|(?:-?\d+)?\s*:\s*(?:-?\d+)?)\s*\])*\s*(?:#.*)?$/;
-const PYTHON_CREDENTIAL_CALL =
-  /^\s*\w*(?:secret|password|passwd|token|api_?key|credential)\w*\s*=\s*(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\(/i;
+  /^\s*(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\s*=\s*(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\(\s*\)(?:\.[A-Za-z_]\w*(?:\(\s*\))?|\[\s*(?:-?\d+\s*(?::\s*(?:-?\d+\s*)?)?|:\s*(?:-?\d+\s*)?)\])*\s*(?:#.*)?$/;
+const PYTHON_CALL_ASSIGNMENT = /^\s*(\w+)\s*=\s*(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*\(/;
+const PYTHON_CREDENTIAL_NAME = /secret|password|passwd|token|api_?key|credential/i;
 
 /** Credential-like values in one file's text; file (its name) tells source code from data. */
 function credentialValues(source, file) {
@@ -160,8 +161,8 @@ function credentialValues(source, file) {
     const parts = javascript ? templateLiteralParts(line) : null;
     const candidates = parts
       ? parts.flatMap(part => part.match(/[^"'\s#,]{16,}/g) || [])
-      : [line.match(/^\s*#?\s*["']?[\w.-]+["']?\s*[:=]\s*["']?([^"'\s#,]{16,})/)?.[1]];
-    if (pythonSource && PYTHON_CREDENTIAL_CALL.test(line)) {
+      : [line.match(/^\s*(?:#\s*)?["']?[\w.-]+["']?\s*[:=]\s*["']?([^"'\s#,]{16,})/)?.[1]];
+    if (pythonSource && PYTHON_CREDENTIAL_NAME.test(PYTHON_CALL_ASSIGNMENT.exec(line)?.[1] ?? '')) {
       for (const literal of line.matchAll(/"([^"\\\n]{16,})"|'([^'\\\n]{16,})'/g))
         candidates.push(literal[1] || literal[2]);
     }

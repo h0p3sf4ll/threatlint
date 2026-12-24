@@ -63,6 +63,19 @@ def test_given_a_shared_case_when_values_are_collected_then_each_file_yields_exa
         }, name
 
 
+# Each line is long enough that a pattern which backtracks over it does not finish.
+@pytest.mark.parametrize(
+    ("suffix", "line"),
+    [(".txt", " " * 1_000_000 + "!"), (".xml", "<a " + "b" * 1_000_000 + ">")],
+    ids=["spaces", "attribute name"],
+)
+def test_given_a_long_hostile_line_when_values_are_collected_then_the_credential_after_it_is_found(
+    suffix, line
+):
+    secret = VALUES["EVIDENCE_SECRET"]
+    assert credential_values(f'{line}\npassword: "{secret}"', suffix) == {secret}
+
+
 def test_given_the_fixture_values_when_built_then_each_is_visibly_synthetic():
     # A real credential must never be pasted into the shared fixture.
     for name, value in VALUES.items():
