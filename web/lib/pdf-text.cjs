@@ -186,7 +186,9 @@ function readInWorker(data, { maxTime = MAX_TIME, maxMemory = MAX_MEMORY, ...lim
     const worker = new Worker(path.join(__dirname, 'pdf-text-worker.cjs'), {
       workerData: { data, limits },
       transferList: [data.buffer],
-      resourceLimits: { maxOldGenerationSizeMb: MAX_MEMORY / 1024 / 1024 },
+      // Twice maxMemory, so that the check below ends the worker first: V8 ends the whole process, not only the
+      // worker, when one large allocation does not fit under this limit.
+      resourceLimits: { maxOldGenerationSizeMb: (2 * maxMemory) / 1024 / 1024 },
     });
     const end = (settle, answer) => {
       clearTimeout(deadline);

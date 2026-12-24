@@ -151,13 +151,23 @@ describe('PDF scan reports', () => {
     assert.ok(lines.every(line => line.text === 'a b'));
   });
 
-  for (const [name, limits, message] of [
+  // Its table of names grows by about 200 MB at once, which ends the whole process if the worker's heap has no room for it.
+  const manyNames = () =>
+    makePdf([
+      `[${Array.from({ length: 2_200_000 }, (_, i) => `/${i.toString(36)}`).join(' ')}] TJ`,
+    ]);
+  for (const [name, limits, message, file = () => INVICTI] of [
     ['takes too long', { maxTime: 1 }, /takes too long to read/],
-    ['needs too much memory', { maxMemory: 1 }, /needs too much memory to read/],
+    [
+      'needs too much memory',
+      { maxMemory: 295 * 1024 * 1024 },
+      /needs too much memory to read/,
+      manyNames,
+    ],
     ['has too many text items', { maxItems: 1 }, /contains more text than can be imported/],
   ])
     it(`stops reading a PDF that ${name}, and reads the next one`, async () => {
-      await assert.rejects(() => pdfLines(INVICTI, limits), message);
+      await assert.rejects(() => pdfLines(file(), limits), message);
       assert.equal((await pdfLines(INVICTI))[1].text, 'Detailed Scan Report');
     });
 
