@@ -77,24 +77,32 @@ reviews keep [their own gate settings](#warn-vs-fail).
 A failed check stops a merge only when a branch rule for `main` requires it. Require
 **Security gate** and **Semgrep source scan** there.
 
-**What blocks.** An open code scanning or Dependabot alert that is critical, high or medium. A
-code scanning rule without a security severity counts by its own severity: error is high, warning
-is medium, note is low, and anything else is medium. The gate first waits, for up to 45 minutes,
-until CodeQL has analyzed the commit in every category that the last three analyzed commits of
-`main` have.
+**What blocks.** An open code scanning or Dependabot alert that is critical, high or medium, and an
+advisory of that severity that GitHub lists for a package of the commit. A code scanning rule
+without a security severity counts by its own severity: error is high, warning is medium, note is
+low, and anything else is medium. The gate first waits, for up to 45 minutes, until CodeQL has
+analyzed the commit in every category that the last three analyzed commits of `main` have.
 
-On a pull request, an open Dependabot alert does not block when the pull request removes the
-vulnerable version and leaves no other version with the same advisory in that file. A lockfile can
-hold several versions of one package, so update all of them. A vulnerable package that the pull
-request adds does block. Every other open Dependabot alert of `main` still blocks, so fix all of them
-in one pull request.
+**Vulnerable packages.** GitHub can list an advisory for a package and still have no Dependabot alert
+for it, so an empty list of alerts is not enough. On `main`, before a release and on a pull request,
+the gate also reads GitHub's comparison of the dependencies of the repository's first commit, which
+had none, with the commit under test. Every critical, high or medium advisory in it blocks, unless
+a person dismissed the Dependabot alert for the same package, file and advisory. An alert that a rule
+or an app dismissed does not count. An advisory with an open alert counts once. An advisory without
+an alert cannot be dismissed: update the package. To see these advisories, run `npm audit` in `web`
+and in `docs-site`.
+
+On a pull request, the gate judges the packages that `main` would have after the merge. A pull request
+passes when it fixes every vulnerable package, and is blocked while one is left, also one that it did
+not add. So fix all of them in one pull request. A lockfile can hold several versions of one package:
+update all of them.
 
 **What the run shows.** The repository is public, and so are the logs, summaries, annotations and
 artifacts of its runs. GitHub shows open code scanning and Dependabot alerts only to people with
 write access. The gate therefore publishes how many alerts are open by severity and tool, and their
 numbers with links. The links open only for people with write access. It never publishes the rule,
-file, line, message or package of an alert. A vulnerable package that a pull request adds has no
-alert number yet, so the gate gives only the count.
+file, line, message or package of an alert. An advisory without an alert has no number, so the gate
+gives only the count.
 
 Two other checks do show places. GitHub marks a new code scanning alert on the changed lines of the
 pull request that adds it, for everyone who can read the pull request. **Semgrep source scan** keeps
@@ -105,8 +113,8 @@ its results as a public artifact.
 - GitHub refuses or garbles an answer, a CodeQL analysis ended with an error, or CodeQL did not
   finish in time. After a language is removed from the CodeQL setup, this lasts until three later
   commits were analyzed: the gate cannot tell a removed language from one that failed.
-- GitHub marks its comparison of the dependencies as incomplete, three times within a minute. Run the
-  gate again in a few minutes.
+- GitHub marks its comparison of the dependencies as incomplete, three times within a minute, or lists
+  no package at all. Run the gate again in a few minutes.
 - A newer commit of the branch was analyzed first. The alerts then describe that commit, so use its
   run. For a desktop release, start **Desktop release** on `main`: a newer commit that changes only
   the docs starts none.
@@ -121,14 +129,18 @@ its results as a public artifact.
   every open alert.
 - Alerts of other code scanning tools, such as the model reviews of this repository, count when they
   are there, but the gate does not wait for them. Run it again when such a review ends after the gate.
-- On a pull request, GitHub knows no advisories for a package that a file names with a range of
-  versions, as `pyproject.toml` does. The gate therefore passes a pull request that adds a vulnerable
-  one, and the gate on `main` reads its alert after the merge. For the same reason, an open alert for
-  such a package also blocks the pull request that fixes it: the owner decides about that merge.
+  On a pull request, an alert that such a review found on an earlier commit still blocks. The summary
+  counts these alerts, and no fix is proposed for them.
+- GitHub's comparison lists no advisories for a package that a file names with a range of versions, as
+  `pyproject.toml` does. For such a package only an open Dependabot alert blocks. The gate therefore
+  passes a pull request that adds a vulnerable one, and the gate on `main` blocks after the merge only
+  when GitHub has made an alert. For the same reason, an open alert for such a package also blocks the
+  pull request that fixes it: the owner decides about that merge.
 
 **Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With
 it, a gate that found something starts Claude Code once per commit, on the 10 most severe findings
-that a change to the source can fix. It then opens a **draft** pull request against the branch that
+that a change to the source can fix. Vulnerable packages and alerts from an earlier commit of a pull
+request are left out. It then opens a **draft** pull request against the branch that
 was tested, from a branch named `security-fix/<commit>-<run>`. Nothing is merged.
 `THREATLINT_SCAN_MODEL` sets the model. While alerts stay open, every new commit starts another paid
 run, also when an earlier proposal still waits for its review. The same secret also turns on the

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Block a commit of this repository on its open critical, high and medium security alerts.
+Block a commit of this repository on its critical, high and medium security alerts and advisories.
 
 Usage (.github/workflows/security-gate.yml):
   python3 security_gate.py check                     wait for CodeQL, then judge the open alerts
@@ -14,11 +14,14 @@ analysis with an error, or a CodeQL run that did not finish in time is never a p
 GitHub's default CodeQL setup analyzes the head commit of a pull request under refs/pull/N/head; a
 CodeQL workflow would analyze the merge commit under refs/pull/N/merge. Either is accepted. CodeQL's
 alerts describe the last commit analyzed there, so a commit is judged only while it is that one. The
-alerts of both refs are read, because other tools upload theirs under refs/pull/N/merge.
+alerts of both refs are read, because the model reviews upload theirs under refs/pull/N/merge. The
+gate does not wait for those reviews, so an alert there can be from an earlier push: it blocks, and
+no fix is started for it.
 
-Dependabot alerts belong to the default branch. On a pull request the ones it fixes do not block it,
-and a vulnerable package that it adds does. An alert is fixed when the pull request removes a version
-with that advisory and no other version with it is left in the file.
+An empty list of Dependabot alerts proves nothing: GitHub can know an advisory and have no alert. So
+the gate also reads the advisories that GitHub lists for every package of the commit, on a pull
+request of its merge commit. Each one blocks unless a person dismissed its Dependabot alert. An open
+alert blocks too, except on a pull request whose merge commit no longer has what the alert is about.
 
 Anyone can read the log, the summary, the annotations and the outputs of a run, and GitHub shows an
 open alert only to people with write access. So what is printed here holds counts by severity and
@@ -71,10 +74,16 @@ AI_SCAN_HINT = (
     "although the code is fixed, close it on GitHub with the owner's yes."
 )
 
-ADDED = "Dependency review"
-ADDED_HINT = (
-    "Dependency review counts the package versions with a known vulnerability that this pull request "
-    "adds. They have no alert yet: look up the versions it changes on https://github.com/advisories."
+LISTED = "Dependency graph"
+LISTED_HINT = (
+    "Dependency graph counts the advisories that GitHub lists for the packages of this commit and that "
+    "have no open alert. To see them, run npm audit next to each npm lockfile, then update the "
+    "packages."
+)
+EARLIER_HINT = (
+    "Alerts from an earlier commit of this pull request: {}. The review that found them has not "
+    "reported on this commit. They block, and no fix is proposed for them. Run the gate again when "
+    "the review ends."
 )
 WHERE = (
     "Select an alert number for its rule and place, then fix the cause and push. The links open only "
@@ -326,7 +335,8 @@ def numbered(alert, kind, repository, server):
     return f"{server}/{repository}/security/{kind}/{alert['number']}"
 
 
-def code_alerts(api, repository, server, ref, results):
+def code_alerts(api, repository, server, ref, commit, results):
+    """The open alerts of a ref. One of an earlier merge commit is marked as earlier."""
     query = f"per_page=100&ref={quote(ref)}"
     found = api(f"repos/{repository}/code-scanning/alerts?{query}", pages=True)
     # The list holds closed alerts too, so results without any alert mean that it is incomplete.
@@ -339,31 +349,20 @@ def code_alerts(api, repository, server, ref, results):
             raise NotEvaluated("A code scanning alert has no rule.")
         if not is_open(alert, ref):
             continue
-        alerts.append(
-            {
-                "severity": rule_severity(rule),
-                "tool": text(field(alert, "tool", "name")),
-                "rule": text(rule.get("id")),
-                "description": text(rule.get("description"))[:300],
-                "file": text(field(alert, "most_recent_instance", "location", "path")),
-                "line": field(alert, "most_recent_instance", "location", "start_line"),
-                "message": text(field(alert, "most_recent_instance", "message", "text"))[:600],
-                "url": numbered(alert, "code-scanning", repository, server),
-            }
-        )
-    return alerts
-
-
-def dependency_alerts(api, repository, server):
-    """The open Dependabot alerts, each with what identifies it in a comparison of dependencies."""
-    alerts = []
-    for alert in api(f"repos/{repository}/dependabot/alerts?state=open&per_page=100", pages=True):
-        level = field(alert, "security_vulnerability", "severity")
-        package = text(field(alert, "dependency", "package", "name"))
-        advisory = text(field(alert, "security_advisory", "ghsa_id"))
-        manifest = text(field(alert, "dependency", "manifest_path"))
-        url = numbered(alert, "dependabot", repository, server)
-        alerts.append(((manifest, package, advisory), dependency(level, "Dependabot", url)))
+        item = {
+            "severity": rule_severity(rule),
+            "tool": text(field(alert, "tool", "name")),
+            "rule": text(rule.get("id")),
+            "description": text(rule.get("description"))[:300],
+            "file": text(field(alert, "most_recent_instance", "location", "path")),
+            "line": field(alert, "most_recent_instance", "location", "start_line"),
+            "message": text(field(alert, "most_recent_instance", "message", "text"))[:600],
+            "url": numbered(alert, "code-scanning", repository, server),
+        }
+        found_on = field(alert, "most_recent_instance", "commit_sha")
+        if ref.endswith("/merge") and found_on != commit:
+            item["earlier"] = True
+        alerts.append(item)
     return alerts
 
 
@@ -371,32 +370,63 @@ def dependency(level, tool, url=None):
     return {"severity": level if level in RANK else "medium", "tool": tool, "url": url}
 
 
-def compared(api, repository, base, head):
-    """The advisories that a commit adds and removes, by manifest, package and advisory."""
-    found = {"added": {}, "removed": {}}
-    changes = api(f"repos/{repository}/dependency-graph/compare/{base}...{head}", comparison=True)
-    for change in changes:
-        kind, manifest, package = (change.get(key) for key in ("change_type", "manifest", "name"))
-        if kind not in found or not isinstance(manifest, str) or not isinstance(package, str):
-            raise NotEvaluated("A changed dependency has no type, manifest or name.")
-        for item in listed(change.get("vulnerabilities"), "the advisories of a changed dependency"):
-            advisory = item.get("advisory_ghsa_id")
-            if not re.fullmatch(r"GHSA(-\w{4}){3}", text(advisory)):
-                raise NotEvaluated("An advisory of a changed dependency has no identifier.")
-            found[kind][manifest, package, advisory] = dependency(item.get("severity"), ADDED)
-    return found["added"], found["removed"]
+def dependency_alerts(api, repository, server):
+    """The open Dependabot alerts, and what a person dismissed, by manifest, package and advisory."""
+    opened, dismissed = [], set()
+    query = "state=open,dismissed&per_page=100"
+    for alert in api(f"repos/{repository}/dependabot/alerts?{query}", pages=True):
+        key = (
+            text(field(alert, "dependency", "manifest_path")),
+            text(field(alert, "dependency", "package", "name")),
+            text(field(alert, "security_advisory", "ghsa_id")),
+        )
+        # A rule or an app can dismiss an alert too. Only a person's decision counts.
+        by_a_person = field(alert, "dismissed_by", "type") == "User"
+        if alert.get("state") == "dismissed" and by_a_person:
+            dismissed.add(key)
+            continue
+        level = field(alert, "security_vulnerability", "severity")
+        url = numbered(alert, "dependabot", repository, server)
+        opened.append((key, dependency(level, "Dependabot", url)))
+    return opened, dismissed
 
 
-def dependency_changes(api, env, alerted):
-    """What a pull request brings in, and which of the advisories with an alert it ends."""
+def advisories(api, repository, commit):
+    """What GitHub lists for the packages of a commit, by manifest, package and advisory."""
+    found = {}
+    endpoint = f"repos/{repository}/dependency-graph/compare/{FIRST_COMMIT}...{commit}"
+    packages = api(endpoint, comparison=True)
+    if not packages:
+        raise NotEvaluated("GitHub lists no packages for this commit.")
+    for item in packages:
+        manifest, package = text(item.get("manifest")), text(item.get("name"))
+        if item.get("change_type") != "added" or not manifest or not package:
+            raise NotEvaluated("A package that GitHub lists has no type, manifest or name.")
+        for advisory in listed(item.get("vulnerabilities"), "the advisories of a package"):
+            identifier = text(advisory.get("advisory_ghsa_id"))
+            if not re.fullmatch(r"GHSA(-\w{4}){3}", identifier):
+                raise NotEvaluated("An advisory of a package has no identifier.")
+            found[manifest, package, identifier] = dependency(advisory.get("severity"), LISTED)
+    return found
+
+
+def judged_dependencies(api, env):
+    """The open alerts and the advisories without one, and how many alerts a pull request fixes."""
     repository = env["GITHUB_REPOSITORY"]
-    added, removed = compared(api, repository, env["BASE_SHA"], env["HEAD_SHA"])
-    ended = removed.keys() & alerted
-    if ended:
-        # A removed version says nothing about the others that the file locks. The merge commit has
-        # what the base branch will have.
-        ended -= compared(api, repository, FIRST_COMMIT, env["GITHUB_SHA"])[0].keys()
-    return [added[key] for key in added if key not in removed], ended
+    # On a pull request this is the merge commit: what the base branch would have.
+    present = advisories(api, repository, env["GITHUB_SHA"])
+    opened, dismissed = dependency_alerts(api, repository, env["GITHUB_SERVER_URL"])
+    fixed = set()
+    if env["EVENT_NAME"] == "pull_request":
+        fixed = {key for key, _ in opened if key not in present}
+    if fixed:
+        # GitHub lists no advisory for a range of versions. So an alert is fixed only when its advisory
+        # was listed before.
+        fixed &= advisories(api, repository, env["BASE_SHA"]).keys()
+    kept = [(key, item) for key, item in opened if key not in fixed]
+    settled = dismissed | {key for key, item in kept if item["severity"] in BLOCKING}
+    unalerted = [item for key, item in present.items() if key not in settled]
+    return [item for _, item in kept] + unalerted, len(opened) - len(kept)
 
 
 def judged_code_alerts(api, env, **timing):
@@ -407,11 +437,11 @@ def judged_code_alerts(api, env, **timing):
     analyzed, commit, results = wait_for_codeql(api, repository, refs, expected, **timing)
     found = {}
     # An alert that is open on either ref is open.
-    for ref, _ in refs:
+    for ref, tested in refs:
         count = results if ref == analyzed else 0
-        found.update(
-            (item["url"], item) for item in code_alerts(api, repository, server, ref, count)
-        )
+        for item in code_alerts(api, repository, server, ref, tested, count):
+            if item["url"] not in found or "earlier" not in item:
+                found[item["url"]] = item
     still_the_newest(api, repository, analyzed, commit, expected)
     return list(found.values())
 
@@ -424,17 +454,13 @@ def worst_first(found):
 def evaluate(api, env, **timing):
     """The blocking alerts of the commit under test, most severe first, and notes on the rest."""
     found = judged_code_alerts(api, env, **timing)
-    dependencies = dependency_alerts(api, env["GITHUB_REPOSITORY"], env["GITHUB_SERVER_URL"])
-    notes = []
-    if env["EVENT_NAME"] == "pull_request":
-        new, ended = dependency_changes(api, env, {key for key, _ in dependencies})
-        kept = [(key, item) for key, item in dependencies if key not in ended]
-        if len(kept) < len(dependencies):
-            count = len(dependencies) - len(kept)
-            notes.append(f"Open Dependabot alerts that this pull request fixes: {count}.")
-        found, dependencies = found + new, kept
-    blocking = worst_first(found + [item for _, item in dependencies])
-    for tool, hint in ((AI_SCAN, AI_SCAN_HINT), (ADDED, ADDED_HINT)):
+    dependencies, fixed = judged_dependencies(api, env)
+    blocking = worst_first(found + dependencies)
+    notes = [f"Open Dependabot alerts that this pull request fixes: {fixed}."] if fixed else []
+    earlier = sum("earlier" in item for item in blocking)
+    if earlier:
+        notes.append(EARLIER_HINT.format(earlier))
+    for tool, hint in ((AI_SCAN, AI_SCAN_HINT), (LISTED, LISTED_HINT)):
         if any(item["tool"] == tool for item in blocking):
             notes.append(hint)
     return blocking, notes
@@ -455,8 +481,9 @@ def for_the_fix(blocking):
     """The first findings a source change can fix, as JSON, as many as one run takes, or nothing."""
     chosen, content = [], ""
     for item in blocking:
+        # A fix is public and costs money, and this commit may already have fixed an earlier alert.
         # Manifests, workflows and the like are refused in a patch; Dependabot updates packages.
-        if not item.get("file") or protected(item["file"]):
+        if "earlier" in item or not item.get("file") or protected(item["file"]):
             continue
         # One field to a line: the model's Read tool can cut a long line.
         longer = json.dumps([*chosen, item], indent=1)
@@ -478,7 +505,7 @@ def fixing(api, env, blocking):
         return "This run proposes no fix.", False
     findings = for_the_fix(blocking)
     if not findings:
-        return "No fix is proposed: none of these is fixed by a change to the source.", False
+        return "No fix is proposed: no alert of this commit is fixed by a source change.", False
     branch = f"security-fix/{(env.get('HEAD_SHA') or env['GITHUB_SHA'])[:12]}-"
     try:
         tried = api(f"repos/{env['GITHUB_REPOSITORY']}/git/matching-refs/heads/{branch}")
@@ -511,8 +538,9 @@ def write_findings(env, output, api=github, **timing):
 
 def summary(title, lines):
     covered = (
-        "Read: open code scanning alerts and open Dependabot alerts. Not covered: secret scanning "
-        "alerts, which the workflow's token cannot read. Push protection stops new secrets."
+        "Read: open code scanning alerts, open Dependabot alerts and the advisories that GitHub lists "
+        "for the packages. Not covered: secret scanning alerts, which the workflow's token cannot "
+        "read. Push protection stops new secrets."
     )
     return "\n".join([f"## Security gate: {title}", "", *lines, "", covered, ""])
 
@@ -525,8 +553,9 @@ def check(env, api=github, **timing):
         print(f"::error::Security gate not evaluated: {command(error)}")
         return NOT_EVALUATED, summary("not evaluated", [markdown(error, 600)]), False
     if not blocking:
-        print("No open critical, high or medium alert.")
-        return PASSED, summary("passed", ["No open critical, high or medium alert.", *notes]), False
+        clear = "No critical, high or medium alert or advisory."
+        print(clear)
+        return PASSED, summary("passed", [clear, *notes]), False
     counts = Counter(item["severity"] for item in blocking)
     total = ", ".join(f"{counts[level]} {level}" for level in BLOCKING if counts[level]) + "."
     print(f"::error::Security gate blocked: {total}")

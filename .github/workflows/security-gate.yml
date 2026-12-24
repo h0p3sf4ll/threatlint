@@ -1,8 +1,9 @@
 name: Security gate
 
-# Fails while a critical, high or medium code scanning or Dependabot alert is open on the commit, or
-# while that cannot be read (.github/scripts/security_gate.py). Then, with the ANTHROPIC_API_KEY
-# secret, Claude Code proposes a fix as a draft pull request. docs/github-actions.md describes it.
+# Fails while a critical, high or medium code scanning or Dependabot alert is open on the commit,
+# while GitHub lists such an advisory for one of its packages, or while that cannot be read
+# (.github/scripts/security_gate.py). Then, with the ANTHROPIC_API_KEY secret, Claude Code proposes
+# a fix as a draft pull request. docs/github-actions.md describes it.
 #
 # Logs, summaries, annotations, outputs and artifacts of this repository are public, and its open
 # alerts are not: a run publishes counts and alert numbers, and no detail of an alert. Only the

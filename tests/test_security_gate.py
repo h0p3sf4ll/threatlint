@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GATE = load("security_gate", ROOT / ".github" / "scripts" / "security_gate.py")
 
 HEAD, MERGE, OLD, NEWER = "a" * 40, "b" * 40, "c" * 40, "e" * 40
-ADVISORY = "GHSA-aaaa-bbbb-cccc"
+ADVISORY, OTHER = "GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff"
 MAIN, PR_HEAD, PR_MERGE = "refs/heads/main", "refs/pull/7/head", "refs/pull/7/merge"
 PUSH = {
     "GITHUB_REPOSITORY": "fixture/repo",
@@ -49,53 +49,72 @@ def analysis(category, commit=HEAD, error="", results=0):
 
 
 def code_alert(number=1, level="high", severity="error", state="open", ref=MAIN, **changes):
+    commit = changes.pop("commit", MERGE if ref == PR_MERGE else HEAD)
     location = {"path": changes.pop("path", "src/app.py"), "start_line": 12}
     return {
         "number": number,
         "state": state,
         "tool": {"name": changes.pop("tool", "CodeQL")},
         "rule": {"id": "py/rule", "security_severity_level": level, "severity": severity},
-        "most_recent_instance": {"ref": ref, "state": state, "location": location},
+        "most_recent_instance": {
+            "ref": ref,
+            "state": state,
+            "commit_sha": commit,
+            "location": location,
+        },
         **changes,
     }
 
 
-def dependency_alert(level="high", number=4):
+def dependency_alert(level="high", number=4, **changes):
     return {
         "number": number,
+        "state": "open",
         "dependency": {"package": {"name": "left-pad"}, "manifest_path": "web/package-lock.json"},
         "security_advisory": {"ghsa_id": ADVISORY},
         "security_vulnerability": {"severity": level},
-    }
-
-
-def dependency_change(kind, advisory=ADVISORY, severity="high", **changes):
-    """One entry of GitHub's comparison of the dependencies of two commits."""
-    advisories = [{"advisory_ghsa_id": advisory, "severity": severity}]
-    return {
-        "change_type": kind,
-        "manifest": "web/package-lock.json",
-        "name": "left-pad",
-        "vulnerabilities": advisories,
         **changes,
     }
+
+
+def dismissed_alert(by="User", **changes):
+    return dependency_alert(state="dismissed", dismissed_by=by and {"type": by}, **changes)
+
+
+def package(*advisories, severity="high", **changes):
+    """One package of a commit, as GitHub's comparison with the first commit lists it."""
+    return {
+        "change_type": "added",
+        "manifest": "web/package-lock.json",
+        "name": "left-pad",
+        "vulnerabilities": [
+            {"advisory_ghsa_id": advisory, "severity": severity} for advisory in advisories
+        ],
+        **changes,
+    }
+
+
+CLEAN = (package(),)
 
 
 class GitHub:
     """
     Answers by kind and ref. A list of lists of analyses is given out one poll at a time, and a
-    dictionary of alerts by ref. Left is what a comparison with the first commit lists.
+    dictionary of alerts by ref. Packages are those of the commit under test, and base those of the
+    base branch of a pull request.
     """
 
-    def __init__(self, analyses, alerts=(), dependencies=(), branches=(), changes=(), left=None):
+    def __init__(
+        self, analyses, alerts=(), dependencies=(), branches=(), packages=CLEAN, base=CLEAN
+    ):
         self.analyses = {ref: list(polls) for ref, polls in analyses.items()}
         self.answers = {
             "code-scanning/alerts": alerts,
             "dependabot/alerts": dependencies,
             "git/matching-refs": branches,
-            "dependency-graph/compare": changes,
+            "dependency-graph/compare": packages,
         }
-        self.left = changes if left is None else left
+        self.base = base
         self.asked = []
         self.now = 0
 
@@ -108,8 +127,8 @@ class GitHub:
             return polls.pop(0) if len(polls) > 1 else polls[0]
         answer = self.answers[kind]
         assert comparison is (kind == "dependency-graph/compare")
-        if comparison and f"/{GATE.FIRST_COMMIT}..." in path:
-            answer = [item for item in self.left if item["change_type"] == "added"]
+        if comparison and path.endswith(f"/{GATE.FIRST_COMMIT}...{OLD}"):
+            answer = self.base
         if isinstance(answer, dict):
             answer = answer.get(query.split("ref=")[1], ())
         if isinstance(answer, Exception):
@@ -279,65 +298,127 @@ def test_given_a_newer_commit_was_analyzed_when_the_alerts_were_read_then_they_j
     assert "A newer commit of refs/heads/main was analyzed" in rendered(report)
 
 
+ALERT, ADVISORIES = "| high | Dependabot | 1 | [4]", "| {} | Dependency graph | {} |"
+
+
+def dependency_rows(report):
+    return re.findall(r"(?m)^(\| \w+ \| Depend(?:abot|ency graph) \| \d+ \|(?: \[\d+\])?)", report)
+
+
+@pytest.mark.parametrize("env,commit", [(PUSH, HEAD), (PULL_REQUEST, MERGE)], ids=["push", "pull"])
 @pytest.mark.parametrize(
-    "changes,blocking",
+    "packages,alerts,blocking",
     [
-        # Only main's own alert is left when the pull request does not touch the package.
-        ([], ["| high | Dependabot | 1 | [4]"]),
-        ([dependency_change("removed")], []),
-        # An update from one affected version to another fixes nothing.
-        (
-            [dependency_change("removed"), dependency_change("added")],
-            ["| high | Dependabot | 1 | [4]"],
+        # GitHub can list an advisory and have no alert for it.
+        ([package(ADVISORY, severity="critical")], [], [ADVISORIES.format("critical", 1)]),
+        ([package(ADVISORY)], [], [ADVISORIES.format("high", 1)]),
+        ([package(ADVISORY, severity="moderate")], [], [ADVISORIES.format("medium", 1)]),
+        ([package(ADVISORY, severity=None)], [], [ADVISORIES.format("medium", 1)]),
+        ([package(ADVISORY, severity="low")], [], []),
+        # Two versions of one package, and two advisories of one version.
+        ([package(ADVISORY), package(ADVISORY)], [], [ADVISORIES.format("high", 1)]),
+        ([package(ADVISORY, OTHER)], [], [ADVISORIES.format("high", 2)]),
+        ([package(ADVISORY)], [dependency_alert()], [ALERT]),
+        # Only an alert that blocks stands for its advisory.
+        ([package(ADVISORY)], [dependency_alert("low")], [ADVISORIES.format("high", 1)]),
+        ([package(ADVISORY)], [dismissed_alert()], []),
+        ([package(ADVISORY)], [dismissed_alert(), dependency_alert()], [ALERT]),
+        # A rule, an app or nobody dismissed it.
+        ([package(ADVISORY)], [dismissed_alert(by="Bot")], [ALERT]),
+        ([package(ADVISORY)], [dismissed_alert(by=None)], [ALERT]),
+        ([package(ADVISORY)], [dependency_alert(state="auto_dismissed")], [ALERT]),
+        # Somebody dismissed another advisory, package or file.
+        *(
+            ([package(*listed, **changes)], [dismissed_alert()], [ADVISORIES.format("high", 1)])
+            for listed, changes in (
+                ([OTHER], {}),
+                ([ADVISORY], {"name": "right-pad"}),
+                ([ADVISORY], {"manifest": "docs-site/package-lock.json"}),
+            )
         ),
-        (
-            [dependency_change("removed", manifest="package-lock.json")],
-            ["| high | Dependabot | 1 | [4]"],
-        ),
-        (
-            [
-                dependency_change("removed"),
-                dependency_change("added", "GHSA-dddd-eeee-ffff", "moderate"),
-                dependency_change("added", "GHSA-gggg-hhhh-jjjj", "low"),
-            ],
-            ["| medium | Dependency review | 1 |"],
-        ),
-        ([dependency_change("removed"), dependency_change("added", vulnerabilities=[])], []),
     ],
-    ids=["untouched", "fixed", "still-affected", "other-manifest", "adds-another", "clean-update"],
+)
+def test_given_the_packages_of_a_commit_when_judged_then_each_advisory_blocks_once_or_was_dismissed(
+    env, commit, packages, alerts, blocking
+):
+    api = (ready if env is PUSH else pulled)(dependencies=alerts, packages=packages)
+
+    code, report, fix = check(api, env)
+
+    # Dependabot updates a package: a patch that touches a lockfile is refused.
+    assert (code, fix) == (GATE.BLOCKED if blocking else GATE.PASSED, False)
+    assert dependency_rows(report) == blocking
+    assert ("run npm audit" in report) is ("Dependency graph |" in "".join(blocking))
+    comparison = f"repos/fixture/repo/dependency-graph/compare/{GATE.FIRST_COMMIT}...{commit}"
+    assert (comparison, True) in api.asked
+    alerts_asked = "repos/fixture/repo/dependabot/alerts?state=open,dismissed&per_page=100"
+    assert (alerts_asked, True) in api.asked
+
+
+@pytest.mark.parametrize(
+    "packages,base,blocking",
+    [
+        # The merge commit has a clean version, or does not have the package.
+        ([package()], [package(ADVISORY)], []),
+        ([package(name="other")], [package(ADVISORY)], []),
+        # A lockfile can hold several versions of a package: one of them is left.
+        ([package(), package(ADVISORY)], [package(ADVISORY)], [ALERT]),
+        ([package(OTHER)], [package(ADVISORY)], [ADVISORIES.format("high", 1)]),
+        # GitHub never lists the advisories of a range of versions, so nothing says that it is fixed.
+        ([package()], [package()], [ALERT]),
+    ],
+    ids=["updated", "removed", "one-version-left", "adds-another", "range"],
 )
 def test_given_an_open_dependabot_alert_when_a_pull_request_is_judged_then_only_its_fix_passes(
-    changes, blocking
+    packages, base, blocking
 ):
-    api = pulled(dependencies=[dependency_alert()], changes=changes)
-
-    code, report, fix = check(api, PULL_REQUEST)
-
-    assert (code, fix) == (GATE.BLOCKED if blocking else GATE.PASSED, False)
-    assert re.findall(r"(?m)^(\| (?:high|medium) \|.*? \| \d+ \|(?: \[\d+\])?)", report) == blocking
-    assert ("this pull request fixes: 1" in report) is ("[4]" not in "".join(blocking))
-    assert ("They have no alert yet" in report) is ("Dependency review" in "".join(blocking))
-    compared = f"repos/fixture/repo/dependency-graph/compare/{OLD}...{HEAD}"
-    assert (compared, True) in api.asked
-
-
-def test_given_another_vulnerable_version_stays_when_one_is_removed_then_all_its_alerts_block():
-    # A lockfile can hold several versions of a package, and one advisory several ranges of them. The
-    # comparison of the pull request lists the removed version only.
-    api = pulled(
-        dependencies=[dependency_alert(), dependency_alert(number=5)],
-        changes=[dependency_change("removed")],
-        left=[dependency_change("added")],
-    )
+    api = pulled(dependencies=[dependency_alert()], packages=packages, base=base)
 
     code, report, _ = check(api, PULL_REQUEST)
 
-    assert code == GATE.BLOCKED
-    assert "| high | Dependabot | 2 | [4](" in report
-    assert "this pull request fixes" not in report
-    # What is left is read where the pull request is merged with its base.
-    compared = f"repos/fixture/repo/dependency-graph/compare/{GATE.FIRST_COMMIT}...{MERGE}"
-    assert (compared, True) in api.asked
+    assert code == (GATE.BLOCKED if blocking else GATE.PASSED)
+    assert dependency_rows(report) == blocking
+    assert ("this pull request fixes: 1" in report) is (ALERT not in blocking)
+
+
+@pytest.mark.parametrize(
+    "alerts,earlier,handed",
+    [
+        ({PR_MERGE: [code_alert(ref=PR_MERGE, commit=NEWER)]}, 1, []),
+        ({PR_MERGE: [code_alert(ref=PR_MERGE, commit=None)]}, 1, []),
+        ({PR_MERGE: [code_alert(ref=PR_MERGE)]}, 0, [1]),
+        # The head commit has it too, so it is about this commit.
+        (
+            {PR_HEAD: [code_alert(ref=PR_HEAD)], PR_MERGE: [code_alert(ref=PR_MERGE, commit=OLD)]},
+            0,
+            [1],
+        ),
+        (
+            {
+                PR_HEAD: [code_alert(2, "medium", ref=PR_HEAD)],
+                PR_MERGE: [code_alert(ref=PR_MERGE, commit=OLD)],
+            },
+            1,
+            [2],
+        ),
+        ({PR_MERGE: [code_alert(ref=PR_MERGE, commit=OLD, level="low")]}, 0, None),
+    ],
+    ids=["earlier", "unknown", "current", "on-both", "mixed", "low"],
+)
+def test_given_an_alert_of_an_earlier_push_when_judged_then_it_blocks_and_starts_no_fix(
+    tmp_path, alerts, earlier, handed
+):
+    file = tmp_path / "findings.json"
+
+    code, report, fix = check(pulled(alerts), PULL_REQUEST)
+    GATE.write_findings(PULL_REQUEST, file, pulled(alerts))
+
+    assert (code, fix) == (GATE.PASSED if handed is None else GATE.BLOCKED, bool(handed))
+    note = f"Alerts from an earlier commit of this pull request: {earlier}."
+    assert (note in report) is bool(earlier)
+    assert ("Run the gate again when the review ends" in report) is bool(earlier)
+    found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else []
+    assert [int(item["url"].rpartition("/")[2]) for item in found] == (handed or [])
 
 
 @pytest.mark.parametrize("tool", ["AI Scan", "CodeQL"])
@@ -365,14 +446,20 @@ BASE = analysis("python", OLD)
         (ready([{"number": 1, "state": "open"}]), "has no rule", PUSH),
         (ready([code_alert(number="1")]), "has no number", PUSH),
         (ready([code_alert(number=True)]), "has no number", PUSH),
-        (pulled(changes=REFUSED), "gave no answer", PULL_REQUEST),
+        (ready(dependencies=[dependency_alert(number=None)]), "has no number", PUSH),
+        (ready(packages=REFUSED), "gave no answer", PUSH),
+        (pulled(packages=REFUSED), "gave no answer", PULL_REQUEST),
+        (pulled(dependencies=[dependency_alert()], base=REFUSED), "gave no answer", PULL_REQUEST),
+        # This repository has packages, so an empty list is no answer.
+        (ready(packages=[]), "lists no packages", PUSH),
         *(
-            (pulled(changes=[change]), reason, PULL_REQUEST)
-            for change, reason in (
-                (dependency_change("moved"), "no type, manifest or name"),
-                (dependency_change("added", name=None), "no type, manifest or name"),
-                (dependency_change("added", vulnerabilities=None), "not a list of records"),
-                (dependency_change("added", "x](y)"), "no identifier"),
+            (ready(packages=[package(), item]), reason, PUSH)
+            for item, reason in (
+                (package(change_type="moved"), "no type, manifest or name"),
+                (package(name=None), "no type, manifest or name"),
+                (package(manifest=""), "no type, manifest or name"),
+                (package(vulnerabilities=None), "not a list of records"),
+                (package("x](y)"), "no identifier"),
             )
         ),
     ],
@@ -561,7 +648,7 @@ def test_given_open_alerts_when_the_command_line_judges_and_reads_them_then_only
     api = (ready if env is PUSH else pulled)(
         [detailed_alert(ref=ref)],
         [dependency_alert()],
-        changes=[dependency_change("added", "GHSA-dddd-eeee-ffff")],
+        packages=[package(OTHER)],
     )
     file = tmp_path / "findings.json"
 
@@ -621,7 +708,12 @@ def test_given_the_commit_cannot_be_read_again_when_findings_are_asked_for_then_
         ("no-key", {}, (), "add the Actions secret ANTHROPIC_API_KEY"),
         ("off", {}, (), "This run proposes no fix"),
         ("", {}, (), "This run proposes no fix"),
-        ("on", {"path": ".github/workflows/x.yml"}, (), "none of these is fixed by a change"),
+        (
+            "on",
+            {"path": ".github/workflows/x.yml"},
+            (),
+            "no alert of this commit is fixed by a source change",
+        ),
         ("on", {}, [{"ref": "refs/heads/security-fix/x"}], "has a security-fix/ branch already"),
         ("on", {}, REFUSED, "GitHub gave no answer"),
     ],

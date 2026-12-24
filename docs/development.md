@@ -2424,17 +2424,19 @@ screenshots. Passing DOM tests is not a successful browser capture.
 ## Get past the security gate
 
 The **Security gate** check fails for a pull request into `main` and for a push to `main` while a
-critical, high or medium code scanning or Dependabot alert is open, or while the gate cannot tell,
-and no desktop release is built then. The **Semgrep source scan** check fails on any finding. The
-gate's summary counts the alerts and links to each one. The run is public, so the rule and the place
-are only on GitHub's alert page, which needs write access. Do not copy them into a pull request, an
-issue or a commit message while the alert is open.
+critical, high or medium code scanning or Dependabot alert is open, while GitHub lists such an
+advisory for a package, or while the gate cannot tell, and no desktop release is built then. The
+**Semgrep source scan** check fails on any finding. The gate's summary counts the alerts and links
+to each one. The run is public, so the rule and the place are only on GitHub's alert page, which
+needs write access. Do not copy them into a pull request, an issue or a commit message while the
+alert is open.
 
-Fix the cause and push. If the alert is wrong, ask the owner: only with the owner's yes is it
-dismissed on GitHub, with the reason. A comment that silences the scanner is not a fix. When the
-Anthropic key is set, Claude Code proposes a fix as a draft pull request, which is public; read it
-like any other change, then approve its checks. An alert of GitHub's AI Scan can stay open after a
-correct fix: start an AI Scan on `main`, or close it with the owner's yes.
+Fix the cause and push. For a vulnerable package, run `npm audit` in `web` and in `docs-site` and
+update it. If the alert is wrong, ask the owner: only with the owner's yes is it dismissed on
+GitHub, with the reason. A comment that silences the scanner is not a fix. When the Anthropic key is
+set, Claude Code proposes a fix as a draft pull request, which is public; read it like any other
+change, then approve its checks. An alert of GitHub's AI Scan can stay open after a correct fix:
+start an AI Scan on `main`, or close it with the owner's yes.
 [The security gate](github-actions.md#the-security-gate-of-the-threatlint-repository) says what is
 not covered, how to turn the fixing on, and how to fix a sensitive finding privately.
 
