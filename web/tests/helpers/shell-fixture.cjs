@@ -284,6 +284,7 @@ async function bootShell(options = {}) {
   const requests = [];
   const sockets = [];
   const timers = [];
+  const intervals = [];
   const replaced = [];
   const errors = [];
   const confirmations = [];
@@ -374,6 +375,7 @@ async function bootShell(options = {}) {
       return socket;
     },
     setTimeout: (callback, delay) => timers.push({ callback, delay }),
+    setInterval: (callback, delay) => intervals.push({ callback, delay }),
     clearTimeout() {},
     requestAnimationFrame: callback => frames.push(callback),
     location,
@@ -426,6 +428,7 @@ async function bootShell(options = {}) {
     requests,
     sockets,
     timers,
+    intervals,
     replaced,
     errors,
     confirmations,

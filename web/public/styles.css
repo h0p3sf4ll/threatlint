@@ -8249,6 +8249,26 @@
 .report-shared-note {
   margin-top: 8px;
 }
+.report-shared-note + .button {
+  margin-top: 8px;
+}
+.library-decision:not(:empty) {
+  margin-top: 6px;
+}
+.decision-history {
+  margin: 10px 0;
+}
+.decision-list {
+  display: grid;
+  gap: 12px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.decision-list pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 740px) {
   .library-report {
     flex-wrap: wrap;

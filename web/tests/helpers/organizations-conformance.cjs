@@ -1,9 +1,10 @@
 'use strict';
 
 /**
- * The contract of 0004 and 0005 as the desktop's clients meet it over HTTP, as one list of cases that
+ * The contract of 0004 to 0006 as the desktop's clients meet it over HTTP, as one list of cases that
  * runs against two projects: the one in memory (helpers/supabase-orgs-fake.cjs with
- * helpers/supabase-orgs-data-fake.cjs and helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
+ * helpers/supabase-orgs-data-fake.cjs, helpers/supabase-orgs-decisions-fake.cjs and
+ * helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
  * helpers/supabase-pg.cjs, when there is a database. The fakes are what the other organization tests
  * trust; this list keeps them honest.
  *
@@ -53,7 +54,7 @@ const {
 const { BOB_GITHUB, CAROL_GITHUB } = require('./supabase-orgs-fake.cjs');
 const { startOrganizationsLibrary } = require('./supabase-orgs-library-fake.cjs');
 const { supabaseProject, addIdentity, SKIP, BUCKET } = require('./supabase-pg.cjs');
-const { publishedReport } = require('./library-conformance.cjs');
+const { publishedReport, finding } = require('./library-conformance.cjs');
 
 /** In nobody's organization, unless a case says so. */
 const DAVE = Object.freeze({
@@ -301,6 +302,7 @@ async function memorySide(t) {
         events: project.events,
         integrations: rowsOf(project.integrations),
         settings: project.organizationSettings,
+        decisions: project.decisions,
         reports: reports.map(({ versions: _versions, ...row }) => row),
         versions: reports.flatMap(row => [...row.versions]),
         objects: [...project.objects].map(([name, { bytes, ...row }]) => [
@@ -324,6 +326,7 @@ async function memorySide(t) {
       events: project.events.length,
       integrations: project.integrations.size,
       settings: project.organizationSettings.length,
+      decisions: project.decisions.length,
       reports: project.reports.size,
       versions: rowsOf(project.reports).reduce((sum, row) => sum + row.versions.size, 0),
       objects: project.objects.size,
@@ -333,7 +336,7 @@ async function memorySide(t) {
 
 async function postgresSide(t) {
   const project = await supabaseProject(t, {
-    migrations: ['0001', '0002', '0003', '0004', '0005'],
+    migrations: ['0001', '0002', '0003', '0004', '0005', '0006'],
     people: PEOPLE,
   });
   const { db } = project;
@@ -443,6 +446,7 @@ async function postgresSide(t) {
           (SELECT count(*) FROM threatlint_private.events) AS events,
           (SELECT count(*) FROM threatlint_private.integrations) AS integrations,
           (SELECT count(*) FROM threatlint_private.organization_settings) AS settings,
+          (SELECT count(*) FROM threatlint_private.finding_decisions) AS decisions,
           (SELECT count(*) FROM public.threatlint_reports) AS reports,
           (SELECT count(*) FROM public.threatlint_report_versions) AS versions,
           (SELECT count(*) FROM storage.objects) AS objects) c`)
@@ -554,7 +558,35 @@ const DATA_CALLS = Object.freeze({
   organization_settings: {},
   set_setting: { p_name: 'report_footer', p_value: 'Acme', p_from: null },
 });
-const EVERY_CALL = Object.freeze({ ...ORGANIZATION_CALLS, ...LIBRARY_CALLS, ...DATA_CALLS });
+/** Evidence as threatlint_record_decision takes it: verified, unless a case says otherwise. */
+const evidence = (more = {}) => ({
+  ...{ path: 'src/pay.js', line: 12, reference: '', quote: 'authorize(user)', kind: 'code' },
+  ...{ verified: true, method: 'read the source', refutes: null, ...more },
+});
+/** A decision that stands for a finding nobody decided yet. */
+const decision = (more = {}) => ({
+  disposition: 'TRUE POSITIVE',
+  reason: 'The caller is never checked.',
+  safeBehavior: '',
+  evidence: [evidence()],
+  basis: [{ claim: 'No check runs first.', evidence: [{ decision: null, position: 0 }] }],
+  ...more,
+});
+/** The functions of 0006. */
+const DECISION_CALLS = Object.freeze({
+  decisions: {},
+  report_decisions: { p_report: 'nobodys' },
+  record_decision: {
+    p_findings: [{ report: 'nobodys', version: 'a', position: 0, from: null }],
+    p_decision: decision(),
+  },
+});
+const EVERY_CALL = Object.freeze({
+  ...ORGANIZATION_CALLS,
+  ...LIBRARY_CALLS,
+  ...DATA_CALLS,
+  ...DECISION_CALLS,
+});
 const ADMINISTRATORS_ONLY = [
   ...['delete_organization', 'add_member', 'invite', 'revoke_invitation', 'set_role'],
   ...['remove_member', 'save_integration', 'remove_integration', 'set_default_integration'],
@@ -2160,6 +2192,233 @@ given(
     refused(await octocat.rpc('use_integration', { ...row, p_purpose: 'review' }), 'suspended');
     await octocat.ask('integrations', place);
     await alice.ask('remove_integration', row);
+  },
+);
+
+// ── The cases: decisions ─────────────────────────────────────────────────────
+
+/** What a decision is recorded about: finding `position` of the report, last decided by `from`. */
+const about = (published, position = 0, from = null) => ({
+  ...{ report: published.id, version: published.version },
+  ...{ position, from },
+});
+/** The disposition of each decided finding of the organization, as '<report> <position>': text. */
+const decided = answer =>
+  Object.fromEntries(
+    answer.reports.flatMap(({ id, findings }) =>
+      findings.map(({ position, disposition }) => [`${id} ${position}`, disposition]),
+    ),
+  );
+
+given(
+  'a finding of a member’s report, when others decide it one after the other, then every member reads the same newest decision and its history, a decision from an older one is refused, and a closed one changes only with new evidence',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    const place = { p_org: acme.id };
+    const first = report('r-1');
+    const second = report('r-2');
+    for (const each of [first, second])
+      assert.equal((await octocat.publish(acme, each)).status, 200);
+    const record = (actor, findings, more) =>
+      actor.rpc('record_decision', { ...place, p_findings: findings, p_decision: decision(more) });
+    const read = actor => actor.ask('report_decisions', { ...place, p_report: 'r-1' });
+
+    assert.deepEqual(await carol.ask('decisions', place), { change: 0, reports: [], next: null });
+    assert.deepEqual((await read(carol)).decisions, []);
+    assert.equal(await carol.ask('report_decisions', { ...place, p_report: 'nobodys' }), null);
+
+    const one = await record(alice, [about(first)]);
+    assert.equal(one.status, 200, JSON.stringify(one.body));
+    assert.deepEqual(one.body.by, { githubId: 1000001, login: 'alice-acme' });
+    const stale = await record(octocat, [about(first)]);
+    refused(stale, 'conflict');
+    assert.match(stale.body.message, /@alice-acme decided this after you opened it$/);
+    refused(await record(carol, [about(first, 0, one.body.id)]), 'forbidden');
+
+    // Closed on the evidence of the first decision and some of its own.
+    const closing = {
+      disposition: 'FALSE POSITIVE',
+      safeBehavior: 'The router checks the caller.',
+      evidence: [evidence({ path: 'src/router.js' }), evidence({ verified: false, quote: '' })],
+      basis: [
+        {
+          claim: 'The router checks first.',
+          evidence: [
+            { decision: null, position: 0 },
+            { decision: one.body.id, position: 0 },
+          ],
+        },
+      ],
+    };
+    const two = await record(octocat, [about(first, 0, one.body.id)], closing);
+    assert.equal(two.status, 200, JSON.stringify(two.body));
+    const newest = two.body.id;
+    const refutes = { decision: newest, position: 0 };
+    const reopen = more => record(alice, [about(first, 0, newest)], { evidence: [evidence(more)] });
+    for (const more of [
+      { path: 'src/other.js' },
+      { path: 'src/other.js', refutes: { decision: one.body.id, position: 0 } },
+      { path: 'src/router.js', refutes, method: 'read it again' },
+      { path: 'src/other.js', refutes: { decision: newest, position: 1 } },
+      { path: 'src/other.js', refutes: { decision: 99, position: 0 } },
+    ])
+      refused(await reopen(more), 'invalid');
+    const three = await reopen({ path: 'src/legacy.js', refutes });
+    assert.equal(three.status, 200, JSON.stringify(three.body));
+    const history = await read(carol);
+    assert.deepEqual(history.findings, [
+      {
+        ...{ position: 0, findingId: 'AR-001', title: history.findings[0].title },
+        ...{ fingerprint: history.findings[0].fingerprint, alike: 1 },
+        decisions: [one.body.id, newest, three.body.id],
+      },
+    ]);
+    assert.deepEqual(
+      history.decisions.map(each => each.disposition),
+      ['TRUE POSITIVE', 'FALSE POSITIVE', 'TRUE POSITIVE'],
+    );
+    assert.deepEqual(await read(octocat), history);
+
+    const { position, findingId, fingerprint } = history.findings[0];
+    const { id: decidedLast, disposition, by, at } = three.body;
+    assert.deepEqual((await carol.ask('decisions', place)).reports[0].findings, [
+      { position, findingId, fingerprint, decision: decidedLast, disposition, by, at },
+    ]);
+
+    // The same words in another report are another finding.
+    assert.deepEqual(decided(await carol.ask('decisions', place)), { 'r-1 0': 'TRUE POSITIVE' });
+    const fixed = { disposition: 'REMEDIATED' };
+    const both = [about(second, 1), about(second)];
+    refused(await record(alice, both, fixed), 'invalid');
+    const proof = { ...fixed, evidence: [evidence({ kind: 'remediation' })] };
+    assert.equal((await record(alice, both, proof)).status, 200);
+    refused(await record(alice, [about(first, 1), about(second)], proof), 'conflict');
+    assert.deepEqual(decided(await octocat.ask('decisions', place)), {
+      'r-1 0': 'TRUE POSITIVE',
+      'r-2 0': 'REMEDIATED',
+      'r-2 1': 'REMEDIATED',
+    });
+    assert.equal((await carol.ask('organization_state', place)).changes.decisions, 4);
+  },
+);
+
+given(
+  'decided findings, when the report is published again, then only a finding that says exactly the same keeps its decision, wherever it stands now, and a deleted report has none',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const same = finding('AR-001');
+    const old = report('r-1', {
+      findings: [same, finding('AR-002'), finding('AR-003'), finding('AR-004')],
+    });
+    assert.equal((await octocat.publish(acme, old)).status, 200);
+    const record = (published, position, from) =>
+      alice.rpc('record_decision', {
+        ...place,
+        p_findings: [about(published, position, from)],
+        p_decision: decision(),
+      });
+    for (const position of [0, 1, 2, 3]) assert.equal((await record(old, position)).status, 200);
+    const next = report('r-1', {
+      findings: [
+        finding('AR-002', { severity: 'CRITICAL' }),
+        finding('AR-003', { body: 'It says something else now.' }),
+        same,
+        same,
+        finding('AR-005'),
+        finding('AR-001', { body: 'It looks like the first one.' }),
+      ],
+    });
+    assert.equal((await octocat.publish(acme, next)).status, 200);
+    assert.deepEqual(decided(await octocat.ask('decisions', place)), {
+      'r-1 2': 'TRUE POSITIVE',
+      'r-1 3': 'TRUE POSITIVE',
+    });
+    const histories = async () =>
+      (await octocat.ask('report_decisions', { ...place, p_report: 'r-1' })).findings.map(
+        ({ position, alike, decisions }) => [position, alike, decisions],
+      );
+    assert.deepEqual(await histories(), [
+      [2, 3, [1]],
+      [3, 3, [1]],
+    ]);
+    const late = await record(old, 1, 2);
+    refused(late, 'conflict');
+    assert.match(late.body.message, /this report was published again after you opened it$/);
+    refused(await record(next, 0, 2), 'conflict');
+    refused(await record(next, 9), 'not_found');
+    // One that only looks the same has its own decisions; two that say the same share theirs.
+    refused(await record(next, 5, 1), 'conflict');
+    const { id: other } = (await record(next, 5)).body;
+    const { id: newest } = (await record(next, 2, 1)).body;
+    assert.deepEqual(await histories(), [
+      [2, 3, [1, newest]],
+      [3, 3, [1, newest]],
+      [5, 3, [other]],
+    ]);
+    await octocat.ask('delete_report', { ...place, p_id: 'r-1' });
+    assert.deepEqual((await octocat.ask('decisions', place)).reports, []);
+    assert.equal(await octocat.ask('report_decisions', { ...place, p_report: 'r-1' }), null);
+    refused(await record(next, 0), 'not_found');
+  },
+);
+
+given(
+  'decisions that are not as they must be, more than a limit allows, or in a suspended organization, when they are recorded, then each is refused and nothing is kept',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const published = report('r-1');
+    assert.equal((await octocat.publish(acme, published)).status, 200);
+    const record = (p_decision, p_findings = [about(published)]) =>
+      alice.rpc('record_decision', { ...place, p_findings, p_decision });
+    const cites = (...list) => ({ basis: [{ claim: 'So it is.', evidence: list }] });
+    const own = { decision: null, position: 0 };
+    const before = await side.snapshot();
+    for (const change of [
+      ...[{ disposition: 'OPEN' }, { reason: ' ' }, { reason: 'x'.repeat(8001) }],
+      ...[{ safeBehavior: null }, { disposition: 'FALSE POSITIVE' }, { evidence: {} }],
+      { evidence: Array(101).fill(evidence()) },
+      ...[
+        ...[{ path: '' }, { path: 5 }, { line: 0 }, { line: 1.5 }, { quote: '' }, { method: ' ' }],
+        ...[{ kind: '' }, { verified: 'yes' }, { verified: false }, { refutes: {} }],
+        ...[{ quote: 'x'.repeat(12_001) }, { refutes: { decision: 1, position: 0 } }],
+      ].map(more => ({ evidence: [evidence(more)] })),
+      ...[
+        { basis: [] },
+        { basis: [{ claim: '', evidence: [own] }] },
+        { basis: [{ claim: 'So.' }] },
+      ],
+      ...[cites(), cites(own, own), cites({ decision: null, position: 1 })],
+      ...[cites({ decision: 1, position: 0 }), cites({ decision: null, position: '0' })],
+      // Too much together, though each text may be that long.
+      { evidence: Array(50).fill(evidence({ quote: 'x'.repeat(12_000) })) },
+    ])
+      refused(await record(decision(change)), 'invalid');
+    refused(await record(null), 'invalid');
+    for (const findings of [
+      ...[null, {}, [], [null], [about(published), about(published)]],
+      ...[[about(published, -1)], [about(published, 0, 'x')], Array(101).fill(about(published))],
+    ])
+      refused(await record(decision(), findings), 'invalid');
+    refused(await record(decision(), [about(published, 0, 7)]), 'conflict');
+    refused(await record(decision(), [about(report('r-9'))]), 'not_found');
+    await side.suspend(acme);
+    refused(await record(decision()), 'suspended');
+    await octocat.ask('decisions', place);
+    await side.suspend(acme, false);
+    assert.deepEqual(await side.snapshot(), before);
+
+    assert.equal((await record(decision())).status, 200);
+    for (const [limit, value, most] of [
+      ['decisions_per_org_per_day', 1, 5000],
+      ['changes_per_group', 1, 100_000],
+    ]) {
+      await side.settings({ [limit]: value });
+      refused(await record(decision(), [about(published, 1)]), 'limit');
+      await side.settings({ [limit]: most });
+    }
   },
 );
 

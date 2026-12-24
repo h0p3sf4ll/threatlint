@@ -24,14 +24,30 @@ const {
 } = require('./finding-intelligence-ingestion.cjs');
 
 const clone = value => structuredClone(value);
+/** The findings that one decision may be about. */
+function checkSelection(ids) {
+  if (
+    !Array.isArray(ids) ||
+    !ids.length ||
+    ids.length > 100 ||
+    ids.some(id => typeof id !== 'string') ||
+    new Set(ids).size !== ids.length
+  )
+    throw new Error('Select between 1 and 100 unique findings');
+}
 // What the store hands out: a copy in which a record saved before an agent rename shows the
 // current agent id. The ledger file keeps what was written; ids were hashed with the retired id.
 const shown = value => currentAgentIds(clone(value));
-/** organization: whose ledger it is, kept in the file; null for own work (scoped-intelligence.cjs). */
+/**
+ * organization: whose ledger it is, kept in the file; null for own work (scoped-intelligence.cjs).
+ * decided: asked at every read for finding => the finding with the decisions that are kept elsewhere
+ * (shared-decisions.cjs). Without it, the ledger's own are shown.
+ */
 function createFindingIntelligenceStore({
   directory,
   name = 'finding-intelligence.json',
   organization = null,
+  decided = null,
 } = {}) {
   const file = directory ? path.join(directory, name) : null;
   let state = { version: 1, ingestions: [], findings: [], composites: [] };
@@ -56,10 +72,14 @@ function createFindingIntelligenceStore({
     }
     state = next;
   }
+  const withDecisions = finding => (decided && finding ? decided()(finding) : finding);
+  const seen = () => (decided ? { ...state, findings: state.findings.map(decided()) } : state);
   return {
-    snapshot: () => shown(state),
-    overview: filters => clone(overview(shown(state), filters)),
-    getFinding: id => shown(state.findings.find(item => item.id === id)),
+    /** The decisions are here; scoped-intelligence.cjs reads an organization's before they are shown. */
+    refresh: async () => null,
+    snapshot: () => shown(seen()),
+    overview: filters => clone(overview(shown(seen()), filters)),
+    getFinding: id => shown(withDecisions(state.findings.find(item => item.id === id))),
     getComposite: id => shown(state.composites.find(item => item.id === id)),
     ingest(input) {
       const record = normalizeIngestion(input);
@@ -92,14 +112,7 @@ function createFindingIntelligenceStore({
       return shown(reviewed);
     },
     resolveMany(ids, input) {
-      if (
-        !Array.isArray(ids) ||
-        !ids.length ||
-        ids.length > 100 ||
-        ids.some(id => typeof id !== 'string') ||
-        new Set(ids).size !== ids.length
-      )
-        throw new Error('Select between 1 and 100 unique findings');
+      checkSelection(ids);
       const { reviewFinding } = require('./finding-intelligence-graph.cjs');
       const next = clone(state),
         resolved = [];
@@ -118,7 +131,7 @@ function createFindingIntelligenceStore({
     },
     correlate(input) {
       const { buildComposite } = require('./finding-intelligence-graph.cjs');
-      const composite = buildComposite(state.findings, input);
+      const composite = buildComposite(seen().findings, input);
       const previous = state.composites.find(item => item.id === composite.id);
       if (previous) return shown(previous);
       const next = clone(state);
@@ -131,6 +144,7 @@ function createFindingIntelligenceStore({
 
 module.exports = {
   createFindingIntelligenceStore,
+  checkSelection,
   normalizeIngestion,
   normalizeEvidence,
   ingestionFromScan,

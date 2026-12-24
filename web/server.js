@@ -94,6 +94,9 @@ const { pauseStoredGitHubSession } = require('./lib/shared-library/session-file.
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
 const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
 const { registerSharedMemberRoutes } = require('./lib/routes/shared-members.cjs');
+const { registerOrganizationDecisionRoutes } = require('./lib/routes/organization-decisions.cjs');
+const { registerWorkingCopyRoutes } = require('./lib/routes/working-copies.cjs');
+const { createWorkingCopies, copyIn } = require('./lib/working-copies.cjs');
 const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
 const {
   createLaunchGuard,
@@ -179,7 +182,12 @@ function createWorkbench(options = {}) {
   );
   const avitAggregate = createAvitAggregateStore(store.directory);
   const designInputs = createDesignInputs();
-  const intelligence = createScopedIntelligence({ directory: store.directory, work });
+  const intelligence = createScopedIntelligence({
+    directory: store.directory,
+    work,
+    organizationFor: () => shared?.organizationData() ?? null,
+    copyOf: (id, repoPath) => copyIn(shownStore, id, repoPath),
+  });
   let securityScanner;
   /** The open organization's connections (shared-library/organization-connections.cjs), or null. */
   const organizationRows = async asked => (shared ? shared.connections.rows(asked) : null);
@@ -514,6 +522,19 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store: shownStore });
+  registerWorkingCopyRoutes(app, {
+    copies:
+      shared &&
+      createWorkingCopies({
+        store: shownStore,
+        reports: shownReports,
+        library: shared.library,
+        work,
+      }),
+  });
+  registerOrganizationDecisionRoutes(app, {
+    organizationFor: () => shared?.organizationData() ?? null,
+  });
   registerLibraryRoutes(app, { library: shared?.library || library });
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   registerSharedOrganizationRoutes(app, { shared });

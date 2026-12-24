@@ -164,6 +164,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/activity-log.js',
         '/poller-pager.js',
         '/platform-controls.js',
+        '/organization-decisions.js',
         '/workbench-integration-settings.js',
         '/workbench-false-positives.js',
         '/workbench-reports.js',

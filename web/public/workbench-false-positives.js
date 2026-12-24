@@ -8,6 +8,15 @@
   const { el } = env.window.ThreatlintKernel;
   const { document, window, setTimeout } = env;
   const { $, state, request, toast, repoName, servicenowReady } = shell;
+  /** The question about a SonarQube issue: which one it is, and where, as the server will use them. */
+  async function sonarQuestion(finding) {
+    const query = `reportId=${encodeURIComponent(state.report.id)}&findingId=${encodeURIComponent(finding.id)}`;
+    const { issue, server } = await request(`/api/triage/scanner-tuning?${query}`);
+    return {
+      scope: `Mark SonarQube issue ${issue} on ${server} as a false positive? ${finding.id} of this report names it.`,
+      confirmed: { issue, server },
+    };
+  }
   async function tuneSourceScanner(finding, origin) {
     let target;
     try {
@@ -23,19 +32,24 @@
       mobsf: 'MobSF',
       mobsfscan: 'MobSF',
     }[origin];
-    const scope =
+    let confirmed = {};
+    let scope =
       label === 'MobSF'
         ? `Save a 90-day MobSF exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Future Workbench scans skip it while that file stays exactly as reviewed.`
         : label
           ? `Prepare a 90-day ${label} false-positive exception for ${target?.rule || 'this rule'} in ${target?.path || 'this file'}? Nothing changes in ${label} until you apply it there.`
           : origin === 'trivy' && target
             ? `Save a 90-day exception for ${target.rule} in ${target.path}${target.purl ? ` (${target.purl})` : ''}? This affects every match of that ID within this scope. With matching source, future Workbench Trivy scans use it only for the exact reviewed file bytes. Merge the download into external Trivy configuration. No validation scan has run.`
-            : `Mark the exact SonarQube issue referenced by ${finding.id} as a false positive?`;
-    if (!window.confirm(scope)) return;
+            : '';
     try {
+      if (!scope) ({ scope, confirmed } = await sonarQuestion(finding));
+      if (!window.confirm(scope)) return;
       const result = await request('/api/triage/scanner-tuning', {
         method: 'POST',
-        body: JSON.stringify({ reportId: state.report.id, findingId: finding.id, confirm: true }),
+        body: JSON.stringify({
+          ...{ reportId: state.report.id, findingId: finding.id, confirm: true },
+          ...confirmed,
+        }),
       });
       if (result.content) {
         const url = URL.createObjectURL(

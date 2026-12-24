@@ -15,18 +15,59 @@
     generation: 0,
     scopeGeneration: 0,
     coachingGeneration: 0,
+    /** A colleague's decision is waiting until nothing is being written (decisionsChanged). */
+    isBehind: false,
   };
   let resolutionSelected = [],
     resolving = false;
-  const resolvable = finding => !['FALSE POSITIVE', 'REMEDIATED'].includes(finding.disposition);
+  const resolvable = finding =>
+    !finding.decisionUnread &&
+    !finding.lookAlikes &&
+    !['FALSE POSITIVE', 'REMEDIATED'].includes(finding.disposition);
   function resolutionControls() {
     $('intelligence-selection-count').textContent = `${resolutionSelected.length} selected`;
     $('intelligence-resolve-selected').disabled = !resolutionSelected.length || resolving;
   }
+  /**
+   * With an organization open, the newest decision that each finding is shown with: the project refuses
+   * a decision when someone else has made another one since.
+   */
+  function openedWith(findings) {
+    if (!viewData()?.decisions) return {};
+    const newest = findings.map(item => {
+      const shown = item.decisionUnread?.lastKnown ?? item.reviewHistory;
+      return [item.id, shown.at(-1)?.id ?? null];
+    });
+    return { from: Object.fromEntries(newest) };
+  }
+  /** What each control of a form held when it was drawn: anything else was typed or chosen since. */
+  const drawnValues = new WeakMap();
+  const valueOf = control => (control.type === 'checkbox' ? control.checked : control.value);
+  function formsDrawn(id) {
+    for (const control of $(id).querySelectorAll('input, select, textarea'))
+      drawnValues.set(control, valueOf(control));
+  }
+  /** Whether a form of the evidence is open, has the keyboard, or holds something that is not saved. */
+  function isWriting() {
+    // Drawing the findings again closes these, also when nothing is typed yet.
+    const reviews = [...$('intelligence-findings').querySelectorAll('form')];
+    if (reviews.some(form => form.parentNode.open)) return true;
+    if ($('intelligence-bulk-review').querySelector('form')) return true;
+    const isUsed = control =>
+      control === document.activeElement ||
+      (drawnValues.has(control) && drawnValues.get(control) !== valueOf(control));
+    return [
+      ...reviews.flatMap(form => [...form.querySelectorAll('input, select, textarea')]),
+      ...['chain-form', 'coaching-form'].flatMap(id => [
+        ...$(id).querySelectorAll('input, select, textarea'),
+      ]),
+    ].some(isUsed);
+  }
   function bulkReview() {
     if (!resolutionSelected.length || resolving) return;
     const ids = [...resolutionSelected],
-      sessionId = state.session?.id;
+      sessionId = state.session?.id,
+      opened = openedWith(allFindings().filter(item => ids.includes(item.id)));
     const container = $('intelligence-bulk-review');
     container.replaceChildren();
     const form = node('form', undefined, 'intelligence-form panel');
@@ -69,10 +110,14 @@
     output.setAttribute('aria-live', 'polite');
     form.append(
       submit,
-      button('Cancel', () => container.replaceChildren()),
+      button('Cancel', () => {
+        container.replaceChildren();
+        catchUp();
+      }),
       output,
     );
     container.append(form);
+    formsDrawn('intelligence-bulk-review');
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (!attest.checked || resolving || sessionId !== state.session?.id) return;
@@ -97,6 +142,7 @@
                 },
               ],
               basis: [{ claim: reason.value, evidenceIds: [0] }],
+              ...opened,
             },
           },
           sessionId,
@@ -231,6 +277,7 @@
       const result = await request(sync ? '/sync' : '/overview', sync ? {} : undefined, sessionId);
       if (generation !== state.generation || sessionId !== state.session?.id) return;
       state.data = sync ? result.overview : result;
+      state.isBehind = false;
       state.selected = state.selected.filter(id => allFindings().some(item => item.id === id));
       renderFilters();
       await loadScope();
@@ -307,7 +354,7 @@
       state.selected = state.selected.filter(id => visible.has(id));
       render();
       $('intelligence-status').textContent =
-        `${result.summary.findings} logical findings in ${branch || 'all observed branches'}${revision ? ' at the selected revision' : ', using the latest observation per issue'}. Summary and chains follow this scope; the decision filter applies to finding cards.`;
+        `${result.summary.findings} logical findings in ${branch || 'all observed branches'}${revision ? ' at the selected revision' : ', using the latest observation per issue'}. Summary and chains follow this scope; the decision filter applies to finding cards.${decisionsNote(result)}`;
     } catch (error) {
       if (generation === state.scopeGeneration)
         $('intelligence-status').textContent = error.message;
@@ -316,6 +363,8 @@
   function renderSummary() {
     const summary = viewData().summary;
     $('intelligence-summary').replaceChildren();
+    // Which findings are open depends on what was decided about them.
+    const unread = summary.decisionsUnread;
     for (const [label, value, note] of [
       ['Open findings', summary.open, 'Current logical issues'],
       ['High / critical', summary.high + summary.critical, 'Reported severity'],
@@ -330,8 +379,14 @@
     ]) {
       const card = node('div', undefined, 'stat-card'),
         inner = node('div');
-      inner.append(node('span', String(value), 'stat-value'), node('span', label, 'stat-label'));
-      card.append(inner, node('span', note, 'stat-note'));
+      inner.append(
+        node('span', unread ? '–' : String(value), 'stat-value'),
+        node('span', label, 'stat-label'),
+      );
+      card.append(
+        inner,
+        node('span', unread ? `Decisions on ${unread} findings not read` : note, 'stat-note'),
+      );
       $('intelligence-summary').append(card);
     }
     if (viewData().chainSummary?.current) {
@@ -353,9 +408,10 @@
       $('intelligence-summary').append(card);
     }
   }
-  function reviewForm(finding) {
+  function reviewForm(finding, title = 'Review evidence and record a decision') {
     const details = node('details', undefined, 'platform-advanced');
-    details.append(node('summary', 'Review evidence and record a decision'));
+    details.addEventListener('toggle', catchUp);
+    details.append(node('summary', title));
     details.append(
       node(
         'p',
@@ -456,6 +512,7 @@
             newEvidence: [evidence],
             basis: [{ claim: claim.value, evidenceIds: [0] }],
             safeBehavior: safe.value,
+            ...openedWith([finding]),
           },
           sessionId,
         );
@@ -467,6 +524,50 @@
       }
     });
     return details;
+  }
+  /** Who made a decision of an organization; a decision of this computer names nobody. */
+  const memberOf = event => (event.by?.login ? `@${event.by.login}` : 'a member');
+  const decidedBy = event =>
+    event?.by ? ` by ${memberOf(event)}, ${new Date(event.at).toLocaleString()}` : '';
+  /** What to say about the decisions of the open organization, or ''. */
+  function decisionsNote({ decisions }) {
+    if (!decisions) return '';
+    const { organization, available, current, at, unread } = decisions;
+    if (!available)
+      return ` The library of ${organization.name} cannot keep shared decisions yet, so none can be recorded. The library owner has to update it.`;
+    if (current) return ` Decisions are shared with everyone in ${organization.name}.`;
+    if (!at) return ` ${unread}`;
+    return ` These are the decisions of ${organization.name} as of ${new Date(at).toLocaleString()}. Newer ones cannot be read right now.`;
+  }
+  /** What is decided about a finding, in a few words. */
+  function dispositionOf(finding) {
+    const { decisionUnread, lookAlikes, disposition, reviewHistory } = finding;
+    if (lookAlikes) return 'Findings that look the same are decided differently';
+    if (!decisionUnread) return `${disposition}${decidedBy(reviewHistory.at(-1))}`;
+    const last = decisionUnread.lastKnown.map(event => `${event.disposition}${decidedBy(event)}`);
+    return last.length ? `Last known decision: ${last.join('; ')}` : 'Decision not read';
+  }
+  /**
+   * Another member decided something about a report of this workspace. What is being written on the page
+   * stays: the page is read again when that is done.
+   */
+  function decisionsChanged({ detail }) {
+    if (!state.session || !state.data || $('view-intelligence').hidden) return;
+    const reports = detail?.reports;
+    if (reports && !allFindings().some(item => reports.includes(item.provenance.sourceId))) return;
+    state.isBehind = true;
+    if (isWriting())
+      $('intelligence-status').textContent =
+        'A decision was recorded since this page was loaded. The page shows it once your form is saved, or empty and closed. Refresh evidence shows it now, without what you typed.';
+    else void refresh();
+  }
+  /** Reads what decisionsChanged() held back, once nothing is being written any more. */
+  function catchUp() {
+    if (!state.isBehind) return;
+    // The keyboard is nowhere while it moves from one field to the next.
+    setTimeout(() => {
+      if (state.isBehind && state.session && !resolving && !isWriting()) void refresh();
+    }, 0);
   }
   function renderFindings() {
     const findings = (
@@ -514,7 +615,7 @@
         node('h3', finding.title),
         node(
           'p',
-          `${finding.severity} · ${finding.disposition} · ${shortRevision(finding)}`,
+          `${finding.severity} · ${dispositionOf(finding)} · ${shortRevision(finding)}`,
           'small subtle',
         ),
         node(
@@ -553,64 +654,87 @@
       });
       selectLabel.prepend(select);
       card.append(selectLabel);
-      const evidence = node('details');
-      evidence.append(
-        node(
-          'summary',
-          `${finding.evidence.length} evidence record(s) · ${finding.reviewHistory.length} review decision(s)`,
-        ),
-      );
-      for (const item of finding.evidence) {
-        evidence.append(
-          node('p', `${item.verification.toUpperCase()} · ${evidenceLabel(item)}`, 'small'),
-        );
-        if (item.quote) evidence.append(node('pre', item.quote));
-        if (item.verificationMethod)
-          evidence.append(
-            node('p', `Reviewer verification: ${item.verificationMethod}`, 'small subtle'),
-          );
-        evidence.append(
-          node(
-            'p',
-            `Evidence ID: ${item.id}${item.refutes ? ` · Refutes decision basis: ${item.refutes}` : ''}`,
-            'small subtle',
-          ),
-        );
-      }
-      for (const event of finding.reviewHistory) {
-        evidence.append(
-          node(
-            'p',
-            `${new Date(event.at).toLocaleString()} · ${event.disposition}: ${event.reason}`,
-            'small',
-          ),
-        );
-        for (const basis of event.basis)
-          evidence.append(
-            node(
-              'p',
-              `Decision basis (${basis.id}): ${basis.claim} · Evidence: ${basis.evidenceIds.join(', ')}`,
-              'small',
-            ),
-          );
-        if (event.safeBehavior)
-          evidence.append(node('p', `Verified safe behavior: ${event.safeBehavior}`, 'small'));
-      }
-      if (!finding.evidence.length)
-        evidence.append(node('p', 'No evidence location was recorded.', 'subtle'));
-      const review = reviewForm(finding);
+      const reviews = reviewsOf(finding);
       card.append(
         forTriage(
           button('Triage finding', () => {
-            review.open = true;
-            review.scrollIntoView?.({ block: 'nearest' });
+            reviews[0].form.open = true;
+            reviews[0].form.scrollIntoView?.({ block: 'nearest' });
           }),
         ),
-        evidence,
-        forTriage(review),
       );
+      for (const { said, evidence, form } of reviews)
+        card.append(...(said ? [node('p', said, 'small')] : []), evidence, forTriage(form));
       container.append(card);
     }
+    formsDrawn('intelligence-findings');
+  }
+  /**
+   * The evidence and the form of a finding. Of findings that look the same and are decided differently,
+   * each group has its own, so that a person decides about one of them knowing what was decided.
+   */
+  function reviewsOf(finding) {
+    if (!finding.lookAlikes)
+      return [{ evidence: evidenceRecords(finding), form: reviewForm(finding) }];
+    const all = finding.lookAlikes.reduce((sum, { places }) => sum + places, 0);
+    return finding.lookAlikes.map(({ places, ...history }) => {
+      const newest = history.reviewHistory.at(-1);
+      const decided = newest ? `${newest.disposition}${decidedBy(newest)}` : 'not decided';
+      const one = { ...finding, ...history };
+      return {
+        said: `${places} of ${all} findings that look the same: ${decided}`,
+        evidence: evidenceRecords(one),
+        form: reviewForm(one, `Review evidence and record a decision for the ${places} ${decided}`),
+      };
+    });
+  }
+  function evidenceRecords(finding) {
+    const evidence = node('details');
+    evidence.append(
+      node(
+        'summary',
+        `${finding.evidence.length} evidence record(s) · ${finding.reviewHistory.length} review decision(s)`,
+      ),
+    );
+    for (const item of finding.evidence) {
+      evidence.append(
+        node('p', `${item.verification.toUpperCase()} · ${evidenceLabel(item)}`, 'small'),
+      );
+      if (item.quote) evidence.append(node('pre', item.quote));
+      if (item.verificationMethod)
+        evidence.append(
+          node('p', `Reviewer verification: ${item.verificationMethod}`, 'small subtle'),
+        );
+      evidence.append(
+        node(
+          'p',
+          `Evidence ID: ${item.id}${item.refutes ? ` · Refutes decision basis: ${item.refutes}` : ''}`,
+          'small subtle',
+        ),
+      );
+    }
+    for (const event of finding.reviewHistory) {
+      evidence.append(
+        node(
+          'p',
+          `${new Date(event.at).toLocaleString()}${event.by ? ` · ${memberOf(event)}` : ''} · ${event.disposition}: ${event.reason}`,
+          'small',
+        ),
+      );
+      for (const basis of event.basis)
+        evidence.append(
+          node(
+            'p',
+            `Decision basis (${basis.id}): ${basis.claim} · Evidence: ${basis.evidenceIds.join(', ')}`,
+            'small',
+          ),
+        );
+      if (event.safeBehavior)
+        evidence.append(node('p', `Verified safe behavior: ${event.safeBehavior}`, 'small'));
+    }
+    if (!finding.evidence.length)
+      evidence.append(node('p', 'No evidence location was recorded.', 'subtle'));
+    return evidence;
   }
   function renderChain() {
     const findings = selectedFindings();
@@ -677,6 +801,7 @@
       'Choose verified impact evidence on the final finding',
     );
     $('chain-submit').disabled = findings.length < 2 || !state.scopeReady;
+    formsDrawn('chain-form');
   }
   async function saveChain(event) {
     event.preventDefault();
@@ -835,6 +960,11 @@
         preview.disabled = true;
         status.textContent = 'A component review changed. Reassess the chain before exporting it.';
       }
+      if (composite.assessmentStatus === 'decisions-not-read') {
+        preview.disabled = true;
+        status.textContent =
+          'The decisions on its components could not be read, so the chain cannot be exported now.';
+      }
       card.append(preview, status);
       container.append(card);
     }
@@ -857,9 +987,9 @@
       const row = node('tr');
       for (const value of [
         new Date(point.at).toLocaleString(),
-        point.open,
-        point.openRiskPoints,
-        point.verifiedRemediated,
+        ...(point.decisionsUnread
+          ? ['Not known', 'Not known', 'Not known']
+          : [point.open, point.openRiskPoints, point.verifiedRemediated]),
         point.coverage,
       ])
         row.append(node('td', String(value)));
@@ -886,7 +1016,7 @@
           $(id).append(
             node(
               'p',
-              `${repo.repo.name} / ${branch.branch}: ${branch.open} unresolved; ${branch.notReobserved} not reobserved in the latest scan. Coverage: ${branch.coverage.status} (${branch.coverage.scope}). ${branch.coverage.limitations.join(' ')}`,
+              `${repo.repo.name} / ${branch.branch}: ${branch.decisionsUnread ? 'unresolved findings not known' : `${branch.open} unresolved`}; ${branch.notReobserved} not reobserved in the latest scan. Coverage: ${branch.coverage.status} (${branch.coverage.scope}). ${branch.coverage.limitations.join(' ')}`,
               'small subtle',
             ),
           );
@@ -935,6 +1065,7 @@
       state.coachingRows.push({ finding, include, exposure, evidence });
       container.append(group);
     }
+    formsDrawn('coaching-form');
   }
   function clearCoachingPreview() {
     state.coachingGeneration++;
@@ -1086,6 +1217,12 @@
     $('intelligence-disposition').addEventListener('change', () => {
       if (state.scopeReady) renderFindings();
     });
+    document.addEventListener('threatlint:decisions', decisionsChanged);
+    for (const id of [
+      ...['intelligence-findings', 'intelligence-bulk-review'],
+      ...['chain-form', 'coaching-form'],
+    ])
+      for (const type of ['focusout', 'input', 'change']) $(id).addEventListener(type, catchUp);
     $('chain-form').addEventListener('submit', saveChain);
     $('coaching-form').addEventListener('submit', previewCoaching);
     $('coaching-form').addEventListener('input', clearCoachingPreview);

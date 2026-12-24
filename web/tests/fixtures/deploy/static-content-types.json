@@ -19,6 +19,7 @@
     "/activity-log.js": "text/javascript; charset=utf-8",
     "/poller-pager.js": "text/javascript; charset=utf-8",
     "/platform-controls.js": "text/javascript; charset=utf-8",
+    "/organization-decisions.js": "text/javascript; charset=utf-8",
     "/workbench-integration-settings.js": "text/javascript; charset=utf-8",
     "/workbench-false-positives.js": "text/javascript; charset=utf-8",
     "/workbench-reports.js": "text/javascript; charset=utf-8",

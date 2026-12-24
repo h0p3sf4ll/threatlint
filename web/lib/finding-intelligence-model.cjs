@@ -78,9 +78,15 @@ function normalizeEvidence(input, provenance, { allowVerified = false } = {}) {
     throw new Error('Verified evidence needs a quote and verification method');
   return { id: `ev_${hash(evidence)}`, ...evidence };
 }
+/** What a finding is whose decisions could not be read (shared-decisions.cjs): neither open nor closed. */
+const NOT_READ = 'DECISION NOT READ';
 function effectiveDisposition(finding, at = Infinity) {
-  const events = finding.reviewHistory.filter(event => event.at <= at);
-  return events.at(-1)?.disposition || 'UNREVIEWED';
+  if (finding.decisionUnread) return NOT_READ;
+  const newest = ({ reviewHistory }) =>
+    reviewHistory.findLast(event => event.at <= at)?.disposition || 'UNREVIEWED';
+  // Findings that look alike as one, decided differently: closed only when all of them are.
+  const [first, ...others] = (finding.lookAlikes ?? [finding]).map(newest);
+  return others.every(each => each === first) ? first : 'UNREVIEWED';
 }
 function observedSeverity(finding, at = Infinity) {
   const values = [
@@ -103,6 +109,7 @@ module.exports = {
   text,
   timestamp,
   normalizeEvidence,
+  NOT_READ,
   effectiveDisposition,
   observedSeverity,
 };

@@ -71,6 +71,7 @@ const ROUTES = {
     GET /api/issue-trackers/:id/settings
     GET /api/scanners
     GET /api/scanners/:tool/settings
+    GET /api/triage/scanner-tuning
     GET /api/security-scanner/scans
     GET /api/security-scanner/scans/:id
     GET /api/detect-xshell/scans
@@ -108,6 +109,9 @@ const ROUTES = {
     POST /api/shared-library/organizations/not-now
     GET /api/shared-library/members
     GET /api/organization/changes
+    GET /api/organization/decisions
+    GET /api/organization/decisions/:report
+    GET /api/working-copies/:report
     GET /api/access
     GET /api/management/issue-sources
     GET /api/management/connections
@@ -180,6 +184,7 @@ const ROUTES = {
     POST /api/detect-2shell/scans *
     POST /api/detect-xshell/scans/:id/cancel
     POST /api/detect-2shell/scans/:id/cancel
+    POST /api/working-copies/:report
     POST /api/intelligence/sync
     POST /api/intelligence/ingestions
     POST /api/intelligence/findings/:id/reviews

@@ -375,8 +375,10 @@
       return;
     }
     state.reports = await request(`/api/session/${state.session.id}/reports`);
-    $('stat-reports').textContent = state.reports.length;
-    $('stat-reports-note').textContent = state.reports.length
+    // A working copy is not a report that was saved here (lib/working-copies.cjs).
+    const saved = state.reports.filter(report => !report.copyOf).length;
+    $('stat-reports').textContent = saved;
+    $('stat-reports-note').textContent = saved
       ? profile?.web
         ? 'Saved to your profile · ready for handoff'
         : `Saved ${organization() ? `for ${organization().name}` : 'locally'} · ready for handoff`
@@ -907,6 +909,84 @@
     );
   }
 
+  // ── The shared decisions of an organization (organization-decisions.js) ────────
+
+  /** The page's shared decisions while an organization is open, else null. */
+  const sharedDecisions = () =>
+    organization() && window.ThreatlintDecisions?.isOn() ? window.ThreatlintDecisions : null;
+  /** How to draw the decision of a row of the findings table again. */
+  const decisionCells = new WeakMap();
+
+  /** The newest decision on a finding of the table, drawn into node; nothing without one. */
+  function drawDecision(node, finding) {
+    const decided = sharedDecisions()?.newest(finding);
+    node.replaceChildren();
+    if (decided)
+      node.append(
+        el('span', 'disposition-badge', `Decided: ${decided.disposition}`),
+        el('span', 'library-location', sharedDecisions().said(decided)),
+      );
+  }
+  /** Draws them all again where they stand: the rows, their order and the focus stay. */
+  function redrawDecisions() {
+    for (const row of $('findings-rows').children) decisionCells.get(row)?.();
+    const note = sharedDecisions()?.note() || '';
+    $('findings-decisions-note').textContent = note;
+    $('findings-decisions-note').hidden = !note;
+    void loadDecisions(state.report);
+  }
+
+  /**
+   * Reads every decision about the open report and puts each on its finding: on the same place, ID and
+   * text only, since the copy on this computer may be of another version than the library's.
+   */
+  async function loadDecisions(report) {
+    if (!sharedDecisions() || !report?.id || report.example || !$('report-dialog').open) return;
+    let answer;
+    try {
+      answer = await sharedDecisions().history(report.id);
+    } catch (error) {
+      answer = { failure: error.message };
+    }
+    if (state.report !== report) return;
+    const before = JSON.stringify([report.decisionNote, report.decisionsRead]);
+    report.decisionNote = answer.failure || answer.notice || sharedDecisions().note();
+    if (!answer.failure) {
+      report.decisionsRead = answer.findings;
+      const byId = new Map(answer.decisions.map(decision => [decision.id, decision]));
+      (report.findings || []).forEach((finding, position) => {
+        // A working copy of another version than the library's: its findings may say something else.
+        const other = report.copyOf && report.copyOf.version !== answer.version;
+        const row = answer.findings.find(
+          each =>
+            !other &&
+            each.position === position &&
+            each.findingId === finding.id &&
+            each.fingerprint === finding.fingerprint,
+        );
+        finding.decisions = row ? row.decisions.map(id => byId.get(id)) : [];
+        finding.reviewedDisposition = finding.decisions.at(-1)?.disposition;
+      });
+    }
+    if (before !== JSON.stringify([report.decisionNote, report.decisionsRead])) renderFindings();
+  }
+
+  /** What is decided about a finding of the reader, and its history. */
+  function decisionHistory(finding) {
+    const newest = finding.decisions.at(-1);
+    const details = el('details', 'decision-history');
+    const count = finding.decisions.length;
+    details.append(
+      el(
+        'summary',
+        '',
+        `Decided: ${newest.disposition} · ${sharedDecisions().said(newest)}${count > 1 ? ` · ${count} decisions` : ''}`,
+      ),
+      sharedDecisions().list(finding.decisions),
+    );
+    return details;
+  }
+
   function findingRow(finding) {
     const report = finding?.report && typeof finding.report === 'object' ? finding.report : {};
     const row = el('tr');
@@ -931,6 +1011,13 @@
         ),
       );
     else disposition.append(el('span', 'subtle', 'None'));
+    if (sharedDecisions()) {
+      const decision = el('div', 'library-decision');
+      disposition.append(decision);
+      const draw = () => drawDecision(decision, finding);
+      decisionCells.set(row, draw);
+      draw();
+    }
     row.append(
       el('td', 'library-mono', text(finding?.id)),
       what,
@@ -1430,8 +1517,12 @@
   // on another computer, which read from the library copy only.
   const here = report =>
     !report?.id || !!report.sessionId || String(report.previewUrl || '').startsWith('/api/report/');
-  // The actions that need the saved copy in this Workbench: the viewer's own report, saved here.
-  const workable = report => !foreign(report) && here(report);
+  // The actions that need the saved copy in this Workbench: the viewer's own report, saved here, or
+  // their working copy of another report of the open organization (lib/working-copies.cjs), the newest.
+  const workable = report => !foreign(report) && here(report) && !report?.copyOf?.superseded;
+  // Whether the viewer may get a working copy of a report that this Workbench does not hold.
+  const mayWorkOn = report =>
+    !!organization() && !!report?.id && !report.example && profile?.permissions?.review !== false;
   // How many parsed findings a report has: its findings (a saved report, the reader's payload) or,
   // on a Report library card, which lists none, its findingCount.
   const findingTotal = report =>
@@ -1459,6 +1550,61 @@
       ? 'One-page PDF summary of the whole review'
       : 'One-page PDF summary of the top finding';
   }
+  /** The button that makes, or opens again, the working copy of a report's newest version. */
+  function workOnControl(report, label) {
+    const control = button(label, 'button primary small-button', async () => {
+      control.disabled = true;
+      try {
+        const query = `organization=${encodeURIComponent(organization()?.id ?? 'none')}`;
+        const { previewUrl } = await request(
+          `/api/working-copies/${encodeURIComponent(report.id)}?${query}`,
+          { method: 'POST' },
+        );
+        if (state.report !== report || !$('report-dialog').open) return;
+        const findingId = readerFocus?.report === report ? readerFocus.findingId : '';
+        await openReportUrl(previewUrl, { findingId });
+        await refreshSessions();
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        control.disabled = false;
+      }
+    });
+    return control;
+  }
+
+  /** Says what a working copy is, and when the library has another version of the report by now. */
+  function drawWorkingCopy(report, into) {
+    const { owner, version, superseded } = report.copyOf;
+    into.append(
+      el(
+        'p',
+        'report-shared-note',
+        `Your working copy of ${text(owner) ? `${text(owner)}'s report` : 'this report'}. The source code is not on this computer. A Finding Review of it is saved as a new report of yours.`,
+      ),
+    );
+    const changed = el('div', 'report-working-copy');
+    into.append(changed);
+    const newer = () =>
+      changed.replaceChildren(
+        el('p', 'report-shared-note', 'There is a newer version of this report.'),
+        ...(mayWorkOn(report) ? [workOnControl(report, 'Work on the newest version')] : []),
+      );
+    if (superseded) newer();
+    else if (organization())
+      libraryRequest(`/api/working-copies/${encodeURIComponent(report.id)}`)
+        .then(now => {
+          if (state.report !== report) return;
+          if (now.version === null)
+            changed.replaceChildren(
+              el('p', 'report-shared-note', 'This report was deleted from the library.'),
+            );
+          else if (now.version !== version) newer();
+        })
+        // Offline, or the page is about to load again: the copy stays readable.
+        .catch(() => {});
+  }
+
   function openReport(report, { findingId = '' } = {}) {
     state.report = report;
     state.reportSelections = [];
@@ -1488,22 +1634,25 @@
           ? clip(text(report.notice), UNPUBLISHED_REASON_MAX)
           : '';
     if (notice) quality.append(el('p', 'report-shared-note', notice));
-    if (foreign(report))
+    if (report.copyOf) drawWorkingCopy(report, quality);
+    else if (foreign(report) || (!report.example && !here(report))) {
+      const saved = foreign(report)
+        ? `Saved by ${text(report.owner?.name) || 'another member'}.`
+        : 'Saved from another computer.';
+      const runs = foreign(report)
+        ? "run in the owner's Workbench"
+        : 'run in the Workbench that saved it';
       quality.append(
         el(
           'p',
           'report-shared-note',
-          `Saved by ${text(report.owner?.name) || 'another member'}. Asking, triage, tuning, tickets, ServiceNow attachments and one pagers run in the owner's Workbench, so they are not offered here.`,
+          mayWorkOn(report)
+            ? `${saved} To ask about it, triage it or get a one pager, work on it: Threatlint makes a working copy on this computer.`
+            : `${saved} Asking, triage, tuning, tickets, ServiceNow attachments and one pagers ${runs}, so they are not offered here.`,
         ),
       );
-    else if (!report.example && !here(report))
-      quality.append(
-        el(
-          'p',
-          'report-shared-note',
-          'Saved from another computer. Asking, triage, tuning, tickets, ServiceNow attachments and one pagers run in the Workbench that saved it, so they are not offered here.',
-        ),
-      );
+      if (mayWorkOn(report)) quality.append(workOnControl(report, 'Work on this report'));
+    }
     if (report.quality?.issues?.length) {
       const details = el('details');
       details.append(el('summary', '', `${report.quality.issues.length} report-format warnings`));
@@ -1542,6 +1691,10 @@
         `${findingId} is not among this report's parsed findings; every finding is shown.`,
         true,
       );
+    if (sharedDecisions()) {
+      void loadDecisions(report);
+      return;
+    }
     // A library payload names its workspace itself: only a workspace report falls back to the open one.
     const sessionId = report.sessionId || (here(report) ? state.session?.id : null);
     if (!report.example && report.id && sessionId && workable(report))
@@ -1622,6 +1775,43 @@
     $('finding-filters').insertBefore(pushButton, $('report-resolve-selected'));
     return pushButton;
   }
+  /** The report whose cards the reader shows, and the place in it of the finding of each card. */
+  let drawnReport = null;
+  const cardPlaces = new WeakMap();
+  /** What tells a control of a card from the others after the card was drawn again. */
+  const controlName = control =>
+    control.closest('.decision-history')
+      ? 'decided'
+      : control.getAttribute('aria-label') || control.textContent;
+  /**
+   * What the person has open and where the keyboard is, before the cards of the same report are drawn
+   * again. Answers the function that puts both back; it says whether it moved the focus.
+   */
+  function keepPlace(list) {
+    if (drawnReport !== state.report) return () => false;
+    const active = document.activeElement;
+    const isOpen = card => card.querySelector('.decision-history')?.open;
+    const before = [...list.children].map(card => ({
+      ...{ place: cardPlaces.get(card), isOpen: isOpen(card) },
+      focus: active && active !== card && card.contains(active) ? controlName(active) : null,
+    }));
+    return () => {
+      let moved = false;
+      for (const card of list.children) {
+        const kept = before.find(each => each.place === cardPlaces.get(card));
+        if (!kept || kept.place === undefined) continue;
+        const history = card.querySelector('.decision-history');
+        if (history && kept.isOpen) history.open = true;
+        if (kept.focus === null) continue;
+        const control = [
+          ...card.querySelectorAll('.decision-history > summary, button, input, a'),
+        ].find(each => controlName(each) === kept.focus);
+        control?.focus();
+        moved = !!control;
+      }
+      return moved;
+    };
+  }
   /** Lists the open report's findings as the reader's filters allow; returns the focused card. */
   function renderFindings() {
     const severity = $('severity-filter').value,
@@ -1635,7 +1825,11 @@
     const target = readerFocus?.report === state.report ? readerFocus.findingId : '';
     // A render replaces the cards: the focus on the target card moves to its replacement.
     const refocus = !!target && !!document.activeElement && list.contains(document.activeElement);
+    const putBack = keepPlace(list);
     list.replaceChildren();
+    drawnReport = state.report;
+    if (state.report?.decisionNote)
+      list.append(el('p', 'report-shared-note', state.report.decisionNote));
     const own = !state.report?.example && state.report?.id && workable(state.report);
     const canReview =
       own &&
@@ -1653,6 +1847,7 @@
     );
     for (const finding of findings) {
       const card = el('article', 'finding-card');
+      cardPlaces.set(card, state.report.findings.indexOf(finding));
       if (target && finding.id === target && !focused) {
         focused = card;
         card.tabIndex = -1;
@@ -1692,6 +1887,7 @@
         header.append(el('span', 'disposition-badge', `Reviewed: ${finding.reviewedDisposition}`));
       const body = el('div', 'markdown');
       safeMarkdown(body, finding.body);
+      const decided = finding.decisions?.length ? [decisionHistory(finding)] : [];
       const actions = el('div', 'finding-card-actions');
       if (canReview)
         actions.append(
@@ -1732,6 +1928,15 @@
           actions.append(
             button('Tune source scanner…', 'button primary small-button', () =>
               tuneSourceScanner(finding, origin),
+            ),
+          );
+        // A copy does not say which scanner a finding came from; an AVIT it names can still be closed.
+        else if (!origin && state.report.copyOf && !/\bAVIT\d{7,15}\b/i.test(finding.body))
+          actions.append(
+            el(
+              'span',
+              'small subtle',
+              'This copy does not say which scanner the finding came from. Its owner can tune it from the original report.',
             ),
           );
         else if (!origin || /semgrep/.test(origin))
@@ -1783,7 +1988,7 @@
             `Download the one-page PDF summary for ${finding.id}`,
           ),
         );
-      card.append(header, body, actions);
+      card.append(header, ...decided, body, actions);
       list.append(card);
     }
     if (!findings.length) {
@@ -1800,11 +2005,12 @@
       );
       list.append(empty);
     }
-    if (refocus) focused?.focus?.();
+    if (!putBack() && refocus) focused?.focus?.();
     return focused;
   }
   /** The Findings page (findings table and Report library) and the reader. */
   function wireReportReader() {
+    document.addEventListener('threatlint:decisions', redrawDecisions);
     $('refresh-reports').addEventListener('click', () => {
       void reloadLibrary({ force: true });
       refreshReports().catch(error => toast(error.message, true));

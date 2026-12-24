@@ -388,7 +388,7 @@ function fakeApp() {
         return this;
       },
     };
-    await routes.get(key)({ body, params: {}, query: {} }, res);
+    await routes.get(key)({ body, params: {}, query: body }, res);
     return res;
   }
   return { app, call };
@@ -398,7 +398,7 @@ describe('Feature: the scanner origin an import renders routes false-positive tu
   const FALSE_POSITIVE =
     '{"verdicts":[{"id":"FR-001","disposition":"FALSE POSITIVE","severity":"LOW","confidence":"CONFIRMED","rationale":"The flagged value is a constant.","evidence":"Reviewed src/app.js:3, which only reads a constant.","verifiedSafeBehavior":"No request input reaches the flagged call.","blastRadius":"this finding"}]}';
   /** Renders a Finding Review for the pair with FR-001 as FALSE POSITIVE and asks the tuning route to act on it. */
-  async function tune(t, key, { stripOrigin = false } = {}) {
+  async function tune(t, key, { stripOrigin = false, confirmed = {} } = {}) {
     const pair = PAIRS.find(item => pairKey(item) === key);
     const parsed = scan.extract(await scan.readReport(await pair.build(), 'auto'));
     const verdicts = await scan.triage(parsed, {
@@ -442,25 +442,36 @@ describe('Feature: the scanner origin an import renders routes false-positive tu
     });
     process.env.THREATLINT_SONAR_URL = 'https://sonar.example.test';
     process.env.THREATLINT_SONAR_TOKEN = 'squ_fixture_token';
+    const named = { reportId: 'report-1', findingId: 'FR-001' };
     try {
+      const { body: asked } = await call('GET /api/triage/scanner-tuning', named);
       const res = await call('POST /api/triage/scanner-tuning', {
-        reportId: 'report-1',
-        findingId: 'FR-001',
-        confirm: true,
+        ...{ ...named, confirm: true, issue: asked.issue, server: asked.server },
+        ...confirmed,
       });
-      return { res, hosts };
+      return { res, hosts, asked };
     } finally {
       delete process.env.THREATLINT_SONAR_URL;
       delete process.env.THREATLINT_SONAR_TOKEN;
     }
   }
   it('Scenario: Given a SonarQube import with a false positive, when tuning is confirmed, then it resolves the SonarQube issue on the SonarQube host', async t => {
-    const { res, hosts } = await tune(t, 'sonarqube:json');
+    const { res, hosts, asked } = await tune(t, 'sonarqube:json');
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(res.body.scanner, 'sonarqube');
     assert.ok(hosts.length > 0);
     assert.ok(hosts.every(host => host === 'sonar.example.test'));
+    // What the person is asked about before that.
+    assert.match(asked.issue, /^SONAR-/);
+    assert.equal(asked.server, 'https://sonar.example.test');
   });
+  for (const confirmed of [{ issue: 'SONAR-another1' }, { server: 'https://another.example.test' }])
+    it(`Scenario: Given a SonarQube false positive, when another ${Object.keys(confirmed)} was confirmed than it names now, then nothing is changed`, async t => {
+      const { res, hosts } = await tune(t, 'sonarqube:json', { confirmed });
+      assert.equal(res.statusCode, 409, JSON.stringify(res.body));
+      assert.match(res.body.error, /Nothing was changed\. Try again\.$/);
+      assert.deepEqual(hosts, []);
+    });
   it('Scenario: Given a SonarQube import whose findings carry no scanner origin line, when tuning is confirmed, then the saved label "SonarQube" alone routes it to SonarQube', async t => {
     const { res, hosts } = await tune(t, 'sonarqube:json', { stripOrigin: true });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));

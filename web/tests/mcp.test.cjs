@@ -17,6 +17,7 @@ function dependencies() {
       ]),
     },
     intelligence: {
+      refresh: async () => null,
       overview: scope => ({ scope, findings: [finding] }),
       getFinding: () => finding,
     },

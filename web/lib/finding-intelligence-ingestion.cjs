@@ -58,6 +58,9 @@ function normalizeProvenance(input) {
           : 'imported',
   };
 }
+/** The lineage of a finding. source is an agent's retired id when it has one (fingerprintAgentId). */
+const lineageOf = ({ repoId, source, ruleId, identity }) =>
+  `fl_${hash([repoId, source, ruleId, identity])}`;
 /** One raw finding as a revision-bound ledger finding; its id and lineage hash inputs are fixed. */
 function normalizeFinding(raw, provenance, observedAt) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid finding');
@@ -77,7 +80,7 @@ function normalizeFinding(raw, provenance, observedAt) {
       title,
       locations: evidence.map(item => `${item.path || item.reference}:${item.line || ''}`).sort(),
     });
-  const lineageId = `fl_${hash([provenance.repo.id, source, ruleId, identity])}`;
+  const lineageId = lineageOf({ repoId: provenance.repo.id, source, ruleId, identity });
   // Unknown revisions are source-bound: an old report cannot inherit today's checkout identity.
   const revision =
     provenance.commit === 'unknown' || provenance.contentDigest === 'unknown'
@@ -282,6 +285,7 @@ function applyIngestion(state, record) {
 }
 module.exports = {
   normalizeProvenance,
+  lineageOf,
   normalizeFinding,
   normalizeIngestion,
   applyIngestion,

@@ -1,6 +1,6 @@
-# Organizations in Supabase: the database contract (migrations 0004 and 0005)
+# Organizations in Supabase: the database contract (migrations 0004 to 0006)
 
-This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together. Section 11 is the same for `0005_threatlint_organization_data.sql` (connections and settings), which `web/tests/shared-library-org-data-rls.test.cjs` checks.
+This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together. Section 11 is the same for `0005_threatlint_organization_data.sql` (connections and settings), which `web/tests/shared-library-org-data-rls.test.cjs` checks, and section 12 for `0006_threatlint_organization_decisions.sql` (triage decisions).
 
 It comes after `0001_threatlint_shared_library.sql` (the shared library it replaces) and `0002_threatlint_gateway_directory.sql` (the web gateway's invitation directory, which it leaves as it is).
 
@@ -14,7 +14,7 @@ Examples are neutral: Acme, octocat (GitHub account 583231), alice@example.com.
   - **Gateway:** `public.threatlint_gw_*`, EXECUTE for `threatlint_gateway` only. The actor is `p_actor`. Each wrapper also refuses (`forbidden`) unless `pg_has_role(session_user, 'threatlint_gateway', 'member')`, so a stray grant still can't open it to PostgREST, whose session user is `authenticator`.
 - **Access is read from tables on every call.** Nothing is cached in tokens.
 - **Nothing is deleted.** No function deletes a row of a table this migration creates, no foreign key cascades, and a trigger refuses `DELETE` and `TRUNCATE` on every one of them, also for the project owner in the SQL editor (`hard_delete_refused`, §2). A row ends with a status and a time (`ended_at`, `status`, `deleted_at`) and stays. The audit trail (`events`) and what every published version says, its texts, findings and files (`threatlint_report_versions`, `threatlint_findings`, `threatlint_report_files`), also refuse `UPDATE` (`append_only`), so nothing rewrites what was recorded or published. One update passes them: a version's `uploader_id` set to null with nothing else changed, only once that `auth.users` row no longer exists. It is the update the column's `on delete set null` key makes when Supabase Auth deletes the user, so deleting a user who published versions succeeds and leaves those versions otherwise as they were. Any other update of a version is refused, also one that sets `uploader_id` alone to null while the user still exists, changes it to another user, or nulls it together with any other column. The row is compared as text, not as `jsonb`, so a number of `quality`, `upload` or `local` written in another form of the same value (`1` as `1.0`) is a change too. These triggers, and the last-administrator backstop (§4), fire always (`ENABLE ALWAYS`), also with `session_replication_role = replica`. The project owner may redact a deleted report's texts by the procedure of the README (section 8), which turns the versions' and findings' triggers off and on again in one transaction. Files in Storage are not rows of these tables: replaced and unpublished files are still removed from the bucket (§9), as Storage counts their bytes.
-- **The tables are in third normal form.** No column holds a list or a group that other rows or rules read (such lists are rows of their own table), and no column holds a value another column or other rows already determine: copies, counts, sums and values computed from another column (a rank from a severity, a sort key from an id) are computed when read, with an index on the expression where a query needs one. A JSON document the Workbench sends and gets back whole, which no rule, filter or quota reads inside (a report's `quality`, `upload` and `local`, a finding's `evidence`; a publish of a version again only compares the `agentId` of `local` with the one sent, §6), is one value. Deliberate exceptions, each a fact of its own moment rather than a copy kept in step: an event's columns (what was true when it happened), an invitation's `expires_at` (the expiry it was made with), an organization's `created_by` (who created it, which the creator limits and the creation request read, also after that membership ends), and `people.user_id` and a version's `uploader_id` (the Supabase user of the last sign-in, and of the version's upload). One table pair is a kept count, on purpose: `upload_totals` and `upload_hours` (§4) repeat what `storage.objects` determines, because that table is Supabase's, which allows policies and triggers on it but no index ([its change of April 2025](https://supabase.com/changelog/34270-restricting-access-on-auth-storage-and-realtime-schemas-on-april-21-2025), [Storage schema](https://supabase.com/docs/guides/storage/schema/design)), and without one every upload would read every file of the project (§9).
+- **The tables are in third normal form.** No column holds a list or a group that other rows or rules read (such lists are rows of their own table), and no column holds a value another column or other rows already determine: copies, counts, sums and values computed from another column (a rank from a severity, a sort key from an id) are computed when read, with an index on the expression where a query needs one. A JSON document the Workbench sends and gets back whole, which no rule, filter or quota reads inside (a report's `quality`, `upload` and `local`, a finding's `evidence`; a publish of a version again only compares the `agentId` of `local` with the one sent, §6), is one value. Deliberate exceptions, each a fact of its own moment rather than a copy kept in step: an event's columns (what was true when it happened), an invitation's `expires_at` (the expiry it was made with), an organization's `created_by` (who created it, which the creator limits and the creation request read, also after that membership ends), and `people.user_id` and a version's `uploader_id` (the Supabase user of the last sign-in, and of the version's upload). In one table two columns depend on a part of the key: `finding_decision_findings.org_id` (the decision gives it) and `.version` (the decision and the report give it). They are there for its foreign keys: a finding's own key has both, and `org_id` in both keys is what keeps a decision from naming a finding of another organization. No row of these tables ever changes, so they stay the same. One table pair is a kept count, on purpose: `upload_totals` and `upload_hours` (§4) repeat what `storage.objects` determines, because that table is Supabase's, which allows policies and triggers on it but no index ([its change of April 2025](https://supabase.com/changelog/34270-restricting-access-on-auth-storage-and-realtime-schemas-on-april-21-2025), [Storage schema](https://supabase.com/docs/guides/storage/schema/design)), and without one every upload would read every file of the project (§9).
 - **No email address is stored** (0001's archived members keep the addresses 0001 stored, §4; nothing reads them). A GitHub profile name that holds an at sign is not stored as a name (§4). Desktop administrators add people by GitHub account or invite them by GitHub login, which are public. Invitations by email address are the web gateway's: it keeps them encrypted in 0002's tables, and when the invited person accepts the emailed link and signs in with GitHub, it adds that GitHub account here (§7). What members' apps read directly (organization names, GitHub logins and display names, report texts) is stored as it is: an app that reads it directly could not use a key the project or the gateway alone holds.
 - **`threatlint_private` is not exposed.** Its tables have RLS on and no grants. Every function this migration creates in it, and every `public.threatlint_*` wrapper, is `security definer`, has `set search_path = pg_catalog, pg_temp` and is owned by the migration's role. The temporary schema comes last on purpose: with an empty `search_path`, PostgreSQL still searches the caller's temporary schema first for type names, so a caller's `pg_temp.text` domain would run its check as the owner.
 - **Supabase grants every new public function and table to `anon`, `authenticated` and `service_role` by default.** Every grant here is therefore revoked and then granted explicitly. A closing block asserts the result.
@@ -103,7 +103,7 @@ Every table here has the no-delete triggers (§1). Foreign keys never cascade.
 
 - **`organization_changes(org_id, change_group, number)`**, pk `(org_id, change_group)`: a number for each group of an organization's data: `library`, `members`, `decisions`, `trackers`, `settings`, `team` and `work`. Every function that changes such data adds one (`record_change`) as the last step of its transaction, so a number that grew says that change is committed. An event's id would not do: it is given when the event is written, so a client could miss a change that commits late. No row reads as 0. 0004 writes `library` (a publish that changes the current version, and a delete) and `members` (every change of the list of members and invitations: an addition, invitation, binding, acceptance, decline, role, removal, leaving, revocation or drop; one operation may add more than one). `members` is written with the event of the change (`log_event`), under the organization's row lock that each such operation holds. It does not count a new GitHub username or name of a member, nor an invitation that expires: the next read of the list shows those. 0005 writes `settings` (§11). The other groups are written by nothing yet.
 - **`upload_totals(owner_id, org_id, objects, bytes)`**, pk `(owner_id, org_id)`, and **`upload_hours(hour, shard, bytes)`**, pk `(hour, shard)`: what the bucket holds by uploader and organization, and the bytes it took in each hour of the last two days, for the caps of §9. Three triggers on `storage.objects` (`threatlint_uploads_added`, `_changed`, `_removed`) keep them in the transaction that changes the objects, whoever changes them; they never refuse anything. `threatlint_private.recount_uploads()` counts the bucket again and corrects them: the migration runs it, and the project owner does after changing `storage.objects` with triggers off (a restore with `session_replication_role = replica`; a trigger on Supabase's table cannot be `ENABLE ALWAYS`).
-- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`, and `'0005'` once that is applied; 0004 then refuses to run.
+- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`, and `'0005'` once that is applied; 0004 then refuses to run. `'0006'` follows with section 12.
 - **`archive_0001_members`, `archive_0001_reports`, `archive_0001_findings`**: 0001's library tables, moved here unchanged on the first application (§10). Nothing reads them; they keep 0001's rows.
 
 ## 5. Library tables (`public`)
@@ -301,3 +301,70 @@ Besides the usual refusals: a change by anyone but an administrator is `forbidde
 ### Behaviour of the migration
 
 It refuses to run without 0004 and records `'0005'`. It can be applied again; the owner's limits stay. 0004 can no longer be applied after it. Its closing block asserts the grants, function settings, row level security, triggers and foreign keys of what it creates, and that none of its tables is in the `supabase_realtime` publication.
+
+## 12. Triage decisions (migration 0006)
+
+What the administrators and analysts of an organization decided about the findings of its reports: TRUE POSITIVE, FALSE POSITIVE or REMEDIATED, who and when, and on what evidence. Every accepted member reads all of it. Everything of §1 and §2 holds here too, and "the usual refusals" are those of §11.
+
+A decision is a row that is only added. The newest one of a finding is its current decision, computed when it is read.
+
+### Which finding is the same
+
+A decision is recorded about one finding of one published version of a report: `(org_id, report_id, version, position)`. It applies to a finding of the report's **current** version only if
+
+- the organization and the report's id are the same, and
+- every published field of the two is the same: finding id, fingerprint, title, severity, confidence, disposition, unverified, rule, CWE, scanner, location, evidence and body. Only its place in the report may differ.
+
+`threatlint_private.same_finding` is the only place that says so. Two reports never share a decision, not even two reports on the same repository: nothing in a published report shows which repository and which revision it was made from. Its workspace is a name that two repositories can have, and the fingerprint is made of the reviewer, the finding id, the title and the evidence, so different weaknesses can have the same one. When it is not sure, findings are kept apart, because a decision on the wrong one would hide a vulnerability. The price:
+
+- The same weakness in two reports, or found again by a new review, has to be decided again.
+- A version that words a finding differently, moves it to another line or rates it differently shows it undecided. The earlier decision stays in the tables, and applies again if a version says exactly the same again.
+- Two findings of one version that are the same word for word share their decisions.
+- A decision is about what the report says, not about the code as it is today: a weakness that came back in the code shows only in a new report.
+
+On a computer, the Workbench finds the row of a finding by the report's id, the finding id and the fingerprint. If several rows match and their decisions differ, it shows each different history with the number of findings that have it, and a decision is recorded for the findings of the one the person chose. A working copy of another version than the current one shows none, and nothing can be decided on it.
+
+When the project cannot be read, the evidence pages still show what the computer holds, with the last known decisions and their time, or a sentence that they could not be read: never as undecided. Metrics counts without the decisions and says so. Nothing is recorded, and an MCP tool whose answer states a decision refuses.
+
+A client says with `from` which decision it read. The Workbench never fills it in: a review that names none counts as made without seeing one.
+
+### What is stored as it is
+
+Reasons, claims and quotes may hold source code. They are stored as they are, like the findings and texts of the reports they are about (§1): members' apps read them directly, and could not use a key that the project or the gateway alone holds. They have the same protection: no grants, row level security, and functions that answer accepted members only. Encrypting them would need a key that every member's computer gets, for the reports too.
+
+### Tables (`threatlint_private`)
+
+All have row level security, no grants, and triggers that refuse `DELETE`, `TRUNCATE` and `UPDATE`.
+
+- **`finding_decisions`**: `id bigint pk`, `org_id`, `disposition`, `reason`, `safe_behavior` (never empty for a FALSE POSITIVE), `decided_by` (a GitHub number), `decided_at` (the database's clock). The ids of one finding's decisions go up in the order they were made.
+- **`finding_decision_findings(decision_id, org_id, report_id, version, position)`**: the findings it is about, as the version that was current then says them.
+- **`finding_decision_basis(decision_id, position, claim)`**: the claims it rests on.
+- **`finding_decision_evidence`**: the evidence it added: `path`, `line`, `reference`, `quote`, `kind`, `verified`, `verification_method`, and the earlier claim it refutes (`refutes_decision_id`, `refutes_position`).
+- **`finding_decision_citations`**: which evidence, of this decision or an earlier one, each claim rests on.
+- **`settings`** gains one limit: `decisions_per_org_per_day` (5,000). `changes_per_group` (§11) bounds the `decisions` number too.
+
+A decision writes no event: its own row, which never changes, says who and when.
+
+### Functions
+
+Desktop wrappers are named below; the web gateway has the same as `threatlint_gw_*` with `p_actor` first.
+
+- **`threatlint_decisions(p_org, p_after = null)`** → `{ change, reports: [{ id, version, findings: [{ position, findingId, fingerprint, decision, disposition, by, at }] }], next }`: the current decision of every decided finding of the live reports. Pages hold whole reports, up to about 5,000 findings; `next` is the `p_after` of the next page, null on the last. `change` is the `decisions` number: a client starts again when it differs between pages.
+- **`threatlint_report_decisions(p_org, p_report)`** → `{ change, report, version, findings: [{ position, findingId, title, fingerprint, alike, decisions: [id] }], decisions: [entry] }`, oldest first, or null without that report. `alike` counts the findings of the version with this id and fingerprint. An **entry** is `{ id, disposition, reason, safeBehavior, by, at, evidence, basis }`; `by` is `{ githubId, login }`.
+- **`threatlint_record_decision(p_org, p_findings, p_decision)`** → entry, for administrators and analysts. `p_findings` is 1 to 100 of `{ report, version, position, from }`: all are decided, or none. `from` is the id of the newest decision the person saw, null for none. `p_decision` is `{ disposition, reason, safeBehavior, evidence, basis }`, at most 512 KiB, with up to 100 pieces of evidence and 1 to 30 claims.
+
+`record_decision` applies the rules of the Workbench's evidence ledger against the organization's newest decision of each finding, whatever the client checked:
+
+- a FALSE POSITIVE says what safe behaviour was verified, and rests on verified evidence;
+- a closed finding (FALSE POSITIVE or REMEDIATED) changes only with new verified evidence that refutes a claim it was closed on;
+- REMEDIATED needs new verified evidence of the fix.
+
+Whether evidence was verified is what the person attests: the database cannot check it.
+
+Besides the usual refusals: a viewer is `forbidden`; `suspended`; `limit` past a limit; `not_found` for a report or finding that is not there; `invalid` for anything not as above; and two conflicts, after which nothing was recorded: `conflict: @login decided this after you opened it` and `conflict: this report was published again after you opened it`.
+
+### Behaviour of the migration
+
+It refuses to run without 0005 and records `'0006'`. It can be applied again, and so can 0005 after it: 0005 changes and asserts nothing of 0006. Its closing block asserts for what it creates what that of 0005 does. A project without it answers no decisions, and the apps then say that the library has to be updated.
+
+The suite is `web/tests/shared-library-org-decisions-rls.test.cjs`.

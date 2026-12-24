@@ -14,6 +14,7 @@ const { runClaudeCode } = require('./claude-code.cjs');
 const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
 const { OWN_WORK, sameScope } = require('./work-scope.cjs');
+const { requireRepository } = require('./working-copies.cjs');
 const servicenow = require('./servicenow.cjs');
 const tickets = require('./ticket-ingestion.cjs');
 const scanners = require('./scanners.cjs');
@@ -439,6 +440,9 @@ function createPipeline({
       new Set(ids).size !== ids.length
     )
       throw new HttpError('Choose distinct known agents');
+    // Finding Review works on the text of the report; the other reviews read source code.
+    if (ids.some(id => id !== 'appsec-findings-reviewer'))
+      requireRepository(session, 'run this review');
     if (message.target && (typeof message.target !== 'string' || message.target.length > MAX_SCOPE))
       throw new HttpError('Review scope must be text shorter than 12,000 characters');
     if (

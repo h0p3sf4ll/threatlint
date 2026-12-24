@@ -12,8 +12,9 @@
  *     call     (name, args) => answer: a function of the project as that person, named without its
  *              prefix ('metric_reports'). It throws an error whose code is the project's own ('not_member')
  *
- *   read(place) -> { facts, change, at, current }: every fact of the organization's live reports, the
- *     'library' number they were complete at, and when that was last confirmed (ms). current is false
+ *   read(place) -> { facts, versions, change, at, current }: every fact of the organization's live
+ *     reports, a report's in the order of its findings, the version counted of each report (a Map by its
+ *     id), the 'library' number they were complete at, and when that was last confirmed (ms). current is false
  *     when the project could not say more now: they are the last complete ones then. Without any, the
  *     project's error is thrown.
  *
@@ -118,8 +119,9 @@ function createMetricFacts({
     const entry = kept.get(org) ?? {
       /** The facts of each live report, by its id and version. */
       versions: new Map(),
-      /** All of them in one list, once complete. */
+      /** All of them in one list, once complete, and the version of each report in it. */
       facts: null,
+      counted: null,
       change: null,
       at: null,
       /** Whom the project confirmed as a member. */
@@ -162,6 +164,7 @@ function createMetricFacts({
       if (entry.change !== before && entry.change >= list.change) return;
       entry.versions = new Map(list.reports.map(row => [keyOf(row), versions.get(keyOf(row))]));
       entry.facts = [...entry.versions.values()].flat();
+      entry.counted = new Map(list.reports.map(({ id, version }) => [id, version]));
       entry.change = list.change;
       makeRoomFor(place.org);
       return;
@@ -191,8 +194,8 @@ function createMetricFacts({
       log(`Organization data: Metrics keeps its last numbers (${error?.code || 'error'}).`);
       current = false;
     }
-    const { facts, change, at } = entry;
-    return { facts, change, at, current };
+    const { facts, counted: versions, change, at } = entry;
+    return { facts, versions, change, at, current };
   }
 
   function read(place) {

@@ -18,6 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { providerRequest, redact } = require('../pipeline.cjs');
 const { ACCESS_ENDED, OWN_WORK, sameScope } = require('../work-scope.cjs');
+const { requireRepository } = require('../working-copies.cjs');
 const servicenow = require('../servicenow.cjs');
 const {
   environmentLimit,
@@ -532,6 +533,7 @@ function createScanImports({
       const session = store.sessions.get(String(fields.workspaceId));
       if (!session || !sameScope(session.organization, context) || !fs.existsSync(session.repoPath))
         fail('Workspace not found; open the repository in the Workbench first', 404);
+      requireRepository(session, 'triage a scan report against it');
       workspace = { id: session.id, repoPath: session.repoPath, provenance: session.provenance };
     }
     if (fields.sourceUrl) {
