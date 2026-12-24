@@ -177,7 +177,7 @@ function loadKey(directory, { create, hasSealedData }) {
     if (error.code !== 'ENOENT') throw error;
   }
   if (!create || hasSealedData()) throw new Error(MESSAGES.missingKey);
-  require('./private-folder.cjs').makePrivateFolder(directory);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   createKey(directory, file);
   return readKey(file);
 }

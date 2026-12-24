@@ -117,7 +117,7 @@ function readConfig(id, { secret = true } = {}) {
 function writeConfig(id, values) {
   const file = configPath(id);
   const { token, ...rest } = values;
-  require('./private-folder.cjs').makePrivateFolder(path.dirname(file));
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeFileAtomic(
     file,
     `${JSON.stringify(token ? secrets.sealInto(rest, 'token', token, tokenSecret(id, rest)) : rest, null, 2)}\n`,

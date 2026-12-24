@@ -81,7 +81,8 @@ under `THREATLINT_HOME` when that is set). `THREATLINT_BOM_DIR` overrides it for
 itself is never started. A named file **never replaces another**: if the name is taken, the new document gets a
 `-2`, `-3`, … suffix. Each document is written to a temporary file in the destination folder and then moved into
 place, so a reader never sees half a document. Documents get the permissions a normally created file gets
-(your umask); the saved-folder setting is readable only by you.
+(your umask); the saved-folder setting is readable only by you (on Windows, see
+[A data folder outside your Windows profile](workbench.md#a-data-folder-outside-your-windows-profile)).
 
 ## What the SBOM contains
 

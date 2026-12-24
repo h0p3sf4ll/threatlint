@@ -254,25 +254,25 @@ threatlint setup --seal-secrets          # add --json for a list of the files it
 
 ### A data folder outside your Windows profile
 
-On Windows a file is as private as the folder it is in. Other accounts cannot open your user profile, where Threatlint keeps its data by default. When `THREATLINT_STATE_DIR` or `THREATLINT_HOME` names a folder elsewhere, such as `D:\threatlint`:
+On Windows a file is as private as the folder it is in. Other accounts cannot open your user profile, where Threatlint keeps its data by default. When `THREATLINT_STATE_DIR` or `THREATLINT_HOME` names a folder elsewhere, such as `D:\threatlint`, every account on the computer can usually open it, and often change what is in it: your reports, sessions, and saved connections with their `secrets.key`.
 
-- **A folder that the Workbench makes** is closed to every account but yours, SYSTEM and Administrators from the moment it exists. When it cannot be closed, the Workbench names it at once. This takes Windows PowerShell. Where PowerShell cannot do it, the Workbench closes the folder right after making it and names it at once, because another account may have opened it in between and could replace it later: use a folder in your profile instead. If another program changes such a folder before it is closed, the Workbench shows an error and saves nothing there.
-- **A folder that was there before** keeps its permissions, because you may share it on purpose. Folders directly on a drive are usually open to every account on the computer, which can then read your reports, sessions, and saved connections with their `secrets.key`. `npm start` names such a folder each time it starts. It also names a folder that another account owns, or that lies in one which other accounts may rename, because they could open or replace it later.
+- **Threatlint does not check or change the permissions of a data folder.** A folder that it makes gets those of the folder it is made in. To keep other accounts out, use a folder in your profile, or close the folder yourself.
+- **`npm start` names each data folder outside your profile every time it starts**, also after you have closed it. The desktop app and the CLI do not. A link outside your profile that leads into it counts as outside.
 - **The launch secret of `npm start`** is never written there. It is in `%USERPROFILE%\.threatlint\launch`, in a folder that `npm start` names.
 
-To close a folder that only Threatlint uses, stop Threatlint and run this in PowerShell with your folder's path. Never run it on a whole drive or on a folder with other data in it:
+To close a folder that only Threatlint uses, stop Threatlint and run this in PowerShell with your folder's path. Make the folder first if it is not there yet. Never run the command on a whole drive or on a folder with other data in it:
 
 ```powershell
 icacls "D:\threatlint" /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 ```
 
-If `npm start` still names the folder, one of these is the reason:
+Then only you, SYSTEM and Administrators can open it, except in these cases:
 
 - **Somebody was given access to it by name.** Remove them under **Properties → Security**.
-- **Another account owns it**, as **Properties → Security → Advanced** shows. That account can open it again at any time, so use a new folder that the Workbench makes.
-- **It lies in another folder outside your profile**, such as `D:\tools\threatlint`: other accounts may be able to rename `D:\tools`. Use a folder directly on the drive, or one in your profile.
-
-A disk without permissions, such as a USB drive with FAT or exFAT, cannot be closed, so use a folder in your profile instead. The Workbench does not change the permissions of a folder on a network drive, because the server may know you by another account: whoever manages the server can close it, or use a folder in your profile.
+- **Another account owns it**, as **Properties → Security → Advanced** shows. That account can open it again at any time, so use a new folder that you make.
+- **It lies in another folder outside your profile**, such as `D:\tools\threatlint`: other accounts may be able to rename `D:\tools` and put another folder there. Use a folder directly on the drive, or one in your profile.
+- **The disk has no permissions**, such as a USB drive with FAT or exFAT. Use a folder in your profile.
+- **It is on a network drive.** The server may know you by another account, so ask whoever manages the server to close it, or use a folder in your profile.
 
 ## Get help
 

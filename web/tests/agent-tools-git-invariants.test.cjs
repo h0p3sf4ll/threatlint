@@ -31,9 +31,9 @@ const PROCESS_STARTS = {
   'tools.cjs startProgram': 'every program the Bash and Grep tools start',
   'git-shadow.cjs runGit': "the builder's own git; GIT_DIR names the generation",
   'git-shadow.cjs runIcacls':
-    "icacls by its bare name on Windows, at each builder's first use: the base folder's explicit entries removed (icacls /reset), its owner-only access list, then its read-back (icacls /save); the private folder's read-back, and its grant when it is made or was left with another list; the access lists of the folders above the private folder and of the temporary folder and the folders above it, read into the private folder (icacls /save); and for private-folder.cjs, the list of a data folder outside the profile, given when the Workbench makes the folder and PowerShell cannot, and removed again when it does not let the Workbench in",
-  'git-shadow.cjs systemProgramOutput':
-    "a program of Windows by its absolute path under SystemRoot: whoami, once at each builder's first use, for the user's SID, which the private parent's rule compares with each access list, and private-folder.cjs with a data folder's; and for private-folder.cjs alone, never the builder, two fixed PowerShell commands: one makes a data folder outside the profile with its access list, and one reads who owns such a folder and the folders above it, and their access lists, when the Workbench makes the folder and when it starts",
+    "icacls by its bare name on Windows, at each builder's first use: the base folder's explicit entries removed (icacls /reset), its owner-only access list, then its read-back (icacls /save); the private folder's read-back, and its grant when it is made or was left with another list; the access lists of the folders above the private folder and of the temporary folder and the folders above it, read into the private folder (icacls /save)",
+  'git-shadow.cjs currentUserSid':
+    "whoami by its absolute path under SystemRoot on Windows, once at each builder's first use: the user's SID, which the private parent's rule compares with each access list",
 };
 const STARTERS = new Set([
   'execFile',

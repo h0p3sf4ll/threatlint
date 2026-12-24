@@ -714,15 +714,15 @@ function createWorkbench(options = {}) {
    * only) and the page gets it by exchanging a one-time launch link's token. After listen the secret
    * is written to <store>/launch-secret (0600) for scripts, and the port to <store>/launch-port (on
    * Windows, for a store outside the user's profile, in a folder there: lib/private-folder.cjs);
-   * close() removes both. Returns { link(),
-   * removeSecretFile() }: link() issues a new one-time launch link, and removeSecretFile() is for
-   * an exit that never reaches close().
+   * close() removes both. A data folder that other accounts may be able to open is named then too.
+   * Returns { link(), removeSecretFile() }: link() issues a new one-time launch link, and
+   * removeSecretFile() is for an exit that never reaches close().
    */
   function enableLaunchTokens() {
     if (launchTokens) return launchTokens;
     launch.enableTokens();
     const folder = secretFolder(store.directory);
-    const writeSecretFile = () => {
+    const onListening = () => {
       try {
         if (store.directory && !folder) throw new Error('No folder is private');
         launch.writeSecretFile(folder, { port: server.address().port });
@@ -735,9 +735,10 @@ function createWorkbench(options = {}) {
           'Threatlint Workbench: the launch secret file could not be written, so scripts cannot reach this Workbench.',
         );
       }
+      sayOpenFolders([store.directory, threatlintHome()]);
     };
-    if (server.listening) writeSecretFile();
-    else server.once('listening', writeSecretFile);
+    if (server.listening) onListening();
+    else server.once('listening', onListening);
     launchTokens = Object.freeze({
       link: launchLink,
       removeSecretFile: () => launch.removeSecretFile(folder),
@@ -807,7 +808,6 @@ if (require.main === module) {
     // starts the Workbench runs it after listen, never createWorkbench, so a Workbench a test builds starts
     // no CLI. Never fatal.
     void sealSecretsAtStart().cli;
-    sayOpenFolders([workbench.store.directory, threatlintHome()]);
   });
   // close() removes <store>/launch-secret first, synchronously, so the file goes even if the rest of
   // the stop waits; a second signal of another kind joins the stop already under way.

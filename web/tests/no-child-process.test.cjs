@@ -623,14 +623,6 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
       'const judge = (file, args, shell = false) => guard.verdict(file, args, shell).refused;',
       "out.exact = judge('icacls', [made, ...closed]);",
       "out.upper = judge('ICACLS', [made, ...closed]);",
-      // The data folder's grant names a user; the test-only one lets every local account read.
-      "const naming = sid => [made, ...grant.slice(0, -1), `*${sid}:(OI)(CI)F`, '/L'];",
-      "out.user = judge('icacls', naming('S-1-5-21-1-2-3-1001'));",
-      "out.group = judge('icacls', naming('S-1-5-32-545'));",
-      "const readable = '*S-1-5-32-545:(OI)(CI)RX';",
-      "out.readable = judge('icacls', [made, '/grant', readable]);",
-      "out.readableTree = judge('icacls', [made, '/grant', readable, '/T']);",
-      "out.readableOutside = judge('icacls', [path.resolve(__dirname, '..', '..'), '/grant', readable]);",
       "out.unclosed = judge('icacls', [made, ...grant]);",
       "out.everyone = judge('icacls', [made, '/grant', 'Everyone:F']);",
       "out.recursive = judge('icacls', [made, ...grant, '/T', '/L']);",
@@ -672,12 +664,14 @@ describe("Feature: icacls only as the git builder's owner-only grant on a folder
       'console.log(JSON.stringify(out));',
     ]);
     assert.equal(run.status, 0, run.stderr);
-    const { shell, ...judged } = run.result;
-    const { exact, upper, user, readable, ...rest } = judged;
-    const { readBack, readBackOnEntry, explicitCopies, reset, ...others } = rest;
-    for (const allowed of [exact, upper, user, readable, readBack, readBackOnEntry])
-      assert.deepEqual(allowed, []);
-    for (const allowed of [explicitCopies, reset]) assert.deepEqual(allowed, []);
+    const { exact, upper, shell, readBack, readBackOnEntry, explicitCopies, reset, ...others } =
+      run.result;
+    assert.deepEqual(exact, []);
+    assert.deepEqual(upper, []);
+    assert.deepEqual(readBack, []);
+    assert.deepEqual(readBackOnEntry, []);
+    assert.deepEqual(explicitCopies, []);
+    assert.deepEqual(reset, []);
     for (const [name, refused] of Object.entries(others))
       assert.deepEqual(refused, ['icacls'], name);
     // A shell reads the parentheses as subshells, so it names more programs; icacls is refused.

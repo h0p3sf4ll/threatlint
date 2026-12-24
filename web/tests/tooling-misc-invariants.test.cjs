@@ -882,20 +882,12 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
   }
 
   it(
-    'Scenario: Given npm start with a data folder outside the Windows profile, when Open Workbench runs, then it opens a launch link, and the launch files are in the profile, which npm start says, never in the data folder',
+    'Scenario: Given npm start with a data folder outside the Windows profile, when Open Workbench runs, then it opens a launch link, and the launch files are in the profile, never in the data folder, and npm start says so and names the open folders',
     { skip: process.platform !== 'win32' && 'Windows only: elsewhere the file modes do this' },
     async t => {
       const profile = temporary(t);
       const said = t.mock.method(console, 'log', () => {});
-      // The system owns every folder, and the test makes them: PowerShell does (private-folder.test.cjs).
-      const gitShadow = require('../lib/git-shadow.cjs');
-      t.mock.method(gitShadow, 'readSecurity', folders =>
-        folders.map(() => 'O:SYG:SYD:P(A;OICI;FA;;;SY)'),
-      );
-      t.mock.method(gitShadow, 'makeUserFolder', folder => {
-        fs.mkdirSync(folder, { recursive: true });
-        return true;
-      });
+      const named = t.mock.method(console, 'error', () => {});
       const harness = await startWorkbench(t, { env: profileEnvironment(profile) });
       harness.workbench.enableLaunchTokens();
       const launch = path.join(profile, '.threatlint', 'launch');
@@ -913,6 +905,12 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
             `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${harness.storage} is outside your Windows profile.`,
           ],
         ],
+      );
+      assert.deepEqual(
+        named.mock.calls.map(
+          call => /may be able to open (.+?), where/.exec(call.arguments[0])?.[1],
+        ),
+        [harness.storage, process.env.THREATLINT_HOME],
       );
       const state = extensionState({ stateDir: harness.storage });
       state.settings.workbenchUrl = harness.base;

@@ -295,7 +295,7 @@ function createGitHubApp({
       throw new GitHubAppError('The private key file does not exist');
     const result = await check(config);
     const file = configPath();
-    require('./private-folder.cjs').makePrivateFolder(path.dirname(file));
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileAtomic(file, `${JSON.stringify(config, null, 2)}\n`);
     return { ...publicStatus(), ...result };
   }

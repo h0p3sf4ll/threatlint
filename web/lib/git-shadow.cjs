@@ -1404,12 +1404,8 @@ const OWNER_ONLY_GRANT = [
   '*S-1-3-4:(OI)(CI)F',
 ];
 
-/** The same list for a folder of the user's own data, with the user (a SID) named instead of its owner. */
-const userOnlyGrant = user => [...OWNER_ONLY_GRANT.slice(0, -1), `*${user}:(OI)(CI)F`];
-
 /**
- * Gives folder the owner-only access list, or with user that user's (userOnlyGrant,
- * private-folder.cjs), with icacls, started by its bare name through the
+ * Gives folder the owner-only access list with icacls, started by its bare name through the
  * program-search rule (never from a working folder), closed input, a time limit; throws when icacls
  * cannot start or fails. Windows only (on Linux and macOS mkdtemp makes the folder 0700). First
  * /reset removes every explicit entry (the folder then inherits its parent's): /inheritance:r
@@ -1418,15 +1414,9 @@ const userOnlyGrant = user => [...OWNER_ONLY_GRANT.slice(0, -1), `*${user}:(OI)(
  * which (the runner's own account) would stay. The read-back (ownerOnlyFolder) stays the proof.
  * Each call ends with ON_THE_ENTRY, so neither ever acts on the folder a link leads to.
  */
-function protectFolder(folder, user = null) {
-  const grant = user === null ? OWNER_ONLY_GRANT : userOnlyGrant(user);
-  resetFolder(folder);
-  runIcacls(folder, [folder, ...grant, ON_THE_ENTRY]);
-}
-
-/** Removes the folder's own access list, so that it inherits its parent's; see protectFolder. */
-function resetFolder(folder) {
+function protectFolder(folder) {
   runIcacls(folder, [folder, '/reset', ON_THE_ENTRY]);
+  runIcacls(folder, [folder, ...OWNER_ONLY_GRANT, ON_THE_ENTRY]);
 }
 
 // The closing word of every icacls call on the base: act on the entry the path names itself.
@@ -1530,14 +1520,14 @@ function sddlMask(rights) {
 }
 
 /**
- * Whether a folder's access list, written as SDDL, gives a right of `rights` to nobody but
+ * Whether a folder's access list, written as SDDL, gives a right of WRITE_RIGHTS to nobody but
  * user (the process's own SID), SYSTEM, Administrators, OWNER RIGHTS and CREATOR OWNER (and LA,
  * the built-in Administrator account, when that account is the user). Every allow entry counts,
  * the ones only children inherit too; deny entries are ignored. A list that cannot be read, no
  * list at all (everyone may do everything), an entry of another type or a right that cannot be
  * read is not private. The owner is not read: the list alone decides (file_owner.private_dacl).
  */
-function privateDacl(sddl, user, rights = WRITE_RIGHTS) {
+function privateDacl(sddl, user) {
   const match = PRIVATE_DACL.exec(String(sddl).trim());
   if (!match || match[1].includes('NO_ACCESS_CONTROL') || !user) return false;
   const allowed = new Set([...ALLOWED_SIDS, String(user).toUpperCase()]);
@@ -1545,12 +1535,12 @@ function privateDacl(sddl, user, rights = WRITE_RIGHTS) {
   for (const entry of match[2].match(/\([^()]*\)/g) ?? []) {
     const fields = entry.slice(1, -1).split(';');
     if (fields.length !== 6 && fields.length !== 7) return false;
-    const [kind, , given, , , sid] = fields;
+    const [kind, , rights, , , sid] = fields;
     if (DENY_TYPES.includes(kind)) continue;
     if (!ALLOW_TYPES.includes(kind)) return false;
     if (allowed.has(sid.toUpperCase())) continue;
-    const mask = sddlMask(given);
-    if (mask === null || (mask & rights) !== 0) return false;
+    const mask = sddlMask(rights);
+    if (mask === null || (mask & WRITE_RIGHTS) !== 0) return false;
   }
   return true;
 }
@@ -1606,88 +1596,34 @@ const WHOAMI_ARGS = ['/user', '/fo', 'csv', '/nh'];
 const WHOAMI_USER = /^"[^"\r\n]*","(S-1-[0-9]+(?:-[0-9]+)+)"\s*$/;
 
 /**
- * What a program of Windows prints: started by its absolute path under SystemRoot's System32 (a bare
- * name could find another whoami on PATH, Git's for one) with little more than the variables of
- * extra, closed input, a time limit. Throws when it cannot start or fails.
- */
-function systemProgramOutput(program, args, extra = {}) {
-  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
-  if (!root || !/^[A-Za-z]:[\\/]/.test(root)) throw new Error('SystemRoot is not a folder');
-  const { withProgramSearch } = require('./program-search.cjs');
-  const env = { ...extra };
-  for (const key of ['SystemRoot', 'SYSTEMROOT', 'WINDIR'])
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  return require('node:child_process').execFileSync(path.join(root, 'System32', program), args, {
-    env: withProgramSearch(env),
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: GIT_TIMEOUT_MS,
-    windowsHide: true,
-    encoding: 'latin1',
-  });
-}
-
-/**
- * On Windows the process's own user SID, read with whoami (Node has no call for it); null when it
- * cannot be read. The test guard allows exactly this call (web/tests/helpers/no-child-process.cjs).
+ * On Windows the process's own user SID, read with whoami (Node has no call for it) started by its
+ * absolute path under SystemRoot (a bare name could find another whoami on PATH, Git's for one),
+ * closed input, a time limit; null when it cannot be read. The test guard allows exactly this call
+ * (web/tests/helpers/no-child-process.cjs).
  */
 function currentUserSid() {
+  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+  if (!root || !/^[A-Za-z]:[\\/]/.test(root)) return null;
   try {
-    const match = WHOAMI_USER.exec(systemProgramOutput('whoami.exe', WHOAMI_ARGS).trim());
+    const { withProgramSearch } = require('./program-search.cjs');
+    const env = {};
+    for (const key of ['SystemRoot', 'SYSTEMROOT', 'WINDIR'])
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    const printed = require('node:child_process').execFileSync(
+      path.join(root, 'System32', 'whoami.exe'),
+      WHOAMI_ARGS,
+      {
+        env: withProgramSearch(env),
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: GIT_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'latin1',
+      },
+    );
+    const match = WHOAMI_USER.exec(printed.trim());
     return match ? match[1] : null;
   } catch {
     return null;
-  }
-}
-
-// Prints one line for each folder in THREATLINT_FOLDERS, empty when it cannot be read. The names are
-// never part of the command. Get-Acl reads a link itself, not the folder it leads to (measured).
-const READ_SECURITY =
-  "$env:THREATLINT_FOLDERS -split '\\|' | ForEach-Object { try { (Get-Acl -LiteralPath $_ -ErrorAction Stop).Sddl } catch { '' } }";
-
-/** Starts Windows PowerShell with one of the fixed commands here; see systemProgramOutput. */
-const powerShellOutput = (command, variables) =>
-  systemProgramOutput(
-    path.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-    variables,
-  );
-
-// Makes THREATLINT_FOLDER with the list in THREATLINT_LIST, both given to Windows in one call: a watcher
-// of the folder above sees no later change of the list (measured). One that is there stays as it is.
-const MAKE_FOLDER =
-  "$ErrorActionPreference = 'Stop'; $list = New-Object System.Security.AccessControl.DirectorySecurity; $list.SetSecurityDescriptorSddlForm($env:THREATLINT_LIST); [void][System.IO.Directory]::CreateDirectory($env:THREATLINT_FOLDER, $list)";
-
-/**
- * On Windows makes folder (an absolute path) for user (a SID), SYSTEM and Administrators alone, the list
- * of protectFolder with user. It has that list from the start, so no other account can open it first and
- * keep it open; mkdir and icacls leave a moment for that. Whether PowerShell could do it. For
- * private-folder.cjs, as readSecurity: no test may start it.
- */
-function makeUserFolder(folder, user) {
-  try {
-    powerShellOutput(MAKE_FOLDER, {
-      THREATLINT_FOLDER: folder,
-      THREATLINT_LIST: `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${user})`,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * On Windows the owner and the access list of each folder (absolute paths), as SDDL
- * (O:<owner>G:<group>D:<list>), '' for one that cannot be read. One start of Windows PowerShell reads
- * them all, about 0.3 s: icacls does not tell the owner. For private-folder.cjs; the builder has no
- * need of it. No test may start it, so each answers for it.
- */
-function readSecurity(folders) {
-  try {
-    const variables = { THREATLINT_FOLDERS: folders.join('|') };
-    const lines = powerShellOutput(READ_SECURITY, variables).split(/\r?\n/);
-    return folders.map((_, index) => lines[index] ?? '');
-  } catch {
-    return folders.map(() => '');
   }
 }
 
@@ -2007,7 +1943,6 @@ module.exports = {
   KEPT_GENERATIONS,
   LOG_TAIL,
   classify,
-  makeUserFolder,
   parseAllowed,
   readSettings,
   formatProblem,
@@ -2021,14 +1956,10 @@ module.exports = {
   outsideFolderLink,
   createShadowBuilder,
   protectFolder,
-  resetFolder,
-  sameFile,
   privateDacl,
-  WRITE_RIGHTS,
   PRIVATE_FOLDER,
   currentUserSid,
   readAccessListInto,
-  readSecurity,
   inside,
   indexNameRefused,
   parseListing,
