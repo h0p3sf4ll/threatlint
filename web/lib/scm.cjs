@@ -395,6 +395,8 @@ function scmAdapter(provider) {
   return adapter;
 }
 
+// No configuration file. Git for Windows reads this name as its null device too and refuses os.devNull (\\.\nul).
+const NO_GIT_CONFIG = '/dev/null';
 function windowsGitPath() {
   const systemRoot = process.env.SystemRoot || String.raw`C:\Windows`;
   const programFiles = process.env.ProgramFiles || String.raw`C:\Program Files`;
@@ -415,8 +417,8 @@ function gitEnvironment(tempDir, resolve, cloneUrl, authorization) {
     LANG: 'C',
     LC_ALL: 'C',
     GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_SYSTEM: os.devNull,
-    GIT_CONFIG_GLOBAL: os.devNull,
+    GIT_CONFIG_SYSTEM: NO_GIT_CONFIG,
+    GIT_CONFIG_GLOBAL: NO_GIT_CONFIG,
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: '',
     SSH_ASKPASS: '',

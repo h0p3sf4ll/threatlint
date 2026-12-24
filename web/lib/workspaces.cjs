@@ -36,6 +36,19 @@ async function cloneEnvironment(url, lookup = nativeLookup) {
   }
 }
 
+/**
+ * The address a server redirects a clone of this one to when it wants ".git" at the end, as GitLab does, or
+ * undefined when it ends that way already. Git follows no redirect on a hosted worker, so it is asked for by name.
+ */
+function dotGitAddress(url) {
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (!segments.length || segments.at(-1).endsWith('.git')) return undefined;
+  const address = new URL(url);
+  address.pathname = `/${segments.join('/')}.git`;
+  return address;
+}
+const redirected = error => /returned error: 3\d\d\b/.test(String(error?.stderr));
+
 /** store is the one of the current scope (work-scope.cjs): a folder opened in one organization is another workspace elsewhere. */
 function createWorkspaces({ store, integrations = {} }) {
   function get(sessionId) {
@@ -102,8 +115,8 @@ function createWorkspaces({ store, integrations = {} }) {
         );
       }
       const repoPath = path.join(tempDir, 'repo');
-      try {
-        await (integrations.execFile || execFileAsync)(
+      const gitClone = address =>
+        (integrations.execFile || execFileAsync)(
           'git',
           [
             '-c',
@@ -112,7 +125,7 @@ function createWorkspaces({ store, integrations = {} }) {
             '--depth=20',
             ...(branch ? ['--branch', branch] : []),
             '--',
-            url.toString(),
+            address.toString(),
             repoPath,
           ],
           {
@@ -122,6 +135,12 @@ function createWorkspaces({ store, integrations = {} }) {
             windowsHide: true,
           },
         );
+      try {
+        await gitClone(url).catch(error => {
+          const address = redirected(error) && dotGitAddress(url);
+          if (!address) throw error;
+          return gitClone(address);
+        });
       } catch {
         try {
           fs.rmSync(tempDir, { recursive: true, force: true });
