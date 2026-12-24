@@ -2421,6 +2421,23 @@ For documentation/media changes, validate relative links and SVG XML, render eac
 figure, and inspect its pixels. Use the [current-UI capture procedure](media/README.md) for
 screenshots. Passing DOM tests is not a successful browser capture.
 
+## Get past the security gate
+
+The **Security gate** check fails for a pull request into `main` and for a push to `main` while a
+critical, high or medium code scanning or Dependabot alert is open, or while the gate cannot tell,
+and no desktop release is built then. The **Semgrep source scan** check fails on any finding. The
+gate's summary lists each alert with its place.
+
+Fix the cause and push. If the alert is wrong, ask the owner: only with the owner's yes is it
+dismissed on GitHub, with the reason. A comment that silences the scanner is not a fix. When the
+Anthropic key is set, Claude Code proposes a fix as a draft pull request; read it like any other
+change, then approve its checks. [The security gate](github-actions.md#the-security-gate-of-the-threatlint-repository)
+says what is not covered and how to turn the fixing on.
+
+The rules are in `.github/scripts/security_gate.py`, tested with made-up answers in
+`tests/test_security_gate.py`; the workflow's own promises are in
+`tests/test_ci_github_workflows_invariants.py`.
+
 ## Write docs that help someone act
 
 Start with the reader's problem and desired outcome. Show one concrete next step,

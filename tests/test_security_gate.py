@@ -1,0 +1,542 @@
+"""Feature: the security gate passes only when every answer was read and no alert blocks.
+
+.github/scripts/security_gate.py waits for CodeQL, reads the open alerts and judges a proposed
+patch. GitHub is a dictionary of answers here, time is a counter, and only the patch scenarios
+start a program: git, on a scratch repository. The workflow around the script is read in
+tests/test_ci_github_workflows_invariants.py.
+"""
+
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from helpers.ci_workflows import rendered
+from helpers.git_scratch import Scratch
+from helpers.scripts import load
+
+ROOT = Path(__file__).resolve().parents[1]
+GATE = load("security_gate", ROOT / ".github" / "scripts" / "security_gate.py")
+
+HEAD, MERGE, OLD = "a" * 40, "b" * 40, "c" * 40
+MAIN, PR_HEAD, PR_MERGE = "refs/heads/main", "refs/pull/7/head", "refs/pull/7/merge"
+PUSH = {
+    "GITHUB_REPOSITORY": "fixture/repo",
+    "GITHUB_SERVER_URL": "https://github.com",
+    "EVENT_NAME": "push",
+    "GITHUB_REF": MAIN,
+    "GITHUB_SHA": HEAD,
+    "BASE_BRANCH": "main",
+    "FIXING": "on",
+}
+PULL_REQUEST = {
+    **PUSH,
+    "EVENT_NAME": "pull_request",
+    "GITHUB_REF": PR_MERGE,
+    "GITHUB_SHA": MERGE,
+    "HEAD_SHA": HEAD,
+    "PR_NUMBER": "7",
+    "HEAD_REPOSITORY": "fixture/repo",
+}
+
+
+def analysis(category, commit=HEAD, error="", results=0):
+    return {"category": category, "commit_sha": commit, "error": error, "results_count": results}
+
+
+def code_alert(number=1, level="high", severity="error", state="open", ref=MAIN, **changes):
+    location = {"path": changes.pop("path", "src/app.py"), "start_line": 12}
+    return {
+        "number": number,
+        "state": state,
+        "tool": {"name": "CodeQL"},
+        "rule": {"id": "py/rule", "security_severity_level": level, "severity": severity},
+        "most_recent_instance": {"ref": ref, "state": state, "location": location},
+        **changes,
+    }
+
+
+def dependency_alert(level):
+    return {
+        "number": 4,
+        "dependency": {"package": {"name": "left-pad"}, "manifest_path": "web/package-lock.json"},
+        "security_advisory": {"ghsa_id": "GHSA-xxxx"},
+        "security_vulnerability": {"severity": level},
+    }
+
+
+class GitHub:
+    """Answers by kind and ref. A list of lists of analyses is given out one poll at a time."""
+
+    def __init__(self, analyses, alerts=(), dependencies=(), branches=()):
+        self.analyses = {ref: list(polls) for ref, polls in analyses.items()}
+        self.answers = {
+            "code-scanning/alerts": alerts,
+            "dependabot/alerts": dependencies,
+            "git/matching-refs": branches,
+        }
+        self.asked = []
+        self.now = 0
+
+    def __call__(self, endpoint, pages=False):
+        self.asked.append((endpoint, pages))
+        path, _, query = endpoint.partition("?")
+        kind = "/".join(path.split("/")[3:5])
+        if kind == "code-scanning/analyses":
+            polls = self.analyses.get(query.split("ref=")[1], [[]])
+            return polls.pop(0) if len(polls) > 1 else polls[0]
+        answer = self.answers[kind]
+        if isinstance(answer, Exception):
+            raise answer
+        return list(answer)
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def ready(alerts=(), dependencies=(), **options):
+    """GitHub once CodeQL has analyzed the pushed commit and the one before it."""
+    main = [analysis("python"), analysis("python", OLD)]
+    return GitHub({MAIN: [main]}, alerts, dependencies, **options)
+
+
+def check(api, env=PUSH):
+    return GATE.check(env, api, clock=api.clock, sleep=api.sleep)
+
+
+@pytest.mark.parametrize(
+    "level,severity,expected",
+    [
+        ("critical", "note", "critical"),
+        ("high", "note", "high"),
+        ("medium", "note", "medium"),
+        ("low", "error", None),
+        ("unheard-of", "note", "medium"),
+        (None, "error", "high"),
+        (None, "warning", "medium"),
+        (None, "note", None),
+        (None, "none", "medium"),
+        (None, None, "medium"),
+    ],
+)
+def test_given_a_code_scanning_alert_when_judged_then_its_security_severity_or_rule_decides(
+    level, severity, expected
+):
+    code, report, _ = check(ready([code_alert(level=level, severity=severity)]))
+
+    assert code == (GATE.BLOCKED if expected else GATE.PASSED)
+    assert (f"| {expected} |" in report) is bool(expected)
+
+
+@pytest.mark.parametrize(
+    "level,code", [("critical", 1), ("high", 1), ("medium", 1), ("low", 0), (None, 1)]
+)
+def test_given_a_dependabot_alert_when_judged_then_only_a_low_one_passes(level, code):
+    result, report, findings = check(ready(dependencies=[dependency_alert(level)]))
+
+    assert result == code
+    assert ("https://github.com/fixture/repo/security/dependabot/4" in report) is bool(code)
+    # Dependabot updates the package: a patch that touches a lockfile is refused.
+    assert findings == ""
+
+
+@pytest.mark.parametrize(
+    "state,instance,ref,code",
+    [
+        ("open", "open", MAIN, 1),
+        ("dismissed", "open", MAIN, 0),
+        ("open", "fixed", MAIN, 0),
+        ("fixed", "open", MAIN, 1),
+        # What another ref says does not close the alert here.
+        ("open", "fixed", "refs/heads/other", 1),
+        (None, None, MAIN, 1),
+    ],
+)
+def test_given_an_alert_state_when_judged_then_only_closed_on_this_ref_passes(
+    state, instance, ref, code
+):
+    alert = code_alert(state=state, ref=ref)
+    alert["most_recent_instance"]["state"] = instance
+
+    assert check(ready([alert]))[0] == code
+
+
+def test_given_every_expected_category_when_codeql_is_late_then_the_gate_waits_for_all_of_them():
+    before = [analysis("python", OLD), analysis("js", OLD)]
+    api = GitHub(
+        # The first answer is the comparison with the base; then one answer per poll.
+        {MAIN: [before, before, [analysis("js"), *before], [analysis("python"), analysis("js")]]}
+    )
+
+    assert check(api)[0] == GATE.PASSED
+    assert api.now == 2 * GATE.POLL_SECONDS
+
+
+def test_given_a_base_commit_still_uploading_when_compared_then_earlier_commits_complete_it():
+    base = [analysis("js", "d" * 40), analysis("js", OLD), analysis("python", OLD)]
+    api = GitHub({MAIN: [base, [analysis("js")]]})
+
+    code, report, _ = check(api)
+
+    assert code == GATE.NOT_EVALUATED
+    assert "Missing: python." in rendered(report)
+    assert GATE.WAIT_SECONDS <= api.now <= GATE.WAIT_SECONDS + GATE.POLL_SECONDS
+
+
+@pytest.mark.parametrize("ref,commit", [(PR_HEAD, HEAD), (PR_MERGE, MERGE)])
+def test_given_a_pull_request_when_codeql_used_either_ref_then_its_alerts_are_read_there(
+    ref, commit
+):
+    api = GitHub(
+        {MAIN: [[analysis("python", OLD)]], ref: [[analysis("python", commit)]]},
+        [code_alert(ref=ref)],
+    )
+
+    assert check(api, PULL_REQUEST)[0] == GATE.BLOCKED
+    assert (f"repos/fixture/repo/code-scanning/alerts?per_page=100&ref={ref}", True) in api.asked
+
+
+def test_given_a_fork_when_checked_then_it_is_not_evaluated_without_a_question_or_a_wait():
+    api = ready()
+
+    code, report, findings = check(api, {**PULL_REQUEST, "HEAD_REPOSITORY": "other/repo"})
+
+    assert (code, findings, api.asked) == (GATE.NOT_EVALUATED, "", [])
+    assert "comes from a fork" in report
+
+
+REFUSED = GATE.NotEvaluated("GitHub gave no answer")
+BASE = analysis("python", OLD)
+
+
+@pytest.mark.parametrize(
+    "api,reason",
+    [
+        (GitHub({MAIN: [[analysis("python")]]}), "no earlier analysis"),
+        (GitHub({MAIN: [[analysis("python", error="boom"), BASE]]}), "ended with an error"),
+        (GitHub({MAIN: [[{"category": "python"}]]}), "no commit, category or error"),
+        (GitHub({MAIN: [[analysis("python", results=None), BASE]]}), "how many results"),
+        (GitHub({MAIN: [[analysis("python", results=3), BASE]]}), "3 results for this commit"),
+        (ready(REFUSED), "gave no answer"),
+        (ready(dependencies=REFUSED), "gave no answer"),
+        (ready([{"number": 1, "state": "open"}]), "has no rule"),
+        (ready([code_alert(number="1")]), "has no number"),
+        (ready([code_alert(number=True)]), "has no number"),
+    ],
+)
+def test_given_an_answer_that_cannot_be_trusted_when_checked_then_the_gate_is_not_evaluated(
+    api, reason, capsys
+):
+    code, report, findings = check(api)
+
+    assert (code, findings) == (GATE.NOT_EVALUATED, "")
+    assert "Security gate: not evaluated" in report
+    assert reason in rendered(report)
+    assert capsys.readouterr().out.startswith("::error::Security gate not evaluated: ")
+
+
+def answered(stdout="[]", returncode=0, stderr=""):
+    return SimpleNamespace(stdout=stdout, returncode=returncode, stderr=stderr)
+
+
+def ask(*answers, pages=False):
+    """github() over programs that end like this, in turn; the calls and the pauses it made."""
+    left, calls, pauses = list(answers), [], []
+
+    def run(args, **_):
+        calls.append(args)
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    try:
+        found = GATE.github("repos/x/y/alerts?a=1", pages=pages, run=run, sleep=pauses.append)
+    except GATE.NotEvaluated as error:
+        found = str(error)
+    return found, calls, pauses
+
+
+def test_given_several_pages_when_read_then_gh_follows_every_link_and_the_list_is_whole():
+    found, calls, _ = ask(answered('[[{"number": 1}], [{"number": 2}], []]'), pages=True)
+
+    assert [item["number"] for item in found] == [1, 2]
+    assert calls == [["gh", "api", "--paginate", "--slurp", "repos/x/y/alerts?a=1"]]
+
+
+@pytest.mark.parametrize(
+    "answers,expected,tries",
+    [
+        ([answered(returncode=1, stderr="gh: no (HTTP 403)")], "alerts (HTTP 403)", 1),
+        ([answered(returncode=1, stderr="gh: no (HTTP 502)")] * 3, "alerts (HTTP 502)", 3),
+        ([subprocess.TimeoutExpired("gh", 1)] * 3, "alerts (HTTP unknown)", 3),
+        ([OSError("no gh")] * 3, "alerts (HTTP unknown)", 3),
+        ([answered("")], "not the JSON", 1),
+        ([answered('{"message": "no"}')], "not a list of records", 1),
+        ([answered("[1]")], "not a list of records", 1),
+        ([OSError("no gh"), answered('[{"number": 1}]')], [{"number": 1}], 2),
+    ],
+)
+def test_given_what_gh_can_answer_when_asked_then_only_a_passing_failure_is_tried_again(
+    answers, expected, tries
+):
+    found, calls, pauses = ask(*answers)
+
+    assert found == expected if isinstance(expected, list) else expected in found
+    assert (len(calls), len(pauses)) == (tries, tries - 1)
+
+
+@pytest.mark.parametrize("page", ["{}", '[{"message": "no"}]', "[[1]]"])
+def test_given_a_page_that_is_no_list_of_records_when_read_then_nothing_is_guessed(page):
+    assert (
+        "not a list of records"
+        in ask(answered(page if page[0] == "[" else f"[{page}]"), pages=True)[0]
+    )
+
+
+HOSTILE = "x|y`z` <img src=a> [a](b) @someone\n::set-output name=a::b\r%0A\x1b[1m"
+
+
+def test_given_hostile_alert_text_when_reported_then_markdown_and_commands_show_it_as_text(capsys):
+    alert = code_alert(path=HOSTILE)
+    alert["rule"]["id"] = HOSTILE
+
+    _, report, _ = check(ready([alert]))
+
+    (row,) = [line for line in report.splitlines() if line.startswith("| high |")]
+    shown = "x|y`z` <img src=a> [a](b) @someone ::set-output name=a::b %0A [1m"
+    assert rendered(row).startswith(f"| high | {shown} | {shown}:12 | [CodeQL](https://github.com/")
+    assert r"\<img" in row and r"\]\(b\)" in row
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("::error::high: ")
+    assert "%0A::set-output" in line and "%0D%250A" in line
+
+
+def test_given_findings_when_blocked_then_the_worst_is_listed_first_with_what_is_not_covered():
+    api = ready([code_alert(1, "medium"), code_alert(2, "critical")], [dependency_alert("high")])
+
+    code, report, findings = check(api)
+
+    assert code == GATE.BLOCKED
+    assert "1 critical, 1 high, 1 medium." in report
+    assert [line.split(" | ")[0] for line in report.splitlines() if "https://" in line] == [
+        "| critical",
+        "| high",
+        "| medium",
+    ]
+    assert "Not covered: secret scanning" in report
+    assert [item["severity"] for item in json.loads(findings)] == ["critical", "medium"]
+    assert "\n" not in findings
+
+
+@pytest.mark.parametrize(
+    "fixing,alert,branches,message",
+    [
+        ("no-key", {}, (), "add the Actions secret ANTHROPIC_API_KEY"),
+        ("off", {}, (), "This run proposes no fix"),
+        ("", {}, (), "This run proposes no fix"),
+        ("on", {"path": ".github/workflows/x.yml"}, (), "none of these is fixed by a change"),
+        ("on", {}, [{"ref": "refs/heads/security-fix/x"}], "has a security-fix/ branch already"),
+        ("on", {}, REFUSED, "GitHub gave no answer"),
+    ],
+)
+def test_given_no_fix_can_be_proposed_when_blocked_then_nothing_is_handed_over_and_it_says_why(
+    fixing, alert, branches, message
+):
+    api = ready([code_alert(**alert)], branches=branches)
+
+    code, report, findings = check(api, {**PUSH, "FIXING": fixing})
+
+    assert (code, findings) == (GATE.BLOCKED, "")
+    assert message in rendered(report)
+
+
+def test_given_more_findings_than_fit_when_handed_over_then_the_variable_stays_small():
+    alerts = [code_alert(number) for number in range(1, 400)]
+    for alert in alerts:
+        alert["most_recent_instance"]["message"] = {"text": "é" * 900}
+
+    findings = check(ready(alerts))[2]
+
+    assert 0 < len(json.loads(findings)) < len(alerts)
+    assert len(findings) <= GATE.FIX_INPUT_CHARACTERS
+
+
+CHANGED = ("100644", "100644", "M", "src/app.py")
+
+
+def test_given_an_ordinary_patch_when_judged_then_it_is_accepted():
+    diff = "diff --git a/src/app.py b/src/app.py\n-    old()\n+    new()\n"
+
+    assert GATE.patch_problems([CHANGED, ("000000", "100644", "A", "tests/t.py")], diff) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/tests.yml",
+        ".claude/settings.json",
+        "web/CLAUDE.md",
+        "AGENTS.md",
+        ".mcp.json",
+        "src/threatlint/data/agents/appsec-red-team.md",
+        "src/threatlint/data/skills/x/SKILL.md",
+        "src/threatlint/data/commands/fp-review.md",
+        "web/package-lock.json",
+        "docs-site/yarn.lock",
+        ".gitattributes",
+        "web/.GitIgnore",
+        ".gitmodules",
+        ".githooks/pre-commit",
+        ".semgrepignore",
+    ],
+)
+def test_given_a_protected_path_when_a_patch_touches_it_then_it_is_refused(path):
+    assert GATE.patch_problems([(*CHANGED[:3], path)], "") == [
+        f"It changes a protected file: {path}."
+    ]
+
+
+@pytest.mark.parametrize(
+    "entries,diff,problem",
+    [
+        ([], "", "changes nothing"),
+        ([CHANGED] * (GATE.MAX_PATCH_FILES + 1), "", "more than 40 files"),
+        ([("100644", "000000", "D", "src/app.py")], "", "deletes src/app.py"),
+        ([("000000", "120000", "A", "link")], "", "a link or a submodule: link"),
+        ([("120000", "100644", "T", "link")], "", "a link or a submodule: link"),
+        ([("000000", "160000", "A", "module")], "", "a link or a submodule: module"),
+        *(
+            ([CHANGED], f"+x = 1  # {marker}\n", "silences a scanner")
+            for marker in (
+                "nosemgrep: rule",
+                "nosem",
+                "codeql[py/rule]",
+                "lgtm [py/rule]",
+                "threatlint-ignore",
+                "eslint-disable-line",
+                "NOQA",
+            )
+        ),
+        ([CHANGED], "diff --git a b\n-def test_one():\n", "removes a test"),
+        ([CHANGED], "diff --git a b\n-  it('one', () => {\n+  it.skip('one', () => {\n", "a test"),
+        # A test that is added to one file does not pay for one that is removed from another.
+        ([CHANGED], "diff --git a b\n-def test_a():\ndiff --git c d\n+def test_b():\n", "a test"),
+    ],
+)
+def test_given_a_patch_that_breaks_a_rule_when_judged_then_it_is_refused(entries, diff, problem):
+    (found,) = GATE.patch_problems(entries, diff)
+
+    assert problem in found
+
+
+@pytest.fixture(scope="module")
+def scratch(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as patch:
+        yield Scratch(tmp_path_factory.mktemp("gate"), patch)
+
+
+@pytest.fixture(scope="module")
+def repo(scratch):
+    return scratch.repo("target")
+
+
+def staged(scratch, repo, change):
+    """The patch the fix job would write for a change, with the repository clean again."""
+    change()
+    patch = scratch.folder / "fix.patch"
+    diff = ("diff", "--cached", "--binary", "--full-index", "--no-renames", "HEAD")
+    patch.write_bytes(scratch.run(repo, ["git", *diff]).stdout)
+    scratch.git(repo, "reset", "-q", "--hard")
+    return patch
+
+
+@pytest.mark.parametrize(
+    "name,content,problem",
+    [
+        ("a.txt", "alpha two\n", None),
+        ("new file é.txt", "new\n", None),
+        ("a.txt", None, "It deletes a.txt."),
+        ("a.txt", "alpha one  # nosemgrep\n", "It adds a comment that silences a scanner."),
+        (".gitattributes", "* -diff\n", "It changes a protected file: .gitattributes."),
+    ],
+)
+def test_given_a_patch_file_when_checked_then_an_accepted_one_is_what_git_would_commit(
+    scratch, repo, name, content, problem
+):
+    def change():
+        if content is None:
+            (repo / name).unlink()
+        else:
+            scratch.write(repo / name, content)
+        scratch.git(repo, "add", "--all")
+
+    patch = staged(scratch, repo, change)
+
+    assert GATE.check_patch(patch, repo) == ([problem] if problem else [])
+    if problem is None:
+        assert scratch.git(repo, "show", f":{name}") == content.strip()
+    scratch.git(repo, "reset", "-q", "--hard")
+
+
+def test_given_a_patch_with_a_link_when_checked_then_git_reports_its_mode_and_it_is_refused(
+    scratch, repo
+):
+    blob = scratch.git(repo, "rev-parse", "HEAD:a.txt")
+    link = ("update-index", "--add", "--cacheinfo", f"120000,{blob},link")
+
+    patch = staged(scratch, repo, lambda: scratch.git(repo, *link))
+
+    assert GATE.check_patch(patch, repo) == ["It changes a link or a submodule: link."]
+    scratch.git(repo, "reset", "-q", "--hard")
+
+
+@pytest.mark.parametrize(
+    "data,problem",
+    [
+        (b"", "It changes nothing."),
+        (b"+" * (GATE.MAX_PATCH_BYTES + 1), "It is larger than 100000 bytes."),
+        (b"not a patch\n", "It does not apply to the commit it was made for."),
+        (
+            b"diff --git a/../x b/../x\nnew file mode 100644\n--- /dev/null\n+++ b/../x\n@@ -0,0 +1 @@\n+x\n",
+            "It does not apply to the commit it was made for.",
+        ),
+    ],
+    ids=["empty", "large", "garbage", "outside"],
+)
+def test_given_a_file_that_is_no_usable_patch_when_checked_then_it_is_refused(
+    scratch, repo, data, problem
+):
+    patch = scratch.folder / "bad.patch"
+    patch.write_bytes(data)
+
+    assert GATE.check_patch(patch, repo) == [problem]
+
+
+def test_given_the_command_line_when_a_patch_is_refused_then_the_step_fails_and_the_summary_says_why(
+    tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "empty.patch").write_bytes(b"")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+
+    assert GATE.main(["check-patch", "--patch", str(tmp_path / "empty.patch")]) == 1
+
+    assert "::error::The proposed fix is refused. It changes nothing." in capsys.readouterr().out
+    assert "It changes nothing" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_given_the_command_line_when_the_gate_ends_then_its_code_summary_and_findings_are_written(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(GATE, "check", lambda env: (GATE.BLOCKED, "report\n", "[1]"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+
+    assert GATE.main(["check"]) == GATE.BLOCKED
+
+    assert (tmp_path / "summary.md").read_text(encoding="utf-8") == "report\n"
+    assert (tmp_path / "output").read_text(encoding="utf-8") == "findings=[1]\n"

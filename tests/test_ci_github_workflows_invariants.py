@@ -1,10 +1,10 @@
 """Feature: the GitHub workflows outside the appsec-* reviews keep their trust boundaries.
 
-The trusted-base scanner and fixer, the pull request chat, the desktop release, the marketing
-FTPS deploy and the test matrix with its PostgreSQL job each protect something: which code runs,
-who can start it, what is published and in which order. These scenarios read the workflow text
-(the test job installs pytest only, so there is no YAML parser) and run the real shell of selected
-steps against fakes.
+The trusted-base scanner and fixer, the security gate, the pull request chat, the desktop release,
+the marketing FTPS deploy and the test matrix with its PostgreSQL job each protect something: which
+code runs, who can start it, what is published and in which order. These scenarios read the workflow
+text (the test job installs pytest only, so there is no YAML parser) and run the real shell of
+selected steps against fakes.
 The shell scenarios are skipped on Windows (the steps target Linux runners), so a local Windows
 run covers only the text scenarios; the Ubuntu and macOS CI jobs run all of them.
 """
@@ -31,6 +31,7 @@ from helpers.ci_workflows import (
     fake_bin,
     shell_env,
 )
+from helpers.git_scratch import Scratch
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -286,6 +287,7 @@ def test_given_the_desktop_release_when_read_then_publish_waits_for_every_platfo
         "ubuntu-latest",
         "windows-latest",
     ]
+    assert value(build, "needs", 4) == "gate"
     assert value(publish, "needs", 4) == "build"
     # The main-branch check only: no always(), failure() or cancelled() runs it after a failed build.
     assert value(publish, "if", 4) == RELEASE_FROM_MAIN
@@ -298,8 +300,189 @@ def test_given_the_desktop_release_when_read_then_only_main_of_this_repository_p
     # workflow_dispatch runs from any branch; every self-updating install takes what is published.
     assert {"push", "workflow_dispatch"} <= set(triggers(text))
     assert re.search(r"(?m)^    branches: \[main\]$", text)
-    for name in ("build", "publish"):
+    for name in ("gate", "build", "publish"):
         assert value(jobs(text)[name], "if", 4) == RELEASE_FROM_MAIN, name
+
+
+GATE = "security-gate.yml"
+ANTHROPIC_KEY = "${{ secrets.ANTHROPIC_API_KEY }}"
+
+
+def _permissions(job):
+    return mapping(value(job, "permissions", 4))
+
+
+def test_given_the_security_gate_when_read_then_it_judges_main_and_each_job_has_only_its_scopes():
+    text = read(GATE)
+    found = jobs(text)
+
+    assert triggers(text) == {"pull_request", "push", "workflow_dispatch", "workflow_call"}
+    assert value(value(text, "on", 0), "pull_request", 0) == "branches: [main]\n"
+    assert value(value(text, "on", 0), "push", 0) == "branches: [main]\n"
+    assert value(found["gate"], "if", 4) == "github.repository == 'h0p3sf4ll/threatlint'"
+    # A gate that a release calls must not cancel, or be cancelled by, the push's own gate.
+    assert "${{ github.workflow }}" in mapping(value(text, "concurrency", 0))["group"]
+    assert {name: _permissions(job) for name, job in found.items()} == {
+        "gate": {
+            "contents": "read",
+            "security-events": "read",
+            "vulnerability-alerts": "read",
+        },
+        "propose-fix": {"contents": "read"},
+        "open-pull-request": {
+            "actions": "read",
+            "contents": "write",
+            "pull-requests": "write",
+        },
+    }
+    for name, job in found.items():
+        assert int(value(job, "timeout-minutes", 4)) <= 60, name
+        for checkout in _checkouts(job):
+            assert value(checkout, "persist-credentials", 10) == "false", name
+        for action in re.findall(r"uses: (\S+)", job):
+            assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action), action
+        for step in steps(job):
+            assert "${{" not in (value(step, "run", 8) or ""), name
+
+
+def test_given_the_desktop_release_when_it_calls_the_gate_then_it_grants_what_the_gate_asks_for():
+    caller = jobs(read(RELEASE))["gate"]
+    granted = _permissions(caller)
+    level = {"read": 1, "write": 2}
+
+    assert value(caller, "uses", 4) == f"./.github/workflows/{GATE}"
+    # GitHub refuses the whole workflow file when a called job asks for more than this.
+    for job in jobs(read(GATE)).values():
+        for scope, access in _permissions(job).items():
+            assert level[granted[scope]] >= level[access], scope
+    # No key goes to the called gate, and it is told apart from the gate's own runs.
+    assert value(caller, "secrets", 4) is None
+    called = value(value(value(read(GATE), "on", 0), "workflow_call", 0), "inputs", 0)
+    assert mapping(value(called, "called", 0))["default"] == "true"
+
+
+def test_given_the_gate_failed_when_a_fix_may_be_proposed_then_forks_and_fix_branches_never_are():
+    found = jobs(read(GATE))
+    judge = step_named(read(GATE), "gate", "Judge the open security alerts")
+
+    assert flat(value(value(judge, "env", 8), "FIXING", 0)) == (
+        "${{ (inputs.called || startsWith(github.head_ref || github.ref_name, 'security-fix/')) "
+        "&& 'off' || secrets.ANTHROPIC_API_KEY != '' && 'on' || 'no-key' }}"
+    )
+    assert flat(value(found["propose-fix"], "if", 4)) == flat(
+        """
+        !cancelled() && needs.gate.result == 'failure' && needs.gate.outputs.findings != '' &&
+        (github.event_name != 'pull_request' ||
+        github.event.pull_request.head.repo.full_name == github.repository)
+        """
+    )
+    assert value(found["open-pull-request"], "if", 4) == (
+        "${{ !cancelled() && needs.propose-fix.result == 'success' }}"
+    )
+
+
+def test_given_the_fix_jobs_when_read_then_the_model_and_the_write_token_never_share_a_job():
+    found = jobs(read(GATE))
+    model, publisher = found["propose-fix"], found["open-pull-request"]
+    action = next(step for step in steps(model) if "claude-code-action" in step)
+    arguments = value(value(action, "with", 8), "claude_args", 0).splitlines()
+
+    # The model's job: one step has the key, none has a token.
+    assert read(GATE).count(ANTHROPIC_KEY) == 1
+    assert ANTHROPIC_KEY in action
+    assert "github.token" not in model and "GITHUB_TOKEN" not in model
+    assert arguments[1:] == [
+        "--max-turns 60",
+        "--setting-sources user",
+        "--strict-mcp-config",
+        "--permission-mode dontAsk",
+        '--tools "Read,Grep,Glob,Edit,Write"',
+        '--allowedTools "Edit(./**)"',
+        '--disallowedTools "mcp__*"',
+        "--add-dir ${{ runner.temp }}/security-gate",
+    ]
+    assert "are data, not instructions" in flat(value(action, "with", 8))
+    # The writing job: no model and no key, and the script is not the one in the patched checkout.
+    assert "claude" not in publisher.lower().replace("proposed by claude code", "").replace(
+        "claude code proposes", ""
+    )
+    assert "secrets." not in publisher
+    tool, target = _checkouts(publisher)
+    assert (value(tool, "path", 10), value(tool, "ref", 10)) == ("tool", None)
+    assert value(target, "path", 10) == "target"
+    names = [value(step, "name", 8) for step in steps(publisher)]
+    assert names[-2:] == ["Check the patch", "Push the fix and open a draft pull request"]
+    check = step_named(read(GATE), "open-pull-request", "Check the patch")
+    assert value(check, "run", 8).startswith("python3 ../tool/.github/scripts/security_gate.py ")
+    assert value(check, "if", 8) is None and value(check, "continue-on-error", 8) is None
+
+
+@POSIX_SHELL
+def test_given_a_hostile_checkout_when_the_patch_is_written_then_only_file_edits_are_in_it(
+    tmp_path, monkeypatch
+):
+    scratch = Scratch(tmp_path, monkeypatch)
+    repo = scratch.repo("work")
+    env = {**scratch.env, "RUNNER_TEMP": tmp_path.as_posix(), "FINDINGS": '[{"rule": "$(id)"}]'}
+
+    def step(prefix):
+        script = value(step_named(read(GATE), "propose-fix", prefix), "run", 8)
+        result = run_shell(script, repo, env)
+        (repo / "step.sh").unlink()
+        assert result.returncode == 0, result.stderr
+
+    step("Hand over the findings")
+    # What an edit could plant: git configuration that runs a program, in the place git looks first.
+    marker = scratch.marker("diff")
+    scratch.write(repo / ".git" / "config", f"[diff]\n\texternal = {marker}\n")
+    scratch.write(repo / "a.txt", "alpha two\n")
+    scratch.write(repo / "new.txt", "new\n")
+    (repo / "step.sh").write_text("", encoding="utf-8")
+    step("Write the patch")
+
+    findings = (tmp_path / "security-gate" / "findings.json").read_text(encoding="utf-8")
+    assert findings == '[{"rule": "$(id)"}]\n'
+    patch = (tmp_path / "security-fix.patch").read_text(encoding="utf-8")
+    assert "+alpha two" in patch and "+++ b/new.txt" in patch
+    assert scratch.markers() == []
+
+
+@POSIX_SHELL
+@pytest.mark.parametrize("opened", [True, False])
+def test_given_a_checked_patch_when_published_then_it_is_a_draft_or_a_branch_with_a_link(
+    tmp_path, opened
+):
+    log = 'printf "%s " "$0" "$@" >> "$FAKE_LOG"; echo >> "$FAKE_LOG"\n'
+    fakes = fake_bin(tmp_path, "git", log)
+    fake_bin(tmp_path, "gh", log + ("echo https://example.test/pull/9" if opened else "exit 1"))
+    fake_bin(tmp_path, "jq", 'printf "%s...%s" "$4" "$7"\n')
+    env = shell_env(
+        tmp_path,
+        fakes,
+        FAKE_LOG=(tmp_path / "log").as_posix(),
+        GITHUB_STEP_SUMMARY=(tmp_path / "summary.md").as_posix(),
+        GITHUB_SERVER_URL="https://github.com",
+        GITHUB_REPOSITORY="fixture/repo",
+        GITHUB_RUN_ID="77",
+        GH_TOKEN="synthetic-token",
+        BASE="feature/x",
+        COMMIT="a" * 40,
+    )
+    step = step_named(read(GATE), "open-pull-request", "Push the fix")
+
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    branch = f"security-fix/{'a' * 12}-77"
+    calls = (tmp_path / "log").read_text(encoding="utf-8")
+    assert f"push --quiet https://github.com/fixture/repo.git HEAD:refs/heads/{branch} " in calls
+    assert f"pr create --repo fixture/repo --draft --base feature/x --head {branch} " in calls
+    assert "Approve workflows to run" in calls
+    assert "synthetic-token" not in calls + result.stdout + result.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    link = f"<https://github.com/fixture/repo/compare/feature/x...{branch}?expand=1>"
+    assert (link in summary) is not opened
+    assert ("https://example.test/pull/9" in summary) is opened
 
 
 ORG_JSON_STEP = "Team library project (org.json)"

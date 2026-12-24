@@ -66,6 +66,55 @@ current PR head. **Commit suggestion** changes the PR branch; the resulting
 `synchronize` event runs the scan again. Fork scans retain artifacts without an
 elevated comment-publishing step. See [Scanner coverage and remediation](security-scanner.md).
 
+### The security gate of the Threatlint repository
+
+[Security gate](../.github/workflows/security-gate.yml) runs only in `h0p3sf4ll/threatlint`:
+for pull requests into `main`, for every push to `main`, and before a
+[desktop release](../.github/workflows/desktop-release.yml), which builds and publishes nothing
+until the gate has passed for its commit. A copy of the repository skips it. The per-agent
+reviews keep [their own gate settings](#warn-vs-fail).
+
+A failed check stops a merge only when a branch rule for `main` requires it. Require
+**Security gate** and **Semgrep source scan** there.
+
+**What blocks.** An open code scanning or Dependabot alert that is critical, high or medium. A
+code scanning rule without a security severity counts by its own severity: error is high, warning
+is medium, note is low, and anything else is medium. The gate first waits, for up to 45 minutes,
+until CodeQL has analyzed the commit in every category that the branch's earlier commits have.
+
+**Not evaluated is not a pass.** The gate also fails when GitHub refuses or garbles an answer, a
+CodeQL analysis ended with an error, or CodeQL did not finish in time. A pull request from a fork
+is never evaluated, because GitHub runs no CodeQL analysis for it: a maintainer who has read the
+change can push it to a branch of the repository.
+
+**What is not covered.**
+
+- Secret scanning alerts: the workflow's token cannot read them. Push protection stops new secrets.
+- On a pull request, CodeQL may report only on the lines that changed. The gate on `main` reads
+  every open alert.
+- Dependabot alerts belong to `main`, so an open one also blocks the pull request that fixes it.
+- Alerts of other code scanning tools count when they are there, but the gate does not wait for them.
+
+**Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With
+it, a gate that found something hands the findings to Claude Code once per commit and opens a
+**draft** pull request against the branch that was tested, from a branch named
+`security-fix/<commit>-<run>`. Nothing is merged. `THREATLINT_SCAN_MODEL` sets the model.
+The same secret also turns on the [automatic model reviews](#included-workflows), which cost money
+on every run.
+
+- The job with the model can read the repository and edit its own copy. It has no shell and no
+  GitHub token, and leaves only a patch.
+- A second job, without model or key, refuses the patch when it is empty or too large, deletes a
+  file or a test, silences a scanner, or touches `.github/`, `.claude/`, an instruction file, an
+  agent, skill or command, a lockfile, a git file or a link. Otherwise it opens the pull request.
+- To let it do that, turn on **Settings → Actions → General → Allow GitHub Actions to create and
+  approve pull requests**. While that is off, the run's summary links to the branch instead.
+- Checks of a pull request that a workflow opened wait for a person: read the change, then select
+  **Approve workflows to run**. The gate then judges the fix like any other change.
+
+**False positives.** Dismiss the alert on GitHub, with the reason, only after the repository's
+owner has agreed. Do not silence it with a comment in the code. Then run the gate again.
+
 ## Supported Providers
 
 | Provider | How it authenticates | Capability |
@@ -227,7 +276,7 @@ The included workflows use these safeguards:
   `issues: write` for filing, and `security-events: write` for SARIF.
 - `id-token: write`, required by the Claude Code Action's GitHub App authentication flow,
   only in workflows that run the full `anthropics/claude-code-action`; the workflows that run
-  its `base-action` (CI/CD audit, IaC review, secrets scan, chain findings, *-Shell detection)
+  its `base-action` (CI/CD audit, IaC review, secrets scan, chain findings, *-Shell detection, security gate)
   do not grant it.
 - `persist-credentials: false` on every checkout in a job that runs a model, so the job token
   is not left in `.git/config` where the model's Bash tool could read it.
