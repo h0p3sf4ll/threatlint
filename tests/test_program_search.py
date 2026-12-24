@@ -152,6 +152,7 @@ CARRIERS = (
     ".github/scripts/appsec_api.py",
     ".github/scripts/create_issues.py",
     ".github/scripts/post_pr_comment.py",
+    ".github/scripts/security_gate.py",
     ".github/scripts/security_scanner_fix.py",
     ".github/scripts/security_scanner_pr.py",
     "src/threatlint/data/scripts/appsec_api.py",

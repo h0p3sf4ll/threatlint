@@ -149,7 +149,13 @@ GITHUB_SCRIPT_MIRRORS = (
 CLAUDE_SCRIPT_MIRRORS = ("md_to_pdf.py",)
 # Scripts that exist only in .github/scripts: they have no packaged source and are never written.
 GITHUB_OWN_SCRIPTS = frozenset(
-    {"appsec_configuration.py", "create_issues.py", "post_pr_comment.py", "to_sarif.py"}
+    {
+        "appsec_configuration.py",
+        "create_issues.py",
+        "post_pr_comment.py",
+        "security_gate.py",
+        "to_sarif.py",
+    }
 )
 
 _AGENT_ID = re.compile(r"appsec-[a-z0-9-]+")
