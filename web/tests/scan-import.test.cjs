@@ -386,6 +386,34 @@ describe('Scan triage and report', () => {
     );
     assert.ok([...verdicts.values()].every(verdict => verdict.unverified));
   });
+  it('stops the model runs, and throws nothing into them, when the import cannot go on', async () => {
+    const base = await parsed();
+    const findings = Array.from({ length: 45 }, (_, n) => ({ ...base.findings[0], id: `FR-${n}` }));
+    const ended = new Error('The list is full');
+    const signals = [];
+    const triage = scan.triage(
+      { ...base, findings },
+      {
+        settings: { provider: 'lmstudio', model: 'stub' },
+        emptyRepo: os.tmpdir(),
+        execution: { maxConcurrency: 2 },
+        onProgress: detail => {
+          if (/^Reading source/.test(detail)) throw ended;
+        },
+        override: async ({ signal, onEvent }) => {
+          signals.push(signal);
+          await new Promise(resolve => setImmediate(resolve));
+          onEvent({ type: 'tool_executing', tool: 'Read' });
+          return '{"verdicts":[]}';
+        },
+      },
+    );
+    await assert.rejects(triage, error => error === ended);
+    assert.deepEqual(
+      signals.map(({ aborted }) => aborted),
+      [true, true],
+    );
+  });
   const parsed = () => scan.parseScanReport(fixture('invicti.xml'));
   it('retains every finding as unverified TRUE POSITIVE without a model', async () => {
     const verdicts = await scan.triage(await parsed(), { settings: null });

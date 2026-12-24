@@ -50,23 +50,28 @@ function createStore(directory, { indexLimit } = {}) {
       }
     }
   }
-  /** Whether the file could not be written, so that something is only here until the next save. */
-  let waiting = false;
   const records = () => [...sessions.values()].map(savedForm);
   /** Takes over what another process saved in this folder meanwhile. */
   const refresh = () => file.refresh(sessions, records);
-  function save() {
+  /**
+   * Saves the workspaces; throws when they cannot be saved. While the file cannot be written, all of it stays
+   * here, and the next save writes it. A list that is too long (a RangeError) would make every later save fail:
+   * undo() takes the caller's change out, and what waited is saved without it. Without an undo, or when that is
+   * too long as well, the store goes back to what the file has.
+   */
+  function save(undo) {
     if (!index) return;
     refresh();
     try {
       file.save(records());
-      waiting = false;
     } catch (error) {
-      // Too long: the caller takes its change out. What waited, and no caller knows of, would block every later
-      // save. After any other failure all of it stays, and the next save writes it.
-      const lasting = error instanceof RangeError;
-      if (lasting && waiting) file.reset(sessions, records);
-      waiting = !lasting;
+      if (!(error instanceof RangeError)) throw error;
+      undo?.();
+      try {
+        file.save(records());
+      } catch (still) {
+        if (still instanceof RangeError) file.reset(sessions, records);
+      }
       throw error;
     }
   }
@@ -89,12 +94,7 @@ function createStore(directory, { indexLimit } = {}) {
       ...(provenance ? { provenance } : {}),
       ...(organization ? { organization } : {}),
     });
-    try {
-      save();
-    } catch (error) {
-      if (error instanceof RangeError) sessions.delete(id); // refused, so nobody knows its id
-      throw error;
-    }
+    save(() => sessions.delete(id)); // refused, so nobody knows its id
     return id;
   }
   /** Whose work the callers of this store start: the person's own (work-scope.cjs store() says otherwise). */

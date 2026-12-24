@@ -880,6 +880,13 @@ describe('Feature: reports stamped for an organization are kept apart', () => {
       [ids.scan, version],
       ['not-saved-here', version],
     ]);
+    saves.mock.mockImplementationOnce(undo => {
+      undo();
+      throw new RangeError('Invalid string length');
+    });
+    assert.throws(() => library.markDelivered(stamp, known), RangeError);
+    assert.deepEqual(waiting()[ACME], [ids.legacy, ids.threat].sort(), 'no room: noted later');
+    saves.mock.resetCalls();
     library.markDelivered(stamp, known);
     library.markDelivered(stamp, known);
     assert.equal(saves.mock.callCount(), 1, 'saved only when it is news');

@@ -511,16 +511,13 @@ function createTwoShellFleet({
   }
 
   async function analyse(job, settings, controller, inputs, directory, index) {
-    const sessionId = store.create(inputs, true, directory, job.organization);
-    const session = store.sessions.get(sessionId);
-    session.provenance = {
+    const sessionId = store.create(inputs, true, directory, job.organization, {
       kind: 'xshell-collection',
       repository: '*-Shell fleet review inputs',
       sources: job.selection.map(item => item.label),
       targets: index.summary.targets,
       collectedAt: index.generated || null,
-    };
-    store.save();
+    });
     job.sessionId = sessionId;
     job.phase = 'analysing';
     // Provider errors may echo the user's key; strip it as well as the SCM tokens.

@@ -99,6 +99,12 @@ const SEVERITY_RANK = Object.fromEntries(SEVERITIES.map((severity, index) => [se
  */
 const MAX_UPLOAD_RECORDS = 25;
 
+/** What an import says, and a post of its verdicts is refused with, once its findings are not in the list. */
+const ONLY_IN_REPORT =
+  'The saved list of imports has no room for these findings: they are only in the report.';
+/** Whether the findings of a finished import are only in its report, so that it lists none (jobs.cjs). */
+const onlyInReport = job => job.counts?.total > 0 && !job.findings?.length;
+
 /**
  * The ServiceNow records an import's report goes to: its ISST or SCTASK number, else its AVIT, else the
  * distinct AVITs of its finding-id=AVIT mapping, in mapping order.
@@ -222,6 +228,8 @@ module.exports = {
   savedWithin,
   SEVERITY_RANK,
   MAX_UPLOAD_RECORDS,
+  ONLY_IN_REPORT,
+  onlyInReport,
   uploadRecords,
   unfinishedRecords,
   retryRedoes,

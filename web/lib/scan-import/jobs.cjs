@@ -35,6 +35,7 @@ const {
   AGENT_ID,
   BATCH_SIZE,
   NOT_TRIAGED,
+  ONLY_IN_REPORT,
   fail,
   entryFor,
   clip,
@@ -54,8 +55,6 @@ const SAVE_AGAIN_MS = 5000;
 // The final statuses. A job in any other one whose owner is gone was cut short by a restart.
 const TERMINAL = ['done', 'error', 'cancelled'];
 const NO_ROOM = `The saved list of imports has no room for the findings of this report. Split the report, or try again when older imports have left the list, which keeps the last ${MAX_JOBS}.`;
-const ONLY_IN_REPORT =
-  'The saved list of imports has no room for these findings: they are only in the report.';
 // Posting needs a finished report, so a stopped import has never written to a tracker.
 const STOPPED = 'Stopped before triage finished. Nothing was posted.';
 // job.upload's reason (after "Not uploaded: ") when a stop arrived while the finished report was saved.
@@ -246,7 +245,7 @@ function createScanImports({
   let closed = false;
   /** The timer of a save that is still to be done, because the file could not be written; else null. */
   let again = null;
-  /** Whether changes wait to be saved because the file could not be written. */
+  /** Whether something is only here, because the file could not be written or had no room. */
   let waiting = false;
   /** The ids of the jobs that the file, as last written here, says this process works on. */
   let claimed = new Set();
@@ -261,25 +260,29 @@ function createScanImports({
 
   /**
    * A job that this process and another one both changed: what each changed, and while its work is done
-   * here only that, except for the posts to scanners, which any process may do. The later post counts.
+   * here only that, except for the posts to scanners, which any process may do. The later post counts. One
+   * that its process left under way is only shown as interrupted here: what another process made of it counts.
    */
   function togetherIn(ours, theirs, base) {
     const posts = [theirs, ours].flatMap(job => Object.entries(job.scanners ?? {}));
     posts.sort(([, one], [, other]) => one.postedAt - other.postedAt);
-    const job = owner.owns(ours) ? ours : mergeFields(ours, theirs, base);
+    const left = base && isLive(base) && isGone(base.owner);
+    const other = left ? theirs : mergeFields(ours, theirs, base);
+    const job = owner.owns(ours) ? ours : other;
     return { ...job, scanners: Object.fromEntries(posts) };
   }
 
   /**
    * Work goes on when its state cannot be saved: a report that ServiceNow took is there all the same.
    * The jobs are then saved with the next change, or on their own a little later. Waiting makes no room in
-   * a list that is too long, so that one is left to the next change.
+   * a list that is too long, so that one is left to the next change, or to close().
    */
   function save() {
     try {
       write();
     } catch (error) {
-      if (!(error instanceof RangeError)) saveLater();
+      if (error instanceof RangeError) waiting = true;
+      else saveLater();
     }
   }
   function saveLater() {
@@ -395,7 +398,7 @@ function createScanImports({
    * job stays as it was, when one is under way there, when the list has no room for it, or when the file
    * cannot be saved and does not already say that this process works on the job. Any other change is
    * then saved later, but not one that has no room: a running import ends with that, and what has ended
-   * is kept here only.
+   * is kept here only until the next change or close() finds room.
    */
   function update(job, changes, { claim = false } = {}) {
     latest();
@@ -418,7 +421,8 @@ function createScanImports({
         if (full) fail(NO_ROOM, 413);
         throw error;
       }
-      if (!full) saveLater();
+      if (full) waiting = true;
+      else saveLater();
     }
     if (!TERMINAL.includes(job.status) && (full || (listed && !job.findings.length)))
       throw new Error(NO_ROOM, { cause: full });
@@ -877,7 +881,7 @@ function createScanImports({
       for (const job of jobs.values())
         if (liveUpload(job.upload) && owner.owns(job))
           update(job, { upload: interruptedUpload(job) });
-      if (again) saveLatest();
+      if (waiting) saveLatest();
     } finally {
       clearTimeout(again);
       // What could not be saved is then interrupted by the next runner that reads it.

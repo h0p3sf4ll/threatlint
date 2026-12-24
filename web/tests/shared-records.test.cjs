@@ -198,6 +198,49 @@ describe('Feature: a store takes over what another process saved', () => {
     assert.deepEqual(idsIn(root, 'sessions.json'), [id, theirs, next].sort());
   });
 
+  it('Scenario: Given a report that waits to be saved, when something else is too long for the history, then only that is given up, and the report is saved', async t => {
+    /** The history with one report, and how many bytes one more takes. */
+    async function history(indexLimit) {
+      const root = folder(t);
+      const store = createStore(root, { indexLimit });
+      const reports = createReportWriter(store, { convertToPdf });
+      const id = store.create(root);
+      const size = () => fs.statSync(path.join(root, 'sessions.json')).size;
+      const empty = size();
+      const save = () => reports.save('appsec-code-reviewer', '# Review\n', id);
+      await save();
+      return { root, store, id, save, empty, each: size() - empty };
+    }
+    const { empty, each } = await history();
+    const { root, store, id, save } = await history(empty + Math.round(2.5 * each));
+    const kept = () => saved(root, 'sessions.json').map(({ reports }) => reports.length);
+    const file = holding(t, 'renameSync', 'sessions.json');
+    for (const [change, error] of [
+      [save, /no room for this report/],
+      [async () => store.create('x'.repeat(each)), RangeError],
+      [
+        async () => {
+          store.sessions.get(id).provenance = { repository: 'x'.repeat(each) };
+          store.save(); // nobody takes this out
+        },
+        RangeError,
+      ],
+    ]) {
+      if (kept()[0] === 1) {
+        file.on();
+        await assert.rejects(save(), { code: 'EBUSY' });
+        file.off();
+        assert.deepEqual(kept(), [1]);
+      }
+      await assert.rejects(change(), error);
+      assert.deepEqual(kept(), [2]);
+      store.save();
+      assert.deepEqual(kept(), [2], 'later saves work');
+      assert.ok(!store.sessions.get(id).provenance);
+    }
+    assert.equal(fs.readdirSync(path.join(root, 'reports', id)).length, 4);
+  });
+
   it('Scenario: Given conversations and scan imports in two processes, when each changes its own, then the files have both', async t => {
     const root = folder(t);
     const list = ['c1', 'c2', 'c3'].map(id => ({ id, sessionId: 's', title: id, messages: [] }));
@@ -576,6 +619,70 @@ describe('Feature: only the process that runs an import changes it while it runs
     assert.deepEqual(shown.findings, []);
     assert.match(shown.warning, /they are only in the report\.$/);
     assert.deepEqual(saved(root, NAME)[1], other);
+  });
+
+  for (const full of [true, false])
+    for (const seen of ['while it is sent', 'once it is there'])
+      it(`Scenario: Given an upload of a crashed process that one process shows as interrupted but cannot save so (${full ? 'no room' : 'a held file'}), when another begins it again and the first looks ${seen}, then it takes that over, and the report is sent once`, async t => {
+        trackers(t);
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const root = folder(t);
+        const upload = gate();
+        const attach = t.mock.method(servicenow, 'attachReview', async (...args) => {
+          await upload.wait(args[3].signal);
+          return { attachments: [{ name: 'review.md' }] };
+        });
+        const { job, done } = await importsOn(root).create(scanReport());
+        await done;
+        const crashed = createOwner();
+        crashed.release();
+        const number = 'ISST0012345';
+        const records = [{ number, state: 'uploading' }];
+        const [made] = saved(root, NAME);
+        Object.assign(made, { number, owner: crashed.name });
+        made.upload = { trigger: 'auto', state: 'uploading', records, attempts: 1, startedAt: 1 };
+        const text = JSON.stringify([made], null, 2);
+        fs.writeFileSync(path.join(root, NAME), text);
+        const options = full ? { indexLimit: text.length } : {};
+        const file = holding(t, 'renameSync', NAME);
+        if (!full) file.on();
+        const [first, second] = [1, 2].map(() => importsOn(root, options));
+        t.after(() => Promise.all([first.close(), second.close()]));
+        assert.equal(first.get(job.id).upload.retryable, true);
+        assert.equal(saved(root, NAME)[0].upload.state, 'uploading');
+        file.off();
+        await second.upload(job.id, { confirm: true });
+        await upload.reached;
+        if (seen === 'while it is sent') {
+          assert.equal(first.get(job.id).upload.state, 'uploading');
+          await assert.rejects(first.upload(job.id, { confirm: true }), { status: 409 });
+          t.mock.timers.tick(5000);
+        }
+        upload.open();
+        await second.idle();
+        t.mock.timers.tick(5000);
+        const { state, retryable } = first.get(job.id).upload;
+        assert.deepEqual([state, retryable, attach.mock.callCount()], ['succeeded', false, 1]);
+        assert.equal(saved(root, NAME)[0].upload.state, 'succeeded');
+      });
+
+  it('Scenario: Given an upload that ended while the list was full, when its process closes once there is room, then that is saved, and the next one does not send the report again', async t => {
+    trackers(t);
+    const root = folder(t);
+    const write = list => fs.writeFileSync(path.join(root, NAME), JSON.stringify(list));
+    t.mock.method(servicenow, 'attachReview', async () => {
+      write([...saved(root, NAME), { id: 'theirs', status: 'done', title: 'x'.repeat(20_000) }]);
+      return { attachments: [{ name: 'review.md' }] };
+    });
+    const imports = importsOn(root, { indexLimit: 20_000 });
+    const { job, done } = await imports.create(scanReport({ number: 'ISST0012345' }));
+    await done;
+    assert.equal(imports.get(job.id).upload.state, 'succeeded');
+    const [left] = saved(root, NAME);
+    assert.equal(left.upload.state, 'uploading');
+    write([left]);
+    await imports.close();
+    assert.equal(importsOn(root).get(job.id).upload.state, 'succeeded');
   });
 
   it('Scenario: Given an upload under way, when its process closes and cannot save that, then the next one on the folder reads it as interrupted', async t => {

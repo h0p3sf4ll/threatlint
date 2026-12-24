@@ -493,18 +493,22 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
 
     /**
      * Keeps what the library of stamp's organization holds: known maps a report's id to its version
-     * there, or to 'deleted'. The store is saved when that is news.
+     * there, or to 'deleted'. The store is saved when that is news, which is not kept when the history has
+     * no room for it.
      */
     markDelivered(stamp, known) {
       const kept = keeps({ stamp });
-      let news = false;
+      const news = [];
       for (const { report } of saved()) {
         const version = kept(report) ? known.get(report.id) : undefined;
         if (!version || report.delivered === version) continue;
+        news.push([report, report.delivered]);
         report.delivered = version;
-        news = true;
       }
-      if (news) store.save();
+      if (news.length)
+        store.save(() => {
+          for (const [report, before] of news) report.delivered = before;
+        });
     },
 
     /**

@@ -365,7 +365,8 @@ function createSharedPublisher({
     try {
       localLibrary.markDelivered(target.stamp, known);
     } catch (error) {
-      // Kept in memory; after a restart the next pass finds out again.
+      // Kept in memory, unless the history has no room for it: then, or after a restart, the next pass finds
+      // out again.
       log(`Shared library: what was delivered could not be saved (${reasonOf(error)}).`);
     } finally {
       noting = false;

@@ -124,9 +124,13 @@ const FINDINGS = [
 
 /**
  * A finished import, as a restarted Workbench reads it from scan-imports.json, with its report on disk.
- * options.pdf false leaves the report without a PDF; options.title replaces the job title.
+ * options.pdf false leaves the report without a PDF; options.title replaces the job title; options.fields
+ * are more fields of the job.
  */
-function finishedImport(t, { calls = [], fetchImpl, pdf = true, title, source = 'invicti' } = {}) {
+function finishedImport(
+  t,
+  { calls = [], fetchImpl, pdf = true, title, source = 'invicti', fields = {} } = {},
+) {
   const root = fs.mkdtempSync(path.join(SANDBOX, 'store-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const mdPath = path.join(root, 'review.md');
@@ -145,6 +149,7 @@ function finishedImport(t, { calls = [], fetchImpl, pdf = true, title, source = 
     servicenow: null,
     scanners: {},
     createdAt: 1,
+    ...fields,
   };
   fs.writeFileSync(path.join(root, 'scan-imports.json'), JSON.stringify([job]));
   const reports = {
@@ -299,6 +304,26 @@ describe('Feature: a ServiceNow post to several AVITs reports every outcome', ()
       );
       assert.deepEqual(outcome, { status: 400, message, code: undefined });
       assert.deepEqual(calls, []);
+    });
+});
+
+describe('Feature: verdicts that are only in the report are not posted', () => {
+  for (const [name, method, source, body] of [
+    ['an AVIT', 'post', 'invicti', { avit: CLOSING_AVIT }],
+    ['the AVIT of a finding', 'post', 'invicti', { avit: `FR-001=${CLOSING_AVIT}` }],
+    ['a SonarQube issue', 'postScanner', 'invicti', { tool: 'sonar', references: 'SONAR-AYx01' }],
+    ['the tool they came from', 'postScanner', 'dojo', { tool: 'dojo' }],
+  ])
+    it(`Scenario: Given an import whose findings the saved list had no room for, when a post to ${name} is confirmed, then it is refused with 409, and nothing is sent or recorded`, async t => {
+      const calls = [];
+      const fields = { findings: [], counts: { total: 3, tp: 1, fp: 2, unverified: 0 } };
+      const { imports } = finishedImport(t, { calls, source, fields });
+      const before = imports.get('job-1');
+      const post = imports[method]('job-1', { confirm: true, servicenow: CREDENTIALS, ...body });
+      const { status, message } = await refusal(post);
+      assert.equal(status, 409);
+      assert.match(message, /no room for these findings: they are only in the report\.$/);
+      assert.deepEqual([calls, imports.get('job-1')], [[], before]);
     });
 });
 
