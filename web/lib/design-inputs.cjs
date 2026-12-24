@@ -30,6 +30,9 @@ const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 25 * 1024 * 1024;
 // All compressed pages of one draw.io file together, inflated: the total an Office document may have too.
 const MAX_PAGES_TOTAL = 64 * 1024 * 1024;
+// Characters of all draw.io pages, or of all Threat Dragon diagrams, together: each flow repeats the labels of both its
+// ends. A model reads the first DOCUMENT_CHARS of them.
+const MAX_DIAGRAM_TEXT = 16 * 1024 * 1024;
 const MAX_IMAGES = 8;
 const MAX_IMAGE = 5 * 1024 * 1024;
 const DOCUMENT_CHARS = 60_000;
@@ -145,8 +148,19 @@ function* drawioPages(root) {
   }
 }
 
+/** Passes on each line of one diagram file, until they are too much text. */
+function linesWithin(limit) {
+  let size = 0;
+  return line => {
+    size += line.length;
+    if (size > limit)
+      fail('The labels of the diagram, repeated for each flow, go beyond the size limit');
+    return line;
+  };
+}
+
 /** Components, containers (trust boundaries / groups), and flows of one draw.io page. */
-function drawioPage({ name, model }) {
+function drawioPage({ name, model }, kept = linesWithin(MAX_DIAGRAM_TEXT)) {
   const cells = new Map();
   walk(model, node => {
     // Labelled shapes can be wrapped: <object label="…" id="…"><mxCell …/></object> (also UserObject).
@@ -171,25 +185,27 @@ function drawioPage({ name, model }) {
   const label = id => cells.get(id)?.label || `(unlabelled ${id})`;
   const parents = new Set([...cells.values()].map(cell => cell.parent).filter(Boolean));
   const vertices = [...cells.values()].filter(cell => cell.vertex === '1' && cell.label);
-  const boundaries = vertices.filter(
-    cell => parents.has(cell.id) || /swimlane|group|container=1|boundary/i.test(cell.style || ''),
+  const boundaries = new Set(
+    vertices.filter(
+      cell => parents.has(cell.id) || /swimlane|group|container=1|boundary/i.test(cell.style || ''),
+    ),
   );
   const components = vertices
-    .filter(cell => !boundaries.includes(cell))
-    .map(
-      cell =>
+    .filter(cell => !boundaries.has(cell))
+    .map(cell =>
+      kept(
         `- ${cell.label}${cells.get(cell.parent)?.label ? ` (in ${cells.get(cell.parent).label})` : ''}`,
+      ),
     );
   const flows = [...cells.values()]
     .filter(cell => cell.edge === '1')
-    .map(
-      cell =>
-        `- ${label(cell.source)} → ${label(cell.target)}${cell.label ? `: ${cell.label}` : ''}`,
+    .map(cell =>
+      kept(`- ${label(cell.source)} → ${label(cell.target)}${cell.label ? `: ${cell.label}` : ''}`),
     );
   return [
     `Page: ${name}`,
-    boundaries.length &&
-      `Trust boundaries / groups:\n${boundaries.map(cell => `- ${cell.label}`).join('\n')}`,
+    boundaries.size &&
+      `Trust boundaries / groups:\n${[...boundaries].map(cell => `- ${cell.label}`).join('\n')}`,
     components.length && `Components:\n${components.join('\n')}`,
     flows.length && `Flows:\n${flows.join('\n')}`,
   ]
@@ -203,16 +219,26 @@ const isThreatDragon = value =>
   (Array.isArray(value.detail?.diagrams) || (value.summary?.title !== undefined && value.detail));
 
 /** OWASP Threat Dragon (v1 and v2 JSON): elements, flows, boundaries, and threats already recorded. */
-function threatDragon(model) {
+function threatDragon(model, kept = linesWithin(MAX_DIAGRAM_TEXT)) {
   const lines = [
     `Model: ${model.summary?.title || 'untitled'}${model.summary?.description ? ` — ${model.summary.description}` : ''}`,
   ];
   for (const diagram of model.detail?.diagrams || []) {
     const cells = diagram.cells || diagram.diagramJson?.cells || [];
-    const name = cell =>
-      clean(
-        cell.data?.name || cell.attrs?.text?.text || cell.labels?.[0]?.attrs?.text?.text || cell.id,
-      );
+    const names = new Map();
+    const name = cell => {
+      if (!names.has(cell))
+        names.set(
+          cell,
+          clean(
+            cell.data?.name ||
+              cell.attrs?.text?.text ||
+              cell.labels?.[0]?.attrs?.text?.text ||
+              cell.id,
+          ),
+        );
+      return names.get(cell);
+    };
     const kind = cell =>
       String(cell.data?.type || cell.shape || cell.type || '').replace(/^tm\./, '');
     const byId = new Map(cells.map(cell => [cell.id, cell]));
@@ -227,7 +253,7 @@ function threatDragon(model) {
         threat =>
           `    · Threat: ${clean(threat.title)} [${threat.status || 'status n/a'}, ${threat.severity || 'severity n/a'}]${threat.mitigation ? ` — mitigation: ${clean(threat.mitigation)}` : ''}`,
       );
-      lines.push(described, ...threats);
+      lines.push(kept(described), ...threats);
     }
   }
   return lines.join('\n');
@@ -367,7 +393,8 @@ async function extract(name, buffer) {
   const trimmed = text.trimStart();
   if (ext === '.drawio' || trimmed.startsWith('<mxfile') || trimmed.startsWith('<mxGraphModel')) {
     const pages = [];
-    for (const page of drawioPages(parseXml(text))) pages.push(drawioPage(page));
+    const kept = linesWithin(MAX_DIAGRAM_TEXT);
+    for (const page of drawioPages(parseXml(text))) pages.push(drawioPage(page, kept));
     return {
       kind: 'draw.io diagram',
       text: pages.join('\n\n') || 'The diagram has no labelled shapes.',

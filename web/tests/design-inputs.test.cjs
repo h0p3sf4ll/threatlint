@@ -228,6 +228,30 @@ describe('design inputs: extraction', () => {
     );
   });
 
+  const label = 'L'.repeat(100_000);
+  const flows = (count, flow) => Array.from({ length: count }, (_, id) => flow(id));
+  const drawio = (pages, count) => {
+    const edges = flows(count, id => `<mxCell id="${id}" edge="1" source="a" target="a"/>`);
+    const model = `<mxGraphModel><mxCell id="a" value="${label}" vertex="1"/>${edges.join('')}</mxGraphModel>`;
+    return `<mxfile>${`<diagram>${model}</diagram>`.repeat(pages)}</mxfile>`;
+  };
+  const threatDragon = (diagrams, count) => {
+    const edges = flows(count, id => ({ id, shape: 'flow', source: 'a', target: 'a' }));
+    const cells = [{ id: 'a', data: { name: label } }, ...edges];
+    return JSON.stringify({ detail: { diagrams: Array(diagrams).fill({ cells }) } });
+  };
+  for (const [name, content] of [
+    ['labels.drawio', drawio],
+    ['labels.json', threatDragon],
+  ])
+    it(`refuses a long label that the flows of ${name} repeat beyond the size limit`, async () => {
+      assert.ok((await extract(name, content(1, 50))).text.length > 100 * label.length);
+      await assert.rejects(
+        () => extract(name, content(2, 50)),
+        /labels of the diagram, repeated for each flow, go beyond the size limit/,
+      );
+    });
+
   it('keeps images as images and refuses binaries and unsafe XML', async () => {
     const png = await extract('whiteboard.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]));
     assert.equal(png.image.mediaType, 'image/png');
