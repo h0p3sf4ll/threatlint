@@ -26,6 +26,7 @@ const { promisify } = require('node:util');
 const { AGENTS, DATA_DIR, canonicalAgentId, isKnownAgentId } = require('./agents.cjs');
 const { parseReport } = require('./reports.cjs');
 const { normalizeReviewMarkdown } = require('./finding-disposition.cjs');
+const { sameScope } = require('./work-scope.cjs');
 
 const execFileAsync = promisify(execFile);
 const CONVERSION_TIMEOUT_MS = 60_000;
@@ -102,20 +103,25 @@ function createReportWriter(
   /**
    * options.title: a descriptive report title (e.g. for an imported scan); options.source: where the
    * findings came from; options.context: what startWork() answered when the work started.
+   * options.copyOf and label are of a working copy (working-copies.cjs): it is saved word for word, under
+   * the id of the report it is a copy of. Any other report saved in its workspace was made from it, and
+   * its source says so in basedOn.
    */
   async function save(
     requestedAgentId,
     markdown,
     sessionId,
-    { title = null, source = null, context: started = null } = {},
+    { title = null, source = null, context: started = null, copyOf = null, label = null } = {},
   ) {
     const organization = started ? stampFrom({ ...started, at: Date.now() }) : null;
     if (started && !organization) throw new TypeError('The context of this work is not valid');
     if (!markdown.trim()) throw new Error('The model returned no final report');
     // New reports are saved under the current id, never a retired one.
     const agentId = canonicalAgentId(requestedAgentId);
-    if (agentId === 'appsec-findings-reviewer') markdown = normalizeReviewMarkdown(markdown);
+    if (agentId === 'appsec-findings-reviewer' && !copyOf)
+      markdown = normalizeReviewMarkdown(markdown);
     const session = store.sessions.get(sessionId);
+    const basedOn = copyOf ? null : session.reports.find(item => item.copyOf)?.copyOf;
     const directory = directoryFor(sessionId);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     // Reserve before PDF conversion yields: parallel imports can save the same agent/session in one millisecond.
@@ -131,9 +137,11 @@ function createReportWriter(
     const hasPdf = await writePdf(mdPath, pdfPath);
     const parsed = parseReport(markdown, agentId);
     const report = {
-      id: crypto.randomUUID(),
+      id: copyOf ? copyOf.report : crypto.randomUUID(),
       agentId,
-      label: agentId === 'appsec-findings-reviewer' ? 'Finding Review' : AGENTS[agentId].label,
+      label:
+        label ||
+        (agentId === 'appsec-findings-reviewer' ? 'Finding Review' : AGENTS[agentId].label),
       timestamp,
       mdPath,
       pdfPath: hasPdf ? pdfPath : null,
@@ -144,8 +152,9 @@ function createReportWriter(
       quality: parsed.quality,
       conversionNote: hasPdf ? null : PDF_UNAVAILABLE,
       ...(title ? { title: String(title).slice(0, 300) } : {}),
-      ...(source ? { source } : {}),
+      ...(source || basedOn ? { source: { ...source, ...(basedOn ? { basedOn } : {}) } } : {}),
       ...(organization ? { organization } : {}),
+      ...(copyOf ? { copyOf } : {}),
     };
     session.reports.push(report);
     session.reports.sort((a, b) => a.timestamp - b.timestamp);
@@ -165,6 +174,8 @@ function createReportWriter(
       label: report.label,
       title: report.title || null,
       source: report.source || null,
+      // Another member's report, kept here to work on: superseded once a newer version is.
+      ...(report.copyOf ? { copyOf: { ...report.copyOf, superseded: !isNewest(report) } } : {}),
       sessionId: report.sessionId,
       timestamp: report.timestamp,
       hasPdf: !!report.pdfPath,
@@ -182,14 +193,25 @@ function createReportWriter(
     };
   }
 
-  /** Finds a report by its stable id across all sessions. */
-  function find(reportId) {
-    for (const session of store.sessions.values()) {
-      const report = session.reports.find(item => item.id === reportId);
-      if (report) return { session, report };
-    }
-    return null;
+  /**
+   * Finds a report by its stable id across all sessions, among those accepts(session, report) is true
+   * for. A working copy has the id of the report it is a copy of, so it is found only when it is
+   * accepted, as the scope open now does (work-scope.cjs), and then the newest copy.
+   */
+  function find(reportId, accepts = (_session, report) => !report.copyOf) {
+    let found = null;
+    for (const session of store.sessions.values())
+      for (const report of session.reports)
+        if (report.id === reportId && accepts(session, report))
+          if (!found || report.timestamp > found.report.timestamp) found = { session, report };
+    return found;
   }
+  /** Whether no newer copy of the same report was made for the same person and organization. */
+  const isNewest = copy =>
+    find(
+      copy.id,
+      (_session, report) => report.copyOf && sameScope(report.organization, copy.organization),
+    )?.report.timestamp === copy.timestamp;
 
   function read(report) {
     return parseReport(fs.readFileSync(report.mdPath, 'utf8'), report.agentId);

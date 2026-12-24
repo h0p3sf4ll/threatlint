@@ -8238,6 +8238,9 @@
 .report-shared-note {
   margin-top: 8px;
 }
+.report-shared-note + .button {
+  margin-top: 8px;
+}
 .library-decision:not(:empty) {
   margin-top: 6px;
 }

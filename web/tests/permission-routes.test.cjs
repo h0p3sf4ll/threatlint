@@ -109,6 +109,7 @@ const ROUTES = {
     GET /api/organization/changes
     GET /api/organization/decisions
     GET /api/organization/decisions/:report
+    GET /api/working-copies/:report
     GET /api/access
     GET /api/management/issue-sources
     GET /api/management/connections
@@ -181,6 +182,7 @@ const ROUTES = {
     POST /api/detect-2shell/scans *
     POST /api/detect-xshell/scans/:id/cancel
     POST /api/detect-2shell/scans/:id/cancel
+    POST /api/working-copies/:report
     POST /api/intelligence/sync
     POST /api/intelligence/ingestions
     POST /api/intelligence/findings/:id/reviews

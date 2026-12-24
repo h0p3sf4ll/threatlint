@@ -96,10 +96,7 @@ function createWorkScope({
   function reportsOf(reports) {
     return Object.create(reports, {
       find: {
-        value: id => {
-          const located = reports.find(id);
-          return located && owns(located.session) && owns(located.report) ? located : null;
-        },
+        value: id => reports.find(id, (session, report) => owns(session) && owns(report)),
       },
     });
   }

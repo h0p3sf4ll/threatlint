@@ -59,7 +59,7 @@ const finding = (from, overrides = {}) => ({
  * The shell on the Findings page, loaded with `organization` open (null: none) and `active` as the
  * status says. `answer` is what a library answer adds (a function of the URL, or an object);
  * `status` what GET /api/shared-library answers; both can be replaced on the returned page. helpers are
- * page modules of their own, loaded before the shell.
+ * page modules of their own, loaded before the shell; review: false is a viewer.
  */
 async function open({
   organization = ACME,
@@ -72,6 +72,7 @@ async function open({
   route,
   confirm = true,
   helpers = [],
+  review = true,
   sharedLibrary = {
     configured: true,
     method: 'github',
@@ -87,7 +88,7 @@ async function open({
     preferences: { provider: 'lmstudio', models: { lmstudio: 'fixture-model' } },
     confirm,
     helpers,
-    profile: { id: 'u1' },
+    profile: { id: 'u1', review },
     beforeShell: window => {
       Object.assign(window.ThreatlintProfile, {
         web,

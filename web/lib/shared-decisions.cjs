@@ -5,9 +5,10 @@
  * keeps none of them: it shows what the project holds (organization-data/decisions.cjs), and a decision
  * is recorded there or not at all (deploy/supabase/organizations-contract.md §12).
  *
- *   createSharedDecisions({ organizationFor, reportOf }) -> { refresh, shown, record }
+ *   createSharedDecisions({ organizationFor, copyOf }) -> { refresh, shown, record }
  *     organizationFor()  the open organization's data (organization-data/index.cjs of()), or null
- *     reportOf(id)       the report saved here, or a copy of a member's (working-copies.cjs), or null
+ *     copyOf(id, repoId)   when the report in that workspace is a working copy of a member's: which version
+ *                        it is a copy of (working-copies.cjs), else null
  *
  *   refresh(findings, { ifUnknown })   reads what is decided about them, before they are shown; ifUnknown
  *                                      asks the project only when nothing is known yet. Answers
@@ -105,7 +106,9 @@ const evidenceOf = (entry, provenance) =>
   }));
 
 /** The entries of history that are about finding, oldest first. */
-function entriesOf(finding, history) {
+function entriesOf(finding, history, copied) {
+  // A working copy of another version than the library's shows none: its findings may say something else.
+  if (copied && copied.version !== history?.version) return [];
   const rows = history?.findings.filter(row => isSame(finding, row)) ?? [];
   // The ledger holds findings that look the same as one. Unless all of them have the same decisions,
   // none is shown: a decision about one of them would otherwise close the others.
@@ -151,7 +154,9 @@ function sentDecision(input, finding) {
   };
 }
 
-function createSharedDecisions({ organizationFor = () => null, reportOf = () => null } = {}) {
+function createSharedDecisions({ organizationFor = () => null, copyOf = () => null } = {}) {
+  const copiedFor = finding => copyOf(reportIdOf(finding), finding.provenance.repo.id);
+
   function opened() {
     const open = organizationFor();
     // Closed since the request began: the scope's ledger is not the one shown any more either.
@@ -176,7 +181,7 @@ function createSharedDecisions({ organizationFor = () => null, reportOf = () => 
     return finding => {
       const entries =
         decisions && isFromReport(finding)
-          ? entriesOf(finding, decisions.history(reportIdOf(finding)))
+          ? entriesOf(finding, decisions.history(reportIdOf(finding)), copiedFor(finding))
           : [];
       return {
         ...finding,
@@ -201,7 +206,7 @@ function createSharedDecisions({ organizationFor = () => null, reportOf = () => 
         409,
         'not_delivered',
       );
-    const copied = reportOf(report)?.copyOf;
+    const copied = copiedFor(finding);
     const places = published.findings.filter(row => isSame(finding, row));
     if ((copied && copied.version !== published.version) || !places.length)
       throw publishedMeanwhile();

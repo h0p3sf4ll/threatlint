@@ -513,3 +513,83 @@ describe('Feature: a report that waits to be delivered is shown as that', () => 
     assert.equal(shown(page, 'report-ask'), true);
   });
 });
+
+describe('Feature: a member works on another member’s report', () => {
+  const HOSTILE = '<img src=x onerror=alert(1)>';
+  const findings = [{ id: 'CR-1', title: 'One', severity: 'HIGH', body: '' }];
+  const COPY = '/api/report/s7/appsec-threat-modeler/1/json';
+  /** The reader on Alice's report, whose library version is `live.version` by now. */
+  async function reader({ superseded = false, ...options } = {}) {
+    const library = { version: 'v1', status: 200 };
+    const copy = {
+      ...{ ...THEIRS, owner: undefined, mine: undefined, sessionId: 's7', previewUrl: COPY },
+      ...{ markdown: `# Review ${HOSTILE}`, findings },
+      copyOf: { report: 'r2', version: 'v1', title: HOSTILE, owner: HOSTILE, superseded },
+    };
+    const page = await open({
+      route: ({ method, url }) => {
+        const { pathname } = new URL(url, 'http://workbench.test');
+        if (pathname === '/api/library/reports/r2')
+          return reply({ ...THEIRS, markdown: '# Review', findings, organization: HERE(ACME) });
+        if (pathname === COPY) return reply(copy);
+        if (pathname !== '/api/working-copies/r2') return undefined;
+        const { version, status } = library;
+        return method === 'POST'
+          ? reply(status === 200 ? { previewUrl: COPY } : { error: 'Not now.' }, { status })
+          : reply({ organization: HERE(ACME), version });
+      },
+      ...options,
+    });
+    page.emit('threatlint:open-report', { reportId: 'r2' });
+    await page.flush();
+    page.said = () => page.node('report-quality').textContent;
+    page.work = async (label = 'Work on this report') => {
+      buttonIn(page.node('report-quality'), label).click();
+      await page.flush();
+    };
+    return Object.assign(page, { library });
+  }
+  const offers = page =>
+    descendants(page.node('report-quality'), item => /^Work on /.test(item.textContent)).length;
+
+  it('Scenario: Given Alice’s report, when the octocat works on it, then the request names Acme, and the copy has the actions, says whose it is as text, and that no source is here', async () => {
+    const page = await reader();
+    assert.match(page.said(), /Saved by Alice\. To ask about it, triage it or get a one pager/);
+    assert.equal(shown(page, 'report-ask'), false);
+    await page.work();
+    const [made] = asked(page, '/api/working-copies/').filter(({ method }) => method === 'POST');
+    assert.equal(made.url, '/api/working-copies/r2?organization=org_acme');
+    assert.ok(page.said().includes(`Your working copy of ${HOSTILE}'s report.`));
+    assert.match(page.said(), /The source code is not on this computer\./);
+    assert.equal(shown(page, 'report-ask'), true);
+    assert.match(page.node('report-findings').textContent, /Triage finding/);
+    assert.equal(offers(page), 0);
+  });
+
+  for (const [what, options, version, said, work] of [
+    ['was published again', {}, 'v2', /There is a newer version of this report\./, true],
+    ['was deleted', {}, null, /This report was deleted from the library\./, true],
+    ['has a newer copy here', { superseded: true }, 'v1', /There is a newer version/, false],
+  ])
+    it(`Scenario: Given a working copy, when the report ${what}, then the reader says so`, async () => {
+      const page = await reader(options);
+      page.library.version = version;
+      await page.work();
+      assert.match(page.said(), said);
+      assert.equal(offers(page), version === null ? 0 : 1);
+      assert.equal(shown(page, 'report-ask'), work);
+    });
+
+  it('Scenario: Given a viewer, or no organization open, when the reader shows another member’s report, then work on it is not offered; a refusal is shown and the button works again', async () => {
+    for (const options of [{ review: false }, { organization: null, answer: {} }]) {
+      const page = await reader(options);
+      assert.match(page.said(), /run in the owner's Workbench, so they are not offered here/);
+      assert.equal(offers(page), 0);
+    }
+    const page = await reader();
+    page.library.status = 503;
+    await page.work();
+    assert.match(page.node('toast').textContent, /Not now\./);
+    assert.equal(buttonIn(page.node('report-quality'), 'Work on this report').disabled, false);
+  });
+});

@@ -13,16 +13,16 @@
  *   refresh({ repoId, ifUnknown })   reads the decisions about the findings of a repository (without
  *                                    repoId, all), before they are shown, and answers what is known
  *                                    (shared-decisions.cjs). With none open: null, and nothing is read
- *   organizationFor(), reportOf(id)  as shared-decisions.cjs takes them
+ *   organizationFor(), copyOf(id, repoId)  as shared-decisions.cjs takes them
  */
 const { createHash } = require('node:crypto');
 const { checkSelection, createFindingIntelligenceStore } = require('./finding-intelligence.cjs');
 const { createSharedDecisions } = require('./shared-decisions.cjs');
 const { OWN_WORK, scopeKey } = require('./work-scope.cjs');
 
-function createScopedIntelligence({ directory, work = OWN_WORK, organizationFor, reportOf } = {}) {
+function createScopedIntelligence({ directory, work = OWN_WORK, organizationFor, copyOf } = {}) {
   const ledgers = new Map();
-  const shared = createSharedDecisions({ organizationFor, reportOf });
+  const shared = createSharedDecisions({ organizationFor, copyOf });
 
   function ledgerOf(organization) {
     const key = scopeKey(organization);

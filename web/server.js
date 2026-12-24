@@ -96,6 +96,8 @@ const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs
 const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
 const { registerSharedMemberRoutes } = require('./lib/routes/shared-members.cjs');
 const { registerOrganizationDecisionRoutes } = require('./lib/routes/organization-decisions.cjs');
+const { registerWorkingCopyRoutes } = require('./lib/routes/working-copies.cjs');
+const { createWorkingCopies, copyIn } = require('./lib/working-copies.cjs');
 const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
 const {
   createLaunchGuard,
@@ -185,7 +187,7 @@ function createWorkbench(options = {}) {
     directory: store.directory,
     work,
     organizationFor: () => shared?.organizationData() ?? null,
-    reportOf: id => shownReports.find(id)?.report ?? null,
+    copyOf: (id, repoPath) => copyIn(shownStore, id, repoPath),
   });
   let securityScanner;
   // The person's own trackers do not stand in for those of an open organization, older files included.
@@ -496,6 +498,16 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store: shownStore });
+  registerWorkingCopyRoutes(app, {
+    copies:
+      shared &&
+      createWorkingCopies({
+        store: shownStore,
+        reports: shownReports,
+        library: shared.library,
+        work,
+      }),
+  });
   registerOrganizationDecisionRoutes(app, {
     organizationFor: () => shared?.organizationData() ?? null,
   });

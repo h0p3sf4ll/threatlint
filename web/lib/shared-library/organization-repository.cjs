@@ -635,8 +635,11 @@ function createOrganizationRepository({
     }
   }
 
-  /** The reader payload of report id (its Markdown downloaded from Storage), or null. */
-  async function get(context, id) {
+  /**
+   * { version, report } of report id: the reader payload (its Markdown downloaded from Storage, '' when it
+   * is missing) and the version it is of; or null.
+   */
+  async function edition(context, id) {
     checkContext(context);
     const who = viewerOf(context);
     const found = await withFile(context, id, 'md');
@@ -648,7 +651,18 @@ function createOrganizationRepository({
       .filter(Boolean)
       .sort((a, b) => a.position - b.position);
     if (!found.bytes) log(`Shared library: the Markdown file of report ${id} is missing.`);
-    return model.readerDto(record, shaped, found.bytes ? found.bytes.toString('utf8') : '', who.id);
+    const markdown = found.bytes ? found.bytes.toString('utf8') : '';
+    return {
+      version: found.row.version,
+      report: model.readerDto(record, shaped, markdown, who.id),
+    };
+  }
+  const get = async (context, id) => (await edition(context, id))?.report ?? null;
+
+  /** The version of live report id, or null. */
+  async function versionOf(context, id) {
+    checkContext(context);
+    return (await current(context, id))?.row.version ?? null;
   }
 
   /** { content, contentType, filename } of a download, or null when the report has no such file. */
@@ -750,6 +764,8 @@ function createOrganizationRepository({
     findings,
     facets,
     get,
+    edition,
+    versionOf,
     artifact,
     remove,
     sweep,

@@ -375,8 +375,10 @@
       return;
     }
     state.reports = await request(`/api/session/${state.session.id}/reports`);
-    $('stat-reports').textContent = state.reports.length;
-    $('stat-reports-note').textContent = state.reports.length
+    // A working copy is not a report that was saved here (lib/working-copies.cjs).
+    const saved = state.reports.filter(report => !report.copyOf).length;
+    $('stat-reports').textContent = saved;
+    $('stat-reports-note').textContent = saved
       ? profile?.web
         ? 'Saved to your profile · ready for handoff'
         : `Saved ${organization() ? `for ${organization().name}` : 'locally'} · ready for handoff`
@@ -953,8 +955,11 @@
       report.decisionsRead = answer.findings;
       const byId = new Map(answer.decisions.map(decision => [decision.id, decision]));
       (report.findings || []).forEach((finding, position) => {
+        // A working copy of another version than the library's: its findings may say something else.
+        const other = report.copyOf && report.copyOf.version !== answer.version;
         const row = answer.findings.find(
           each =>
+            !other &&
             each.position === position &&
             each.findingId === finding.id &&
             each.fingerprint === finding.fingerprint,
@@ -1512,8 +1517,12 @@
   // on another computer, which read from the library copy only.
   const here = report =>
     !report?.id || !!report.sessionId || String(report.previewUrl || '').startsWith('/api/report/');
-  // The actions that need the saved copy in this Workbench: the viewer's own report, saved here.
-  const workable = report => !foreign(report) && here(report);
+  // The actions that need the saved copy in this Workbench: the viewer's own report, saved here, or
+  // their working copy of another report of the open organization (lib/working-copies.cjs), the newest.
+  const workable = report => !foreign(report) && here(report) && !report?.copyOf?.superseded;
+  // Whether the viewer may get a working copy of a report that this Workbench does not hold.
+  const mayWorkOn = report =>
+    !!organization() && !!report?.id && !report.example && profile?.permissions?.review !== false;
   // How many parsed findings a report has: its findings (a saved report, the reader's payload) or,
   // on a Report library card, which lists none, its findingCount.
   const findingTotal = report =>
@@ -1541,6 +1550,61 @@
       ? 'One-page PDF summary of the whole review'
       : 'One-page PDF summary of the top finding';
   }
+  /** The button that makes, or opens again, the working copy of a report's newest version. */
+  function workOnControl(report, label) {
+    const control = button(label, 'button primary small-button', async () => {
+      control.disabled = true;
+      try {
+        const query = `organization=${encodeURIComponent(organization()?.id ?? 'none')}`;
+        const { previewUrl } = await request(
+          `/api/working-copies/${encodeURIComponent(report.id)}?${query}`,
+          { method: 'POST' },
+        );
+        if (state.report !== report || !$('report-dialog').open) return;
+        const findingId = readerFocus?.report === report ? readerFocus.findingId : '';
+        await openReportUrl(previewUrl, { findingId });
+        await refreshSessions();
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        control.disabled = false;
+      }
+    });
+    return control;
+  }
+
+  /** Says what a working copy is, and when the library has another version of the report by now. */
+  function drawWorkingCopy(report, into) {
+    const { owner, version, superseded } = report.copyOf;
+    into.append(
+      el(
+        'p',
+        'report-shared-note',
+        `Your working copy of ${text(owner) ? `${text(owner)}'s report` : 'this report'}. The source code is not on this computer. A Finding Review of it is saved as a new report of yours.`,
+      ),
+    );
+    const changed = el('div', 'report-working-copy');
+    into.append(changed);
+    const newer = () =>
+      changed.replaceChildren(
+        el('p', 'report-shared-note', 'There is a newer version of this report.'),
+        ...(mayWorkOn(report) ? [workOnControl(report, 'Work on the newest version')] : []),
+      );
+    if (superseded) newer();
+    else if (organization())
+      libraryRequest(`/api/working-copies/${encodeURIComponent(report.id)}`)
+        .then(now => {
+          if (state.report !== report) return;
+          if (now.version === null)
+            changed.replaceChildren(
+              el('p', 'report-shared-note', 'This report was deleted from the library.'),
+            );
+          else if (now.version !== version) newer();
+        })
+        // Offline, or the page is about to load again: the copy stays readable.
+        .catch(() => {});
+  }
+
   function openReport(report, { findingId = '' } = {}) {
     state.report = report;
     state.reportSelections = [];
@@ -1570,22 +1634,25 @@
           ? clip(text(report.notice), UNPUBLISHED_REASON_MAX)
           : '';
     if (notice) quality.append(el('p', 'report-shared-note', notice));
-    if (foreign(report))
+    if (report.copyOf) drawWorkingCopy(report, quality);
+    else if (foreign(report) || (!report.example && !here(report))) {
+      const saved = foreign(report)
+        ? `Saved by ${text(report.owner?.name) || 'another member'}.`
+        : 'Saved from another computer.';
+      const runs = foreign(report)
+        ? "run in the owner's Workbench"
+        : 'run in the Workbench that saved it';
       quality.append(
         el(
           'p',
           'report-shared-note',
-          `Saved by ${text(report.owner?.name) || 'another member'}. Asking, triage, tuning, tickets, ServiceNow attachments and one pagers run in the owner's Workbench, so they are not offered here.`,
+          mayWorkOn(report)
+            ? `${saved} To ask about it, triage it or get a one pager, work on it: Threatlint makes a working copy on this computer.`
+            : `${saved} Asking, triage, tuning, tickets, ServiceNow attachments and one pagers ${runs}, so they are not offered here.`,
         ),
       );
-    else if (!report.example && !here(report))
-      quality.append(
-        el(
-          'p',
-          'report-shared-note',
-          'Saved from another computer. Asking, triage, tuning, tickets, ServiceNow attachments and one pagers run in the Workbench that saved it, so they are not offered here.',
-        ),
-      );
+      if (mayWorkOn(report)) quality.append(workOnControl(report, 'Work on this report'));
+    }
     if (report.quality?.issues?.length) {
       const details = el('details');
       details.append(el('summary', '', `${report.quality.issues.length} report-format warnings`));

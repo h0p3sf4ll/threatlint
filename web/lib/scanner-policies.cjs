@@ -15,7 +15,8 @@ function createScannerPolicies(directory) {
   }
   if (!Array.isArray(entries)) entries = [];
   function save(session, target, expires, reportId, findingId) {
-    if (!session || session.provenance?.kind === 'scan-import' || !directory) return false;
+    const hasNoSource = ['scan-import', 'library-copy'].includes(session?.provenance?.kind);
+    if (!session || hasNoSource || !directory) return false;
     const root = fs.realpathSync(session.repoPath);
     const relative = target.path.replaceAll('\\', '/');
     if (path.isAbsolute(relative) || relative.split('/').some(part => ['..', '.'].includes(part)))

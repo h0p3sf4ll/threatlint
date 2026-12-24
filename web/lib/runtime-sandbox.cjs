@@ -8,6 +8,7 @@ const { python, pythonArgs, childPythonPath } = require('./python-cli.cjs');
 const { validateConfig, analyzeResponse, markdownExport, htmlExport } = require('./runtime.cjs');
 const { redactText } = require('./scan-import/redaction.cjs');
 const { HttpError } = require('./http.cjs');
+const { requireRepository } = require('./working-copies.cjs');
 
 const AUTH = new Set(['none', 'basic', 'bearer', 'cookie', 'api-key', 'headers']);
 const REDACTED = '<redacted credential>';
@@ -358,6 +359,7 @@ function createSandboxRuntime({ live, store, resolveSource, spawnImpl = spawn })
           const session = store.sessions.get(config.source.workspaceId);
           if (!session || !fs.existsSync(session.repoPath))
             throw new HttpError('Source workspace not found', 404);
+          requireRepository(session, 'start it in the sandbox');
           workspace = { id: session.id, repoPath: session.repoPath };
         } else
           workspace = await resolveSource(

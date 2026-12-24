@@ -6,7 +6,8 @@
  * worker to publish a report to the company library (manifest, published report, artifact bytes).
  *
  * AVIT batch reviews (sessions whose provenance names an AVIT) are never listed or published: their
- * reports are deliberately kept only in ServiceNow. No answer carries a local path (repoPath, mdPath,
+ * reports are deliberately kept only in ServiceNow. Neither are working copies of other members'
+ * reports (working-copies.cjs). No answer carries a local path (repoPath, mdPath,
  * pdfPath, docxPath); a workspace is a display name only.
  *
  * The rules this library shares with the gateway's shared library (query filters, matching, order,
@@ -63,9 +64,13 @@ function sourceLabelOf(report, kind) {
     const tool = Object.hasOwn(SCANNER_TOOLS, source.tool) ? SCANNER_TOOLS[source.tool].label : '';
     return `${tool || 'Scanner'} review`;
   }
-  if (kind === 'mcp-client-review') return `${report.label} (MCP client)`;
-  return report.label;
+  const label = kind === 'mcp-client-review' ? `${report.label} (MCP client)` : report.label;
+  return source.basedOn ? `${label} of ${reportNameOf(source.basedOn)}` : label;
 }
+
+/** The report another one was made from (working-copies.cjs), as a label names it. */
+const reportNameOf = ({ owner, title }) =>
+  `${owner ? `${clip(owner, 60)}'s report` : 'the report'} "${clip(title, 90) || 'Untitled'}"`;
 
 const ABSOLUTE_PATH = /^(?:[\\/]|[A-Za-z]:[\\/]|~[\\/])/;
 
@@ -254,13 +259,14 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     return byReport;
   }
 
-  /** Every listed report as { session, report }, AVIT batch reviews excluded. */
+  /** Every listed report as { session, report }: no AVIT batch review, and no working copy. */
   function saved() {
     const listed = [];
     for (const session of store.sessions.values()) {
       if (isAvit(session)) continue;
       for (const report of session.reports || [])
-        if (report?.id && !isAvit(session, report)) listed.push({ session, report });
+        if (report?.id && !report.copyOf && !isAvit(session, report))
+          listed.push({ session, report });
     }
     return listed;
   }
