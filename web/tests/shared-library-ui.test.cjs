@@ -65,7 +65,8 @@ const MEMBER = status({
  * The page with shared-library.js loaded. `first` is what ThreatlintProfile.sharedLibrary holds
  * (web-profile.js read it at start); `table` answers requests by "METHOD url" (a reply, or a
  * function of the request); `web` makes the profile the web portal's; `desktop` puts the preload's
- * window.threatlintDesktop there (Electron, not npm start); `clipboard` is navigator.clipboard;
+ * window.threatlintDesktop there (Electron, not npm start); `session` is this window's
+ * sessionStorage, as a Map; `clipboard` is navigator.clipboard;
  * `now`, when given, is the page's clock (Date.now).
  */
 async function page({
@@ -74,6 +75,7 @@ async function page({
   web = false,
   ready = Promise.resolve(),
   desktop = false,
+  session = new Map(),
   clipboard,
   hidden = [],
   now = null,
@@ -82,6 +84,9 @@ async function page({
   const document = createDocument({ ids: IDS, focusRules: true });
   // The stand-ins do not read the markup's hidden attribute: these start hidden as the markup has them.
   for (const id of hidden) document.getElementById(id).hidden = true;
+  // As desktop-start.js leaves the page: covered until the script knows what to show.
+  document.documentElement = document.createElement('html');
+  if (desktop) document.documentElement.setAttribute('data-starting', '');
   const requests = [];
   const timers = [];
   let reloads = 0;
@@ -99,7 +104,12 @@ async function page({
     return typeof reply === 'function' ? reply(request) : reply;
   };
   const shared = first?.active === true;
-  const profile = { web, shared, sharedLibrary: first, ready, fetch, explanation };
+  const sessionStorage = {
+    getItem: key => session.get(key) ?? null,
+    setItem: (key, value) => session.set(key, value),
+    removeItem: key => session.delete(key),
+  };
+  const profile = { web, shared, sharedLibrary: first, ready, fetch, explanation, sessionStorage };
   const window = {
     ThreatlintProfile: profile,
     ...(desktop ? { threatlintDesktop: {} } : {}),
@@ -1459,16 +1469,218 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
     });
   });
 
+  describe('Rule: the desktop opens on its login page while nobody is signed in', () => {
+    const covered = p => p.document.documentElement.hasAttribute('data-starting');
+    const CONTINUED = 'threatlint.login-continued';
+
+    for (const [what, first, expected] of [
+      [
+        'a GitHub project',
+        github({ welcome: true }),
+        {
+          lead: 'Sign in to work with your team.',
+          signIn: 'Continue with GitHub',
+          footnote: `Signing in opens GitHub in your browser. Your team’s reports are stored in the Supabase project ${PROJECT}.`,
+        },
+      ],
+      [
+        'a GitHub project answered at an earlier start',
+        github({ notice: 'Signed out of the team library.' }),
+        { signIn: 'Continue with GitHub', status: 'Signed out of the team library.' },
+      ],
+      [
+        'an email-code project whose banner was dismissed',
+        status({ bannerDismissed: true }),
+        {
+          signIn: 'Continue with an email code',
+          footnote: `Shared reports are stored in the Supabase project ${PROJECT}.`,
+        },
+      ],
+      [
+        'no project',
+        { configured: false, state: 'off' },
+        {
+          lead: 'Sign-in is not set up on this computer yet. Settings › General › Team library says how to set it up.',
+          footnote: '',
+        },
+      ],
+      [
+        'a wrong configuration',
+        { configured: false, configError: 'The key is a secret key.' },
+        { error: 'The key is a secret key.' },
+      ],
+    ])
+      it(`Scenario: Given ${what}, when the desktop opens, then the login page shows, uncovered, with its first choice focused, and no other offer to sign in over it`, async () => {
+        const p = await page({ first, desktop: true });
+        assert.equal(open(p, 'desktop-login'), true);
+        assert.equal(covered(p), false);
+        assert.equal(open(p, 'welcome-dialog'), false);
+        assert.equal(p.shown('desktop-login-sign-in'), Boolean(expected.signIn));
+        assert.equal(
+          p.document.activeElement,
+          p.node(expected.signIn ? 'desktop-login-sign-in' : 'desktop-login-continue'),
+        );
+        for (const [part, id] of [
+          ['lead', 'desktop-login-description'],
+          ['signIn', 'desktop-login-sign-in'],
+          ['status', 'desktop-login-status'],
+          ['error', 'desktop-login-error'],
+          ['footnote', 'desktop-login-footnote'],
+        ])
+          if (expected[part] !== undefined)
+            assert.equal(p.node(id).textContent, expected[part], part);
+        assert.deepEqual(p.asked(), []);
+      });
+
+    for (const [what, options] of [
+      ['somebody signed in', { first: GITHUB_MEMBER, table: UNPUBLISHED }],
+      [
+        'a GitHub account that is not a member',
+        { first: github({ state: 'not_member', person: OCTOCAT }) },
+      ],
+      ['a member of an email-code library', { first: MEMBER, table: UNPUBLISHED }],
+      [
+        'a window that continued without signing in',
+        { first: github(), session: new Map([[CONTINUED, '1']]) },
+      ],
+      ['a status that cannot be read', { first: null }],
+    ])
+      it(`Scenario: Given ${what}, when the desktop's page loads, then the Workbench shows at once`, async () => {
+        const p = await page({ desktop: true, ...options });
+        assert.equal(open(p, 'desktop-login'), false);
+        assert.equal(covered(p), false);
+      });
+
+    it('Scenario: Given npm start, when the page loads signed out, then there is no login page', async () => {
+      const p = await page({ first: github() });
+      assert.equal(open(p, 'desktop-login'), false);
+    });
+
+    it('Scenario: Given the profile cannot be read, when the desktop opens, then the page is uncovered', async () => {
+      const ready = Promise.reject(new Error('no profile'));
+      const p = await page({ desktop: true, ready });
+      assert.equal(covered(p), false);
+    });
+
+    it('Scenario: Given the login page, when Continue without signing in is chosen, then the Workbench shows with no banner, for as long as the window is open', async () => {
+      const session = new Map();
+      const p = await page({ desktop: true, session });
+      await p.click('desktop-login-continue');
+      assert.equal(open(p, 'desktop-login'), false);
+      assert.equal(p.shown('shared-library-banner'), false);
+      assert.equal(session.get(CONTINUED), '1');
+      assert.deepEqual(p.asked(), [], 'the banner is not dismissed for good');
+      const again = await page({ desktop: true, session });
+      assert.equal(open(again, 'desktop-login'), false);
+      const restarted = await page({ desktop: true });
+      assert.equal(open(restarted, 'desktop-login'), true, 'the next start asks again');
+    });
+
+    it('Scenario: Given a window that continued without signing in, when somebody signs in, then signing out leads back to the login page', async () => {
+      const session = new Map([[CONTINUED, '1']]);
+      await page({ first: GITHUB_MEMBER, table: UNPUBLISHED, desktop: true, session });
+      assert.equal(session.has(CONTINUED), false);
+    });
+
+    it('Scenario: Given the login page, when it is closed any other way, then it opens again', async () => {
+      const p = await page({ first: github(), desktop: true });
+      await closeByPerson(p, 'desktop-login');
+      assert.equal(open(p, 'desktop-login'), true);
+      assert.match(publicSource('index.html'), /id="desktop-login"[^>]*closedby="none"/);
+    });
+
+    it('Scenario: Given an email-code project, when Continue with an email code is chosen, then Settings opens at the email field, and a page loaded again starts at the login page', async () => {
+      const session = new Map();
+      const p = await page({ desktop: true, session });
+      const opened = p.events('threatlint:settings-open');
+      await p.click('desktop-login-sign-in');
+      assert.equal(open(p, 'desktop-login'), false);
+      assert.deepEqual(plain(opened), [{ section: 'shared-library' }]);
+      assert.equal(p.document.activeElement, p.node('shared-library-email'));
+      assert.equal(session.has(CONTINUED), false);
+    });
+
+    it('Scenario: Given a sign-in started on the login page, when it is cancelled or fails and is closed, then the login page is still there, and Continue without signing in leaves both', async () => {
+      const table = {
+        ...signInTable(signingIn()),
+        'POST /api/shared-library/sign-in/cancel': response(github()),
+      };
+      const p = await page({ first: github(), desktop: true, table });
+      await p.click('desktop-login-sign-in');
+      assert.equal(open(p, 'github-sign-in-dialog'), true);
+      assert.equal(open(p, 'desktop-login'), true);
+      await p.click('github-sign-in-cancel');
+      assert.equal(open(p, 'github-sign-in-dialog'), false);
+      assert.equal(open(p, 'desktop-login'), true);
+      assert.equal(p.document.activeElement, p.node('desktop-login-sign-in'));
+
+      table['POST /api/shared-library/sign-in'] = unreachable();
+      await p.click('desktop-login-sign-in');
+      assert.equal(p.node('github-sign-in-error').textContent, UNREACHABLE);
+      await closeByPerson(p, 'github-sign-in-dialog');
+      assert.equal(open(p, 'desktop-login'), true, 'Escape goes back to the login page');
+
+      await p.click('desktop-login-sign-in');
+      await p.click('github-sign-in-continue');
+      assert.equal(open(p, 'github-sign-in-dialog'), false);
+      assert.equal(open(p, 'desktop-login'), false);
+    });
+
+    it('Scenario: Given a page somebody was signed in on, when the library ends the sign-in, then the login page does not cover the work', async () => {
+      const p = await page({
+        first: GITHUB_MEMBER,
+        desktop: true,
+        table: { ...UNPUBLISHED, 'GET /api/shared-library': response(github()) },
+      });
+      p.document.dispatchEvent(
+        new DetailEvent('threatlint:view', { detail: { view: 'settings' } }),
+      );
+      await settle(5);
+      assert.equal(open(p, 'desktop-login'), false);
+    });
+  });
+
+  describe('Rule: before the desktop knows what to show, its page is covered', () => {
+    for (const [what, desktop, continuedBefore, covers] of [
+      ['the desktop', true, false, true],
+      ['a desktop window that continued without signing in', true, true, false],
+      ['a browser', false, false, false],
+    ])
+      it(`Scenario: Given ${what}, when desktop-start.js runs, then the page is ${covers ? 'covered, and uncovered after 10 seconds at the latest' : 'left as it is'}`, () => {
+        const attributes = new Set();
+        const timers = [];
+        loadPublicScript('desktop-start.js', {
+          document: {
+            documentElement: {
+              setAttribute: name => attributes.add(name),
+              removeAttribute: name => attributes.delete(name),
+            },
+          },
+          window: {
+            ...(desktop ? { threatlintDesktop: {} } : {}),
+            sessionStorage: { getItem: () => (continuedBefore ? '1' : null) },
+          },
+          setTimeout: (callback, ms) => timers.push({ callback, ms }),
+        });
+        assert.deepEqual([...attributes], covers ? ['data-starting'] : []);
+        assert.deepEqual(
+          timers.map(timer => timer.ms),
+          covers ? [10_000] : [],
+        );
+        for (const timer of timers) timer.callback();
+        assert.equal(attributes.size, 0);
+      });
+  });
+
   describe('Rule: while the person signs in in their browser, the page waits and offers the link where it must', () => {
-    it('Scenario: Given the desktop opened the browser, when Sign in with GitHub is chosen in the welcome dialog, then it closes and the waiting dialog shows with Cancel focused, following the sign-in every 1.5 s', async () => {
+    it('Scenario: Given the desktop opened the browser, when Continue with GitHub is chosen on the login page, then the waiting dialog shows with Cancel focused, following the sign-in every 1.5 s', async () => {
       const p = await page({
         first: github({ welcome: true }),
         desktop: true,
         table: signInTable(signingIn()),
       });
-      await p.click('welcome-sign-in');
+      await p.click('desktop-login-sign-in');
       assert.deepEqual(p.asked(), ['POST /api/shared-library/sign-in']);
-      assert.equal(open(p, 'welcome-dialog'), false);
       assert.equal(open(p, 'github-sign-in-dialog'), true);
       assert.equal(p.node('github-sign-in-lead').textContent, WAITING);
       assert.equal(p.shown('github-sign-in-note'), true);

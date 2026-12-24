@@ -15,7 +15,9 @@
     <link rel="stylesheet" href="/login.css" />
     <link rel="stylesheet" href="/platform.css" />
     <link rel="stylesheet" href="/controls.css" />
-    <!-- Scripts are deferred: they run in this order once the page is parsed. The whole order is pinned by ui-markup-styles-invariants, and parts of it by ui-shell-pages-invariants, ui-operations-satellites-invariants and ui-management-insights-invariants. -->
+    <!-- The one script that is not deferred: the desktop shows nothing before it knows whether to open on its login page. -->
+    <script src="/desktop-start.js"></script>
+    <!-- The other scripts are deferred: they run in this order once the page is parsed. The whole order is pinned by ui-markup-styles-invariants, and parts of it by ui-shell-pages-invariants, ui-operations-satellites-invariants and ui-management-insights-invariants. -->
     <!-- 1. Identity: the launch secret of npm start first, so its one-time token leaves the address bar before anything else runs, then the sign-in helper and the profile, before anything that calls the server. -->
     <script src="/launch-secret.js" defer></script>
     <script src="/auth0-client.js" defer></script>
@@ -5427,6 +5429,70 @@
           </div>
         </div>
       </form>
+    </dialog>
+    <dialog
+      id="desktop-login"
+      class="login-page desktop-login"
+      closedby="none"
+      aria-labelledby="desktop-login-title"
+      aria-describedby="desktop-login-description"
+    >
+      <div class="login-shell">
+        <section class="login-intro">
+          <p class="login-brand">
+            <img src="/mark.svg" width="38" height="44" alt="" /><span
+              >threatlint<small>SECURITY WORKBENCH</small></span
+            >
+          </p>
+          <p class="login-eyebrow">YOUR SECURITY WORK, CONNECTED</p>
+          <p class="login-headline">Find it before<br />it ships.</p>
+          <p class="login-description">
+            Review code, triage findings, and track your security work on your computer.
+          </p>
+          <div class="login-benefits">
+            <p>
+              <span aria-hidden="true">◫</span
+              ><span
+                ><strong>Work with your team</strong>Sign in and see the same findings and
+                reports.</span
+              >
+            </p>
+            <p>
+              <span aria-hidden="true">◇</span
+              ><span
+                ><strong>Or work on your own</strong>Without signing in, your reports stay on this
+                computer.</span
+              >
+            </p>
+          </div>
+        </section>
+        <section class="login-card">
+          <p class="login-eyebrow">THREATLINT DESKTOP</p>
+          <h2 id="desktop-login-title">Welcome to Threatlint.</h2>
+          <p class="login-card-description" id="desktop-login-description">
+            Sign in to work with your team.
+          </p>
+          <div class="identity-options">
+            <button class="identity-button identity-sso" id="desktop-login-sign-in" type="button">
+              Continue with GitHub
+            </button>
+            <button
+              class="identity-button identity-anonymous"
+              id="desktop-login-continue"
+              type="button"
+              aria-describedby="desktop-login-continue-note"
+            >
+              Continue without signing in
+            </button>
+            <p class="anonymous-note" id="desktop-login-continue-note">
+              Your reports stay on this computer. You can sign in later.
+            </p>
+          </div>
+          <p class="login-status" id="desktop-login-status" role="status" aria-live="polite"></p>
+          <p class="login-error" id="desktop-login-error" role="alert"></p>
+          <p class="login-footnote" id="desktop-login-footnote"></p>
+        </section>
+      </div>
     </dialog>
     <dialog
       id="welcome-dialog"

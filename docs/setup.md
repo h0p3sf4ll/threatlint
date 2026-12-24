@@ -34,7 +34,7 @@ Your web profile saves its own settings and history. It cannot browse your lapto
 
 ## Install the desktop app
 
-The desktop app is an [Electron](https://www.electronjs.org/) app, so it runs on every platform Electron supports: **macOS Ventura (13) or later** on Apple Silicon or Intel, **Windows 10 or later** on x64 or Arm, and current releases of major **Linux** distributions (Ubuntu, Debian, Fedora and others) on x64 or Arm. It uses the same code as the web app, needs no Threatlint account, and can open folders on your computer.
+The desktop app is an [Electron](https://www.electronjs.org/) app, so it runs on every platform Electron supports: **macOS Ventura (13) or later** on Apple Silicon or Intel, **Windows 10 or later** on x64 or Arm, and current releases of major **Linux** distributions (Ubuntu, Debian, Fedora and others) on x64 or Arm. It uses the same code as the web app, works with or without signing in, and can open folders on your computer.
 
 ### 1. Download the installer for your computer
 

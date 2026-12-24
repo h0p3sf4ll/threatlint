@@ -261,8 +261,8 @@ async function noticeParkedStores(notice) {
     type: 'info',
     title: 'Reports from the previous sign-in',
     message: notice.unfinished
-      ? 'Threatlint no longer asks for a sign-in at start. It could not finish checking the reports you saved while signed in since 18 December, so it does not open them this time. They are kept on this computer, where shown below, and Threatlint tries again the next time it starts.'
-      : `Threatlint no longer asks for a sign-in at start. Reports you saved while signed in since 18 December are kept on this computer, in a folder Threatlint does not open.${notice.signedOut ? ' Sign in to the team library again in Settings.' : ''}`,
+      ? 'Threatlint could not finish checking the reports you saved while signed in since 18 December, so it does not open them this time. They are kept on this computer, where shown below, and Threatlint tries again the next time it starts.'
+      : `Reports you saved while signed in since 18 December are kept on this computer, in a folder Threatlint does not open.${notice.signedOut ? ' Sign in to the team library again in Settings.' : ''}`,
     detail: notice.folders.join('\n'),
     buttons: ['Show folder', 'OK'],
     defaultId: 1,

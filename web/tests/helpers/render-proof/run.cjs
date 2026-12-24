@@ -44,6 +44,9 @@ const CLOCK = Date.UTC(2026, 0, 15, 9, 30, 0);
 
 /** The desktop preload's bridge (desktop/preload.cjs) with inert stand-ins for its IPC calls. */
 function installDesktopBridge() {
+  // Past the login page, which would cover every view.
+  if (location.protocol.startsWith('http'))
+    sessionStorage.setItem('threatlint.login-continued', '1');
   Object.defineProperty(window, 'threatlintDesktop', {
     value: Object.freeze({
       isDesktop: true,

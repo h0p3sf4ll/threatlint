@@ -241,14 +241,40 @@ async function organizationLayout(page, origin, name) {
       await context.close();
     }
 
-    // 2. The desktop window: the start link to copy, Continue, the header, Sign out.
+    // 2. The desktop window: the login page, the start link to copy, Continue, the header, Sign out.
     {
       const { context, page, errors, outside } = await localContext(browser, origin, {
         desktop: true,
       });
       await page.goto(origin);
-      await page.locator('#web-signin').waitFor({ state: 'visible' });
-      await page.locator('#web-signin').click();
+      await dialog(page, 'desktop-login');
+      // It fills the window, nothing under it can be used, and Escape does not close it.
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const box = document.getElementById('desktop-login').getBoundingClientRect();
+          const covers = [box.left, box.top, box.right - innerWidth, box.bottom - innerHeight];
+          return [covers.every(gap => Math.abs(gap) < 1), document.activeElement?.id];
+        }),
+        [true, 'desktop-login-sign-in'],
+      );
+      for (let press = 0; press < 3; press++) await page.keyboard.press('Escape');
+      await dialog(page, 'desktop-login');
+      for (const [width, height] of [
+        [1500, 980],
+        [940, 680],
+      ]) {
+        await page.setViewportSize({ width, height });
+        assert.equal(
+          await page.evaluate(() => {
+            const page = document.getElementById('desktop-login');
+            const last = document.getElementById('desktop-login-footnote').getBoundingClientRect();
+            return page.scrollWidth <= page.clientWidth && last.bottom <= innerHeight;
+          }),
+          true,
+          `the login page fits ${width} by ${height}`,
+        );
+      }
+      await page.locator('#desktop-login-sign-in').click();
       await dialog(page, 'github-sign-in-dialog');
       // No opener in this Workbench, as when Electron could not open the browser.
       const field = page.locator('#github-sign-in-link');
@@ -294,7 +320,9 @@ async function organizationLayout(page, origin, name) {
       await dialog(page, 'organization-dialog');
       await page.keyboard.press('Escape');
       await Promise.all([page.waitForEvent('load'), page.locator('#web-signout').click()]);
-      await page.locator('#web-signin').waitFor({ state: 'visible' });
+      // Signed out, the window is back at its login page.
+      await dialog(page, 'desktop-login');
+      assert.equal(await page.locator('#web-signin').isVisible(), true);
       assert.equal(await page.locator('#web-profile').isVisible(), false);
       assert.equal((await harness.api('/api/shared-library')).body.person, null);
       assert.deepEqual(errors, []);
@@ -322,8 +350,7 @@ async function organizationLayout(page, origin, name) {
       };
       const hit = point => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, point);
       await page.goto(origin);
-      await page.locator('#web-signin').waitFor({ state: 'visible' });
-      await page.locator('#web-signin').click();
+      await page.locator('#desktop-login-sign-in').click();
       await dialog(page, 'github-sign-in-dialog');
       await page.locator('#github-sign-in-cancel').waitFor({ state: 'visible' });
       assert.equal(
@@ -373,6 +400,7 @@ async function organizationLayout(page, origin, name) {
       await dialog(page, 'github-sign-in-dialog', false);
       now = (await harness.api('/api/shared-library')).body;
       assert.equal(now.person, null);
+      await dialog(page, 'desktop-login', false);
 
       // A browser that came up without the link: Open it again, 10 seconds on, inside the dialog.
       await page.locator('#web-signin').click();
@@ -425,7 +453,7 @@ async function organizationLayout(page, origin, name) {
       await context.close();
     }
 
-    // 4. An email-code project: today's page.
+    // 4. An email-code project: the login page leads to the email field, and nothing of GitHub shows.
     await harness.close();
     email = await startWorkbench(null, {
       env: {
@@ -439,17 +467,31 @@ async function organizationLayout(page, origin, name) {
       const { context, page, errors } = await localContext(browser, email.base, { desktop: true });
       await page.goto(email.base);
       await page.locator('#connection-status.online').waitFor();
+      await dialog(page, 'desktop-login');
+      assert.equal(await textOf(page, '#desktop-login-sign-in'), 'Continue with an email code');
+      await page.locator('#desktop-login-sign-in').click();
+      await page.locator('#shared-library-email:focus').waitFor();
       assert.equal(
         await page.evaluate(() => document.getElementById('welcome-dialog').open),
         false,
       );
       assert.equal(await page.locator('#web-signin').isVisible(), false);
-      assert.equal(await page.locator('#shared-library-banner').isVisible(), true);
+      await page.reload();
+      await page.locator('#desktop-login-continue').click();
+      await dialog(page, 'desktop-login', false);
+      await page.reload();
+      await page.locator('#connection-status.online').waitFor();
+      await page.locator('#shared-library-banner').waitFor({ state: 'visible' });
+      assert.equal(
+        await page.evaluate(() => document.getElementById('desktop-login').open),
+        false,
+        'not again in this window',
+      );
       assert.deepEqual(errors, []);
       await context.close();
     }
     console.log(
-      'PASS: GitHub sign-in in a real browser: the welcome, the waiting dialog and its start link, "Continue as @octocat?" with Not me and Continue, a click aimed at Cancel landing on Not me, Continue held in its first second, Open it again for a browser that came up without the link, the header and Sign out; an email-code project shows none of it.',
+      'PASS: GitHub sign-in in a real browser: the welcome, the desktop login page, the waiting dialog and its start link, "Continue as @octocat?" with Not me and Continue, a click aimed at Cancel landing on Not me, Continue held in its first second, Open it again for a browser that came up without the link, the header and Sign out; an email-code project shows only its own login page.',
     );
   } finally {
     await browser.close();

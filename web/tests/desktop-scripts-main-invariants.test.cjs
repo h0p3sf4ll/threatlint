@@ -1278,7 +1278,7 @@ describe('Feature: one local store and no sign-in gate', () => {
         assert.equal(state.messageBoxes.length, 1);
         const [box] = state.messageBoxes;
         assert.equal(box.title, 'Reports from the previous sign-in');
-        assert.match(box.message, /no longer asks for a sign-in at start/);
+        assert.match(box.message, /^Reports you saved while signed in since 18 December are kept/);
         assert.equal(box.message.includes('Sign in to the team library again'), signedOut);
         assert.equal(box.detail, parked(userData).join('\n'));
         assert.deepEqual(plain(box.buttons), ['Show folder', 'OK']);

@@ -144,13 +144,15 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
   });
 
   it('Scenario: Given index.html when its head is read then the scripts keep their order', () => {
-    // Deferred scripts run in document order. launch-secret.js runs first, so a launch link's
-    // one-time token leaves the address bar before any other script reads it. The Operations
+    // desktop-start.js covers the desktop's page before it is drawn; anywhere else it does nothing.
+    // Deferred scripts run in document order. launch-secret.js is the first of them, so a launch
+    // link's one-time token leaves the address bar before any other script reads it. The Operations
     // scripts (operations-shared.js to operations.js) follow the kernel, poller-pager.js and
     // app.js, and precede review-source.js and two-shell.js, which read window.ThreatlintSources.
     assert.deepEqual(
       headOrder(INDEX.elements).filter(url => url.endsWith('.js')),
       [
+        '/desktop-start.js',
         '/launch-secret.js',
         '/auth0-client.js',
         '/web-profile.js',
@@ -204,14 +206,14 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
   });
 
   for (const name of ['index.html', 'login.html']) {
-    it(`Scenario: Given ${name} when its scripts are read then each is an empty, deferred, not async tag loading a root-relative same-origin file`, () => {
+    it(`Scenario: Given ${name} when its scripts are read then each is an empty, deferred (all but desktop-start.js), not async tag loading a root-relative same-origin file`, () => {
       const scripts = page(name).elements.filter(element => element.name === 'script');
       assert.ok(scripts.length > 0);
       for (const script of scripts) {
         const src = attr(script, 'src');
         assert.match(src ?? '', /^\/(?![/\\])[\w./-]+\.js$/, `${src} is a same-origin file`);
         assert.equal(script.text.trim(), '', `${src} has no inline body`);
-        assert.equal(has(script, 'defer'), true, `${src} is deferred`);
+        assert.equal(has(script, 'defer'), src !== '/desktop-start.js', `${src} is deferred`);
         assert.equal(has(script, 'async'), false, `${src} is not async`);
         assert.equal(attr(script, 'type'), undefined, `${src} is a classic script`);
       }
@@ -423,9 +425,9 @@ describe('Feature: only the default view is visible when the page loads', () => 
 
   it('Scenario: Given every dialog when read then none is open', () => {
     const dialogs = INDEX.elements.filter(element => element.name === 'dialog');
-    // 17 with the GitHub sign-in's welcome, waiting and confirmation dialogs, the one of the
-    // organizations and the history of an organization's connection.
-    assert.equal(dialogs.length, 17);
+    // 18 with the desktop's login page, the GitHub sign-in's welcome, waiting and confirmation
+    // dialogs, the one of the organizations and the history of an organization's connection.
+    assert.equal(dialogs.length, 18);
     for (const dialog of dialogs) assert.equal(has(dialog, 'open'), false, attr(dialog, 'id'));
   });
 

@@ -937,7 +937,8 @@
   }
 
   async function chooseRepository({ add = false } = {}) {
-    if (state.running) return;
+    // The desktop's File menu reaches this over its login page, which is answered first.
+    if (state.running || $('desktop-login').open) return;
     state.repositoryAdd = add === true;
     if (desktop) {
       try {

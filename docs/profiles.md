@@ -8,10 +8,10 @@ description: Sign in to a personal or company workspace and understand where Thr
 :::info At a glance
 - **What it's for:** How sign-in works and which settings are saved where: personal, company and desktop profiles.
 - **Who it's for:** Web app users, and administrators who manage company members.
-- **Before you start:** A sign-in for the web app. The desktop app needs no account.
+- **Before you start:** A sign-in for the web app. The desktop app opens on a sign-in page too, and works without an account.
 :::
 
-The web app saves your work to a signed-in profile. The desktop app needs no Threatlint sign-in: it keeps one set of settings and reports for each operating-system user on your computer.
+The web app saves your work to a signed-in profile. The desktop app opens on a login page as well, where you sign in to your team or continue without signing in. Either way it keeps one set of settings and reports for each operating-system user on your computer.
 
 ## Sign in to the web app
 
@@ -24,15 +24,22 @@ Threatlint does not offer local username-and-password accounts. Your identity pr
 
 To end your Threatlint session, choose **Sign out** in the top bar. Logging out does not delete saved settings or reports. Your identity provider may keep its own session, so signing in again can reuse that provider account.
 
-## Use the desktop app without a sign-in
+## Sign in to the desktop app
 
-Threatlint Desktop opens straight to the Workbench. Select a local repository: you can run local source scans without a Threatlint account or model provider. Connecting a private repository, using a model service, or updating a remote tracker may require credentials for that service. See [Install Threatlint](setup.md) and [Scan source code](security-scanner.md) for desktop setup.
+Threatlint Desktop opens on its login page whenever nobody is signed in:
+
+- **Continue with GitHub** signs in to your [team library](shared-library.md). GitHub opens in your browser, and back in Threatlint you confirm the account (**Continue as @login?**) before anything is saved. You stay signed in the next time the app opens. For a library that signs in with an email code, the button is **Continue with an email code** and leads to its fields in Settings.
+- **Continue without signing in** opens the Workbench for your own work. Your reports stay on this computer. The login page comes back the next time the app starts; **Sign in** at the top right signs in before that when the library uses GitHub.
+
+**Sign out** at the top right returns to the login page. When no team library is set up on the computer, the page says so and only **Continue without signing in** is offered.
+
+### Use the desktop app without a sign-in
+
+Select a local repository: you can run local source scans without a Threatlint account or model provider. Connecting a private repository, using a model service, or updating a remote tracker may require credentials for that service. See [Install Threatlint](setup.md) and [Scan source code](security-scanner.md) for desktop setup.
 
 Everyone who uses the same operating-system account on a computer shares its settings, reports and saved connections, so give each person their own operating-system account if their work must stay apart. Signing in to a [team library](shared-library.md) is separate and optional.
 
-### Signing in to a team library
-
-When your team library signs in with GitHub, the desktop app still opens straight to the Workbench. The first time it opens with that library, a **Welcome to Threatlint** dialog offers **Sign in with GitHub** or **Continue without signing in**; it does not come back once you have answered it. **Sign in** at the top right signs in later. Signing in opens GitHub in your browser, and back in Threatlint you confirm the account (**Continue as @login?**) before anything is saved.
+### What signing in changes
 
 Signing in or out never moves or copies your work: the Workbench keeps one set of reports and settings for the operating-system account, signed in or not. Reports saved while nobody was signed in are shared only when you choose to. On a computer where someone else has signed in to the library under the same operating-system account, the reports already there when you sign in stay on it. [Share reports with your team](shared-library.md) explains what is shared and when.
 

@@ -543,7 +543,7 @@ Only after the release with GitHub sign-in is out, every Phase 0 check passed, e
    **Authentication → Sessions**, where your Supabase plan offers it: time-box user sessions and set an inactivity timeout. A sign-in that another program on a member's computer catches through the loopback address ([Limits](../../docs/shared-library.md#limits)) otherwise lasts until it is signed out or the member is removed.
 4. In the repository, **Settings → Secrets and variables → Actions:** the variable `THREATLINT_SUPABASE_URL` (the project URL) and the secret `THREATLINT_SUPABASE_PUBLISHABLE_KEY` (the publishable key: a secret only so it is masked in the public build logs). Then, last, the variable `THREATLINT_SUPABASE_SIGN_IN` set to `github`. Setting it is the switch.
 5. Merge a commit that changes something under `web/`. An installed app updates only to a build of a different commit, so running the workflow again on the same commit reaches nobody. With migration 0004, make it the commit that changes the default sign-in method (`DEFAULT_SIGN_IN` in `web/lib/shared-library/config.cjs`) from `email` to `github`: `npm start` and other runs from a source checkout never read the release's `org.json`, and the email code cannot work once Email is off.
-6. Check that the `desktop-latest` release has new assets, and that an installed app shows the welcome dialog at its next launch.
+6. Check that the `desktop-latest` release has new assets, and that an installed app offers **Continue with GitHub** on its login page at its next launch.
 
 `.deb` installs and company builds that do not update themselves keep their build until they are reinstalled.
 

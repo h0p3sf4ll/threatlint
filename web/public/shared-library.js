@@ -12,12 +12,17 @@
 //
 // The project's sign-in method decides the rest. With an email code (the default, and every status
 // without a method) the page is the same as before GitHub sign-in existed. With GitHub (status
-// method 'github'): a welcome dialog once per project, Sign in in the header, a dialog that waits
+// method 'github'): a welcome dialog once per project (npm start), Sign in in the header, a dialog that waits
 // while the person signs in in their browser (with the one-time start link to open or copy where
 // no browser was opened), and "Continue as @login?", which the person answers before anything is
 // stored; its Continue takes no click or key for the first second. The page follows a sign-in in
 // progress by reading the status every 1.5 seconds until it moves on or expires. On a store someone else has used (status.restricted) the consent question
 // offers only new reports, in both methods.
+//
+// The desktop opens on its login page (#desktop-login, over the whole window) at every start while
+// nobody is signed in here, whatever the sign-in method, and also says when no project is set up.
+// Continue without signing in lasts until the window closes or somebody signs in; the page behind it
+// is covered from its first paint (desktop-start.js). The welcome dialog is npm start's only.
 //
 // On a project with organizations (schema '0004') the section says what status.organization means for
 // this computer's reports; choosing, creating, joining and leaving them is shared-organizations.js,
@@ -26,9 +31,12 @@
   const $ = id => document.getElementById(id);
   const form = $('shared-library-form');
   if (!form) return;
+  /** What desktop-start.js covered shows from here on. */
+  const uncover = () => document.documentElement?.removeAttribute('data-starting');
   try {
     await window.ThreatlintProfile?.ready;
   } catch {
+    uncover();
     return;
   }
   // The web portal signs in its own way and shares its library through the gateway: the section
@@ -100,6 +108,12 @@
   const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
   // As LOGIN of lib/shared-library/github-sign-in.cjs.
   const LOGIN = /^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$/;
+  // Continue without signing in on the desktop's login page, for as long as its window is open
+  // (desktop-start.js reads it too).
+  const CONTINUED_KEY = 'threatlint.login-continued';
+  const LOGIN_LEAD = 'Sign in to work with your team.';
+  const LOGIN_OFF =
+    'Sign-in is not set up on this computer yet. Settings › General › Team library says how to set it up.';
   const text = value => (typeof value === 'string' ? value.trim() : '');
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;
@@ -111,6 +125,10 @@
   // GitHub mode: the welcome dialog was answered or closed on this page; the page follows a
   // sign-in in progress (its dialogs show); a dialog step is being sent; the sign-in dialog's panel.
   let welcomeClosed = false;
+  // The desktop's login page is due until it is answered or somebody signs in; null before the first
+  // status of this page, which decides. A sign-in that ends later never brings it up over the work.
+  const desktop = Boolean(window.threatlintDesktop);
+  let loginDue = null;
   let following = false;
   let followTurn = 0;
   let followUntil = 0;
@@ -337,6 +355,7 @@
       say(notice);
     renderBanner();
     setBusy(busy);
+    renderLogin();
     if (github) {
       // A sign-in in progress is followed wherever it started: this page, or before a reload.
       if (state === 'signing_in' || state === 'confirming') {
@@ -891,10 +910,81 @@
     if (select) target.select?.();
   }
 
+  /** Whether nobody is signed in here: no stored sign-in, whatever the library makes of one. */
+  const signedOut = value =>
+    !['signed_in', 'not_member'].includes(stateOf(value)) &&
+    !(viaGitHub(value) && personOf(value.person));
+
+  /** Reads, sets or forgets that this window continued without signing in. */
+  function continued(value) {
+    const storage = window.ThreatlintProfile?.sessionStorage;
+    try {
+      if (value === undefined) return storage?.getItem(CONTINUED_KEY) === '1';
+      if (value) storage?.setItem(CONTINUED_KEY, '1');
+      else storage?.removeItem(CONTINUED_KEY);
+    } catch {
+      /* the login page is offered again when the page loads again */
+    }
+    return value === true;
+  }
+
+  /**
+   * The desktop's login page: shown from the page's first status while nobody is signed in, under
+   * the dialogs of a sign-in in progress. With GitHub it starts the sign-in, with an email code it
+   * leads to its fields in Settings, and without a project it says that there is nothing to sign in
+   * to. Whoever signs in ends an earlier Continue without signing in, so signing out returns here.
+   */
+  function renderLogin() {
+    if (!desktop) return;
+    const out = signedOut(status);
+    if (loginDue === null) loginDue = out && !continued();
+    if (!out) {
+      loginDue = false;
+      continued(false);
+    }
+    uncover();
+    const dialog = $('desktop-login');
+    if (!loginDue) {
+      closeDialog(dialog);
+      return;
+    }
+    const off = stateOf(status) === 'off';
+    const project = text(status.project);
+    $('desktop-login-description').textContent = off ? LOGIN_OFF : LOGIN_LEAD;
+    $('desktop-login-sign-in').hidden = off;
+    $('desktop-login-sign-in').textContent = viaGitHub(status)
+      ? 'Continue with GitHub'
+      : 'Continue with an email code';
+    $('desktop-login-status').textContent = text(status.notice);
+    $('desktop-login-error').textContent = text(status.configError);
+    $('desktop-login-footnote').textContent = [
+      viaGitHub(status) && 'Signing in opens GitHub in your browser.',
+      project && `${storedReports(status)} stored in the Supabase project ${project}.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (dialog.open) return;
+    openDialog(dialog);
+    focusLogin();
+  }
+  /** The login page's first choice takes the focus, once it can. */
+  const focusLogin = () =>
+    focusSoon(stateOf(status) === 'off' ? 'desktop-login-continue' : 'desktop-login-sign-in');
+
+  /** The login page was answered: the Workbench shows, without the banner's second offer. */
+  function closeLogin() {
+    if (!loginDue) return;
+    loginDue = false;
+    bannerClosed = true;
+    $('shared-library-banner').hidden = true;
+    closeDialog($('desktop-login'));
+  }
+
   /** The welcome dialog, once per project: shown until it is answered or closed on this page. */
   function renderWelcome() {
     const dialog = $('welcome-dialog');
     const show =
+      !desktop &&
       viaGitHub(status) &&
       status.welcome === true &&
       stateOf(status) === 'signed_out' &&
@@ -962,7 +1052,6 @@
     if (link && link !== linkSeen.link) linkSeen = { link, at: Date.now() };
     // Electron opens the browser itself; where it could not, the link is there to copy by hand
     // (its clipboard API is off). In a browser tab (npm start) the link is the way to sign in.
-    const desktop = Boolean(window.threatlintDesktop);
     const unopened = !finishing && desktop && signIn.opened !== true && Boolean(link);
     const local = !finishing && !desktop && Boolean(link);
     // Opened, but the browser has not taken the link: Open it again, in the body, never the footer.
@@ -1113,6 +1202,8 @@
     for (const id of [
       'shared-library-github-start',
       'web-signin',
+      'desktop-login-sign-in',
+      'desktop-login-continue',
       'welcome-sign-in',
       'welcome-continue',
       'github-sign-in-reopen',
@@ -1183,6 +1274,7 @@
     followTurn++;
     closeDialog($('github-sign-in-dialog'));
     return dialogStep(async () => {
+      if (loginDue) focusLogin();
       try {
         await apply(await api('/api/shared-library/sign-in/cancel', {}));
       } catch (error) {
@@ -1191,7 +1283,7 @@
     });
   }
 
-  /** Continue without signing in, after a sign-in that did not finish (and for the welcome). */
+  /** Continue without signing in: on the login page, and after a sign-in that did not finish. */
   function continueWithout() {
     flowTurn++;
     following = false;
@@ -1199,6 +1291,10 @@
     welcomeClosed = true;
     closeDialog($('github-sign-in-dialog'));
     closeDialog($('github-confirm-dialog'));
+    if (loginDue) {
+      closeLogin();
+      continued(true);
+    }
     if (status?.welcome !== true) return Promise.resolve();
     return dialogStep(async () => {
       try {
@@ -1290,8 +1386,9 @@
 
   /**
    * A dialog the person closed (Escape, or a click outside it): the welcome stays closed for this
-   * page; waiting, it is Cancel; a sign-in that did not finish, Continue without signing in; the
-   * confirmation, Not me.
+   * page; waiting, it is Cancel; a sign-in that did not finish, Continue without signing in (or back
+   * to the login page it was started from); the confirmation, Not me. The login page is answered by
+   * its buttons only: closed otherwise, it opens again.
    */
   function closedByPerson(dialog, act) {
     dialog.addEventListener('close', () => {
@@ -1302,8 +1399,13 @@
   closedByPerson($('welcome-dialog'), () => {
     welcomeClosed = true;
   });
+  closedByPerson($('desktop-login'), () => {
+    if (!loginDue) return;
+    openDialog($('desktop-login'));
+    focusLogin();
+  });
   closedByPerson($('github-sign-in-dialog'), () => {
-    if (!$('github-sign-in-failed').hidden) return continueWithout();
+    if (!$('github-sign-in-failed').hidden) return loginDue ? focusLogin() : continueWithout();
     if (following && stateOf(status) === 'signing_in') return cancelSignIn();
     return undefined;
   });
@@ -1313,6 +1415,18 @@
   // Escape does not close a sign-in that is being finished: it can no longer be cancelled.
   $('github-sign-in-dialog').addEventListener('cancel', event => {
     if (panel === 'finishing') event.preventDefault();
+  });
+  $('desktop-login-sign-in').addEventListener('click', () => {
+    if (viaGitHub(status)) {
+      void startSignIn();
+      return;
+    }
+    closeLogin();
+    openSection();
+  });
+  $('desktop-login-continue').addEventListener('click', () => {
+    void continueWithout();
+    $('main')?.focus();
   });
   $('welcome-sign-in').addEventListener('click', () => void startSignIn());
   $('welcome-continue').addEventListener('click', () => {
@@ -1395,5 +1509,7 @@
     render(first);
     void countUnpublished();
   } else await refresh();
+  // Also when the status could not be read: the page then says why.
+  uncover();
   if (!viaGitHub(status)) showMember();
 })();

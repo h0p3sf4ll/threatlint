@@ -37,6 +37,7 @@
     "#fp-action-dialog click": ["<anonymous 311dd1e3>"],
     "#scanner-post-dialog click": ["<anonymous 311dd1e3>"],
     "#scanimport-snow-dialog click": ["<anonymous 311dd1e3>"],
+    "#desktop-login click": ["<anonymous 311dd1e3>"],
     "#welcome-dialog click": ["<anonymous 311dd1e3>"],
     "#github-sign-in-dialog click": ["<anonymous 311dd1e3>"],
     "#github-confirm-dialog click": ["<anonymous 311dd1e3>"],

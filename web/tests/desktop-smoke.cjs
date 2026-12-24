@@ -69,6 +69,9 @@ else
       }
       assert.ok(page, 'Workbench window did not open');
       page.on('pageerror', error => errors.push(error.message));
+      // Nobody is signed in, so the app opens on its login page at every start.
+      await page.locator('#desktop-login[open]').waitFor();
+      await page.locator('#desktop-login-continue').click();
       await page.waitForSelector('#connection-status.online');
       if (process.env.THREATLINT_DESKTOP_EXECUTABLE) {
         assert.equal(
@@ -265,7 +268,7 @@ else
       assert.equal(await page.locator('#api-key').inputValue(), '');
       assert.deepEqual(errors, []);
       console.log(
-        `PASS: Electron startup, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, the launch cookie and the refusal of requests without it, the cookie's absence from the profile after a quit, report downloads through a link and window.open, and saved model preferences across application relaunch on a different port.`,
+        `PASS: Electron startup on the login page, ${Object.keys(SKILL_MAP).length} agents, ${new Set(Object.values(SKILL_MAP).flat()).size} skills, report preview, sandbox, renderer isolation, the launch cookie and the refusal of requests without it, the cookie's absence from the profile after a quit, report downloads through a link and window.open, and saved model preferences across application relaunch on a different port.`,
       );
     } finally {
       if (application) await application.close();
