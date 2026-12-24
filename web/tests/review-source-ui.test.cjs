@@ -99,7 +99,7 @@ describe('Feature: the repository picker draws the selection and applies a choic
     connections = [account],
     refuse = [],
     sources,
-    signedOut = false,
+    desktopStatus,
   } = {}) {
     const document = createDocument();
     const root = document.createElement('section');
@@ -130,12 +130,12 @@ describe('Feature: the repository picker draws the selection and applies a choic
       window: {
         localStorage: createStorage(entries),
         ThreatlintSources: sources,
-        ...(signedOut
-          ? {
+        ...(desktopStatus === undefined
+          ? {}
+          : {
               threatlintDesktop: {},
-              ThreatlintProfile: { fetch, sharedLibrary: { state: 'signed_out' } },
-            }
-          : {}),
+              ThreatlintProfile: { fetch, sharedLibrary: desktopStatus },
+            }),
       },
       fetch,
       CustomEvent: DetailEvent,
@@ -324,13 +324,21 @@ describe('Feature: the repository picker draws the selection and applies a choic
   );
 
   it('Scenario: Given the desktop with nobody signed in, when the page is ready, then no account is asked, and the picker opens with them once somebody has signed in', async () => {
-    const p = picker({ signedOut: true });
+    const p = picker({ desktopStatus: { state: 'signed_out' } });
     p.document.addEventListener('threatlint:request-context', () => p.publish({}));
     p.publish({});
     await settle(2);
     assert.equal(p.find('picker').hidden, true);
     assert.deepEqual(p.requests, []);
     p.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+    await settle(2);
+    assert.equal(p.find('picker').hidden, false);
+    assert.equal(gets(p).filter(url => url === '/api/scm/connections').length, 1);
+  });
+
+  it('Scenario: Given the desktop, whose sign-in status could not be read, when the page is ready, then the picker opens and asks for the accounts', async () => {
+    const p = picker({ desktopStatus: null });
+    p.publish({});
     await settle(2);
     assert.equal(p.find('picker').hidden, false);
     assert.equal(gets(p).filter(url => url === '/api/scm/connections').length, 1);

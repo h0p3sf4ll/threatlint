@@ -522,7 +522,9 @@ After repeated sign-ins with the same OAuth App during this run, GitHub showed "
 
 ### Move to the permanent project
 
-The throwaway project is never the one members use: it holds test users, and its settings were changed by hand while testing. When the checks are done, set up the permanent project (the one that already holds your library and the web gateway's organizations and invitations) the same way. No data moves.
+**The desktop releases use the project of these checks.** On 24 December 2026 the owner chose it for them: 0004 was applied again and 0005 for the first time, both as they were on `main`, and Email was turned off. So do not delete it, pause it or turn GitHub off there: nobody could sign in to the desktop app. It still holds the two users of the checks. On Supabase's free plan a project with little activity is paused, so move it to a paid plan before people depend on it.
+
+To move to another project later (such as the one that already holds your library and the web gateway's organizations and invitations), set that one up the same way. No data moves: members sign in again, and their organizations and shared reports stay in the project of the checks.
 
 1. Wait for the release that supports organizations, for the desktop app and for any web gateway that uses the project: 0004 replaces the library that earlier releases use (see [Organizations](#8-organizations-migration-0004)).
 2. Back up the permanent project's database.
@@ -530,7 +532,7 @@ The throwaway project is never the one members use: it holds test users, and its
 4. Apply 0004 there ([Apply it](#apply-it)). Check that `schema_version` says 0004, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
 5. Read `GET /auth/v1/settings` with the publishable key: `external.github` true, `external.email` false and `disable_signup` false.
 6. Sign in once from the desktop app against the permanent project before the switch (step 4 of [Turn it on](#turn-it-on)), then make the switch.
-7. Only then delete the throwaway project and its GitHub OAuth App, and any local file that holds the throwaway's URL or key.
+7. Only once every install has taken that release, delete the throwaway project and its GitHub OAuth App, and any local file that holds the throwaway's URL or key.
 
 ### Turn it on
 

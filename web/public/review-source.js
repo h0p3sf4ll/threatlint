@@ -120,13 +120,14 @@
   /**
    * Whether this page loaded on the desktop with nobody signed in, who has not signed in since
    * (threatlint:signed-in, shared-library.js). The local server asks no source with a saved
-   * credential before that (lib/permissions.cjs), so the accounts are listed then.
+   * credential before that (lib/permissions.cjs), so the accounts are listed then. A status that
+   * could not be read says nothing about it, so the picker asks and the server decides.
    */
   let signedIn = false;
-  const signInDue = () =>
-    Boolean(window.threatlintDesktop) &&
-    !signedIn &&
-    window.ThreatlintProfile?.sharedLibrary?.state !== 'signed_in';
+  const signInDue = () => {
+    const status = window.ThreatlintProfile?.sharedLibrary;
+    return Boolean(window.threatlintDesktop && status && !signedIn && status.state !== 'signed_in');
+  };
 
   let context = { targets: [], workspaces: [], running: false };
   const shared = { connections: null, loading: null };
