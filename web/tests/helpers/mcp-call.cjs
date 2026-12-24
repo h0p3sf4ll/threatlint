@@ -3,11 +3,23 @@
 /**
  * One MCP client over HTTP: callMcp(harness)(name, args) answers { result }, or { refused: text }. It
  * initializes first and sends back the Mcp-Session-Id it was given, as MCP clients do; isNamed: false is
- * one that does neither.
+ * one that does neither. callStdio(harness) is the same for an AI tool connected through stdio
+ * (lib/mcp-stdio.cjs) whose calls go to the harness's app; stdio(parts) is that server alone.
  */
 const assert = require('node:assert/strict');
+const { callApp, findPlace } = require('../../lib/mcp-app-client.cjs');
+const { createMcpStdio } = require('../../lib/mcp-stdio.cjs');
 
 const PROTOCOL = '2025-11-25';
+
+const hello = {
+  protocolVersion: PROTOCOL,
+  capabilities: {},
+  clientInfo: { name: 'test', version: '1' },
+};
+/** What a tool answered: { result }, or { refused: text }. */
+const answerOf = ({ isError, content, structuredContent }) =>
+  isError ? { refused: content[0].text } : { result: structuredContent.result };
 
 function callMcp(harness, { isNamed = true } = {}) {
   let session = null;
@@ -26,15 +38,40 @@ function callMcp(harness, { isNamed = true } = {}) {
   };
   return async (name, args) => {
     if (isNamed && !session) {
-      const clientInfo = { name: 'test', version: '1' };
-      const hello = { protocolVersion: PROTOCOL, capabilities: {}, clientInfo };
       session = (await post('initialize', hello)).headers.get('mcp-session-id');
       assert.ok(session, 'a client gets a name');
     }
-    const { result } = await post('tools/call', { name, arguments: args });
-    const { isError, content, structuredContent } = result;
-    return isError ? { refused: content[0].text } : { result: structuredContent.result };
+    return answerOf((await post('tools/call', { name, arguments: args })).result);
   };
 }
 
-module.exports = { callMcp };
+/** The stdio server over a made-up AI tool: send(message), and out, what came back. */
+async function stdio(parts) {
+  const out = [];
+  const client = { start: async () => {}, close: async () => {}, send: async m => out.push(m) };
+  const server = createMcpStdio({ client, ...parts });
+  await server.start();
+  return { out, server, send: message => client.onmessage(message) };
+}
+
+function callStdio(harness) {
+  harness.workbench.enableStdioMcp();
+  const where = { home: harness.home, ownFolder: harness.storage, chosen: false };
+  const openLocal = async () => assert.fail('the app runs, so this process answers nothing');
+  let made = null;
+  const ask = async (method, params) => {
+    made ??= stdio({ findPlace: () => findPlace(where), callApp, openLocal });
+    const { out, server, send } = await made;
+    send({ jsonrpc: '2.0', id: 1, method, params });
+    await server.finish();
+    return out.pop();
+  };
+  let started = null;
+  return async (name, args) => {
+    await (started ??= ask('initialize', hello));
+    const { result, error } = await ask('tools/call', { name, arguments: args });
+    return error ? { refused: error.message } : answerOf(result);
+  };
+}
+
+module.exports = { callMcp, callStdio, stdio };

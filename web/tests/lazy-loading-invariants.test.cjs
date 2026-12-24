@@ -79,6 +79,7 @@ const EXPORTS = {
     ['generateReport', 'function'],
     ['createMcpServer', 'function'],
     ['enableLaunchTokens', 'function'],
+    ['enableStdioMcp', 'function'],
     ['createWorkbench', 'function'],
     ['buildUserMessage', 'function'],
     ['validateAttachment', 'function'],

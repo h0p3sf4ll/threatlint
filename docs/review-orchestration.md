@@ -374,8 +374,8 @@ exactly one final `scanner_item`. `start_scanner_review` jobs over MCP take the 
 claims.
 
 Claims, slots, and the update lane belong to one Workbench process. Separate hosted users
-(each with their own worker), a stdio MCP server, and Python CLI or CI runs keep their own
-and are not coordinated with each other on the same records.
+(each with their own worker), a stdio MCP server that runs without the app, and Python CLI
+or CI runs keep their own and are not coordinated with each other on the same records.
 
 #### Writes outside review sets
 

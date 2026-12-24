@@ -28,6 +28,9 @@
  * secret, once and within TOKEN_LIFETIME_MS of its link being made, and answers 403
  * launch_token_used for any other token.
  *
+ * A stdio MCP server of the same user has a secret of its own, which opens POST /api/mcp and nothing
+ * else (mcp-access.cjs, given as `mcp`); this secret is never handed to it.
+ *
  * Without a secret everything passes, as before: tests and the web gateway's profile workers, which
  * keep their own worker token (http.cjs).
  *
@@ -49,6 +52,7 @@ const LAUNCH_COOKIE = 'threatlint_launch';
 const LAUNCH_QUERY = 'launch';
 const LAUNCH_FILE = 'launch-secret';
 const LAUNCH_PORT_FILE = 'launch-port';
+const FILES = Object.freeze({ secretFile: LAUNCH_FILE, portFile: LAUNCH_PORT_FILE });
 /** One-time tokens that may wait unused at once; issuing another drops the oldest. */
 const MAX_UNUSED_TOKENS = 10;
 /**
@@ -85,6 +89,34 @@ function sameValue(presented, expected) {
   if (typeof expected !== 'string' || !expected) return false;
   const digest = value => crypto.createHash('sha256').update(value, 'utf8').digest();
   return crypto.timingSafeEqual(digest(presented), digest(expected));
+}
+
+/**
+ * Writes a secret and the port it is for into directory, each to its own file, mode 0600 and
+ * atomically (replacing what an earlier start left). The port goes first, so a reader that finds this
+ * secret then finds this port (or a later start's).
+ */
+function writeSecretAndPort(directory, { secretFile, portFile }, { secret, port }) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (port !== null) writeFileAtomic(path.join(directory, portFile), String(port));
+  writeFileAtomic(path.join(directory, secretFile), secret);
+}
+
+/**
+ * Removes the two files when each still holds what this launch wrote, so a second Workbench on the
+ * same store keeps its own. port null: none was written. Synchronous, for process exit; never throws.
+ */
+function removeSecretAndPort(directory, { secretFile, portFile }, { secret, port }) {
+  const removeOwn = (name, value) => {
+    const file = path.join(directory, name);
+    try {
+      if (sameValue(fs.readFileSync(file, 'utf8'), value)) fs.unlinkSync(file);
+    } catch {
+      /* already gone, or another start's file */
+    }
+  };
+  removeOwn(secretFile, secret);
+  if (port !== null) removeOwn(portFile, String(port));
 }
 
 function safeDecode(value) {
@@ -152,14 +184,15 @@ const header = (req, name) => {
  * The launch guard of one Workbench. `secret` is the desktop's (createWorkbench({ launchSecret }));
  * without one the guard passes everything until enableTokens() makes one for `npm start`. `now` is
  * a monotonic clock in milliseconds (a test seam), so a changed system clock cannot revive a link.
+ * `mcp.opens(req)` says whether a request without this secret is one of the stdio MCP server's.
  */
-function createLaunchGuard({ secret = null, now = () => performance.now() } = {}) {
+function createLaunchGuard({ secret = null, now = () => performance.now(), mcp = null } = {}) {
   if (secret != null && !(typeof secret === 'string' && LAUNCH_VALUE.test(secret)))
     throw new TypeError('launchSecret must be 32 random bytes in base64url');
   let current = secret ?? null;
   // The unused one-time tokens ({ value, issued }), oldest first, or null while tokens are not enabled.
   let tokens = null;
-  // The port writeSecretFile recorded in <store>/launch-port, as written, so close removes only that.
+  // The port writeSecretFile recorded in <store>/launch-port, so close removes only that.
   let recordedPort = null;
 
   /** Drops the tokens whose links have expired, so they neither work nor count as waiting. */
@@ -186,6 +219,7 @@ function createLaunchGuard({ secret = null, now = () => performance.now() } = {}
     const needed = upgrade || (method !== 'GET' && method !== 'HEAD') || views.some(protectedPath);
     if (!needed) return 'pass';
     if (presented(req, { upgrade, method }).some(value => sameValue(value, current))) return 'pass';
+    if (!upgrade && mcp?.opens(req)) return 'pass';
     // Exactly the route's own path: the router matches case, so no other spelling reaches it.
     if (
       tokens !== null &&
@@ -243,41 +277,19 @@ function createLaunchGuard({ secret = null, now = () => performance.now() } = {}
     },
     /**
      * Writes the secret to <directory>/launch-secret and the listening `port` to
-     * <directory>/launch-port, each mode 0600 and atomically (replacing the files an earlier start
-     * left). The port goes first, so a reader that finds this secret then finds this port (or a
-     * later start's). Returns the secret file, or null without a directory or a secret.
+     * <directory>/launch-port (writeSecretAndPort). Returns the secret file, or null without a
+     * directory or a secret.
      */
     writeSecretFile(directory, { port } = {}) {
       if (!directory || current === null) return null;
-      const file = path.join(directory, LAUNCH_FILE);
-      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      if (Number.isInteger(port) && port > 0 && port < 65536) {
-        writeFileAtomic(path.join(directory, LAUNCH_PORT_FILE), String(port));
-        recordedPort = String(port);
-      }
-      writeFileAtomic(file, current);
-      return file;
+      if (Number.isInteger(port) && port > 0 && port < 65536) recordedPort = port;
+      writeSecretAndPort(directory, FILES, { secret: current, port: recordedPort });
+      return path.join(directory, LAUNCH_FILE);
     },
-    /**
-     * Removes <directory>/launch-secret and <directory>/launch-port when each still holds what this
-     * launch wrote, so a second Workbench on the same store keeps its own. Synchronous, for process
-     * exit; never throws.
-     */
+    /** Removes what writeSecretFile wrote there (removeSecretAndPort). */
     removeSecretFile(directory) {
       if (!directory || current === null) return;
-      const file = path.join(directory, LAUNCH_FILE);
-      try {
-        if (sameValue(fs.readFileSync(file, 'utf8'), current)) fs.unlinkSync(file);
-      } catch {
-        /* already gone, or another start's file */
-      }
-      if (recordedPort === null) return;
-      const portFile = path.join(directory, LAUNCH_PORT_FILE);
-      try {
-        if (fs.readFileSync(portFile, 'utf8') === recordedPort) fs.unlinkSync(portFile);
-      } catch {
-        /* already gone, or another start's file */
-      }
+      removeSecretAndPort(directory, FILES, { secret: current, port: recordedPort });
     },
   };
 }
@@ -329,6 +341,8 @@ module.exports = {
   stopOnSignals,
   newLaunchValue,
   sameValue,
+  writeSecretAndPort,
+  removeSecretAndPort,
   pathViews,
   LAUNCH_HEADER,
   LAUNCH_TOKEN_HEADER,
@@ -336,6 +350,7 @@ module.exports = {
   LAUNCH_QUERY,
   LAUNCH_FILE,
   LAUNCH_PORT_FILE,
+  LAUNCH_VALUE,
   MAX_UNUSED_TOKENS,
   TOKEN_LIFETIME_MS,
   SECRET_REQUIRED,

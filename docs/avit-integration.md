@@ -648,7 +648,7 @@ holder stops before finalizing it, the waiting set does not finish it, and the c
 to start that record again in a new set.
 
 This coordination covers one Workbench process. Separate web app users, a stdio MCP
-server, and CLI or CI runs (`/fp-review`, `threatlint run fp-review`,
+server that runs without the app, and CLI or CI runs (`/fp-review`, `threatlint run fp-review`,
 `threatlint avit headless`) are not coordinated with the Workbench or with each other,
 so two of them can review the same record. Their write-backs through the Threatlint
 CLI, including the Workbench's own `avit resolve` step, hold per-record locks on the

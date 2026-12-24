@@ -10,7 +10,6 @@ require('./lib/program-search.cjs');
 
 const express = require('express');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 // Express 5 (send@1) applies dotfiles 'ignore' to the whole absolute path; these files are fixed paths
 // inside the install, which may itself sit under a dot directory (for example ~/.local).
@@ -106,13 +105,15 @@ const {
   LAUNCH_TOKEN_HEADER,
   TOKEN_USED,
 } = require('./lib/launch-secret.cjs');
+const { createMcpAccess, workbenchFolder } = require('./lib/mcp-access.cjs');
+const { threatlintHome } = require('./lib/secret-box.cjs');
 
 const BODY_LIMIT = '7mb';
 const DEFAULT_PORT = 3000;
 
 function defaultStorageDir() {
   if (process.env.NODE_TEST_CONTEXT) return null;
-  return process.env.THREATLINT_STATE_DIR || path.join(os.homedir(), '.threatlint', 'workbench');
+  return workbenchFolder();
 }
 
 function buildInfo() {
@@ -148,7 +149,8 @@ function createWorkbench(options = {}) {
   // mixed-case paths it answers now (ui-preferences.test.cjs sends PUT /API/UI-PREFERENCES/).
   if (process.env.THREATLINT_PROFILE_WORKER !== '1') app.set('case sensitive routing', true);
   const server = http.createServer(app);
-  const launch = createLaunchGuard({ secret: options.launchSecret });
+  const mcpAccess = createMcpAccess();
+  const launch = createLaunchGuard({ secret: options.launchSecret, mcp: mcpAccess });
   const store = createStore(options.storageDir ?? defaultStorageDir());
   // The open organization (lib/shared-library/index.cjs), asked only once all of this is made. A worker of
   // the web gateway has no team library, so all of its work is in one scope.
@@ -576,6 +578,7 @@ function createWorkbench(options = {}) {
     integrations: options.integrations,
     trackerConnections,
   };
+  app.get('/api/mcp', mcpAccess.prove);
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
   // On the web the gateway answers this before a request reaches a profile worker.
@@ -793,8 +796,31 @@ function createWorkbench(options = {}) {
     return launchTokens;
   }
 
+  /**
+   * The desktop app and `npm start`, once they listen: a stdio MCP server of the same user passes its
+   * calls to this Workbench (lib/mcp-access.cjs). close() ends it, as does the answered function, for
+   * an exit that never reaches close(). A Workbench that keeps nothing on disk has no such server.
+   */
+  function enableStdioMcp() {
+    if (!store.directory) return () => {};
+    try {
+      mcpAccess.open({
+        directory: store.directory,
+        home: threatlintHome(),
+        port: server.address().port,
+        signIn: options.requireSignIn === true,
+      });
+    } catch {
+      console.error(
+        'Threatlint Workbench: its MCP files could not be written, so AI tools connected through stdio cannot reach it.',
+      );
+    }
+    return mcpAccess.close;
+  }
+
   async function close() {
     launchTokens?.removeSecretFile();
+    mcpAccess.close();
     awsLogin.close();
     codexLogin.close();
     pipeline.abortAll();
@@ -835,6 +861,7 @@ function createWorkbench(options = {}) {
     generateReport: reports.save,
     createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies),
     enableLaunchTokens,
+    enableStdioMcp,
   };
 }
 
@@ -844,11 +871,16 @@ if (require.main === module) {
   // Before listen, so no request is ever served without the per-launch secret.
   const launchTokens = workbench.enableLaunchTokens();
   // A crash or process.exit still removes <store>/launch-secret (close() does it otherwise).
-  process.once('exit', () => launchTokens.removeSecretFile());
+  let stopStdioMcp = () => {};
+  process.once('exit', () => {
+    launchTokens.removeSecretFile();
+    stopStdioMcp();
+  });
   let stopLinks = () => {};
   workbench.server.listen(port, '127.0.0.1', () => {
     // The one-time launch link: it works once, so a copy in scrollback or history is no use later.
     stopLinks = announceLaunchLinks({ link: launchTokens.link });
+    stopStdioMcp = workbench.enableStdioMcp();
     console.log('Reports and saved integrations remain local. Model keys are session-only.');
     // The one sealing pass of a start (seal-at-start.cjs): secrets an older build saved in plaintext are
     // sealed, the CLI's own files by `threatlint setup --seal-secrets` in the background. The process that

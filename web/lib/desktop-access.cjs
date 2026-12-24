@@ -104,4 +104,4 @@ function createDesktopAccess({ organization, scopeKnown = () => true, signedIn =
   return { refusal, toolRefusal, middleware, answer };
 }
 
-module.exports = { createDesktopAccess, SCOPE_UNKNOWN };
+module.exports = { createDesktopAccess, SCOPE_UNKNOWN, SIGN_IN_FIRST };

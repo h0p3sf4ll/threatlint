@@ -268,7 +268,7 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 ### Limits of organizations
 
 - A report that someone has downloaded cannot be recalled.
-- An AI tool that starts Threatlint itself, over [stdio](mcp.md#install-and-connect-over-stdio), does not know which organization is open. What it does is your own work.
+- An AI tool connected over [stdio](mcp.md#with-the-threatlint-app-running) works in the open organization only while Threatlint runs. While it is closed with an organization open, the tool's calls are refused.
 - A changed role, or a suspension, shows within about a minute while a Threatlint window is visible. Otherwise it shows at the next sync, at most 10 minutes later, or when the library refuses something.
 - Workspaces, conversations, scans, imports, review sets and findings on this computer show only to the person, and in the organization, they were made for. Anyone who uses the same operating-system account can still read the files on its disk: use separate accounts for people who share a computer.
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
@@ -293,7 +293,7 @@ Choose **Sign out** at the top right or in **Settings → General → Team libra
 
 ## Limits
 
-- **Programs running as you can use the sign-in.** The Workbench's local server accepts requests from this computer only, and only with the secret made at each launch: the desktop app gives it only to its own window, and `npm start` to the tabs opened from its launch link and to the `launch-secret` file in its data folder, which only you can read. A program running under your account can still read that file, or the saved sign-in, and so read or publish to the library as you while you are signed in. Sign out on a shared computer.
+- **Programs running as you can use the sign-in.** The Workbench's local server accepts requests from this computer only, and only with the secret made at each launch: the desktop app gives it only to its own window, and `npm start` to the tabs opened from its launch link and to the `launch-secret` file in its data folder, which only you can read. Both also keep an `mcp-secret` file there while they run, which lets an AI tool connected through stdio use [Threatlint's MCP tools](mcp.md#with-the-threatlint-app-running) and nothing else. A program running under your account can still read these files, or the saved sign-in, and so read or publish to the library as you while you are signed in. Sign out on a shared computer.
 - **A sign-in lasts until you sign out.** Supabase refresh tokens do not expire on their own. Threatlint Desktop stores yours with the operating system's protected storage where it is available and unlocked, and otherwise in a file readable only by you (`shared-library.json` in the app's data folder), encrypted with the `secrets.key` beside it (see [Secrets at rest](workbench.md#secrets-at-rest)). The library owner can cut access at once by removing your membership.
 - **Deleted reports can remain in backups.** Deleting removes a report from the library, but copies may stay in the Supabase project's backups for as long as the project keeps them.
 - **Everything shared goes to the named project.** Settings, the sign-in banner, the login page and the welcome dialog name the Supabase project your reports are stored in, and Settings and the banner say that deleted reports may remain in its backups. Check it before you sign in.

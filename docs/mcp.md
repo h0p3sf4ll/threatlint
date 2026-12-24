@@ -73,10 +73,51 @@ the process uses `~/.threatlint/workbench`. Keep state outside the repository be
 Avoid separate processes writing the same profile concurrently. Saved CLI integration settings
 use `THREATLINT_HOME` or `~/.threatlint`; selecting a state directory does not relocate them.
 
-The stdio server does not know which organization is open in a running Workbench. Everything it
-starts is your own work, saved in its profile and never delivered to an organization, and it does
-not list what an organization's work left in that profile. To work in the open organization, use
-[`POST /api/mcp`](#the-open-organization) of the running Workbench.
+### With the Threatlint app running
+
+While the desktop app or `npm start` runs for the same user, the stdio server passes every call to
+it, and the app answers as it does for [`POST /api/mcp`](#the-open-organization). Your AI tool then
+works in the app: with its workspaces and reports, in the organization that is open there, with your
+role, and with the connections and model keys of the app instead of those in the MCP client's `env`.
+The server looks again at every call, so you can open and close Threatlint while the AI tool stays
+connected.
+
+| On this computer | A call |
+| --- | --- |
+| The app runs | Goes to the app |
+| The desktop app runs, and nobody is signed in | Whatever `THREATLINT_STATE_DIR` says, is refused: "Sign in to Threatlint first." The tools are still listed |
+| The app runs with no organization open, and `THREATLINT_STATE_DIR` names another folder than the app's | Is answered from that folder, as before |
+| An organization is open, and no app runs | Is refused: "Open Threatlint to work in Acme, or choose Work without an organization." The tools are still listed |
+| It cannot be told whether an organization is open, and no app runs | Is refused, with what to do. The tools are still listed |
+| No organization is open, and no app runs | Is answered by the stdio server itself |
+
+If the desktop app and `npm start` both run, the one with an organization open gets the calls, and
+otherwise the desktop app.
+
+A stdio server that answers calls itself is signed in as nobody. What it does is your own work, saved in
+its profile, and it does not list what an organization's work left there. It never opens the data
+folder of the desktop app: with `THREATLINT_STATE_DIR` set to that folder, calls are refused while the
+app is closed.
+
+It cannot be told whether an organization is open when the library ended your sign-in while one was,
+before the library has first said which ones you have, and when the saved sign-in cannot be read. Open
+Threatlint and sign in. If that does not help, check that you can read `shared-library.json` in each
+folder that `workbench-folders.json` lists (below).
+
+A relative `repoPath` starts in the folder in which the AI tool started the stdio server, also when
+the app takes the call. A job that the stdio server started itself is not known to an app that opens
+later.
+
+The app and the stdio server find each other through `THREATLINT_HOME` (`~/.threatlint` by
+default), so both need the same one. `workbench-folders.json` there lists the data folders the app
+has used. In its data folder a running app keeps `mcp-secret` and `mcp-port`, which only you can
+read; it removes them when it closes. That secret opens `POST /api/mcp` and nothing else. If a crash
+leaves the two files behind, the stdio server notices, because it sends the secret only to a
+program that first proves it has it. The desktop app also leaves `mcp-sign-in` there, which says that
+the folder belongs to an app that requires a sign-in.
+
+Run one app at a time on a data folder. With a second `npm start` on the same one, calls go to the
+app that started last, and when that one closes they no longer reach the first: start the first again.
 
 For provider-backed reviews, authenticate on the server host. Use an inherited
 `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, or sign in to the installed Codex/Claude Code CLI
@@ -354,9 +395,9 @@ offsets change once then. An unknown `runId` fails with
 Already-admitted external writes and cleanup drain before the set becomes inactive.
 
 Sets started over `/api/mcp` belong to the running Workbench: they appear in its
-**Review sets** list and share its limits with sets started on the page. The stdio server is
-its own Workbench process, so its sets are not coordinated with a running desktop Workbench,
-nor with CLI or CI runs.
+**Review sets** list and share its limits with sets started on the page. So do sets started over
+stdio while the app runs. A stdio server that answers calls itself is its own Workbench
+process, so its sets are not coordinated with an app that opens later, nor with CLI or CI runs.
 
 ### Runtime request configuration
 
@@ -574,8 +615,9 @@ responses. Local servers retain loopback, host, and same-origin checks, and answ
 that carry this launch's secret: a local HTTP client sends the header `X-Threatlint-Launch` with
 the contents of `launch-secret` in the `npm start` data folder (`$THREATLINT_STATE_DIR`, or
 `~/.threatlint/workbench`), which changes at every start. The desktop app's Workbench answers
-only its own window, so point a local client at `npm start` or use stdio. Hosted servers retain
-Auth0 session and profile authorization. HTTP clients need an authorized existing session
+only its own window and the [stdio server](#with-the-threatlint-app-running), so point a local
+client at `npm start` or use stdio. Hosted servers retain Auth0 session and profile
+authorization. HTTP clients need an authorized existing session
 cookie; there is no separate MCP OAuth registration flow. Viewer accounts cannot invoke it there.
 Use stdio when a client cannot supply existing session authentication. Workspace paths refer
 to the server host, including hosted containers.
@@ -590,7 +632,7 @@ the stdio process or profile worker ends its in-memory jobs.
 
 ### The open organization
 
-On your computer, a client of `POST /api/mcp` works in the [organization](shared-library.md#organizations)
+On your computer, a client of `POST /api/mcp`, or of the stdio server while the app runs, works in the [organization](shared-library.md#organizations)
 that is open in that Workbench, as its page does. With none open, it works with your own work.
 
 - What a tool starts belongs to the organization that was open when it started, and its report is

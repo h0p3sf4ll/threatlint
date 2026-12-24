@@ -12,7 +12,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { computer, MODEL, OCTOCAT, ALICE_GITHUB } = require('./helpers/organizations-computer.cjs');
-const { callMcp } = require('./helpers/mcp-call.cjs');
+const { callMcp, callStdio } = require('./helpers/mcp-call.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
 const { verifiedEvidence } = require('./helpers/intelligence-ledger.cjs');
 
@@ -302,11 +302,12 @@ describe('Feature: with an organization open, a decision is everyone’s', () =>
 });
 
 describe('Feature: a decision is made from the one that was read', () => {
-  it('Scenario: Given an MCP client that read a finding, when a colleague decides and the page reads that, then the client is refused until it has read it too, and so is a client that never did', async t => {
+  it('Scenario: Given an MCP client that read a finding, and one connected through stdio, when a colleague decides and the page reads that, then the client is refused until it has read it too, and so is a client that never did', async t => {
     const here = await inAcme(t);
-    const [reader, other, nameless] = [{}, {}, { isNamed: false }].map(options =>
+    const [reader, nameless] = [{}, { isNamed: false }].map(options =>
       callMcp(here.harness, options),
     );
+    const other = callStdio(here.harness);
     const { id } = await here.finding();
     const named = { sessionId: here.sessionId, findingId: id };
     const review = (call, more) =>

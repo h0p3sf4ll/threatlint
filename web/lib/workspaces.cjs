@@ -10,6 +10,9 @@ const { HttpError } = require('./http.cjs');
 const { createRepositoryDirectory } = require('./repo-store.cjs');
 const execFileAsync = promisify(execFile);
 
+/** The folder a person or tool named: ~ is the home folder, and a relative path starts in this process's folder. */
+const absoluteFolder = folder => path.resolve(folder.replace(/^~(?=[\\/]|$)/, os.homedir()));
+
 /** store is the one of the current scope (work-scope.cjs): a folder opened in one organization is another workspace elsewhere. */
 function createWorkspaces({ store, integrations = {} }) {
   function get(sessionId) {
@@ -37,7 +40,7 @@ function createWorkspaces({ store, integrations = {} }) {
         throw new HttpError('repoPath required');
       let resolved;
       try {
-        resolved = fs.realpathSync(path.resolve(repoPath.replace(/^~(?=[\\/]|$)/, os.homedir())));
+        resolved = fs.realpathSync(absoluteFolder(repoPath));
       } catch {
         throw new HttpError('That folder does not exist');
       }
@@ -110,4 +113,4 @@ function createWorkspaces({ store, integrations = {} }) {
   };
 }
 
-module.exports = { createWorkspaces };
+module.exports = { createWorkspaces, absoluteFolder };
