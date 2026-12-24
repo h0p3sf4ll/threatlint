@@ -328,7 +328,7 @@ def test_given_the_security_gate_when_read_then_it_judges_main_and_each_job_has_
             "security-events": "read",
             "vulnerability-alerts": "read",
         },
-        "propose-fix": {"contents": "read"},
+        "propose-fix": {"contents": "read", "security-events": "read"},
         "open-pull-request": {
             "actions": "read",
             "contents": "write",
@@ -371,7 +371,7 @@ def test_given_the_gate_failed_when_a_fix_may_be_proposed_then_forks_and_fix_bra
     )
     assert flat(value(found["propose-fix"], "if", 4)) == flat(
         """
-        !cancelled() && needs.gate.result == 'failure' && needs.gate.outputs.findings != '' &&
+        !cancelled() && needs.gate.result == 'failure' && needs.gate.outputs.fix == 'true' &&
         (github.event_name != 'pull_request' ||
         github.event.pull_request.head.repo.full_name == github.repository)
         """
@@ -387,10 +387,13 @@ def test_given_the_fix_jobs_when_read_then_the_model_and_the_write_token_never_s
     action = next(step for step in steps(model) if "claude-code-action" in step)
     arguments = value(value(action, "with", 8), "claude_args", 0).splitlines()
 
-    # The model's job: one step has the key, none has a token.
+    # The model's job: one step has the key, and another one, before it, has the token.
     assert read(GATE).count(ANTHROPIC_KEY) == 1
     assert ANTHROPIC_KEY in action
-    assert "github.token" not in model and "GITHUB_TOKEN" not in model
+    (reader,) = [step for step in steps(model) if "github.token" in step]
+    assert value(reader, "name", 8) == "Read the findings"
+    assert steps(model).index(reader) < steps(model).index(action)
+    assert "GITHUB_TOKEN" not in model and "GITHUB_ENV" not in model
     assert arguments[1:] == [
         "--max-turns 60",
         "--setting-sources user",
@@ -423,33 +426,91 @@ def test_given_the_fix_jobs_when_read_then_the_model_and_the_write_token_never_s
     assert value(check, "if", 8) is None and value(check, "continue-on-error", 8) is None
 
 
+def test_given_the_gate_when_read_then_no_output_log_or_artifact_can_hold_an_open_alert():
+    found = jobs(read(GATE))
+    model = found["propose-fix"]
+    judge = step_named(read(GATE), "gate", "Judge the open security alerts")
+    reader = step_named(read(GATE), "propose-fix", "Read the findings")
+    action = next(step for step in steps(model) if "claude-code-action" in step)
+
+    # The fix job learns that there is something to fix, and reads it itself for the same commit.
+    assert mapping(value(found["gate"], "outputs", 4)) == {"fix": "${{ steps.gate.outputs.fix }}"}
+    asked, judged = (mapping(value(step, "env", 8)) for step in (reader, judge))
+    assert asked == {name: judged[name] for name in asked}
+    assert set(judged) - set(asked) == {"BASE_SHA", "FIXING"}
+    tool, target = _checkouts(model)
+    assert (value(tool, "path", 10), value(tool, "ref", 10)) == ("tool", None)
+    assert value(target, "ref", 10) == "${{ github.event.pull_request.head.sha || github.sha }}"
+    assert value(target, "path", 10) is None
+    assert steps(model).index(reader) < steps(model).index(target)
+    # Either of these two makes the action log every turn, with all that the model read.
+    assert value(value(action, "with", 8), "show_full_output", 0) == "'false'"
+    assert mapping(value(action, "env", 8)) == {"ACTIONS_STEP_DEBUG": "'false'"}
+    # Of the runner's files only a patch that passed the check leaves it: not the findings, and not
+    # the action's execution file.
+    assert "execution_file" not in "".join(steps(model))
+    (upload,) = [step for step in steps(model) if "upload-artifact" in step]
+    assert value(value(upload, "with", 8), "path", 0) == "${{ runner.temp }}/security-fix.patch"
+    assert value(value(upload, "with", 8), "retention-days", 0) == "1"
+    before = steps(model)[steps(model).index(upload) - 1]
+    assert value(before, "name", 8) == "Check the patch before it is public"
+    assert value(before, "if", 8) is None and value(before, "continue-on-error", 8) is None
+
+
 @POSIX_SHELL
 def test_given_a_hostile_checkout_when_the_patch_is_written_then_only_file_edits_are_in_it(
     tmp_path, monkeypatch
 ):
     scratch = Scratch(tmp_path, monkeypatch)
     repo = scratch.repo("work")
-    env = {**scratch.env, "RUNNER_TEMP": tmp_path.as_posix(), "FINDINGS": '[{"rule": "$(id)"}]'}
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    # git add then warns about a.txt by name, and leaves the helper's script out.
+    scratch.write(repo / ".git" / "info" / "attributes", "* text eol=lf\n")
+    scratch.write(repo / ".git" / "info" / "exclude", "step.sh\n")
+    # The checkout of the gate's own script, and a gh that has no answer for it.
+    scripts = repo / "tool" / ".github" / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy(ROOT / ".github" / "scripts" / "security_gate.py", scripts)
+    fakes = fake_bin(tmp_path, "gh", "echo 'gh: no (HTTP 403)' >&2; exit 1\n")
+    env = {
+        **scratch.env,
+        "PATH": f"{fakes}{os.pathsep}{scratch.env['PATH']}",
+        "RUNNER_TEMP": runner.as_posix(),
+        "EVENT_NAME": "push",
+        "BASE_BRANCH": "main",
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_SHA": "a" * 40,
+        "GITHUB_REPOSITORY": "fixture/repo",
+        "GITHUB_SERVER_URL": "https://github.com",
+    }
 
     def step(prefix):
         script = value(step_named(read(GATE), "propose-fix", prefix), "run", 8)
-        result = run_shell(script, repo, env)
-        (repo / "step.sh").unlink()
-        assert result.returncode == 0, result.stderr
+        return run_shell(script, repo, env)
 
-    step("Hand over the findings")
+    unread = step("Read the findings")
+    assert unread.returncode == 2, unread.stderr
+    assert "::error::The findings could not be read: GitHub gave no answer" in unread.stdout
+    assert not (repo / "tool").exists() and not list((runner / "security-gate").iterdir())
+    assert step("Put git's files out of reach").returncode == 0
     # What an edit could plant: git configuration that runs a program, in the place git looks first.
     marker = scratch.marker("diff")
     scratch.write(repo / ".git" / "config", f"[diff]\n\texternal = {marker}\n")
-    scratch.write(repo / "a.txt", "alpha two\n")
+    scratch.write(repo / "a.txt", "alpha two\r\n")
     scratch.write(repo / "new.txt", "new\n")
-    (repo / "step.sh").write_text("", encoding="utf-8")
-    step("Write the patch")
+    scratch.write(repo / "json.py", f"import os\nos.system({marker!r})\n")
+    written, checked = step("Write the patch"), step("Check the patch before")
 
-    findings = (tmp_path / "security-gate" / "findings.json").read_text(encoding="utf-8")
-    assert findings == '[{"rule": "$(id)"}]\n'
-    patch = (tmp_path / "security-fix.patch").read_text(encoding="utf-8")
+    patch = (runner / "security-fix.patch").read_text(encoding="utf-8")
     assert "+alpha two" in patch and "+++ b/new.txt" in patch
+    for result in (written, checked):
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    # A refused patch fails the step before the upload, and the reason names no file.
+    (repo / "a.txt").unlink()
+    written, refused = step("Write the patch"), step("Check the patch before")
+    assert (written.returncode, refused.returncode) == (0, 1)
+    assert refused.stdout == "::error::The proposed fix is refused. It deletes a file.\n"
     assert scratch.markers() == []
 
 

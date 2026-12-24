@@ -1,7 +1,7 @@
 """Feature: the security gate passes only when every answer was read and no alert blocks.
 
 .github/scripts/security_gate.py waits for CodeQL, reads the open alerts and judges a proposed
-patch. GitHub is a dictionary of answers here, time is a counter, and only the patch scenarios
+patch, and publishes no detail of an open alert. GitHub is a dictionary of answers here, time is a counter, and only the patch scenarios
 start a program: git, on a scratch repository. The workflow around the script is read in
 tests/test_ci_github_workflows_invariants.py.
 """
@@ -158,12 +158,12 @@ def test_given_a_code_scanning_alert_when_judged_then_its_security_severity_or_r
     "level,code", [("critical", 1), ("high", 1), ("medium", 1), ("low", 0), (None, 1)]
 )
 def test_given_a_dependabot_alert_when_judged_then_only_a_low_one_passes(level, code):
-    result, report, findings = check(ready(dependencies=[dependency_alert(level)]))
+    result, report, fix = check(ready(dependencies=[dependency_alert(level)]))
 
     assert result == code
     assert ("https://github.com/fixture/repo/security/dependabot/4" in report) is bool(code)
     # Dependabot updates the package: a patch that touches a lockfile is refused.
-    assert findings == ""
+    assert fix is False
 
 
 @pytest.mark.parametrize(
@@ -233,9 +233,9 @@ def test_given_a_commit_codeql_never_analyzes_when_checked_then_it_ends_without_
 ):
     api = ready()
 
-    code, report, findings = check(api, env)
+    code, report, fix = check(api, env)
 
-    assert (code, findings, api.asked) == (GATE.NOT_EVALUATED, "", [])
+    assert (code, fix, api.asked) == (GATE.NOT_EVALUATED, False, [])
     assert reason in rendered(report)
 
 
@@ -250,9 +250,9 @@ def test_given_a_newer_commit_was_analyzed_when_the_alerts_were_read_then_they_j
     newer = [analysis("python", NEWER), *ours]
     api = GitHub({MAIN: [newer] if before_the_alerts else [ours, ours, newer]}, alerts)
 
-    code, report, findings = check(api)
+    code, report, fix = check(api)
 
-    assert (code, findings) == (GATE.NOT_EVALUATED, "")
+    assert (code, fix) == (GATE.NOT_EVALUATED, False)
     assert "A newer commit of refs/heads/main was analyzed" in rendered(report)
 
 
@@ -260,18 +260,24 @@ def test_given_a_newer_commit_was_analyzed_when_the_alerts_were_read_then_they_j
     "changes,blocking",
     [
         # Only main's own alert is left when the pull request does not touch the package.
-        ([], ["dependabot/4"]),
+        ([], ["| high | Dependabot | 1 | [4]"]),
         ([dependency_change("removed")], []),
         # An update from one affected version to another fixes nothing.
-        ([dependency_change("removed"), dependency_change("added")], ["dependabot/4"]),
-        ([dependency_change("removed", manifest="package-lock.json")], ["dependabot/4"]),
+        (
+            [dependency_change("removed"), dependency_change("added")],
+            ["| high | Dependabot | 1 | [4]"],
+        ),
+        (
+            [dependency_change("removed", manifest="package-lock.json")],
+            ["| high | Dependabot | 1 | [4]"],
+        ),
         (
             [
                 dependency_change("removed"),
                 dependency_change("added", "GHSA-dddd-eeee-ffff", "moderate"),
                 dependency_change("added", "GHSA-gggg-hhhh-jjjj", "low"),
             ],
-            ["advisories/GHSA-dddd-eeee-ffff"],
+            ["| medium | Dependency review | 1 |"],
         ),
         ([dependency_change("removed"), dependency_change("added", vulnerabilities=[])], []),
     ],
@@ -282,11 +288,12 @@ def test_given_an_open_dependabot_alert_when_a_pull_request_is_judged_then_only_
 ):
     api = pulled(dependencies=[dependency_alert()], changes=changes)
 
-    code, report, findings = check(api, PULL_REQUEST)
+    code, report, fix = check(api, PULL_REQUEST)
 
-    assert (code, findings) == (GATE.BLOCKED if blocking else GATE.PASSED, "")
-    assert re.findall(r"\((?:\S+)/((?:dependabot|advisories)/\S+)\)", report) == blocking
-    assert ("this pull request fixes: 1" in report) is ("dependabot/4" not in blocking)
+    assert (code, fix) == (GATE.BLOCKED if blocking else GATE.PASSED, False)
+    assert re.findall(r"(?m)^(\| (?:high|medium) \|.*? \| \d+ \|(?: \[\d+\])?)", report) == blocking
+    assert ("this pull request fixes: 1" in report) is ("[4]" not in "".join(blocking))
+    assert ("They have no alert yet" in report) is ("Dependency review" in "".join(blocking))
     compared = f"repos/fixture/repo/dependency-graph/compare/{OLD}...{HEAD}"
     assert (compared, True) in api.asked
 
@@ -331,9 +338,9 @@ BASE = analysis("python", OLD)
 def test_given_an_answer_that_cannot_be_trusted_when_checked_then_the_gate_is_not_evaluated(
     api, reason, env, capsys
 ):
-    code, report, findings = check(api, env)
+    code, report, fix = check(api, env)
 
-    assert (code, findings) == (GATE.NOT_EVALUATED, "")
+    assert (code, fix) == (GATE.NOT_EVALUATED, False)
     assert "Security gate: not evaluated" in report
     assert reason in rendered(report)
     assert capsys.readouterr().out.startswith("::error::Security gate not evaluated: ")
@@ -401,36 +408,136 @@ def test_given_a_page_that_is_no_list_of_records_when_read_then_nothing_is_guess
 HOSTILE = "x|y`z` <img src=a> [a](b) @someone\n::set-output name=a::b\r%0A\x1b[1m"
 
 
-def test_given_hostile_alert_text_when_reported_then_markdown_and_commands_show_it_as_text(capsys):
-    alert = code_alert(path=HOSTILE)
-    alert["rule"]["id"] = HOSTILE
-
-    _, report, _ = check(ready([alert]))
+def test_given_a_hostile_tool_name_when_reported_then_markdown_and_commands_show_it_as_text(capsys):
+    _, report, _ = check(ready([code_alert(tool=HOSTILE)]))
 
     (row,) = [line for line in report.splitlines() if line.startswith("| high |")]
     shown = "x|y`z` <img src=a> [a](b) @someone ::set-output name=a::b %0A [1m"
-    assert rendered(row).startswith(f"| high | {shown} | {shown}:12 | [CodeQL](https://github.com/")
+    assert rendered(row).startswith(f"| high | {shown} | 1 | [1](https://github.com/")
     assert r"\<img" in row and r"\]\(b\)" in row
-    (line,) = capsys.readouterr().out.splitlines()
-    assert line.startswith("::error::high: ")
+    annotation, line = capsys.readouterr().out.splitlines()
+    assert annotation == "::error::Security gate blocked: 1 high."
+    assert line.startswith("high, x|y")
     assert "%0A::set-output" in line and "%0D%250A" in line
 
 
-def test_given_findings_when_blocked_then_the_worst_is_listed_first_with_what_is_not_covered():
-    api = ready([code_alert(1, "medium"), code_alert(2, "critical")], [dependency_alert("high")])
+def test_given_many_findings_when_blocked_then_the_worst_come_first_and_each_alert_is_linked(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(GATE, "SUMMARY_LINKS", 2)
+    alerts = [code_alert(1, "medium"), *(code_alert(number, "critical") for number in (2, 3, 5))]
 
-    code, report, findings = check(api)
+    code, report, fix = check(ready(alerts, [dependency_alert("high")]))
 
-    assert code == GATE.BLOCKED
-    assert "1 critical, 1 high, 1 medium." in report
-    assert [line.split(" | ")[0] for line in report.splitlines() if "https://" in line] == [
-        "| critical",
-        "| high",
-        "| medium",
+    assert (code, fix) == (GATE.BLOCKED, True)
+    assert "3 critical, 1 high, 1 medium." in report
+    alert = "https://github.com/fixture/repo/security"
+    assert [line for line in report.splitlines() if alert in line] == [
+        f"| critical | CodeQL | 3 | [2]({alert}/code-scanning/2), [3]({alert}/code-scanning/3), 1 more |",
+        f"| high | Dependabot | 1 | [4]({alert}/dependabot/4) |",
+        f"| medium | CodeQL | 1 | [1]({alert}/code-scanning/1) |",
     ]
     assert "Not covered: secret scanning" in report
-    assert [item["severity"] for item in json.loads(findings)] == ["critical", "medium"]
-    assert "\n" not in findings
+    assert f"{alert}/code-scanning/5" in capsys.readouterr().out
+
+
+# What the answers of GitHub say about an alert. None of it may be in the log or the summary.
+DETAILS = {
+    "rule": "py/secret-rule",
+    "description": "Secret description",
+    "file": "src/secret_place.py",
+    "line": 4711,
+    "message": "Secret message",
+}
+
+
+def detailed_alert(**changes):
+    alert = code_alert(path=DETAILS["file"], **changes)
+    alert["rule"].update(id=DETAILS["rule"], description=DETAILS["description"])
+    alert["most_recent_instance"]["location"]["start_line"] = DETAILS["line"]
+    alert["most_recent_instance"]["message"] = {"text": DETAILS["message"]}
+    return alert
+
+
+def no_detail(*published):
+    shown = rendered("".join(published)).lower()
+    return not re.search(r"secret[-_ ](?!scanning)|4711|left-pad|package-lock|ghsa-", shown)
+
+
+def command_line(monkeypatch, tmp_path, api, env, *arguments):
+    """The exit code of the script on made-up answers, and its summary and outputs."""
+    for name, content in env.items():
+        monkeypatch.setenv(name, content)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    # Both read GitHub through their default argument.
+    monkeypatch.setattr(GATE.check, "__defaults__", (api,))
+    monkeypatch.setattr(GATE.write_findings, "__defaults__", (api,))
+    code = GATE.main(list(arguments))
+    files = [tmp_path / name for name in ("summary.md", "output")]
+    return code, *(file.read_text(encoding="utf-8") if file.exists() else "" for file in files)
+
+
+@pytest.mark.parametrize("env", [PUSH, PULL_REQUEST], ids=["push", "pull-request"])
+def test_given_open_alerts_when_the_command_line_judges_and_reads_them_then_only_a_file_has_details(
+    tmp_path, monkeypatch, capsys, env
+):
+    ref = MAIN if env is PUSH else PR_HEAD
+    api = (ready if env is PUSH else pulled)(
+        [detailed_alert(ref=ref)],
+        [dependency_alert()],
+        changes=[dependency_change("added", "GHSA-dddd-eeee-ffff")],
+    )
+    file = tmp_path / "findings.json"
+
+    code, summary, output = command_line(monkeypatch, tmp_path, api, env, "check")
+    judged = [endpoint for endpoint, _ in api.asked if "code-scanning" in endpoint]
+    api.asked.clear()
+    read = command_line(monkeypatch, tmp_path, api, env, "findings", "--output", str(file))
+
+    assert (code, output) == (GATE.BLOCKED, "fix=true\n")
+    # The second reading publishes nothing, and asks for the same commit with the same checks.
+    assert read == (GATE.PASSED, summary, output)
+    assert [endpoint for endpoint, _ in api.asked] == judged
+    assert no_detail(summary, *capsys.readouterr())
+    (finding,) = json.loads(file.read_text(encoding="utf-8"))
+    assert finding == {
+        **DETAILS,
+        "severity": "high",
+        "tool": "CodeQL",
+        "url": "https://github.com/fixture/repo/security/code-scanning/1",
+    }
+
+
+@pytest.mark.parametrize(
+    "api,code,reason",
+    [
+        (
+            GitHub({MAIN: [[analysis("python", NEWER), analysis("python")]]}, [detailed_alert()]),
+            GATE.NOT_EVALUATED,
+            "A newer commit of refs/heads/main was analyzed",
+        ),
+        # The gate has waited already, and the fix job has less time than that.
+        (
+            GitHub({MAIN: [[analysis("python", OLD)]]}, [detailed_alert()]),
+            GATE.NOT_EVALUATED,
+            "CodeQL did not finish",
+        ),
+        (ready(REFUSED), GATE.NOT_EVALUATED, "gave no answer"),
+        (ready([detailed_alert(state="dismissed")]), GATE.BLOCKED, "nothing to fix"),
+    ],
+    ids=["newer-commit", "not-analyzed", "refused", "closed-by-now"],
+)
+def test_given_the_commit_cannot_be_read_again_when_findings_are_asked_for_then_there_is_no_file(
+    tmp_path, capsys, api, code, reason
+):
+    file = tmp_path / "findings.json"
+
+    assert GATE.write_findings(PUSH, file, api, clock=api.clock, sleep=api.sleep) == code
+
+    out = capsys.readouterr().out
+    assert out.startswith("::error::") and reason in out and no_detail(out)
+    assert (file.exists(), api.now) == (False, 0)
 
 
 @pytest.mark.parametrize(
@@ -444,31 +551,35 @@ def test_given_findings_when_blocked_then_the_worst_is_listed_first_with_what_is
         ("on", {}, REFUSED, "GitHub gave no answer"),
     ],
 )
-def test_given_no_fix_can_be_proposed_when_blocked_then_nothing_is_handed_over_and_it_says_why(
+def test_given_no_fix_can_be_proposed_when_blocked_then_the_fix_job_has_nothing_to_do_and_it_says_why(
     fixing, alert, branches, message
 ):
     api = ready([code_alert(**alert)], branches=branches)
 
-    code, report, findings = check(api, {**PUSH, "FIXING": fixing})
+    code, report, fix = check(api, {**PUSH, "FIXING": fixing})
 
-    assert (code, findings) == (GATE.BLOCKED, "")
+    assert (code, fix) == (GATE.BLOCKED, False)
     assert message in rendered(report)
 
 
 @pytest.mark.parametrize("message,handed", [("short", 10), ("\U0001f600" * 900, 8)])
-def test_given_a_backlog_when_handed_over_then_one_run_gets_what_it_can_finish(message, handed):
+def test_given_a_backlog_when_handed_over_then_one_run_gets_what_it_can_finish(
+    tmp_path, message, handed
+):
     alerts = [code_alert(number, "medium", path=f"src/{number}.py") for number in range(80)]
     alerts.append(code_alert(99, "critical"))
     for alert in alerts:
         alert["most_recent_instance"]["message"] = {"text": message}
 
-    _, report, findings = check(ready(alerts))
+    _, report, _ = check(ready(alerts))
+    GATE.write_findings(PUSH, tmp_path / "findings.json", ready(alerts))
 
+    findings = (tmp_path / "findings.json").read_text(encoding="utf-8")
     chosen = json.loads(findings)
     assert len(chosen) == handed
     assert chosen[0]["severity"] == "critical"
     assert f"tries to fix {handed} of these 81" in report
-    assert len(findings) <= GATE.FIX_INPUT_CHARACTERS
+    assert len(findings.rstrip()) <= GATE.FIX_INPUT_CHARACTERS
     # Each fix may change its file and a test, and such a patch is not refused for its size.
     assert 2 * GATE.FIX_FINDINGS <= GATE.MAX_PATCH_FILES
 
@@ -525,9 +636,7 @@ def test_given_an_ordinary_patch_when_judged_then_it_is_accepted(diff):
     ],
 )
 def test_given_a_protected_path_when_a_patch_touches_it_then_it_is_refused(path):
-    assert GATE.patch_problems([(*CHANGED[:3], path)], "") == [
-        f"It changes a protected file: {path}."
-    ]
+    assert GATE.patch_problems([(*CHANGED[:3], path)], "") == ["It changes a protected file."]
 
 
 @pytest.mark.parametrize(
@@ -535,10 +644,10 @@ def test_given_a_protected_path_when_a_patch_touches_it_then_it_is_refused(path)
     [
         ([], "", "changes nothing"),
         ([CHANGED] * (GATE.MAX_PATCH_FILES + 1), "", "more than 40 files"),
-        ([("100644", "000000", "D", "src/app.py")], "", "deletes src/app.py"),
-        ([("000000", "120000", "A", "link")], "", "a link or a submodule: link"),
-        ([("120000", "100644", "T", "link")], "", "a link or a submodule: link"),
-        ([("000000", "160000", "A", "module")], "", "a link or a submodule: module"),
+        ([("100644", "000000", "D", "src/app.py")], "", "deletes a file"),
+        ([("000000", "120000", "A", "link")], "", "a link or a submodule"),
+        ([("120000", "100644", "T", "link")], "", "a link or a submodule"),
+        ([("000000", "160000", "A", "module")], "", "a link or a submodule"),
         *(
             ([CHANGED], patched("x = 1", f"x = 1  # {marker}"), "silences a scanner")
             for marker in (
@@ -622,9 +731,9 @@ def staged(scratch, repo, change):
     [
         ("a.txt", "alpha two\n", None),
         ("new file é.txt", "new\n", None),
-        ("a.txt", None, "It deletes a.txt."),
+        ("a.txt", None, "It deletes a file."),
         ("a.txt", "alpha one  # nosemgrep\n", "It adds a comment that silences a scanner."),
-        (".gitattributes", "* -diff\n", "It changes a protected file: .gitattributes."),
+        (".gitattributes", "* -diff\n", "It changes a protected file."),
     ],
 )
 def test_given_a_patch_file_when_checked_then_an_accepted_one_is_what_git_would_commit(
@@ -653,7 +762,7 @@ def test_given_a_patch_with_a_link_when_checked_then_git_reports_its_mode_and_it
 
     patch = staged(scratch, repo, lambda: scratch.git(repo, *link))
 
-    assert GATE.check_patch(patch, repo) == ["It changes a link or a submodule: link."]
+    assert GATE.check_patch(patch, repo) == ["It changes a link or a submodule."]
     scratch.git(repo, "reset", "-q", "--hard")
 
 
@@ -689,16 +798,3 @@ def test_given_the_command_line_when_a_patch_is_refused_then_the_step_fails_and_
 
     assert "::error::The proposed fix is refused. It changes nothing." in capsys.readouterr().out
     assert "It changes nothing" in (tmp_path / "summary.md").read_text(encoding="utf-8")
-
-
-def test_given_the_command_line_when_the_gate_ends_then_its_code_summary_and_findings_are_written(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setattr(GATE, "check", lambda env: (GATE.BLOCKED, "report\n", "[1]"))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
-
-    assert GATE.main(["check"]) == GATE.BLOCKED
-
-    assert (tmp_path / "summary.md").read_text(encoding="utf-8") == "report\n"
-    assert (tmp_path / "output").read_text(encoding="utf-8") == "findings=[1]\n"

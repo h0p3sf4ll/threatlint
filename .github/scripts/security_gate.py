@@ -4,6 +4,7 @@ Block a commit of this repository on its open critical, high and medium security
 
 Usage (.github/workflows/security-gate.yml):
   python3 security_gate.py check                     wait for CodeQL, then judge the open alerts
+  python3 security_gate.py findings --output FILE    write what the model gets to fix to a file
   python3 security_gate.py check-patch --patch FILE  judge a proposed fix and put it in git's index
 
 check exits 0 only when every answer was read and nothing blocks. It exits 1 when an alert blocks,
@@ -17,6 +18,11 @@ commit is judged only while it is that one.
 
 Dependabot alerts belong to the default branch. On a pull request the ones it fixes do not block it,
 and a vulnerable package that it adds does.
+
+Anyone can read the log, the summary, the annotations and the outputs of a run, and GitHub shows an
+open alert only to people with write access. So what is printed here holds counts by severity and
+tool, and alert numbers with links: never a rule, file, line, message or package. The findings go
+to a file only.
 
 This is a repository tool: standard library, git and gh only, and no packaged copy.
 """
@@ -57,10 +63,20 @@ AI_SCAN_HINT = (
     "although the code is fixed, close it on GitHub with the owner's yes."
 )
 
-SUMMARY_ROWS = 1000
+ADDED = "Dependency review"
+ADDED_HINT = (
+    "Dependency review counts the package versions with a known vulnerability that this pull request "
+    "adds. They have no alert yet: look up the versions it changes on https://github.com/advisories."
+)
+WHERE = (
+    "Select an alert number for its rule and place, then fix the cause and push. The links open only "
+    "for people with write access. This page is public, so it says no more."
+)
+
+SUMMARY_LINKS = 500
 # What one model run can finish: a fix and its test for each finding stay below MAX_PATCH_FILES.
 FIX_FINDINGS = 10
-# The findings travel to the fix job in one environment variable, which Linux limits to 128 KiB.
+# What the model can read of the file at once.
 FIX_INPUT_CHARACTERS = 60000
 
 MAX_PATCH_BYTES = 100000
@@ -213,9 +229,11 @@ def expected_categories(api, repository, base, commits):
     return expected
 
 
-def wait_for_codeql(api, repository, refs, expected, *, clock=time.monotonic, sleep=time.sleep):
+def wait_for_codeql(
+    api, repository, refs, expected, *, wait=WAIT_SECONDS, clock=time.monotonic, sleep=time.sleep
+):
     """The analyzed ref, its commit and its results, once every expected category is there."""
-    deadline = clock() + WAIT_SECONDS
+    deadline = clock() + wait
     while True:
         missing = expected
         for ref, commit in refs:
@@ -234,7 +252,7 @@ def wait_for_codeql(api, repository, refs, expected, *, clock=time.monotonic, sl
             missing = min(missing, expected - set(newest), key=len)
         if clock() >= deadline:
             raise NotEvaluated(
-                f"CodeQL did not finish within {WAIT_SECONDS // 60} minutes. "
+                f"CodeQL did not finish within {wait // 60} minutes. "
                 f"Missing: {', '.join(sorted(missing))}. If that language was removed from the "
                 f"CodeQL setup, this ends once {EARLIER_COMMITS} later commits were analyzed."
             )
@@ -316,20 +334,12 @@ def dependency_alerts(api, repository, server):
         advisory = text(field(alert, "security_advisory", "ghsa_id"))
         manifest = text(field(alert, "dependency", "manifest_path"))
         url = numbered(alert, "dependabot", repository, server)
-        item = dependency(level, manifest, package, advisory, url)
-        alerts.append(((manifest, package, advisory), item))
+        alerts.append(((manifest, package, advisory), dependency(level, "Dependabot", url)))
     return alerts
 
 
-def dependency(level, manifest, package, advisory, url):
-    return {
-        "severity": level if level in RANK else "medium",
-        "tool": "Dependabot",
-        "rule": f"{package} {advisory}".strip(),
-        "file": manifest,
-        "line": None,
-        "url": url,
-    }
+def dependency(level, tool, url=None):
+    return {"severity": level if level in RANK else "medium", "tool": tool, "url": url}
 
 
 def dependency_changes(api, env):
@@ -347,23 +357,31 @@ def dependency_changes(api, env):
             advisory = item.get("advisory_ghsa_id")
             if not re.fullmatch(r"GHSA(-\w{4}){3}", text(advisory)):
                 raise NotEvaluated("An advisory of a changed dependency has no identifier.")
-            url = f"{env['GITHUB_SERVER_URL']}/advisories/{advisory}"
-            found[kind][manifest, package, advisory] = dependency(
-                item.get("severity"), manifest, package, advisory, url
-            )
+            found[kind][manifest, package, advisory] = dependency(item.get("severity"), ADDED)
     added, removed = found["added"], found["removed"]
     return [added[key] for key in added if key not in removed], removed.keys() - added.keys()
 
 
-def evaluate(api, env, **timing):
-    """The blocking alerts of the commit under test, most severe first, and notes on the rest."""
+def judged_code_alerts(api, env, **timing):
+    """The open code scanning alerts of the commit under test, and of no other commit."""
     repository, server = env["GITHUB_REPOSITORY"], env["GITHUB_SERVER_URL"]
     refs, base = target(env)
     expected = expected_categories(api, repository, base, {commit for _, commit in refs})
     ref, commit, results = wait_for_codeql(api, repository, refs, expected, **timing)
     found = code_alerts(api, repository, server, ref, results)
     still_the_newest(api, repository, ref, commit, expected)
-    dependencies = dependency_alerts(api, repository, server)
+    return found
+
+
+def worst_first(found):
+    blocking = [item for item in found if item["severity"] in BLOCKING]
+    return sorted(blocking, key=lambda item: RANK[item["severity"]])
+
+
+def evaluate(api, env, **timing):
+    """The blocking alerts of the commit under test, most severe first, and notes on the rest."""
+    found = judged_code_alerts(api, env, **timing)
+    dependencies = dependency_alerts(api, env["GITHUB_REPOSITORY"], env["GITHUB_SERVER_URL"])
     notes = []
     if env["EVENT_NAME"] == "pull_request":
         new, ended = dependency_changes(api, env)
@@ -372,11 +390,11 @@ def evaluate(api, env, **timing):
             count = len(dependencies) - len(kept)
             notes.append(f"Open Dependabot alerts that this pull request fixes: {count}.")
         found, dependencies = found + new, kept
-    found += [item for _, item in dependencies]
-    blocking = [item for item in found if item["severity"] in BLOCKING]
-    if any(item["tool"] == AI_SCAN for item in blocking):
-        notes.append(AI_SCAN_HINT)
-    return sorted(blocking, key=lambda item: RANK[item["severity"]]), notes
+    blocking = worst_first(found + [item for _, item in dependencies])
+    for tool, hint in ((AI_SCAN, AI_SCAN_HINT), (ADDED, ADDED_HINT)):
+        if any(item["tool"] == tool for item in blocking):
+            notes.append(hint)
+    return blocking, notes
 
 
 def markdown(value, limit=300):
@@ -390,47 +408,62 @@ def command(value):
     return str(value).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def place(item):
-    return f"{item['file']}:{item['line']}" if item["line"] else item["file"]
-
-
 def for_the_fix(blocking):
-    """The first findings a source change can fix, as one line of JSON, as many as one run takes."""
-    chosen = []
+    """The first findings a source change can fix, as JSON, as many as one run takes, or nothing."""
+    chosen, content = [], ""
     for item in blocking:
         # Manifests, workflows and the like are refused in a patch; Dependabot updates packages.
-        if item["tool"] == "Dependabot" or not item["file"] or protected(item["file"]):
+        if not item.get("file") or protected(item["file"]):
             continue
-        if len(chosen) == FIX_FINDINGS or len(json.dumps([*chosen, item])) > FIX_INPUT_CHARACTERS:
+        # One field to a line: the model's Read tool can cut a long line.
+        longer = json.dumps([*chosen, item], indent=1)
+        if len(chosen) == FIX_FINDINGS or len(longer) > FIX_INPUT_CHARACTERS:
             break
         chosen.append(item)
-    return json.dumps(chosen) if chosen else ""
+        content = longer
+    return content
 
 
 def fixing(api, env, blocking):
-    """What the summary says about a fix, and the findings for the fix job (or nothing)."""
+    """What the summary says about a fix, and whether the fix job has something to do."""
     if env.get("FIXING") == "no-key":
         return (
             "No fix is proposed: add the Actions secret ANTHROPIC_API_KEY, and Claude Code "
-            "proposes one as a draft pull request."
-        ), ""
+            "proposes one as a draft pull request, which is public."
+        ), False
     if env.get("FIXING") != "on":
-        return "This run proposes no fix.", ""
+        return "This run proposes no fix.", False
     findings = for_the_fix(blocking)
     if not findings:
-        return "No fix is proposed: none of these is fixed by a change to the source.", ""
+        return "No fix is proposed: none of these is fixed by a change to the source.", False
     branch = f"security-fix/{(env.get('HEAD_SHA') or env['GITHUB_SHA'])[:12]}-"
     try:
         tried = api(f"repos/{env['GITHUB_REPOSITORY']}/git/matching-refs/heads/{branch}")
     except NotEvaluated as error:
-        return f"No fix is proposed. {markdown(error)}", ""
+        return f"No fix is proposed. {markdown(error)}", False
     if tried:
-        return "No fix is proposed: this commit has a security-fix/ branch already.", ""
+        return "No fix is proposed: this commit has a security-fix/ branch already.", False
     count = len(json.loads(findings))
     return (
         f"Claude Code now tries to fix {count} of these {len(blocking)}, the most severe that a "
-        "change to the source can fix. A person reviews the result."
-    ), findings
+        "change to the source can fix. The proposal is public, and a person reviews it."
+    ), True
+
+
+def write_findings(env, output, api=github, **timing):
+    """The exit code of the fix job's own reading: the gate's checks, and nothing printed of it."""
+    try:
+        # The gate has waited for CodeQL already.
+        found = judged_code_alerts(api, env, wait=0, **timing)
+    except NotEvaluated as error:
+        print(f"::error::The findings could not be read: {command(error)}")
+        return NOT_EVALUATED
+    findings = for_the_fix(worst_first(found))
+    if not findings:
+        print("::error::The gate's findings are closed by now, so there is nothing to fix.")
+        return BLOCKED
+    output.write_text(findings + "\n", encoding="utf-8", newline="\n")
+    return PASSED
 
 
 def summary(title, lines):
@@ -442,36 +475,39 @@ def summary(title, lines):
 
 
 def check(env, api=github, **timing):
-    """The exit code, the summary and the findings for the fix job."""
+    """The exit code, the summary and whether the fix job has something to do."""
     try:
         blocking, notes = evaluate(api, env, **timing)
     except NotEvaluated as error:
         print(f"::error::Security gate not evaluated: {command(error)}")
-        return NOT_EVALUATED, summary("not evaluated", [markdown(error, 600)]), ""
+        return NOT_EVALUATED, summary("not evaluated", [markdown(error, 600)]), False
     if not blocking:
         print("No open critical, high or medium alert.")
-        return PASSED, summary("passed", ["No open critical, high or medium alert.", *notes]), ""
+        return PASSED, summary("passed", ["No open critical, high or medium alert.", *notes]), False
+    counts = Counter(item["severity"] for item in blocking)
+    total = ", ".join(f"{counts[level]} {level}" for level in BLOCKING if counts[level]) + "."
+    print(f"::error::Security gate blocked: {total}")
+    groups = {}
     for item in blocking:
-        found = f"{item['severity']}: {item['rule']} in {place(item)} {item['url']}"
-        print(f"::error::{command(found)}")
-    message, findings = fixing(api, env, blocking)
-    rows = [
-        f"| {item['severity']} | {markdown(item['rule'])} | {markdown(place(item))} "
-        f"| [{markdown(item['tool'])}]({item['url']}) |"
-        for item in blocking[:SUMMARY_ROWS]
-    ]
-    if len(blocking) > SUMMARY_ROWS:
-        rows += ["", f"{len(blocking) - SUMMARY_ROWS} more are not listed."]
-    counts = [(level, sum(item["severity"] == level for item in blocking)) for level in BLOCKING]
+        groups.setdefault((item["severity"], item["tool"]), []).append(item["url"])
+    rows = []
+    for (level, tool), urls in groups.items():
+        known = [url for url in urls if url]
+        print(command(f"{level}, {tool}: {len(urls)} {' '.join(known)}".rstrip()))
+        links = [f"[{url.rpartition('/')[2]}]({url})" for url in known[:SUMMARY_LINKS]]
+        if len(known) > SUMMARY_LINKS:
+            links.append(f"{len(known) - SUMMARY_LINKS} more")
+        rows.append(f"| {level} | {markdown(tool)} | {len(urls)} | {', '.join(links)} |")
+    message, fix = fixing(api, env, blocking)
     lines = [
-        ", ".join(f"{count} {level}" for level, count in counts if count) + ".",
+        total,
         "",
-        "| Severity | Rule | Place | Alert |",
+        "| Severity | Tool | Open | Alerts |",
         "| --- | --- | --- | --- |",
         *rows,
-        *(line for note in [*notes, message] for line in ("", note)),
+        *(line for note in [WHERE, *notes, message] for line in ("", note)),
     ]
-    return BLOCKED, summary("blocked", lines), findings
+    return BLOCKED, summary("blocked", lines), fix
 
 
 def protected(path):
@@ -499,7 +535,11 @@ def gains(pattern, removed, added):
 
 
 def patch_problems(entries, diff):
-    """Why a staged patch is refused: entries are (old mode, new mode, status, path)."""
+    """
+    Why a staged patch is refused: entries are (old mode, new mode, status, path).
+
+    The reasons are public and a refused patch is not, so they name no file.
+    """
     if not entries:
         return ["It changes nothing."]
     problems = []
@@ -507,11 +547,11 @@ def patch_problems(entries, diff):
         problems.append(f"It changes more than {MAX_PATCH_FILES} files.")
     for old, new, status, path in entries:
         if status == "D":
-            problems.append(f"It deletes {path}.")
+            problems.append("It deletes a file.")
         elif new not in FILE_MODES or old not in (*FILE_MODES, "000000"):
-            problems.append(f"It changes a link or a submodule: {path}.")
+            problems.append("It changes a link or a submodule.")
         if protected(path):
-            problems.append(f"It changes a protected file: {path}.")
+            problems.append("It changes a protected file.")
     for part in re.split(r"(?m)^diff --git ", diff)[1:]:
         removed, added = changed_lines(part)
         if gains(SILENCED, removed, added):
@@ -562,14 +602,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("check")
+    findings = commands.add_parser("findings")
+    findings.add_argument("--output", required=True, type=Path)
     patch = commands.add_parser("check-patch")
     patch.add_argument("--patch", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.action == "check":
-        code, report, findings = check(os.environ)
+        code, report, fix = check(os.environ)
         append("GITHUB_STEP_SUMMARY", report)
-        append("GITHUB_OUTPUT", f"findings={findings}\n")
+        append("GITHUB_OUTPUT", f"fix={str(fix).lower()}\n")
         return code
+    if args.action == "findings":
+        return write_findings(os.environ, args.output)
     problems = check_patch(args.patch, Path.cwd())
     for problem in problems:
         print(f"::error::The proposed fix is refused. {command(problem)}")

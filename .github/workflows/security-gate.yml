@@ -4,6 +4,10 @@ name: Security gate
 # while that cannot be read (.github/scripts/security_gate.py). Then, with the ANTHROPIC_API_KEY
 # secret, Claude Code proposes a fix as a draft pull request. docs/github-actions.md describes it.
 #
+# Logs, summaries, annotations, outputs and artifacts of this repository are public, and its open
+# alerts are not: a run publishes counts and alert numbers, and no detail of an alert. Only the
+# proposed fix shows what it is about.
+#
 # CodeQL's default setup analyzes pull requests into main only, so the gate runs for those. A fix
 # that is proposed for another branch is judged on that branch's own pull request into main.
 on:
@@ -40,8 +44,8 @@ jobs:
       security-events: read
       vulnerability-alerts: read
     outputs:
-      # The findings as JSON, only when this run proposes a fix for them.
-      findings: ${{ steps.gate.outputs.findings }}
+      # true when this run proposes a fix. GitHub prints outputs, so the findings are not in one.
+      fix: ${{ steps.gate.outputs.fix }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -62,46 +66,66 @@ jobs:
             || secrets.ANTHROPIC_API_KEY != '' && 'on' || 'no-key' }}
         run: python3 .github/scripts/security_gate.py check
 
-  # The model reads code and findings that others wrote, so this job can only read the repository,
-  # and all it leaves behind is a patch.
+  # The model reads code and findings that others wrote, so this job can only read the repository and
+  # its alerts, the model gets no token, and all the job leaves behind is a patch.
   propose-fix:
     name: Propose a fix with Claude Code
     needs: gate
-    # No findings are handed over when the gate could not be evaluated or has no key.
+    # There is nothing to fix when the gate could not be evaluated or has no key.
     if: >-
-      !cancelled() && needs.gate.result == 'failure' && needs.gate.outputs.findings != '' &&
+      !cancelled() && needs.gate.result == 'failure' && needs.gate.outputs.fix == 'true' &&
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+      security-events: read
     outputs:
       stopped-early: ${{ steps.fix.outcome == 'failure' }}
     steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          path: tool
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      # The gate's script reads the alerts of the gate's commit again, with the gate's checks, into a
+      # file and not into the log. No other step gets this token.
+      - name: Read the findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_BRANCH: ${{ github.base_ref || github.event.repository.default_branch }}
+        run: |
+          mv tool "$RUNNER_TEMP/security-gate-tool"
+          mkdir "$RUNNER_TEMP/security-gate"
+          python3 "$RUNNER_TEMP/security-gate-tool/.github/scripts/security_gate.py" findings --output "$RUNNER_TEMP/security-gate/findings.json"
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       # The model may edit the checkout only. git's own files move out of it, so no edit can change
       # what git runs when the patch is written.
-      - name: Hand over the findings and put git's files out of reach
-        env:
-          FINDINGS: ${{ needs.gate.outputs.findings }}
-        run: |
-          mkdir "$RUNNER_TEMP/security-gate"
-          printf '%s\n' "$FINDINGS" > "$RUNNER_TEMP/security-gate/findings.json"
-          mv .git "$RUNNER_TEMP/security-gate.git"
+      - name: Put git's files out of reach
+        run: mv .git "$RUNNER_TEMP/security-gate.git"
       # The base action: it runs on a push too, and needs no GitHub token. No setting, MCP server,
       # hook or instruction file of the checkout is loaded, and only files in it can be edited.
       # At its turn or time limit the action fails; what was edited until then is still a patch.
+      # Its log hides what the model reads and writes, unless show_full_output or ACTIONS_STEP_DEBUG
+      # is true. Its execution file holds all of that: it stays on the runner, so never upload it.
       - name: Fix the findings
         id: fix
         continue-on-error: true
         timeout-minutes: 25
         uses: anthropics/claude-code-action/base-action@d535f5172dec02b204866b393d6b20b9b2aaf98d # v1
+        env:
+          ACTIONS_STEP_DEBUG: 'false'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          show_full_output: 'false'
           prompt: |
             Fix security findings in this repository with the smallest safe changes.
 
@@ -144,17 +168,25 @@ jobs:
             --allowedTools "Edit(./**)"
             --disallowedTools "mcp__*"
             --add-dir ${{ runner.temp }}/security-gate
+      # git add warns about line endings with the name of the file.
       - name: Write the patch
         run: |
           git() { command git --git-dir="$RUNNER_TEMP/security-gate.git" --work-tree=. "$@"; }
-          git add --all
+          git add --all 2> /dev/null
           git diff --cached --binary --full-index --no-renames --no-ext-diff --no-textconv HEAD > "$RUNNER_TEMP/security-fix.patch"
+      # An artifact is public, so a patch that is refused ends here. The next job checks it again,
+      # because the model worked in this one.
+      - name: Check the patch before it is public
+        run: |
+          export GIT_DIR="$RUNNER_TEMP/security-gate.git" GIT_WORK_TREE="$PWD"
+          git read-tree HEAD
+          python3 "$RUNNER_TEMP/security-gate-tool/.github/scripts/security_gate.py" check-patch --patch "$RUNNER_TEMP/security-fix.patch"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: security-fix-patch
           path: ${{ runner.temp }}/security-fix.patch
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   # Writes to the repository, and so has no model and no key. The patch is data here: the script that
   # judges it comes from a checkout of its own, as the gate's does, and the model never saw it.
@@ -203,7 +235,7 @@ jobs:
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "$title"
           git -c credential.helper= -c credential.helper='!gh auth git-credential' \
             push --quiet "$repository.git" "HEAD:refs/heads/$branch"
-          body="Claude Code proposes this change for the findings that the [Security gate]($repository/actions/runs/$GITHUB_RUN_ID) lists for $COMMIT. No test has run on it.
+          body="Claude Code proposes this change for open security alerts that the [Security gate]($repository/actions/runs/$GITHUB_RUN_ID) counts on $COMMIT. No test has run on it.
 
           Read the change, then select **Approve workflows to run**: checks of a pull request that a workflow opened wait for a person. The Security gate judges the fix on its pull request into main."
           if [ "$STOPPED_EARLY" = true ]; then

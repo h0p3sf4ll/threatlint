@@ -87,6 +87,17 @@ On a pull request, an open Dependabot alert does not block when the pull request
 vulnerable version, and a vulnerable package that the pull request adds does block. Every other open
 Dependabot alert of `main` still blocks, so fix all of them in one pull request.
 
+**What the run shows.** The repository is public, and so are the logs, summaries, annotations and
+artifacts of its runs. GitHub shows open code scanning and Dependabot alerts only to people with
+write access. The gate therefore publishes how many alerts are open by severity and tool, and their
+numbers with links. The links open only for people with write access. It never publishes the rule,
+file, line, message or package of an alert. A vulnerable package that a pull request adds has no
+alert number yet, so the gate gives only the count.
+
+Two other checks do show places. GitHub marks a new code scanning alert on the changed lines of the
+pull request that adds it, for everyone who can read the pull request. **Semgrep source scan** keeps
+its results as a public artifact.
+
 **Not evaluated is not a pass.** The gate also fails in these cases:
 
 - GitHub refuses or garbles an answer, a CodeQL analysis ended with an error, or CodeQL did not
@@ -107,26 +118,49 @@ Dependabot alert of `main` still blocks, so fix all of them in one pull request.
 - Alerts of other code scanning tools count when they are there, but the gate does not wait for them.
 
 **Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With
-it, a gate that found something hands findings to Claude Code once per commit: the 10 most severe
+it, a gate that found something starts Claude Code once per commit, on the 10 most severe findings
 that a change to the source can fix. It then opens a **draft** pull request against the branch that
 was tested, from a branch named `security-fix/<commit>-<run>`. Nothing is merged.
 `THREATLINT_SCAN_MODEL` sets the model. While alerts stay open, every new commit starts another paid
 run, also when an earlier proposal still waits for its review. The same secret also turns on the
 [automatic model reviews](#included-workflows), which cost money on every run.
 
-- The job with the model can read the repository and edit its own copy. It has no shell and no
-  GitHub token, and leaves only a patch.
+- **The proposal is public.** The branch and the draft pull request show the code that is wrong and
+  how to fix it, before the fix is merged. The patch is also a public artifact for one day.
+- The job with the model reads the alerts itself, for the commit that the gate judged, and prints
+  none of them. The model gets the findings as a file. It can read the repository and edit its own
+  copy, and has no shell and no GitHub token. All the job leaves is a patch.
+- The log of the model's step hides what the model reads and writes, also when debug logging is on. An
+  error that Claude Code reports is shown.
 - When Claude Code stops at its turn or time limit, the pull request holds what it had changed and
   says so.
-- A second job, without model or key, refuses the patch when it is empty or too large, deletes a
-  file, removes or skips a test, silences a scanner, or touches `.github/`, `.claude/`, an
-  instruction file, an agent, skill or command, a package manifest, a lockfile, `conftest.py` or
-  another test configuration, a git file or a link. Otherwise it opens the pull request. It knows
-  the usual ways to skip a test, not all of them, so read what the patch changes in tests.
+- A script refuses the patch when it is empty or too large, deletes a file, removes or skips a test,
+  silences a scanner, or touches `.github/`, `.claude/`, an instruction file, an agent, skill or
+  command, a package manifest, a lockfile, `conftest.py` or another test configuration, a git file or
+  a link. It knows the usual ways to skip a test, not all of them, so read what the patch changes in
+  tests.
+- The script runs before the patch becomes an artifact, so a refused patch is not published, and the
+  reason names no file. A second job, without model or key, checks the patch again and opens the pull
+  request.
 - To let it do that, turn on **Settings → Actions → General → Allow GitHub Actions to create and
   approve pull requests**. While that is off, the run's summary links to the branch instead.
 - Checks of a pull request that a workflow opened wait for a person: read the change, then select
   **Approve workflows to run**. The gate then judges the fix like any other change.
+
+**Fix a sensitive finding privately.** Use this when nobody should see the problem before the fix is
+out:
+
+1. Leave the `ANTHROPIC_API_KEY` secret out, or delete it before the next commit reaches the gate.
+   Every commit with an open alert starts a public proposal while the secret exists.
+2. On GitHub, open **Security → Advisories** and create a draft security advisory. Only its
+   collaborators and the repository's administrators can read it.
+3. In the advisory, start a temporary private fork and fix the problem there. GitHub runs no
+   workflows in that fork, so run the tests on your own computer.
+4. Merge the fix from the advisory. The change is public from then on, and the gate judges it on
+   `main`.
+
+To let other people report a problem without a public issue, turn on **Private vulnerability
+reporting** in the repository's security settings.
 
 **AI Scan alerts.** A push starts no AI Scan, and GitHub closes such an alert by itself only when
 the line it names changes. After the fix, start an AI Scan on `main`. If the alert stays open
