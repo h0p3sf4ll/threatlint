@@ -11,6 +11,7 @@
  * every list, read, stop and post finds only the jobs of the scope shown now.
  */
 
+const { constants } = require('node:buffer');
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('../atomic-file.cjs');
 const fs = require('node:fs');
@@ -46,6 +47,9 @@ const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
 // The final statuses. A job found in any other one on reload was cut short by a restart.
 const TERMINAL = ['done', 'error', 'cancelled'];
+const NO_ROOM = `The saved list of imports has no room for the findings of this report. Split the report, or try again when older imports have left the list, which keeps the last ${MAX_JOBS}.`;
+const ONLY_IN_REPORT =
+  'The saved list of imports has no room for these findings: they are only in the report.';
 // Posting needs a finished report, so a stopped import has never written to a tracker.
 const STOPPED = 'Stopped before triage finished. Nothing was posted.';
 // job.upload's reason (after "Not uploaded: ") when a stop arrived while the finished report was saved.
@@ -198,6 +202,7 @@ function createScanImports({
   integrations = {},
   manualWrites,
   work = OWN_WORK,
+  indexLimit = constants.MAX_STRING_LENGTH,
 }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
   const jobs = new Map();
@@ -247,9 +252,10 @@ function createScanImports({
 
   function persist() {
     if (!index) return;
-    writeFileAtomic(index, JSON.stringify([...jobs.values()], null, 2), {
-      ifModeRefused: 'continue',
-    });
+    const text = JSON.stringify([...jobs.values()], null, 2); // a RangeError when it is too long for one text
+    // Neither could a file with more bytes be read again, and an unreadable index starts empty.
+    if (Buffer.byteLength(text) > indexLimit) throw new RangeError('Invalid string length');
+    writeFileAtomic(index, text, { ifModeRefused: 'continue' });
   }
 
   /**
@@ -279,7 +285,19 @@ function createScanImports({
 
   function update(job, changes) {
     Object.assign(job, changes, { updatedAt: Date.now() });
-    persist();
+    try {
+      persist();
+    } catch (error) {
+      // Too long for one JSON text: with these findings in it, no later save of any import could work either.
+      // After any other failure they stay, and the next save writes them.
+      if (!(error instanceof RangeError)) throw error;
+      const listed = job.findings.length > 0;
+      job.findings = [];
+      // A finished import has its report, and an upload or a post may have changed its record: it stays finished.
+      if (job.status !== 'done' || !listed) throw new Error(NO_ROOM, { cause: error });
+      job.warning = [job.warning, ONLY_IN_REPORT].filter(Boolean).join(' ');
+      persist();
+    }
     const event = {
       type: 'scan_import_update',
       id: job.id,
@@ -588,7 +606,13 @@ function createScanImports({
     // The limit counts one scope at a time: a full organization never pushes out own imports.
     const kept = [...jobs.values()].filter(item => sameScope(item.organization, context));
     for (const old of kept.slice(0, -MAX_JOBS)) jobs.delete(old.id);
-    persist();
+    try {
+      persist();
+    } catch (error) {
+      jobs.delete(id); // refused, so nothing would run it
+      if (error instanceof RangeError) fail(NO_ROOM, 413);
+      throw error;
+    }
     // The caller's answer describes the job as accepted; the background run starts mutating `job` immediately.
     const accepted = { id: job.id, status: job.status };
     // Independent uploads may overlap. Supporting evidence and session keys remain only in this closure; admission is bounded.

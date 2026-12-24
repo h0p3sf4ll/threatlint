@@ -21,11 +21,11 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
-from threatlint.kernel.zip_parts import PartTooLarge, elements, read_part
+from threatlint.kernel.zip_parts import PartTooLarge, elements, open_archive, read_part
 
 MAX_FILES = 20
 MAX_FILE = 10 * 1024 * 1024
@@ -35,6 +35,9 @@ MAX_IMAGE = 5 * 1024 * 1024
 DOCUMENT_CHARS = 60_000
 TOTAL_CHARS = 200_000
 MAX_ARCHIVE = 64 * 1024 * 1024
+# Characters of all draw.io pages, or of all Threat Dragon diagrams, together: each flow repeats the labels of both its
+# ends. A model reads the first DOCUMENT_CHARS of them.
+MAX_DIAGRAM_TEXT = 16 * 1024 * 1024
 
 IMAGE_TYPES = {
     ".png": "image/png",
@@ -104,11 +107,27 @@ class Bundle:
 
 def _clean(text: str | None) -> str:
     text = re.sub(r"<br\s*/?>", " ", text or "", flags=re.I)
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text).replace("&nbsp;", " ")).strip()
+    # An open '<' matches to the end of the text and stays: a search again from each later '<' takes quadratic time.
+    text = re.sub(r"<[^>]*(>|\Z)", lambda tag: " " if tag[1] else tag[0], text)
+    return re.sub(r"\s+", " ", text.replace("&nbsp;", " ")).strip()
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
+def _without_scripts(html: str) -> str:
+    """A web page without its scripts and styles. One that never ends stays, and its end is searched for only once."""
+    ends = {name: re.compile(f"</{name}>", re.I | re.A) for name in ("script", "style")}
+    start = re.compile("<(script|style)", re.I | re.A)
+    kept, at = [], 0
+    tag = start.search(html)
+    while tag:
+        name, after = tag[1].lower(), tag.end()
+        if name in ends:
+            if end := ends[name].search(html, after):
+                kept.append(html[at : tag.start()])
+                at = after = end.end()
+            else:
+                del ends[name]
+        tag = start.search(html, after)
+    return " ".join([*kept, html[at:]])
 
 
 def _xml(text: str, name: str) -> ET.Element:
@@ -132,7 +151,7 @@ def _xml(text: str, name: str) -> ET.Element:
 def _drawio_pages(root: ET.Element, name: str) -> Iterator[tuple[str, ET.Element]]:
     """draw.io pages are plain XML or base64(deflateRaw(encodeURIComponent(xml))). They are read one at a time,
     and all compressed pages together have the inflated size an Office document may have."""
-    if _local(root.tag) == "mxGraphModel":
+    if root.tag == "mxGraphModel":
         yield "Page 1", root
         return
     left = MAX_ARCHIVE
@@ -151,10 +170,26 @@ def _drawio_pages(root: ET.Element, name: str) -> Iterator[tuple[str, ET.Element
             yield diagram.get("name") or f"Page {index}", model
 
 
-def _drawio_page(title: str, model: ET.Element) -> str:
+def _lines_within(limit: int, name: str) -> Callable[[str], str]:
+    """Passes on each line of one diagram file, until they are too much text."""
+    size = 0
+
+    def kept(line: str) -> str:
+        nonlocal size
+        size += len(line)
+        if size > limit:
+            raise DesignInputError(
+                f"{name}: the labels of the diagram, repeated for each flow, go beyond the size limit"
+            )
+        return line
+
+    return kept
+
+
+def _drawio_page(title: str, model: ET.Element, kept: Callable[[str], str]) -> str:
     cells: dict[str, dict] = {}
     for node in model.iter():
-        tag = _local(node.tag)
+        tag = node.tag
         if tag == "mxCell" or (tag in ("object", "UserObject") and node.get("id")):
             inner = (
                 node
@@ -179,19 +214,24 @@ def _drawio_page(title: str, model: ET.Element) -> str:
         if cell["id"] in parents
         or re.search(r"swimlane|group|container=1|boundary", cell.get("style", ""), re.I)
     ]
+    boundary_ids = {cell["id"] for cell in boundaries}
     components = [
-        f"- {cell['label']}"
-        + (
-            f" (in {cells[cell['parent']]['label']})"
-            if cells.get(cell.get("parent"), {}).get("label")
-            else ""
+        kept(
+            f"- {cell['label']}"
+            + (
+                f" (in {cells[cell['parent']]['label']})"
+                if cells.get(cell.get("parent"), {}).get("label")
+                else ""
+            )
         )
         for cell in vertices
-        if cell not in boundaries
+        if cell["id"] not in boundary_ids
     ]
     flows = [
-        f"- {label(cell.get('source'))} → {label(cell.get('target'))}"
-        + (f": {cell['label']}" if cell["label"] else "")
+        kept(
+            f"- {label(cell.get('source'))} → {label(cell.get('target'))}"
+            + (f": {cell['label']}" if cell["label"] else "")
+        )
         for cell in cells.values()
         if cell.get("edge") == "1"
     ]
@@ -215,7 +255,7 @@ def _is_threat_dragon(value) -> bool:
     )
 
 
-def _threat_dragon(model: dict) -> str:
+def _threat_dragon(model: dict, kept: Callable[[str], str]) -> str:
     summary = model.get("summary") or {}
     lines = [
         f"Model: {summary.get('title') or 'untitled'}"
@@ -224,11 +264,16 @@ def _threat_dragon(model: dict) -> str:
     for diagram in model["detail"].get("diagrams") or []:
         cells = diagram.get("cells") or (diagram.get("diagramJson") or {}).get("cells") or []
         by_id = {cell.get("id"): cell for cell in cells}
-        name = lambda cell: _clean(
-            (cell.get("data") or {}).get("name")
-            or ((cell.get("attrs") or {}).get("text") or {}).get("text")
-            or cell.get("id")
-        )
+        unknown = {"id": "?"}
+        names = {
+            id(cell): _clean(
+                (cell.get("data") or {}).get("name")
+                or ((cell.get("attrs") or {}).get("text") or {}).get("text")
+                or cell.get("id")
+            )
+            for cell in [*cells, unknown]
+        }
+        name = lambda cell: names[id(cell)]
         kind = lambda cell: re.sub(
             r"^tm\.",
             "",
@@ -237,9 +282,7 @@ def _threat_dragon(model: dict) -> str:
             ),
         )
         endpoint = lambda end: name(
-            by_id.get(end.get("cell") or end.get("id"))
-            if isinstance(end, dict)
-            else by_id.get(end) or {"id": "?"}
+            by_id.get(end.get("cell") or end.get("id") if isinstance(end, dict) else end) or unknown
         )
         lines.append(
             f"\nDiagram: {diagram.get('title') or diagram.get('diagramType') or 'untitled'}"
@@ -247,8 +290,10 @@ def _threat_dragon(model: dict) -> str:
         for cell in cells:
             if re.search("flow", kind(cell), re.I):
                 lines.append(
-                    f"- Flow: {endpoint(cell.get('source') or {})} → {endpoint(cell.get('target') or {})}"
-                    + (f" ({name(cell)})" if name(cell) != cell.get("id") else "")
+                    kept(
+                        f"- Flow: {endpoint(cell.get('source') or {})} → {endpoint(cell.get('target') or {})}"
+                        + (f" ({name(cell)})" if name(cell) != cell.get("id") else "")
+                    )
                 )
             else:
                 lines.append(f"- {kind(cell) or 'element'}: {name(cell)}")
@@ -319,7 +364,7 @@ def _labels(root: ET.Element, tags: tuple[str, ...]) -> list[str]:
         dict.fromkeys(
             _clean(node.text)
             for node in root.iter()
-            if _local(node.tag) in tags and (node.text or "").strip()
+            if node.tag in tags and (node.text or "").strip()
         )
     )
 
@@ -332,7 +377,7 @@ def _paragraph_texts(
 ) -> list[list[str]]:
     """The text of each paragraph, without that of the ones inside it, such as a text box's: they follow as their
     own, so each text is read once however deep they nest. at is the paragraph that holds node, or -1."""
-    name = _local(node.tag)
+    name = node.tag
     if name == paragraph:
         at = len(texts)
         texts.append([])
@@ -346,7 +391,7 @@ def _paragraph_texts(
 def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]) -> list[str]:
     """Text of each matching part (slides, pages, the document body), paragraph by paragraph."""
     try:
-        archive = zipfile.ZipFile(path)
+        archive = open_archive(path)
     except zipfile.BadZipFile as exc:
         raise DesignInputError(f"{path.name}: not a valid Office file") from exc
     with archive:
@@ -435,10 +480,11 @@ def extract(path: Path) -> Document | Image:
     head = text.lstrip()
     if ext == ".drawio" or head.startswith(("<mxfile", "<mxGraphModel")):
         pages = _drawio_pages(_xml(text, name), name)
+        kept = _lines_within(MAX_DIAGRAM_TEXT, name)
         return Document(
             name,
             "draw.io diagram",
-            "\n\n".join(_drawio_page(*page) for page in pages)
+            "\n\n".join(_drawio_page(*page, kept) for page in pages)
             or "The diagram has no labelled shapes.",
         )
     if ext == ".svg" or head.startswith("<svg"):
@@ -473,15 +519,14 @@ def extract(path: Path) -> Document | Image:
         if isinstance(value, dict) and (value.get("openapi") or value.get("swagger")):
             return Document(name, "OpenAPI specification", _openapi(value))
         if _is_threat_dragon(value):
-            return Document(name, "OWASP Threat Dragon model", _threat_dragon(value))
+            kept = _lines_within(MAX_DIAGRAM_TEXT, name)
+            return Document(name, "OWASP Threat Dragon model", _threat_dragon(value, kept))
         if value is not None:
             return Document(name, "JSON", text)
     if re.search(r"^\s*(openapi|swagger|asyncapi)\s*:", text[:2000], re.M):
         return Document(name, "API specification (YAML)", text)
     if ext in (".html", ".htm"):
-        return Document(
-            name, "Web page", _clean(re.sub(r"<(script|style)[\s\S]*?</\1>", " ", text, flags=re.I))
-        )
+        return Document(name, "Web page", _clean(_without_scripts(text)))
     return Document(
         name, TEXT_KINDS.get(ext) or (f"Source or text ({ext})" if ext else "Text"), text
     )

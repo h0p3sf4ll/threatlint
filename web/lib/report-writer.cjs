@@ -150,7 +150,19 @@ function createReportWriter(
     session.reports.push(report);
     session.reports.sort((a, b) => a.timestamp - b.timestamp);
     session.updatedAt = Date.now();
-    store.save();
+    try {
+      store.save();
+    } catch (error) {
+      // Too long for one JSON text: with this report in it, no later save of any session could work either.
+      // After any other failure the report stays, and the next save writes it.
+      if (!(error instanceof RangeError)) throw error;
+      session.reports = session.reports.filter(item => item !== report);
+      for (const file of [mdPath, pdfPath]) fs.rmSync(file, { force: true });
+      throw new Error(
+        'The saved history has no room for this report. Delete reports you no longer need, then try again.',
+        { cause: error },
+      );
+    }
     return report;
   }
 

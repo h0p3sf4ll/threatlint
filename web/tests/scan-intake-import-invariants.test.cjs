@@ -13,6 +13,8 @@ process.env.THREATLINT_HOME = path.join(SANDBOX, 'home');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const scan = require('../lib/scan-import.cjs');
+const { detect, extract } = require('../lib/scan-import/intake.cjs');
+const { parseAbapXlsx } = require('../lib/scan-import/parse-code-findings.cjs');
 const { scanImportBodyParsers } = require('../lib/routes/scan-import.cjs');
 const { parseReport } = require('../lib/reports.cjs');
 const { makeZip } = require('./helpers/zip-fixture.cjs');
@@ -306,6 +308,168 @@ describe('Feature: OWASP ABAP and SARIF intake', () => {
       /The worksheet holds too much text/,
     );
   });
+
+  it('Scenario: Given more rows with text than a full report can have, when it is read, then it is refused', async () => {
+    const rows = count => '<row/><row><c r="B2" t="s"><v>0</v></c></row>'.repeat(count);
+    const read = await scan.readReport(xlsx([ABAP_HEADER], rows(49_999)));
+    assert.equal(read.document.length, 99_999);
+    await assert.rejects(
+      scan.readReport(xlsx([ABAP_HEADER], rows(50_000))),
+      /The worksheet holds too many rows/,
+    );
+  });
+
+  it('Scenario: Given a very long file path or one with a control character, when the report is read, then it is refused, not cut', async () => {
+    const report = file => xlsx([ABAP_HEADER, ['Low', 'Custom check', file, '9'.repeat(400), 'x']]);
+    const longest = 'p'.repeat(4096);
+    const { findings } = await scan.parseScanReport(report(longest));
+    assert.deepEqual([findings[0].tuning.path, findings[0].tuning.line], [longest, undefined]);
+    for (const file of [`${longest}p`, 'a\u0001.abap'])
+      await assert.rejects(
+        scan.readReport(report(file)),
+        /more than 4096 characters or a control character/,
+      );
+  });
+
+  it('Scenario: Given a title with 200,000 opening brackets, when the report is parsed, then only its tags are removed, in linear time', async () => {
+    const open = '<'.repeat(200_000);
+    const workbook = xlsx([ABAP_HEADER, ['Low', `A <b>long</b> title ${open}`, 'a.abap', '1', '']]);
+    const started = performance.now();
+    const { findings } = await scan.parseScanReport(workbook);
+    assert.ok(performance.now() - started < 5000);
+    assert.equal(findings[0].title, `A long title ${open}`.slice(0, 200));
+  });
+
+  it('Scenario: Given findings that together take more bytes as JSON than the limit, when they are parsed, then the report is refused', () => {
+    const row = ['Low', '\u4e2d\u0001', 'a.abap', '1', '"'];
+    const { findings } = parseAbapXlsx([ABAP_HEADER, row]);
+    const size = Buffer.byteLength(JSON.stringify(findings[0]));
+    assert.equal(parseAbapXlsx([ABAP_HEADER, row, row], undefined, 2 * size).findings.length, 2);
+    assert.throws(
+      () => parseAbapXlsx([ABAP_HEADER, row, row], undefined, 2 * size - 1),
+      /hold too much text to save/,
+    );
+  });
+
+  it('Scenario: Given a rule with long texts and many results, when the SARIF is parsed, then they are cleaned once, and every result has the same text as before', async () => {
+    const text = 'word <b>x</b> '.repeat(70_000);
+    const clean = 'word x '.repeat(70_000).trimEnd();
+    const cut = (value, limit = 3000) =>
+      `${value.slice(0, limit)}\n… [${value.length - limit} characters truncated]`;
+    const report = JSON.parse(sarif('Datadog SAIST', Array(150).fill(result('<i>Found</i>'))));
+    Object.assign(report.runs[0].tool.driver.rules[0], {
+      shortDescription: { text },
+      fullDescription: { text },
+      help: { text },
+    });
+    const started = performance.now();
+    const { findings } = await scan.parseScanReport(Buffer.from(JSON.stringify(report)));
+    assert.ok(performance.now() - started < 5000);
+    assert.equal(findings.length, 150);
+    for (const finding of [findings[0], findings.at(-1)]) {
+      assert.equal(finding.title, clean.slice(0, 200));
+      assert.equal(finding.description, cut(`Found \n${clean}`));
+      assert.equal(finding.remediation, cut(clean));
+    }
+  });
+
+  const TICKET = { id: 'T-1', rule: 'r', title: '\u4e2d', description: '"', severity: 'LOW' };
+  const tickets = detect(JSON.stringify({ threatlintFindings: [TICKET, TICKET] }));
+  const twoResults = detect(sarif('Snyk Code', [result('\u4e2d'), result('"')]).toString());
+  // The report writes each path:line of a finding twice.
+  for (const [name, detected, paths] of [
+    ['tickets', tickets, 0],
+    ['SARIF results with a location', twoResults, 2 * 'a.abap'.length],
+  ])
+    it(`Scenario: Given ${name} that take more bytes in the saved report than the limit, when they are parsed, then the report is refused`, () => {
+      // What the report itself writes about a finding counts too: 2 KB each.
+      const size = extract(detected)
+        .findings.map(({ id: _id, ...finding }) => finding)
+        .reduce(
+          (sum, finding) => sum + 2048 + paths + Buffer.byteLength(JSON.stringify(finding)),
+          0,
+        );
+      assert.equal(extract(detected, size).findings.length, 2);
+      assert.throws(() => extract(detected, size - 1), /hold too much text to save/);
+    });
+
+  const read = () => assert.fail('The entry after the limit was read');
+  const UNREAD = Object.defineProperties(
+    {},
+    Object.fromEntries(
+      ['id', 'ruleId', 'VulnerabilityID', 'extra', 'key', 'vuln_id_from_tool'].map(name => [
+        name,
+        { get: read, enumerable: true },
+      ]),
+    ),
+  );
+  for (const [source, document] of [
+    ['trivy', { Results: [{ Vulnerabilities: [{}, UNREAD] }] }],
+    ['semgrep', { results: [{}, UNREAD] }],
+    ['tickets', { threatlintFindings: [{}, UNREAD] }],
+    ['sarif', { runs: [{ results: [{}, UNREAD] }] }],
+    ['mobsf', { secrets: ['', UNREAD] }],
+    ['invicti', { Issues: [{ Severity: 'Low', Url: '/' }, UNREAD] }],
+    [
+      'defectdojo',
+      {
+        count: 2,
+        results: [
+          { id: 1, title: '', severity: '', false_p: false },
+          Object.create(UNREAD, { id: { value: 2 } }),
+        ],
+      },
+    ],
+    ['sonarqube', { issues: [{ key: 'abcdef', rule: 'r', component: 'c' }, UNREAD] }],
+  ])
+    it(`Scenario: Given a ${source} report whose first finding is over the limit, when it is parsed, then it is refused before the next one is read`, () => {
+      assert.throws(
+        () => extract({ source, format: 'json', document }, 1),
+        /hold too much text to save/,
+      );
+    });
+
+  it('Scenario: Given MobSF secrets with long runs of spaces, when they are parsed, then their keys are found in linear time', () => {
+    const spaces = ' '.repeat(30_000);
+    const secrets = [`${spaces}x`, `${spaces}"api key" = "s3cret"${spaces}`, `a=b${spaces}c`];
+    const started = performance.now();
+    const { findings } = extract(detect(JSON.stringify({ app_name: 'a', secrets })));
+    assert.ok(performance.now() - started < 5000);
+    assert.deepEqual(
+      findings.map(({ rule, description }) => [rule, /\d+ chars/.exec(description)[0]]),
+      [
+        ['secret:value', '1 chars'],
+        ['secret:api_key', '6 chars'],
+        ['secret:a', '30002 chars'],
+      ],
+    );
+  });
+
+  for (const [name, limit, report] of [
+    [
+      'SARIF rule ID',
+      1000,
+      id => ({
+        version: '2.1.0',
+        runs: [{ tool: { driver: { rules: [{ id }] } }, results: [{ ruleIndex: 0 }] }],
+      }),
+    ],
+    [
+      'Trivy target',
+      4096,
+      Target => ({ SchemaVersion: 2, Results: [{ Target, Secrets: [{ RuleID: 'r' }] }] }),
+    ],
+    [
+      'MobSF binary name',
+      4096,
+      file => ({ app_name: 'a', binary_analysis: [{ name: file, nx: { severity: 'high' } }] }),
+    ],
+  ])
+    it(`Scenario: Given a ${name} that its findings repeat, when it is longer than ${limit} characters, then the report is refused, not cut`, () => {
+      const read = length => extract(detect(JSON.stringify(report('n'.repeat(length)))));
+      assert.equal(read(limit).findings.length, 1);
+      assert.throws(() => read(limit + 1), new RegExp(`has more than ${limit} characters`));
+    });
 
   it(
     'Scenario: Given ABAP secret-check rows, when the XLSX is imported, then every literal ' +

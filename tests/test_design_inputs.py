@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import time
 import urllib.parse
 import zipfile
 import zlib
@@ -53,6 +54,43 @@ def test_drawio_becomes_boundaries_components_and_flows(tmp_path, page):
     assert "- Web App → Card Vault: card number (TLS)" in document.text
 
 
+def test_drawio_shapes_are_told_from_boundaries_in_linear_time(tmp_path):
+    shapes = "".join(
+        f'<mxCell id="{n}" value="Shape {n}" vertex="1" style="{"swimlane" if n % 2 else ""}"/>'
+        for n in range(40_000)
+    )
+    diagram = write(tmp_path, "shapes.drawio", f"<mxGraphModel>{shapes}</mxGraphModel>")
+    started = time.perf_counter()
+    boundaries, components = di.extract(diagram).text.split("\nComponents:\n")
+    assert time.perf_counter() - started < 4
+    assert boundaries.endswith("\n- Shape 39999") and components.endswith("\n- Shape 39998")
+
+
+def drawio_flows(label, count):
+    flows = '<mxCell id="{}" edge="1" source="a" target="a"/>'
+    page = f'<mxCell id="a" value="{label}" vertex="1"/>' + "".join(map(flows.format, range(count)))
+    return f"<mxfile>{f'<diagram><mxGraphModel>{page}</mxGraphModel></diagram>' * 2}</mxfile>"
+
+
+def threat_dragon_flows(label, count):
+    flows = [{"id": str(n), "shape": "flow", "source": "a", "target": "a"} for n in range(count)]
+    diagram = {"cells": [{"id": "a", "data": {"name": label}}, *flows]}
+    return json.dumps({"detail": {"diagrams": [diagram] * 2}})
+
+
+@pytest.mark.parametrize(
+    "name, content", [("labels.drawio", drawio_flows), ("labels.json", threat_dragon_flows)]
+)
+def test_labels_that_flows_repeat_beyond_the_size_limit_are_refused(
+    tmp_path, monkeypatch, name, content
+):
+    monkeypatch.setattr(di, "MAX_DIAGRAM_TEXT", 5_000)
+    label = "L" * 200  # about 400 characters for each flow of the two pages
+    assert di.extract(write(tmp_path, name, content(label, 5))).text.count(f"{label} → ") == 10
+    with pytest.raises(di.DesignInputError, match=f"{name}: the labels .* beyond the size limit"):
+        di.extract(write(tmp_path, name, content(label, 7)))
+
+
 def test_openapi_marks_public_operations(tmp_path):
     spec = {
         "openapi": "3.1.0",
@@ -89,7 +127,8 @@ def test_threat_dragon_threats_are_kept(tmp_path):
                                     }
                                 ],
                             },
-                        }
+                        },
+                        {"id": "f", "shape": "flow", "source": {}, "target": {"cell": "p"}},
                     ],
                 }
             ]
@@ -97,6 +136,7 @@ def test_threat_dragon_threats_are_kept(tmp_path):
     }
     text = di.extract(write(tmp_path, "shop.json", json.dumps(model))).text
     assert "- Process: Checkout API" in text and "Threat: Price tampering [Open, High]" in text
+    assert "- Flow: ? → Checkout API" in text
 
 
 def test_office_svg_sources_and_images(tmp_path):
@@ -129,6 +169,15 @@ def test_office_svg_sources_and_images(tmp_path):
     )
     image = di.extract(write(tmp_path, "board.png", b"\x89PNG\x00"))
     assert isinstance(image, di.Image) and image.media_type == "image/png"
+
+
+def test_tags_scripts_and_styles_are_removed_in_linear_time_and_what_never_ends_stays(tmp_path):
+    bracket, script = "<" * 200_000, "<script" * 100_000
+    page = f"<p>Web</p><STYLE>a</style><script>b</Script>tier {script}<style>c</style> {bracket}"
+    started = time.perf_counter()
+    text = di.extract(write(tmp_path, "design.html", page)).text
+    assert time.perf_counter() - started < 5
+    assert (text == f"Web tier {script} {bracket}") is True
 
 
 def test_unsafe_or_unsupported_inputs_are_refused(tmp_path):

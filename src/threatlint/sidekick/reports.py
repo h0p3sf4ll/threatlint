@@ -10,6 +10,8 @@ import shutil
 import threading
 import time
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Callable
 
@@ -338,7 +340,10 @@ def import_report(path: str, loadout: str, date: str = "") -> dict:
             (loadout, date),
         ).fetchone():
             raise SidekickError(f"{loadout} already has a report on {date}")
-    table = read_xlsx(path)
+    try:
+        table = read_xlsx(path)
+    except (zipfile.BadZipFile, ET.ParseError) as exc:
+        raise SidekickError(f"Not a readable XLSX report: {exc}") from exc
     columns = import_columns(table, aliases=ALIASES, normalize=_norm)
     rows = import_rows(table[1:], columns, store.default_organization(), store.METRICS)
     copy = store.data_dir() / "reports" / f"{Path(path).stem}_imported_{uuid.uuid4().hex[:8]}.xlsx"

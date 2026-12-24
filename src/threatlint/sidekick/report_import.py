@@ -17,8 +17,14 @@ ALIASES = {
 }
 
 
+# Characters of one stored name. The database keeps two copies of a repository, project and organization, as they
+# are also its key, so a longer one is refused: cut, two of them could become the same row.
+MAX_NAME = 500
+MAX_METRIC = 999_999_999  # so that the totals of a report stay within what the database can add up
+
+
 def normalize_header(header) -> str:
-    return re.sub(r"^_+|_+$", "", re.sub(r"[\s-]+", "_", str(header or "").strip().lower()))
+    return re.sub(r"[\s-]+", "_", str(header or "").strip().lower()).strip("_")
 
 
 def import_columns(
@@ -36,7 +42,8 @@ def import_columns(
 def import_rows(
     raw_rows: list[list], columns: list[str], default_org: str, metrics: Sequence[str]
 ) -> list[dict]:
-    """Normalize ragged rows, skipping incomplete identities and retaining unknown metrics as None."""
+    """Normalize ragged rows, skipping incomplete identities and retaining unknown metrics as None.
+    SidekickError for a name over MAX_NAME characters."""
     rows = []
     for raw in raw_rows:
         record = {columns[i]: raw[i] for i in range(min(len(columns), len(raw)))}
@@ -47,15 +54,21 @@ def import_rows(
             "project": str(record["project"]),
             "organization": str(record.get("organization") or default_org),
             "status": "complete",
-            "repo_manager": record.get("repo_manager") or "",
-            "director": record.get("director") or "",
+            "repo_manager": str(record.get("repo_manager") or ""),
+            "director": str(record.get("director") or ""),
         }
+        for field, name in row.items():
+            if len(name) > MAX_NAME:
+                raise SidekickError(
+                    f"The {field} {name[:40]!r}... in the workbook has more than {MAX_NAME} characters"
+                )
         for metric in metrics:
             value = record.get(metric)
             try:
-                row[metric] = int(float(value)) if value not in (None, "") else None
-            except (TypeError, ValueError):
-                row[metric] = None
+                count = int(float(value)) if value not in (None, "") else None
+            except (TypeError, ValueError, OverflowError):
+                count = None
+            row[metric] = count if count is not None and abs(count) <= MAX_METRIC else None
         rows.append(row)
     if not rows:
         raise SidekickError("No rows with a repository and project")

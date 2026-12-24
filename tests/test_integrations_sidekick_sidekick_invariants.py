@@ -312,15 +312,17 @@ def test_given_a_long_job_when_sigint_arrives_then_the_jobs_cancel_event_is_set(
     assert json.loads(capsys.readouterr().out) == {"before": False, "after": True}
 
 
-# Defect, pinned as it is today: only four exception types are turned into an ERROR: line;
-# a workbook that is not a zip escapes cmd_sidekick as a traceback.
-def test_given_an_import_of_a_file_that_is_not_xlsx_when_run_then_the_error_escapes(
-    tmp_path, no_sigint
+@pytest.mark.parametrize("sheet", [None, "<worksheet><row>", "<!DOCTYPE a><worksheet/>"])
+def test_given_an_import_of_an_unreadable_workbook_when_run_then_the_error_says_so(
+    tmp_path, capsys, no_sigint, sheet
 ):
-    path = tmp_path / "not-a-workbook.xlsx"
+    path = tmp_path / "book.xlsx"
     path.write_text("repository,project\n", encoding="utf-8")
-    with pytest.raises(zipfile.BadZipFile):
-        sk_cli.cmd_sidekick(sidekick(["import", str(path), "--loadout", "Team A"]))
+    if sheet:
+        with zipfile.ZipFile(path, "w") as book:
+            book.writestr("xl/worksheets/sheet1.xml", sheet)
+    assert sk_cli.cmd_sidekick(sidekick(["import", str(path), "--loadout", "Team A"])) == 1
+    assert capsys.readouterr().err.startswith("ERROR: Not a readable XLSX report: ")
 
 
 def test_given_a_reversed_closure_when_reversed_again_then_it_raises_and_rolls_back():
