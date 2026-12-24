@@ -5,11 +5,14 @@
  * (session.cjs) with an email code or with GitHub, as the project's sign-in method says
  * (config.signIn), their reports are published to it (publisher.cjs, driving the gateway's
  * library-sync.cjs over repository.cjs), and /api/library/* answers from it while they are signed in
- * (switch.cjs). Not signed in, everything stays local, as before.
+ * (switch.cjs). Not signed in, everything stays local with npm start, as before, and the desktop app
+ * starts nothing (lib/desktop-access.cjs, which asks signedIn()).
  *
  *   createSharedLibrary({ storageDir, localLibrary, scanImports, integrations, log }) -> null | {
  *     method,     'email' or 'github': the project's sign-in method
  *     active(),   signed in as a member, consent answered; or an organization is open (0004)
+ *     signedIn(), a sign-in is stored here that can be read and is not known to be no member's. The
+ *                 project is not asked, so being offline never signs anybody out
  *     library,    the switch, for registerLibraryRoutes
  *     changed(),  a report changed: a debounced publish pass
  *     start(), close(),  close() also waits (bounded) for the session's refresh in flight
@@ -337,6 +340,7 @@ function createSharedLibrary({
   const api = {
     method: config.signIn === 'github' ? 'github' : 'email',
     active: () => Boolean(parts) && !closed && parts.publisher.reading(),
+    signedIn: () => Boolean(parts) && !closed && parts.session.signedIn(),
     library,
     workContext: named => (closed ? null : (parts?.organizations.workContext(named) ?? null)),
     scope: () => (closed ? null : (parts?.organizations.scope() ?? null)),

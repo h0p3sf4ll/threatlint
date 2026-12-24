@@ -94,16 +94,21 @@ describe('desktop sync', () => {
     assert.equal(Object.hasOwn(stamped, 'localBuild'), false);
   });
 
-  it('marks only explicitly opted-in bundles as local builds', t => {
-    for (const optIn of ['1', 'true']) {
-      const { root, run } = buildFixture(t, { localBuild: optIn });
+  it('marks as local builds only opted-in bundles and those with a company org.json', t => {
+    for (const [optIn, company, local] of [
+      ['1', false, true],
+      ['true', false, false],
+      ['', true, true],
+      ['0', true, false],
+    ]) {
+      const { root, run, write } = buildFixture(t, { localBuild: optIn });
+      if (company) write('build-assets/org.json', '{}');
       const stamped = run('stamp');
       assert.equal(stamped.status, 0, stamped.stderr);
       const info = JSON.parse(
         fs.readFileSync(path.join(root, 'build-assets/build-info.json'), 'utf8'),
       );
-      assert.equal(Object.hasOwn(info, 'localBuild'), optIn === '1');
-      if (optIn === '1') assert.equal(info.localBuild, true);
+      assert.equal(info.localBuild, local ? true : undefined, `${optIn} ${company}`);
     }
   });
 

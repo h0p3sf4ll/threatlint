@@ -17,7 +17,7 @@ The Workbench brings source code, security scans, specialist reviews, and findin
 
 ## Open the Workbench {#requirements-and-first-launch}
 
-Use the [web app](https://app.threatlint.dev) or open your installed desktop app. Desktop works without a Threatlint account. On the web, check that the account menu shows the personal or company profile you intend to use.
+Use the [web app](https://app.threatlint.dev) or open your installed desktop app. Desktop opens on its login page: [sign in](profiles.md#sign-in-to-the-desktop-app) to continue. On the web, check that the account menu shows the personal or company profile you intend to use.
 
 A workspace is the source directory you want to inspect, together with its saved reports.
 

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { startWorkbench } = require('./helpers/workbench.cjs');
+const { createDesktopAccess } = require('../lib/desktop-access.cjs');
 const { createMcpServer } = require('../lib/mcp.cjs');
 const permissions = require('../lib/permissions.cjs');
 const rbac = require('../lib/rbac.cjs');
@@ -385,6 +386,34 @@ describe('Feature: one permission table for the desktop and the web', () => {
     }
   });
 
+  it('Scenario: Given nobody signed in where a sign-in is required, when every listed route is checked, then every GET that uses no saved credential is answered and, of the rest, only what concerns the person and the setup link of their company', () => {
+    const allowed = LISTED.filter(entry => permissions.allowedSignedOut(entry.method, entry.route));
+    assert.deepEqual(
+      LISTED.filter(entry => entry.method === 'GET' && !allowed.includes(entry)),
+      LISTED.filter(
+        entry =>
+          entry.method === 'GET' &&
+          entry.permission === 'review' &&
+          // How the company's AWS sign-in is getting on, which the page follows from its start.
+          entry.route !== '/api/aws/login',
+      ),
+    );
+    assert.deepEqual(
+      allowed
+        .filter(entry => entry.method !== 'GET' && !entry.route.startsWith('/api/shared-library/'))
+        .map(key),
+      [
+        'PUT /api/model-preferences',
+        'PUT /api/ui-preferences',
+        'POST /api/metrics/preferences',
+        'POST /api/metrics/query',
+        'POST /api/launch',
+        'POST /api/launch/link',
+        'POST /api/aws/setup',
+      ],
+    );
+  });
+
   it('Scenario: Given a read route, when the list says it uses a credential, then this fails', () => {
     assert.deepEqual(
       LISTED.filter(entry => entry.permission === 'read' && entry.credential).map(key),
@@ -458,6 +487,21 @@ describe('Feature: one permission table for the desktop and the web', () => {
       assert.deepEqual([isError, content[0].text], [true, refused.error], name);
       assert.deepEqual(asked.splice(0), [permission], name);
     }
+  });
+
+  it('Scenario: Given an MCP tool that only reads, when it is called signed out, with the open organization unknown and as a viewer, then only the viewer gets an answer', () => {
+    const open = { name: 'Acme', role: 'viewer' };
+    const codes = [
+      { signedIn: () => false, scopeKnown: () => false },
+      { signedIn: () => true, scopeKnown: () => false },
+      { signedIn: () => true },
+      {},
+    ].map(
+      state =>
+        createDesktopAccess({ organization: () => open, ...state }).toolRefusal('read')?.code ??
+        null,
+    );
+    assert.deepEqual(codes, ['sign_in_required', 'organization_unknown', null, null]);
   });
 
   it('Scenario: Given the gateway and the desktop, when they decide, then both take the table from permissions.cjs', () => {

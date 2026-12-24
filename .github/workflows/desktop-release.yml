@@ -60,13 +60,17 @@ jobs:
       - name: Install
         working-directory: web
         run: npm ci
+      # 0: a release updates itself, whatever build-assets holds (scripts/desktop-sync.cjs).
       - name: Icons and build stamp
         working-directory: web
+        env:
+          THREATLINT_LOCAL_DESKTOP_BUILD: '0'
         run: |
           node desktop/build-icon.cjs
           node scripts/desktop-sync.cjs stamp
-      # Bundles the team library's project only while the variable THREATLINT_SUPABASE_SIGN_IN is
-      # github; unset, the installers carry none, as before. The key is a secret, so it is masked in
+      # Bundles the team library's project. The desktop app requires a sign-in, which needs the
+      # project, so --require fails the release while the variable THREATLINT_SUPABASE_SIGN_IN is
+      # unset: an app that nobody can enter is never shipped. The key is a secret, so it is masked in
       # this public log, and the values reach the script through env: only.
       - name: Team library project (org.json)
         working-directory: web
@@ -74,7 +78,14 @@ jobs:
           SIGN_IN: ${{ vars.THREATLINT_SUPABASE_SIGN_IN }}
           SUPABASE_URL: ${{ vars.THREATLINT_SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.THREATLINT_SUPABASE_PUBLISHABLE_KEY }}
-        run: node scripts/write-bundled-org.cjs
+        run: node scripts/write-bundled-org.cjs --require
+      # Asks that project whether people can sign in to it, before anything is packaged: every
+      # self-updating install takes the release, and nobody gets past the login page of a wrong one.
+      - name: Check the sign-in of the team library project
+        working-directory: web
+        env:
+          MEMBERS_ONLY: ${{ vars.THREATLINT_SUPABASE_MEMBERS_ONLY }}
+        run: node scripts/check-bundled-org.cjs
       - name: Build installers (unsigned) for x64 and arm64
         working-directory: web
         shell: bash

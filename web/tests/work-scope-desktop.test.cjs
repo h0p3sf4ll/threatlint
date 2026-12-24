@@ -282,6 +282,52 @@ describe('Feature: every item shows only in the scope it was made for', () => {
   });
 });
 
+/**
+ * Every kind of work is refused with code and message over HTTP and the socket. MCP too while nobody
+ * is signed in: with a role, its tools are refused one by one (permission-routes.test.cjs).
+ */
+async function refusesWork({ harness }, { sessionId, ...named }, code, message) {
+  for (const [method, route, body] of [
+    ['POST', '/api/session/local', { repoPath: harness.root }],
+    ['POST', '/api/scan-import', { filename: 'invicti.json', content: INVICTI }],
+    ['POST', '/api/security-scanner/scans', { sessionId }],
+    ['POST', '/api/runtime/scans', RUNTIME_SCOPE],
+    ['POST', '/api/detect-xshell/scans', { connections: [] }],
+    ['POST', '/api/issue-trackers/jira/triage', { references: 'SEC-7' }],
+    ['POST', '/api/sidekick/jobs', { kind: 'find', names: 'app' }],
+    ...(code === 'sign_in_required' ? [['POST', '/api/mcp', {}]] : []),
+    ['POST', '/api/management/findings/x/issue', {}],
+    ['POST', '/api/management/connections', {}],
+    ['POST', '/api/servicenow/settings', {}],
+    ['DELETE', `/api/session/${sessionId}/reports/x`, undefined],
+  ]) {
+    const answer = await harness.request(method, route, body);
+    assert.deepEqual([answer.status, answer.body.code], [403, code], route);
+    assert.equal(answer.body.error, message, route);
+  }
+  const socket = await harness.connect();
+  for (const [action, refusedAs] of Object.entries({
+    run_pipeline: 'error',
+    chat: 'chat_error',
+    run_avit_batch: 'avit_batch_error',
+    avit_batch_cancel: 'error',
+    avit_run_dismiss: 'error',
+    retry_avit_writeback: 'avit_writeback_error',
+    discard_avit_writeback: 'avit_writeback_error',
+    run_scanner_batch: 'scanner_batch_error',
+    scanner_batch_cancel: 'error',
+    scanner_run_dismiss: 'error',
+  })) {
+    const [event] = await harness.run(
+      socket,
+      { action, requestId: 'r-1', sessionId, ...named },
+      { terminal: [refusedAs] },
+    );
+    assert.deepEqual([event.type, event.code, event.requestId], [refusedAs, code, 'r-1'], action);
+    assert.equal(event.message, message);
+  }
+}
+
 describe('Feature: the role in the open organization decides on the desktop', () => {
   it('Scenario: Given a viewer, when each kind of work is started over HTTP or the socket, then it is refused with one plain sentence and nothing runs', async t => {
     let calls = 0;
@@ -311,49 +357,11 @@ describe('Feature: the role in the open organization decides on the desktop', ()
       (await c.harness.api('/api/shared-library')).body.organization.startRefused,
       sentence,
     );
-    for (const [method, route, body] of [
-      ['POST', '/api/session/local', { repoPath: c.harness.root }],
-      ['POST', '/api/scan-import', { filename: 'invicti.json', content: INVICTI }],
-      ['POST', '/api/security-scanner/scans', { sessionId }],
-      ['POST', '/api/runtime/scans', RUNTIME_SCOPE],
-      ['POST', '/api/detect-xshell/scans', { connections: [] }],
-      ['POST', '/api/issue-trackers/jira/triage', { references: 'SEC-7' }],
-      ['POST', '/api/sidekick/jobs', { kind: 'find', names: 'app' }],
-      ['POST', '/api/management/findings/x/issue', {}],
-      ['POST', '/api/management/connections', {}],
-      ['POST', '/api/servicenow/settings', {}],
-      ['GET', '/api/scm/connections', undefined],
-      ['GET', '/api/aws/login', undefined],
-      ['DELETE', `/api/session/${sessionId}/reports/x`, undefined],
-    ]) {
-      const answer = await c.harness.request(method, route, body);
+    await refusesWork(c, { sessionId, organization: c.acme.id }, 'role_forbidden', sentence);
+    // These read with a credential, or change what others share.
+    for (const route of ['/api/scm/connections', '/api/aws/login']) {
+      const answer = await c.harness.api(route);
       assert.deepEqual([answer.status, answer.body.code], [403, 'role_forbidden'], route);
-      assert.equal(answer.body.error, sentence, route);
-    }
-    const socket = await c.harness.connect();
-    for (const [action, refusedAs] of Object.entries({
-      run_pipeline: 'error',
-      chat: 'chat_error',
-      run_avit_batch: 'avit_batch_error',
-      avit_batch_cancel: 'error',
-      avit_run_dismiss: 'error',
-      retry_avit_writeback: 'avit_writeback_error',
-      discard_avit_writeback: 'avit_writeback_error',
-      run_scanner_batch: 'scanner_batch_error',
-      scanner_batch_cancel: 'error',
-      scanner_run_dismiss: 'error',
-    })) {
-      const [event] = await c.harness.run(
-        socket,
-        { action, requestId: 'r-1', sessionId, organization: c.acme.id },
-        { terminal: [refusedAs] },
-      );
-      assert.deepEqual(
-        [event.type, event.code, event.requestId],
-        [refusedAs, 'role_forbidden', 'r-1'],
-        action,
-      );
-      assert.equal(event.message, sentence);
     }
     assert.equal(calls, 0);
     assert.deepEqual(c.harness.workbench.reviewSets.list(), []);
@@ -458,6 +466,58 @@ describe('Feature: the role in the open organization decides on the desktop', ()
       [403, { error: 'Only an administrator of Acme can do this.', code: 'role_forbidden' }],
     );
     await c.harness.createWorkspace('api');
+  });
+});
+
+describe('Feature: the desktop starts nothing while nobody is signed in', () => {
+  it('Scenario: Given the desktop before a sign-in, when each kind of work is started over HTTP, the socket or MCP, then it is refused, while the page can load, and a sign-in is all it takes', async t => {
+    const c = await computer(t, { requireSignIn: true });
+    const { api, request } = c.harness;
+    await refusesWork(c, { sessionId: 'x' }, 'sign_in_required', 'Sign in to Threatlint first.');
+    const access = (await api('/api/access')).body;
+    assert.deepEqual([access.role, access.permissions.review], ['viewer', false]);
+    for (const route of [
+      '/api/config',
+      '/api/agents',
+      '/api/sessions',
+      '/api/library/reports',
+      '/api/shared-library',
+    ])
+      assert.equal((await api(route)).status, 200, route);
+    for (const route of [
+      '/api/scm/connections',
+      '/api/trackers/servicenow-avit/context-values?field=x',
+    ]) {
+      const { status, body } = await api(route);
+      assert.deepEqual([status, body.code], [403, 'sign_in_required'], route);
+    }
+    const preferences = await request('PUT', '/api/ui-preferences', { theme: 'dark' });
+    assert.notEqual(preferences.status, 403);
+    await c.signIn(OCTOCAT);
+    await c.harness.createWorkspace('own');
+  });
+
+  it('Scenario: Given a review that runs, when its person signs out, then it goes on and can be stopped, and nothing new starts until they sign in again', async t => {
+    const { calls, provider } = endless();
+    const c = await computer(t, { requireSignIn: true, runProvider: provider });
+    await c.signIn(OCTOCAT);
+    const { sessionId } = await c.harness.createWorkspace('own');
+    const work = { sessionId, organization: 'none', agentIds: ['appsec-code-reviewer'], ...MODEL };
+    const socket = await c.harness.connect();
+    const ended = c.harness.run(
+      socket,
+      { action: 'run_pipeline', ...work },
+      { terminal: ['pipeline_complete', 'error'] },
+    );
+    await until(() => calls.started > 0, 'the review runs');
+    await c.signOut();
+    await refusesWork(c, { sessionId }, 'sign_in_required', 'Sign in to Threatlint first.');
+    assert.equal(calls.stopped, 0);
+    socket.send(JSON.stringify({ action: 'cancel' }));
+    await ended;
+    assert.equal(calls.stopped, calls.started);
+    await c.signIn(OCTOCAT);
+    await c.harness.createWorkspace('again');
   });
 });
 

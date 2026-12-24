@@ -32,6 +32,7 @@ const OWN_KEYS = [
 const original = Object.fromEntries(OWN_KEYS.map(key => [key, process.env[key]]));
 const URL_VALUE = 'https://abcdefghijklmnopqrst.supabase.co';
 const KEY_VALUE = 'sb_publishable_example';
+const HOST = 'abcdefghijklmnopqrst.supabase.co';
 const jwt = claims =>
   [{ alg: 'HS256', typ: 'JWT' }, claims]
     .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
@@ -87,13 +88,30 @@ describe('Feature: the shared library project is configured, off, or refused wit
     assert.equal(Object.hasOwn(parseSetupCode(code), 'supabaseSignIn'), false);
   });
 
-  it('Scenario: Given the sign-in method in the environment, the home org.json or the bundled org.json when read then the environment wins, then the home file, then the bundled one, and email is the default', () => {
+  it('Scenario: Given the sign-in method in the environment, the home org.json or the bundled org.json when read then the environment wins, then the home file, then the bundled one for its own project only, and email is the default', () => {
     const bundledFile = path.join(home, 'bundled-org.json');
     try {
       assert.equal(sharedLibraryConfig(pair(URL_VALUE, KEY_VALUE)).signIn, 'email');
-      fs.writeFileSync(bundledFile, JSON.stringify({ supabaseSignIn: 'github' }));
+      const bundled = { url: URL_VALUE, key: KEY_VALUE, host: HOST, signIn: 'github' };
+      fs.writeFileSync(
+        bundledFile,
+        JSON.stringify({
+          supabaseUrl: URL_VALUE,
+          supabasePublishableKey: KEY_VALUE,
+          supabaseSignIn: 'github',
+        }),
+      );
       process.env.THREATLINT_BUNDLED_ORG = bundledFile;
-      assert.equal(sharedLibraryConfig(pair(URL_VALUE, KEY_VALUE)).signIn, 'github');
+      assert.deepEqual(sharedLibraryConfig({}), bundled);
+      assert.deepEqual(sharedLibraryConfig(pair(`${URL_VALUE}/`, '')), bundled);
+      // A project of the person's own takes neither the method nor the key of the bundled one.
+      const own = 'https://zzzzzzzzzzzzzzzzzzzz.supabase.co';
+      const answer = sharedLibraryConfig(pair(own, 'sb_publishable_own'));
+      assert.deepEqual(
+        [answer.url, answer.key, answer.signIn],
+        [own, 'sb_publishable_own', 'email'],
+      );
+      assert.match(sharedLibraryConfig(pair(own, '')).error, /key/);
       fs.writeFileSync(path.join(home, 'org.json'), JSON.stringify({ supabaseSignIn: 'email' }));
       assert.equal(sharedLibraryConfig(pair(URL_VALUE, KEY_VALUE)).signIn, 'email');
       const env = pair(URL_VALUE, KEY_VALUE, { THREATLINT_SUPABASE_SIGN_IN: 'GitHub ' });

@@ -2,8 +2,9 @@
  * The sign-in page's own styles and tokens (on .login-page), plus the hosted Workbench's profile
  * chip and sign-out (.web-profile, .web-signout, body.web-workbench). login.html loads this sheet
  * alone, so it forces [hidden] and resets motion itself. On the Workbench it is unlayered and
- * loaded after styles.css and before platform.css (see the top of styles.css); no Workbench
- * element has .login-page, so the token overrides below match nothing there.
+ * loaded after styles.css and before platform.css (see the top of styles.css); the only Workbench
+ * element with .login-page is the desktop's login page (#desktop-login), a dialog that fills the
+ * window.
  */
 .login-page {
   color-scheme: dark;
@@ -28,6 +29,73 @@ body.login-page {
   min-height: 100vh;
   background: radial-gradient(ellipse at 12% 35%, #19352c80, transparent 55%), var(--bg);
   color: var(--text);
+}
+html[data-starting] body {
+  visibility: hidden;
+}
+.desktop-login {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: auto;
+  background: radial-gradient(ellipse at 12% 35%, #19352c80, transparent 55%), var(--bg);
+  color: var(--text);
+}
+/* The fields of an email-code sign-in, which shared-library.js moves here from Settings. */
+.desktop-login-email label {
+  display: block;
+  font-size: 14px;
+  font-weight: 550;
+  margin: 0 0 8px;
+}
+.desktop-login-email input {
+  width: 100%;
+  font: inherit;
+  border: 1px solid #465a53;
+  border-radius: 7px;
+  background: #10191b;
+  color: #e9f0ed;
+  padding: 12px;
+}
+.desktop-login-email input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.desktop-login-email .settings-actions {
+  border: 0;
+  padding: 0;
+  margin: 12px 0 20px;
+}
+.desktop-login-email .settings-actions:last-child {
+  margin-bottom: 0;
+}
+.desktop-login-email .button {
+  width: 100%;
+  justify-content: center;
+  min-height: 46px;
+  border: 1px solid #465a53;
+  background: #172321;
+  color: #e9f0ed;
+}
+.desktop-login-email .button.primary {
+  background: #8ce5c7;
+  border-color: #8ce5c7;
+  color: #10231c;
+}
+.desktop-login-email .field-note {
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+.desktop-login-setup p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
 }
 .login-page button {
   font: inherit;
@@ -89,7 +157,8 @@ body.login-page {
   color: var(--accent);
   margin: 0 0 20px;
 }
-.login-intro h1 {
+.login-intro h1,
+.login-headline {
   font-size: clamp(40px, 5vw, 62px);
   line-height: 1.07;
   letter-spacing: -2.7px;
@@ -182,19 +251,6 @@ body.login-page {
 }
 .identity-button.identity-sso:hover:not(:disabled) {
   background: #acf0da;
-}
-.identity-button.identity-anonymous {
-  border-style: dashed;
-  background: transparent;
-  color: #c4d1cc;
-  font-weight: 500;
-}
-.anonymous-note {
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.6;
-  text-align: center;
-  margin: -4px 0 0;
 }
 .identity-divider {
   display: flex;
@@ -368,7 +424,8 @@ body.login-page {
   .login-card {
     padding: 29px;
   }
-  .login-intro h1 {
+  .login-intro h1,
+  .login-headline {
     font-size: 46px;
   }
   .web-profile-name {
@@ -391,6 +448,7 @@ body.login-page {
   }
   .login-intro .login-eyebrow,
   .login-intro h1,
+  .login-headline,
   .login-benefits {
     display: none;
   }

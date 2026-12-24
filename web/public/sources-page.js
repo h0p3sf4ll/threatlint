@@ -816,6 +816,10 @@
     document.addEventListener('threatlint:source-activated', event => {
       void refreshConnections(event.detail?.connectionId);
     });
+    // The desktop asked no source while nobody was signed in (shared-library.js).
+    document.addEventListener('threatlint:signed-in', () => {
+      if (!$('view-sources').hidden) listOnce();
+    });
     $('scm-add-connection').addEventListener('click', () => {
       if (scm.addingConnection) {
         closeConnectionEntry();

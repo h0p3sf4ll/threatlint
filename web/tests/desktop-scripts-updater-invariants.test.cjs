@@ -513,7 +513,7 @@ describe('Feature: source-update child environment', () => {
       assert.deepEqual(plain(args), [path.join(source, 'scripts/desktop-sync.cjs'), 'current']);
       assert.equal(options.cwd, source);
       assert.equal(Object.hasOwn(options.env, 'ELECTRON_RUN_AS_NODE'), false);
-      assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+      assert.equal(options.env.THREATLINT_LOCAL_DESKTOP_BUILD, '0');
       assert.equal(options.env.CSC_IDENTITY_AUTO_DISCOVERY, 'false');
       assert.equal(options.env.PATH, [userBin(), 'other-bin'].join(path.delimiter));
     },
@@ -528,7 +528,7 @@ describe('Feature: source-update child environment', () => {
       const [, command, , options] = fixture.calls.find(call => call[0] === 'spawn');
       assert.equal(command, fixture.fakeProcess.execPath);
       assert.equal(options.env.ELECTRON_RUN_AS_NODE, '1');
-      assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+      assert.equal(options.env.THREATLINT_LOCAL_DESKTOP_BUILD, '0');
       assert.equal(options.env.CSC_IDENTITY_AUTO_DISCOVERY, 'true');
     },
   );

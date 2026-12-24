@@ -6,8 +6,8 @@
  *    rule in this layer, whatever the specificity.
  * 2. Unlayered, later sheet wins at equal specificity: the rest of this file (from the hiding
  *    utility to the end: settings, finding review, Sidekick, review source, management), then
- *    login.css (on the Workbench only its .web-profile, .web-signout and body.web-workbench
- *    rules match), then platform.css, then controls.css.
+ *    login.css (on the Workbench only its .web-profile, .web-signout and body.web-workbench rules
+ *    and the desktop's login page match), then platform.css, then controls.css.
  *
  * !important appears only in unlayered rules; inside @layer app it would outrank every unlayered
  * rule, so never put it there. It forces hiding: .hidden and [hidden] here, [hidden] in

@@ -39,7 +39,7 @@
  *
  * Every POST that succeeds answers the status; a refused step answers { error, code } with its
  * HTTP status: consent, welcome and dismiss 500 not_saved when this computer could not save the
- * change. One refusal changes the state: verify for an account that is not a member of the
+ * change, verify and sign-in/confirm 500 not_protected when it could not keep the sign-in safe. One refusal changes the state: verify for an account that is not a member of the
  * library answers 403 { error, code: 'not_member' } and keeps the session signed in as not_member,
  * so the page reads the status again (GET) to show the remedy and Sign out.
  *

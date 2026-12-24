@@ -311,19 +311,26 @@ ORG_JSON_ENV = {
 
 
 @pytest.mark.parametrize(
-    "name,before,after,condition",
+    "name,before,after,condition,command",
     [
-        (RELEASE, "Icons and build stamp", "Build installers", None),
+        (
+            RELEASE,
+            "Icons and build stamp",
+            "Check the sign-in of the team library project",
+            None,
+            "node scripts/write-bundled-org.cjs --require",
+        ),
         (
             "desktop-build.yml",
             "Unit tests",
             "Package (unsigned)",
             "github.event_name != 'pull_request'",
+            "node scripts/write-bundled-org.cjs",
         ),
     ],
 )
 def test_given_a_desktop_build_when_read_then_the_team_library_project_comes_only_from_the_script(
-    name, before, after, condition
+    name, before, after, condition, command
 ):
     # Every install takes desktop-latest: web/scripts/write-bundled-org.cjs writes org.json only
     # while THREATLINT_SUPABASE_SIGN_IN is github, the key is a secret (masked, and never given to
@@ -334,7 +341,7 @@ def test_given_a_desktop_build_when_read_then_the_team_library_project_comes_onl
     assert named[position - 1] == before
     assert named[position + 1].startswith(after)
     step = step_named(read(name), "build", ORG_JSON_STEP)
-    assert value(step, "run", 8) == "node scripts/write-bundled-org.cjs"
+    assert value(step, "run", 8) == command
     assert value(step, "working-directory", 8) == "web"
     assert mapping(value(step, "env", 8)) == ORG_JSON_ENV
     assert value(step, "if", 8) == condition

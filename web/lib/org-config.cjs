@@ -65,10 +65,19 @@ function bundled() {
   return process.env.THREATLINT_BUNDLED_ORG ? readJson(process.env.THREATLINT_BUNDLED_ORG) : {};
 }
 
-function orgValue(key) {
+/** The value this person or computer was given: the environment variable, then the user's org.json. */
+function ownOrgValue(key) {
   if (process.env[ENV[key]]) return process.env[ENV[key]].trim();
-  const saved = readJson(orgPath());
-  return String(saved[key] || bundled()[key] || '').trim();
+  return String(readJson(orgPath())[key] || '').trim();
+}
+
+/** The value the installer carries. */
+function bundledOrgValue(key) {
+  return String(bundled()[key] || '').trim();
+}
+
+function orgValue(key) {
+  return ownOrgValue(key) || bundledOrgValue(key);
 }
 
 /** Explicit KEY -> Parameter Store name bindings from org.json (installer or setup code). */
@@ -145,6 +154,8 @@ module.exports = {
   ENV,
   SETTINGS,
   orgPath,
+  ownOrgValue,
+  bundledOrgValue,
   orgValue,
   orgParameters,
   parseSetupCode,

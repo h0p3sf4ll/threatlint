@@ -49,7 +49,8 @@ jobs:
         working-directory: web
         run: npm test
       # Pull request builds carry no team library project; others only while the variable
-      # THREATLINT_SUPABASE_SIGN_IN is github (scripts/write-bundled-org.cjs).
+      # THREATLINT_SUPABASE_SIGN_IN is github (scripts/write-bundled-org.cjs). Without one the app
+      # opens on its login page and says that it cannot sign in; only the release requires it.
       - name: Team library project (org.json)
         if: github.event_name != 'pull_request'
         working-directory: web
@@ -62,6 +63,8 @@ jobs:
         working-directory: web
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # The org.json above is the release's, not a company's (scripts/desktop-sync.cjs).
+          THREATLINT_LOCAL_DESKTOP_BUILD: '0'
         run: npm run desktop:pack
       - name: Verify package matches source
         working-directory: web

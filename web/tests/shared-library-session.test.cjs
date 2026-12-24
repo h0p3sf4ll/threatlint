@@ -685,6 +685,33 @@ describe('Feature: the saved file across restarts, projects and protection', () 
       assert.equal(await again.accessToken(), 'access-2');
     });
 
+  for (const [what, encrypt] of [
+    ['refuses to encrypt', () => Promise.reject(new Error('The keychain is locked'))],
+    ['answers no ciphertext', async () => undefined],
+  ])
+    it(`Scenario: Given protected storage that ${what} when a member signs in then they are signed in with sealed tokens, and a restart opens them`, async t => {
+      const secretBox = { ...fakeBox(), encrypt };
+      const { file, make, session, logs } = await signedIn(t, { secretBox });
+      assert.equal(session.status().state, 'signed_in');
+      assert.equal(saved(file).session.protection, 'sealed');
+      assert.notEqual(sealedTokens(file).refreshToken, '');
+      assert.match(logs.join('\n'), /could not encrypt the sign-in/);
+      const restarted = make();
+      await restarted.start?.();
+      assert.notEqual(await restarted.accessToken(), '');
+    });
+
+  it('Scenario: Given neither protected storage nor a key to seal with when a member signs in then the refusal names the storage, not the connection', async t => {
+    const secretBox = { ...fakeBox(), encrypt: () => Promise.reject(new Error('locked')) };
+    const { session, storageDir, file } = setup(t, { secretBox });
+    fs.mkdirSync(path.join(storageDir, 'secrets.key'));
+    await session.requestCode(EMAIL);
+    const { status, code, message } = await rejection(session.verifyCode(EMAIL, CODE));
+    assert.deepEqual([status, code, message], [500, 'not_protected', TEXTS.not_protected()]);
+    assert.notEqual(session.status().state, 'signed_in');
+    assert.equal(fs.existsSync(file) && Boolean(saved(file).session), false);
+  });
+
   it('Scenario: Given plain tokens an older build saved when the session loads then they are stored again sealed and it stays signed in without asking the project', async t => {
     const { make, file, fake } = await signedIn(t);
     const { email, userId, expiresAt, member } = saved(file).session;

@@ -64,7 +64,8 @@
  * - welcomedProject is the project whose welcome dialog was answered (Continue without signing in,
  *   or a sign-in): it is shown once per project.
  * - protection 'safeStorage': the two token fields hold base64 ciphertext of the secretBox Electron
- *   passes in. 'sealed' (no secretBox, as under npm start): the tokens are encryptedRefreshToken and
+ *   passes in. 'sealed' (no secretBox, as under npm start, or one that could not encrypt a new
+ *   sign-in, such as a locked keychain): the tokens are encryptedRefreshToken and
  *   encryptedAccessToken instead, sealed (secret-box.cjs, store 'shared-library', record the user id,
  *   bound to the project) under the secrets.key of the storage folder, which it shares with the
  *   integrations registry there. 'file': plain tokens an older build saved in session; they are read
@@ -236,6 +237,8 @@ const TEXTS = Object.freeze({
     'Reports saved on this computer before you signed in stay on this computer, because someone else has used Threatlint here.',
   not_saved: () =>
     'This change could not be saved on this computer. Free some disk space, or check that Threatlint may write to its data folder, then try again.',
+  not_protected: () =>
+    'You could not be signed in, because this computer’s protected storage could not save the sign-in. Unlock your keychain or keyring, check that Threatlint may write to its data folder, then try again.',
   // Also the GitHub sign-in's text when the code could not be exchanged (exchangeFailure).
   library_unavailable: () => UNAVAILABLE,
 });
@@ -1042,7 +1045,36 @@ function createSharedSession({
   }
 
   /**
-   * Makes plain the current session: encrypts its tokens when there is a box, keeps them in memory,
+   * The protection and token fields of plain, to store in place of replaced (undefined: a new
+   * sign-in). A box that cannot encrypt (a locked keychain, say) must not keep the person out: the
+   * tokens are sealed then, as without a box. Only a record under the box is never replaced by a
+   * sealed one: that throws, and the record stays.
+   */
+  async function protect(plain, replaced) {
+    if (box)
+      try {
+        const refreshToken = await box.encrypt(plain.refreshToken);
+        const accessToken = await box.encrypt(plain.accessToken);
+        if (typeof refreshToken !== 'string' || typeof accessToken !== 'string')
+          throw new TypeError('The secret box answered no ciphertext');
+        return { protection: 'safeStorage', fields: { refreshToken, accessToken } };
+      } catch (error) {
+        if (replaced?.protection === 'safeStorage') throw error;
+        log(
+          `Shared library: the system's protected storage could not encrypt the sign-in (${error?.code || error?.name || 'error'}); sealing it with this folder's key.`,
+        );
+      }
+    try {
+      return { protection: 'sealed', fields: sealTokens(plain) };
+    } catch (error) {
+      if (replaced !== undefined) throw error;
+      log(`Shared library: the sign-in could not be sealed (${error?.code || 'error'}).`);
+      throw refusal(TEXTS.not_protected(), 500, 'not_protected');
+    }
+  }
+
+  /**
+   * Makes plain the current session: encrypts its tokens (protect), keeps them in memory,
    * and saves the file before anyone uses them. Saving may fail (logged); memory is updated anyway,
    * because the old refresh token is refused after the next rotation. expected is the stored session
    * the store replaces (a refresh's, a re-encryption's): when another took its place while the box
@@ -1056,19 +1088,7 @@ function createSharedSession({
    * sign-in's sharing rule, whose narrowed consent goes in that write).
    */
   async function storeSession(plain, expected, stillWanted = null, beforeStore = null) {
-    const protection = box ? 'safeStorage' : 'sealed';
-    const sealedTokens = box
-      ? {
-          refreshToken: await box.encrypt(plain.refreshToken),
-          accessToken: await box.encrypt(plain.accessToken),
-        }
-      : sealTokens(plain);
-    if (
-      box &&
-      (typeof sealedTokens.refreshToken !== 'string' ||
-        typeof sealedTokens.accessToken !== 'string')
-    )
-      throw new TypeError('The secret box answered no ciphertext');
+    const { protection, fields: sealedTokens } = await protect(plain, expected);
     if (expected !== undefined && active() !== expected) throw signedOutError();
     if (stillWanted && !stillWanted()) throw signedOutError();
     if (expected) plain = { ...plain, ...carried(expected) };
@@ -2346,6 +2366,7 @@ function createSharedSession({
     method,
     load,
     status,
+    signedIn: () => !closed && storedState() === 'signed_in',
     requestCode,
     verifyCode,
     startGitHubSignIn,

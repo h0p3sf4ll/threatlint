@@ -265,6 +265,7 @@ const ENTRY_POINTS = Object.freeze([
   'web/scripts/bench-hot-paths.cjs',
   'web/scripts/bench.cjs',
   'web/scripts/build-videos.cjs',
+  'web/scripts/check-bundled-org.cjs',
   'web/scripts/credential-bindings.cjs',
   'web/scripts/desktop-sync.cjs',
   'web/scripts/format-proof.cjs',

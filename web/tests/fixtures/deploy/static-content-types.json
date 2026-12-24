@@ -6,6 +6,7 @@
     "/login.css": "text/css; charset=utf-8",
     "/platform.css": "text/css; charset=utf-8",
     "/controls.css": "text/css; charset=utf-8",
+    "/desktop-start.js": "text/javascript; charset=utf-8",
     "/launch-secret.js": "text/javascript; charset=utf-8",
     "/auth0-client.js": "text/javascript; charset=utf-8",
     "/web-profile.js": "text/javascript; charset=utf-8",

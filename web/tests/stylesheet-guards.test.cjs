@@ -202,12 +202,14 @@ describe('Feature: nothing at run time depends on how the stylesheets spell a va
     }
   });
 
-  it('Scenario: Given the Workbench page and its scripts when read then none puts .login-page on an element', () => {
-    // login.css redefines the tokens on .login-page; on the Workbench that rule must match nothing.
+  it('Scenario: Given the Workbench page and its scripts when read then only the desktop login page has .login-page', () => {
+    // login.css redefines the tokens on .login-page; no other part of the Workbench may take them.
     const workbench = readPublic('index.html');
     const loaded = [...workbench.matchAll(/<script\b[^>]*\bsrc="\/([\w-]+\.js)"/g)].map(m => m[1]);
     assert.ok(loaded.includes('app.js') && loaded.length >= 20, loaded.join(', '));
-    assert.doesNotMatch(workbench, /login-page/);
+    assert.deepEqual(workbench.match(/<[^>]*login-page[^>]*>/g), [
+      workbench.match(/<dialog\s+id="desktop-login"[^>]*>/)[0],
+    ]);
     for (const name of loaded) assert.doesNotMatch(readPublic(name), /login-page/, name);
     assert.match(readPublic('login.html'), /<body class="login-page">/);
   });

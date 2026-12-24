@@ -12,10 +12,12 @@
  *   SUPABASE_URL  the repository variable THREATLINT_SUPABASE_URL
  *   SUPABASE_KEY  the Actions secret THREATLINT_SUPABASE_PUBLISHABLE_KEY
  *
- * Setting SIGN_IN to github is the flip: every self-updating install takes the next release at its
- * next launch, and a project in its org.json switches it to GitHub sign-in. So:
- * - SIGN_IN empty: a notice, exit 0, no file. The URL and key are not read, so setting them early
- *   changes nothing. With --require (once the flip is done) an empty SIGN_IN fails instead.
+ * The desktop app requires a sign-in, and every self-updating install takes the next release at its
+ * next launch, so a release without a project would leave everybody at a login page they cannot get
+ * past. So:
+ * - SIGN_IN empty: with --require, as desktop-release.yml runs it, exit 1. Without it
+ *   (desktop-build.yml, whose builds are never published) a notice, exit 0, no file. The URL and key
+ *   are not read.
  * - SIGN_IN anything but github: exit 1. email is the default and needs no file.
  * - github with the URL or the key missing, a URL that is not a <project>.supabase.co origin, or a
  *   key that is not a publishable key (a secret key or any JWT, the anon key included): exit 1.
@@ -40,7 +42,7 @@ const MESSAGES = Object.freeze({
   unset:
     '::notice::THREATLINT_SUPABASE_SIGN_IN is not set; this build carries no team library project.',
   required:
-    '::error::THREATLINT_SUPABASE_SIGN_IN is not set; set it to github so this release carries the team library project.',
+    '::error::THREATLINT_SUPABASE_SIGN_IN is not set; set it to github so this release carries the team library project. Without one nobody could sign in to the app, which requires it.',
   method: '::error::THREATLINT_SUPABASE_SIGN_IN must be github, or unset.',
   missing:
     '::error::Set the variable THREATLINT_SUPABASE_URL and the secret THREATLINT_SUPABASE_PUBLISHABLE_KEY.',

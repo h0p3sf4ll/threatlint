@@ -117,12 +117,24 @@
     return payload;
   }
   const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
+  /**
+   * Whether this page loaded on the desktop with nobody signed in, who has not signed in since
+   * (threatlint:signed-in, shared-library.js). The local server asks no source with a saved
+   * credential before that (lib/permissions.cjs), so the accounts are listed then. A status that
+   * could not be read says nothing about it, so the picker asks and the server decides.
+   */
+  let signedIn = false;
+  const signInDue = () => {
+    const status = window.ThreatlintProfile?.sharedLibrary;
+    return Boolean(window.threatlintDesktop && status && !signedIn && status.state !== 'signed_in');
+  };
 
   let context = { targets: [], workspaces: [], running: false };
   const shared = { connections: null, loading: null };
   /** Live and saved connections, loaded once per page and on demand; Settings' saved records are activated here. */
   function loadConnections(force = false) {
-    if (window.ThreatlintProfile?.permissions?.review === false) return Promise.resolve([]);
+    if (window.ThreatlintProfile?.permissions?.review === false || signInDue())
+      return Promise.resolve([]);
     if (shared.loading && !force) return shared.loading;
     shared.loading = (async () => {
       let named = [];
@@ -790,7 +802,8 @@
         !context.targets.length &&
         !state.open &&
         !state.autoOpened &&
-        window.ThreatlintProfile?.permissions?.review !== false
+        window.ThreatlintProfile?.permissions?.review !== false &&
+        !signInDue()
       ) {
         state.autoOpened = true;
         setOpen(true);
@@ -807,6 +820,10 @@
       if (shared.connections) renderSources();
       render();
     });
+    // An open picker whose accounts could not be listed while nobody was signed in lists them now.
+    document.addEventListener('threatlint:signed-in', () => {
+      if (state.open && !shared.loading) void refreshConnections(false);
+    });
     render();
     return { open: () => setOpen(true) };
   }
@@ -819,6 +836,11 @@
       running: !!detail.running,
       initialized: !!detail.initialized,
     };
+  });
+  // The picker that opens by itself waited for the sign-in: the context is told once more.
+  document.addEventListener('threatlint:signed-in', () => {
+    signedIn = true;
+    emit('threatlint:request-context');
   });
   const mounted = [];
   function wire() {

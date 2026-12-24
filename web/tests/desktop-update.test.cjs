@@ -133,7 +133,10 @@ function updater(
   const root = temporary(t),
     calls = [],
     logs = [],
-    runtimes = [];
+    runtimes = [],
+    /** The org.json of the checkout each time a build is staged. */
+    bundled = [];
+  const checkoutOrg = path.join(root, 'managed/web/build-assets/org.json');
   const installed = path.join(root, 'installed');
   const staged = path.join(root, 'staged');
   for (const directory of [installed, staged]) fs.mkdirSync(directory);
@@ -185,7 +188,7 @@ function updater(
       if (name === './update-source.cjs')
         return {
           prepareSource: async (directory, runtime) => {
-            assert.equal(Object.hasOwn(runtime.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+            assert.equal(runtime.env.THREATLINT_LOCAL_DESKTOP_BUILD, '0');
             calls.push(['fetch', directory]);
             if (failFetch) throw new Error('offline');
             return path.join(root, 'managed/web');
@@ -200,8 +203,12 @@ function updater(
               queueMicrotask(() => child.emit('exit', helperExit));
               return child;
             }
-            assert.equal(Object.hasOwn(options.env, 'THREATLINT_LOCAL_DESKTOP_BUILD'), false);
+            assert.equal(options.env.THREATLINT_LOCAL_DESKTOP_BUILD, '0');
             calls.push(['script', ...args]);
+            if (args[1] === 'stage')
+              bundled.push(
+                fs.existsSync(checkoutOrg) ? fs.readFileSync(checkoutOrg, 'utf8') : null,
+              );
             runtimes.push({ node: _node, env: options.env });
             const child = new EventEmitter();
             child.stdout = new EventEmitter();
@@ -232,6 +239,7 @@ function updater(
     installed,
     logs,
     runtimes,
+    bundled,
   };
 }
 
@@ -262,7 +270,7 @@ it('keeps an explicitly stamped local build without fetching or staging upstream
   assert.equal(await fixture.update(), true);
   assert.deepEqual(fixture.calls, []);
   assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'old');
-  assert.match(fixture.logs[0], /explicitly packaged local build/);
+  assert.match(fixture.logs[0], /local or company build/);
 });
 
 it('skips the immediate update relaunch to prevent an update loop', async t => {
@@ -283,6 +291,16 @@ it('stages and swaps a changed upstream build before relaunching', async t => {
   assert.equal(fs.readFileSync(path.join(fixture.installed, 'marker'), 'utf8'), 'new');
   const relaunch = fixture.calls.find(call => call[0] === 'relaunch');
   assert.ok(relaunch[1].args.includes('--threatlint-updated'));
+  assert.deepEqual(fixture.bundled, [null]);
+});
+
+it('rebuilds from source with the org.json of the installed app, so its team library stays', async t => {
+  const fixture = updater(t, { fingerprint: 'old' });
+  const resources = path.join(fixture.installed, 'resources');
+  fs.mkdirSync(resources);
+  fs.writeFileSync(path.join(resources, 'org.json'), '{"supabaseSignIn":"github"}');
+  await assert.rejects(fixture.update(), /exited to relaunch/);
+  assert.deepEqual(fixture.bundled, ['{"supabaseSignIn":"github"}']);
 });
 
 it('keeps the installed bundle when a new build fails', async t => {

@@ -246,6 +246,9 @@
     if (busy || reloading || held) return;
     const signedOut = ['signed_out', 'not_member'].includes(status()?.state);
     if (!block() && !signedOut) return;
+    // The desktop's login page covers this page as it is, with what runs and is typed in it, until
+    // somebody signs in (shared-library.js).
+    if (signedOut && window.threatlintDesktop) return;
     const person = block() ? String(status().person?.githubId ?? '') : '';
     const same =
       (active()?.id ?? null) === loaded &&
@@ -831,6 +834,11 @@
     return step(
       'Signing out…',
       async () => {
+        if (window.threatlintDesktop) {
+          // Its login page shows then, over this page, and says so.
+          await library.signOut();
+          return false;
+        }
         await library.api('/api/shared-library/sign-out', {});
         return true;
       },

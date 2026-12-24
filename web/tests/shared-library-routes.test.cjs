@@ -35,10 +35,14 @@ const OUTSIDER = Object.freeze({
 });
 
 /** A Workbench configured for the fake project, with one saved report in a workspace. */
-async function teamWorkbench(t, { project = fakeSupabase(), env = PROJECT_ENV } = {}) {
+async function teamWorkbench(
+  t,
+  { project = fakeSupabase(), env = PROJECT_ENV, requireSignIn = false } = {},
+) {
   const harness = await startWorkbench(t, {
     env: { ...env, THREATLINT_PROFILE_WORKER: undefined },
     integrations: { sharedLibrary: { fetchImpl: project.fetchImpl } },
+    requireSignIn,
   });
   const workspace = harness.workbench.store.create(path.join(harness.root, 'payments-api'));
   await harness.workbench.generateReport(
@@ -243,6 +247,42 @@ describe('Feature: a member signs in with an email code', () => {
     const status = await harness.api('/api/shared-library');
     assert.equal(status.status, 200);
     assert.equal(status.body.state, 'signed_out');
+  });
+});
+
+describe('Feature: the desktop, which requires a sign-in, takes a member of the library', () => {
+  /** Whether a workspace is opened: the first thing that work needs. */
+  const works = async harness => {
+    const answer = await harness.api('/api/session/local', { repoPath: harness.root });
+    if (answer.status !== 200) assert.equal(answer.body.code, 'sign_in_required');
+    return answer.status === 200;
+  };
+
+  it('Scenario: Given an email code on its way, when the member types it, then work starts, before the consent question is answered and while the project cannot be reached, until they sign out', async t => {
+    const { harness, project } = await teamWorkbench(t, { requireSignIn: true });
+    assert.equal(await works(harness), false);
+    await harness.api('/api/shared-library/code', { email: ALICE.email });
+    assert.equal(await works(harness), false, 'a code was sent');
+    await harness.api('/api/shared-library/verify', { email: ALICE.email, code: CODE });
+    assert.equal(await works(harness), true);
+    project.offline = true;
+    await harness.api('/api/shared-library/sync', {});
+    assert.equal(await works(harness), true, 'offline');
+    await harness.api('/api/shared-library/sign-out', {});
+    assert.equal(await works(harness), false);
+  });
+
+  it('Scenario: Given a user who is not a member, or a copy without a project, when work is started, then it is refused', async t => {
+    const project = fakeSupabase({ users: [OUTSIDER] });
+    const { harness } = await teamWorkbench(t, { project, requireSignIn: true });
+    await signIn(harness, OUTSIDER.email);
+    assert.equal(await works(harness), false);
+    await harness.close();
+    const off = await startWorkbench(t, {
+      env: { THREATLINT_PROFILE_WORKER: undefined },
+      requireSignIn: true,
+    });
+    assert.equal(await works(off), false);
   });
 });
 

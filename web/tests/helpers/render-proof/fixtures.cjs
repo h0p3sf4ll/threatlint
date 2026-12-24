@@ -996,7 +996,20 @@ function forProfile(name) {
     );
   }
   const api = { ...API, ...CLI_API };
-  if (name === 'desktop') api['GET /api/config'] = { ...CONFIG, desktop: true };
+  if (name === 'desktop') {
+    api['GET /api/config'] = { ...CONFIG, desktop: true };
+    // Signed in, or its login page would cover every view: a membership not confirmed yet changes
+    // nothing else outside Settings.
+    api['GET /api/shared-library'] = {
+      configured: true,
+      project: 'abcdefghijklmnopqrst.supabase.co',
+      state: 'signed_in',
+      email: 'sam@example.com',
+      user: null,
+      active: false,
+      bannerDismissed: true,
+    };
+  }
   if (name === 'local-findings') Object.assign(api, FINDINGS_API);
   if (name === 'local' || name === 'desktop' || name === 'local-findings') return { api, auth: {} };
   const companyConfig = {

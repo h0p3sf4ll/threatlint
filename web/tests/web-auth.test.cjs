@@ -6,10 +6,12 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createAuth, sessionCookie, clearCookie, ANONYMOUS_ISSUER } = require('../lib/web-auth.cjs');
+const { createAuth, sessionCookie, clearCookie } = require('../lib/web-auth.cjs');
 const { createCompanies } = require('../lib/companies.cjs');
 
 const ISSUER = 'https://tenant.example.auth0.com/';
+// The issuer of the anonymous workspaces an earlier gateway saved in identities.json.
+const ANONYMOUS_ISSUER = 'https://anonymous.threatlint.invalid/';
 const request = token => ({ headers: { cookie: `unrelated=1; threatlint_session=${token}` } });
 function directory(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-auth-'));
@@ -60,7 +62,6 @@ it('restores a stable issuer/subject profile without persisting provider or sess
   assert.deepEqual(Object.keys(auth).sort(), [
     'authenticate',
     'establish',
-    'establishAnonymous',
     'identity',
     'logout',
     'profile',
@@ -360,86 +361,71 @@ it('does not infer company membership from client-shaped org fields and rejects 
   assert.equal(fs.readFileSync(filename, 'utf8'), corrupt);
 });
 
-it('a saved Google account still loads but its session ends, it cannot sign in again, and it can be revoked', t => {
-  const root = directory(t);
-  const token = crypto.randomBytes(32).toString('base64url');
-  const google = {
-    id: crypto.randomUUID(),
-    issuer: ISSUER,
-    subject: 'google-oauth2|legacy',
-    email: 'legacy@example.test',
-    displayName: 'Legacy',
-    company: { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' },
-  };
-  fs.writeFileSync(
-    path.join(root, 'identities.json'),
-    JSON.stringify({
+for (const [label, fields] of [
+  [
+    'Google account',
+    {
+      subject: 'google-oauth2|legacy',
+      email: 'legacy@example.test',
+      displayName: 'Legacy',
+      company: { slug: 'acme', name: 'Acme', organizationId: 'org_Acme' },
+    },
+  ],
+  [
+    'anonymous workspace',
+    {
+      issuer: ANONYMOUS_ISSUER,
+      subject: `anonymous|${crypto.randomUUID()}`,
+      email: '',
+      displayName: 'Anonymous user',
+    },
+  ],
+])
+  it(`a saved ${label} still loads and is kept, but its session ends and it cannot sign in again`, t => {
+    const root = directory(t),
+      filename = path.join(root, 'identities.json');
+    const token = crypto.randomBytes(32).toString('base64url');
+    const retired = { id: crypto.randomUUID(), issuer: ISSUER, ...fields };
+    const stored = JSON.stringify({
       version: 3,
-      users: [google],
+      users: [retired],
       sessions: [
         {
           tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
-          userId: google.id,
+          userId: retired.id,
           expiresAt: Date.now() + 3600000,
         },
       ],
-    }),
-  );
-  const auth = createAuth({ directory: root });
-  assert.equal(auth.authenticate(request(token)), null);
-  assert.throws(
-    () => auth.establish(identity({ subject: google.subject })),
-    error => error.status === 401,
-  );
-  const current = auth.establish(identity());
-  assert.equal(auth.authenticate(request(current.token)).user.id, current.user.id);
-  assert.notEqual(current.user.id, google.id);
-  auth.revoke({ issuer: ISSUER, subject: google.subject, organizationId: 'org_Acme' });
-  const saved = JSON.parse(fs.readFileSync(path.join(root, 'identities.json'), 'utf8'));
-  assert.equal(
-    saved.sessions.some(session => session.userId === google.id),
-    false,
-  );
-  assert.equal(
-    createAuth({ directory: root }).authenticate(request(current.token)).user.id,
-    current.user.id,
-  );
-});
-
-it('opens anonymous personal workspaces that end with their session, are capped, and are pruned once unreachable', t => {
-  const root = directory(t);
-  let clock = Date.now();
-  const auth = createAuth({ directory: root, now: () => clock });
-  const first = auth.establishAnonymous({ ttlMs: 60_000, limit: 2 });
-  assert.equal(first.user.anonymous, true);
-  assert.equal(first.user.email, '');
-  assert.equal(first.user.displayName, 'Anonymous user');
-  assert.equal(first.user.company, undefined);
-  assert.equal(first.expiresAt, clock + 60_000);
-  assert.equal(auth.authenticate(request(first.token)).user.id, first.user.id);
-  assert.equal(auth.identity(first.user.id).issuer, ANONYMOUS_ISSUER);
-  assert.match(auth.identity(first.user.id).subject, /^anonymous\|[0-9a-f-]{36}$/);
-  const second = auth.establishAnonymous({ ttlMs: 60_000, limit: 2 });
-  assert.notEqual(second.user.id, first.user.id);
-  assert.throws(
-    () => auth.establishAnonymous({ ttlMs: 60_000, limit: 2 }),
-    error => error.status === 503 && /at capacity/.test(error.message),
-  );
-  // A real account is never counted against the anonymous cap.
-  assert.equal(auth.establish(identity()).user.anonymous, undefined);
-  clock += 60_001;
-  assert.equal(auth.authenticate(request(first.token)), null);
-  const third = auth.establishAnonymous({ ttlMs: 60_000, limit: 2 });
-  const saved = JSON.parse(fs.readFileSync(path.join(root, 'identities.json'), 'utf8'));
-  assert.deepEqual(
-    saved.users.filter(user => user.issuer === ANONYMOUS_ISSUER).map(user => user.id),
-    [third.user.id],
-    'expired anonymous workspaces are dropped',
-  );
-  assert.equal(saved.users.filter(user => user.issuer === ISSUER).length, 1);
-  const reloaded = createAuth({ directory: root, now: () => clock });
-  assert.equal(reloaded.authenticate(request(third.token)).user.anonymous, true);
-});
+    });
+    fs.writeFileSync(filename, stored);
+    const auth = createAuth({ directory: root });
+    assert.equal(auth.authenticate(request(token)), null);
+    assert.throws(
+      () => auth.establish(identity({ issuer: retired.issuer, subject: retired.subject })),
+      error => error.status === 401,
+    );
+    assert.equal(fs.readFileSync(filename, 'utf8'), stored, 'loading and refusing change nothing');
+    const current = auth.establish(identity());
+    assert.equal(auth.authenticate(request(current.token)).user.id, current.user.id);
+    assert.notEqual(current.user.id, retired.id);
+    if (retired.company) {
+      auth.revoke({ issuer: ISSUER, subject: retired.subject, organizationId: 'org_Acme' });
+      assert.equal(
+        JSON.parse(fs.readFileSync(filename, 'utf8')).sessions.some(
+          session => session.userId === retired.id,
+        ),
+        false,
+      );
+    }
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(filename, 'utf8')).users.find(user => user.id === retired.id),
+      retired,
+      'a later sign-in keeps the saved record',
+    );
+    const reloaded = createAuth({ directory: root });
+    assert.equal(reloaded.authenticate(request(token)), null);
+    assert.equal(reloaded.authenticate(request(current.token)).user.id, current.user.id);
+  });
 
 it('never lets a verified identity claim the anonymous issuer or subject, and refuses an anonymous company profile', t => {
   const root = directory(t);

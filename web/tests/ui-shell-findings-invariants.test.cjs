@@ -2064,6 +2064,66 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
   );
 
   it(
+    'Scenario: Given a signed-in member, when On this computer is ticked, then both lists ask for ' +
+      'what is saved here, without Only mine, name no owner, offer no Delete, and keep it for View findings',
+    async () => {
+      const here = { ...OWN, owner: null, mine: null, here: true };
+      const f = await bootFindings({ reports: [here], findings: [libraryFinding(here)] }, MEMBER);
+      const tick = async id => {
+        const since = f.requests.length;
+        f.node(id).checked = true;
+        f.node(id).dispatchEvent(new Event('change'));
+        await f.flush();
+        return requested(f, '/api/library/', since);
+      };
+      for (const [list, route] of [
+        ['library', 'reports'],
+        ['findings', 'findings'],
+      ]) {
+        assert.equal(f.node(`${list}-here-filter`).hidden, false);
+        await tick(`${list}-mine`);
+        assert.deepEqual(await tick(`${list}-here`), [
+          `GET /api/library/${route}?here=1&${FIRST_PAGE}`,
+        ]);
+        assert.equal(f.node(`${list}-mine`).disabled, true);
+      }
+      const [row] = f.node('report-list').children;
+      assert.match(row.textContent, /On this computer/);
+      assert.doesNotMatch(row.textContent, /Unknown owner|Yours/);
+      assert.equal(buttonsIn(row, 'Delete…').length, 0);
+      const since = f.requests.length;
+      buttonIn(row, 'View findings').click();
+      await f.flush();
+      assert.deepEqual(requested(f, '/api/library/findings', since), [
+        `GET /api/library/findings?report=${here.id}&here=1&${FIRST_PAGE}`,
+      ]);
+    },
+  );
+
+  for (const [what, options] of [
+    ['nobody signed in', {}],
+    ['the web portal', { profile: WEB }],
+  ])
+    it(`Scenario: Given ${what}, when the Findings page opens, then On this computer is not offered`, async () => {
+      const f = await bootFindings({ reports: [MINE] }, options);
+      assert.equal(f.node('library-here-filter').hidden, true);
+      assert.equal(f.node('findings-here-filter').hidden, true);
+    });
+
+  it(
+    'Scenario: Given the desktop goes on after its person signed in again, when the page hears of ' +
+      'it, then the lists are read again',
+    async () => {
+      const f = await bootFindings({ reports: [OWN] }, MEMBER);
+      const since = f.requests.length;
+      f.document.dispatchEvent(new CustomEvent('threatlint:signed-in'));
+      await f.flush();
+      assert.equal(requested(f, '/api/library/reports', since).length, 1);
+      assert.equal(requested(f, '/api/library/findings', since).length, 1);
+    },
+  );
+
+  it(
     'Scenario: Given a signed-in member, when the library renders, then Delete shows only on ' +
       'their own reports, and its confirmation says every member loses access',
     async () => {

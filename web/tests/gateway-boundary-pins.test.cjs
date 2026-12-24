@@ -417,7 +417,6 @@ describe('Feature: the gateway registers its routes and middleware in the securi
       'GET /auth/session [3]',
       'USE /auth [3]',
       'POST /auth/session [3,3,3,3]',
-      'POST /auth/anonymous [3,3]',
       'POST /auth/logout [3]',
       'GET /auth/organizations [3]',
       'POST /auth/organizations [3]',

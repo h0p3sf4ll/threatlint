@@ -150,6 +150,10 @@
     !web() && profile?.shared === true && text(profile.organization?.id)
       ? profile.organization
       : null;
+  // A team library without organizations lists only what was shared with it: On this computer lists
+  // what is saved here instead, shared or not. With an organization, its menu leads to these.
+  const besideLibrary = () => !web() && profile?.shared === true && !organization();
+  const chosenHere = id => besideLibrary() && $(id).checked;
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;
   const text = value => (typeof value === 'string' ? value.trim() : '');
@@ -262,9 +266,11 @@
    * The owner line of a library report in a shared library: the owner's name and, when it is the
    * viewer, Yours. One that the open organization's library does not have yet says so (waiting). A
    * report of the viewer's own that names no owner (a desktop answered from this computer after the
-   * library signed it out) carries the viewer's name (else "You"), never "Unknown owner".
+   * library signed it out) carries the viewer's name (else "You"), never "Unknown owner". One listed
+   * because it is saved on this computer says only that.
    */
   function ownerNodes(report) {
+    if (report?.here === true) return [el('span', 'library-elsewhere', 'On this computer')];
     const name =
       text(report?.owner?.name) ||
       (report?.mine === true
@@ -547,14 +553,16 @@
       disposition: $('findings-disposition').value,
       source: $('findings-source').value,
       report: library.scope?.id || '',
-      mine: shared() && $('findings-mine').checked,
+      mine: shared() && !chosenHere('findings-here') && $('findings-mine').checked,
+      here: chosenHere('findings-here'),
     };
   }
   function reportFilters() {
     return {
       q: $('library-search').value.trim(),
       source: $('library-source').value,
-      mine: shared() && $('library-mine').checked,
+      mine: shared() && !chosenHere('library-here') && $('library-mine').checked,
+      here: chosenHere('library-here'),
     };
   }
   const filtered = filters => Object.values(filters).some(Boolean);
@@ -809,11 +817,15 @@
   }
 
   /**
-   * Mode-dependent controls: Only mine and the Owner column exist in a shared library only.
+   * Mode-dependent controls: Only mine and the Owner column exist in a shared library only, and On
+   * this computer, which Only mine does not narrow, only beside a team library.
    */
   function applyMode() {
-    $('findings-mine-filter').hidden = !shared();
-    $('library-mine-filter').hidden = !shared();
+    for (const list of ['findings', 'library']) {
+      $(`${list}-mine-filter`).hidden = !shared();
+      $(`${list}-here-filter`).hidden = !besideLibrary();
+      $(`${list}-mine`).disabled = chosenHere(`${list}-here`);
+    }
     $('findings-owner-heading').hidden = !shared();
   }
 
@@ -1060,6 +1072,7 @@
     $('findings-disposition').value = '';
     $('findings-source').value = '';
     $('findings-mine').checked = false;
+    $('findings-here').checked = false;
     library.scope = null;
     $('findings-search').focus?.();
     void loadFindings();
@@ -1068,17 +1081,22 @@
     $('library-search').value = '';
     $('library-source').value = '';
     $('library-mine').checked = false;
+    $('library-here').checked = false;
     $('library-search').focus?.();
     void loadLibraryReports();
   }
 
-  /** Narrows the findings table to one report's findings, every other filter cleared. */
-  function scopeFindings(reportId, title = '') {
+  /**
+   * Narrows the findings table to one report's findings, every other filter cleared. here: the report
+   * was listed as saved on this computer, where its findings are too.
+   */
+  function scopeFindings(reportId, title = '', here = false) {
     $('findings-search').value = '';
     $('findings-severity').value = '';
     $('findings-disposition').value = '';
     $('findings-source').value = '';
     $('findings-mine').checked = false;
+    $('findings-here').checked = here;
     library.scope = { id: reportId, title };
   }
 
@@ -1302,7 +1320,7 @@
         button(
           'View findings',
           'button secondary small-button',
-          () => showFindings({ reportId: report.id, title }),
+          () => showFindings({ reportId: report.id, title, here: report.here === true }),
           `View findings of ${title}`,
         ),
       );
@@ -1434,7 +1452,11 @@
     const toLibrary = detail?.section === 'library';
     if (reportId) {
       const listed = library.reports.items.find(item => item.id === reportId);
-      scopeFindings(reportId, text(detail?.title) || (listed ? reportTitle(listed) : ''));
+      scopeFindings(
+        reportId,
+        text(detail?.title) || (listed ? reportTitle(listed) : ''),
+        (detail?.here ?? listed?.here) === true,
+      );
     } else library.scope = null;
     library.spotlight = toLibrary ? reportId : '';
     // Entering the page reloads all of it (the threatlint:view listener). On it already, only the
@@ -2078,6 +2100,7 @@
       'findings-disposition',
       'findings-source',
       'findings-mine',
+      'findings-here',
     ])
       $(id).addEventListener('change', () => searchNow('findings', loadFindings));
     // Showing every report hides this button with its line, so the search box takes the focus.
@@ -2097,7 +2120,7 @@
     $('library-search').addEventListener('input', () =>
       scheduleSearch('reports', loadLibraryReports),
     );
-    for (const id of ['library-source', 'library-mine'])
+    for (const id of ['library-source', 'library-mine', 'library-here'])
       $(id).addEventListener('change', () => searchNow('reports', loadLibraryReports));
     $('library-more').addEventListener('click', () => void loadLibraryReports({ more: true }));
     $('library-refresh').addEventListener('click', () => refreshList(REPORTS, 'library-heading'));
@@ -2105,6 +2128,8 @@
     document.addEventListener('threatlint:view', event => {
       if (event.detail?.view === 'reports') void reloadLibrary();
     });
+    // The desktop goes on with this page after its person has signed in again (shared-library.js).
+    document.addEventListener('threatlint:signed-in', () => void reloadLibrary());
     applyMode();
     renderLibrarySummary();
   }
