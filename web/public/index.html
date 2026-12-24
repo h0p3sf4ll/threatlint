@@ -47,6 +47,7 @@
     <script src="/operations.js" defer></script>
     <script src="/review-source.js" defer></script>
     <script src="/management-access.js" defer></script>
+    <script src="/management-members.js" defer></script>
     <script src="/management-organization.js" defer></script>
     <script src="/management-connections.js" defer></script>
     <script src="/management-integrations.js" defer></script>
@@ -3980,6 +3981,8 @@
                 <div id="management-members" class="management-members" aria-live="polite"></div>
                 <p class="field-note subtle" id="management-members-note"></p>
                 <p class="form-error" id="management-access-error" role="alert"></p>
+                <!-- What the computer of a person who was just removed had received. -->
+                <div id="organization-access-received" hidden></div>
               </section>
 
               <form

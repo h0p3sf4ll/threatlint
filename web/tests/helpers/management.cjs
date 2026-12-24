@@ -8,7 +8,15 @@
  */
 
 const vm = require('node:vm');
-const { FakeElement, loadPublicScript, publicSource } = require('./dom.cjs');
+const {
+  DetailEvent,
+  FakeElement,
+  createDocument,
+  createStorage,
+  loadPublicScript,
+  publicSource,
+  response,
+} = require('./dom.cjs');
 
 const KERNEL = 'ui-kernel.js';
 
@@ -67,7 +75,63 @@ function aggregateForm(document) {
   return form;
 }
 
+/**
+ * The Management page while `organization` is open, not booted yet: ready() lets it boot. api answers
+ * its requests (helpers/organization-workbench.cjs), and globals are more of the page's window.
+ * answers.confirm is what the person says to a question.
+ */
+function organizationPage({ api, organization, storage = new Map(), before, globals = {} }) {
+  const document = createDocument({
+    autoCreate: true,
+    Element: FormAwareElement,
+    focusRules: true,
+  });
+  document.register('view-management').hidden = true;
+  aggregateForm(document);
+  before?.(document);
+  const requests = [];
+  const toasts = [];
+  document.addEventListener('threatlint:toast', event => toasts.push(event.detail.message));
+  const confirmed = [];
+  const answers = { confirm: true };
+  const confirm = question => confirmed.push(question) > 0 && answers.confirm;
+  let ready;
+  const profile = {
+    web: false,
+    user: null,
+    person: { githubId: '583231' },
+    organization,
+    storage: createStorage(storage),
+    ready: new Promise(resolve => {
+      ready = resolve;
+    }),
+    fetch: async (url, { method, body } = {}) => {
+      const sent = body ? JSON.parse(body) : undefined;
+      requests.push({ url, method: method || 'GET', body: sent });
+      const answer = await api(url, sent, method || 'GET');
+      return response(answer.body, { status: answer.status });
+    },
+    loginPath: () => '/login',
+  };
+  const window = { ThreatlintProfile: profile, confirm, ...globals };
+  loadManagementPage({
+    ...{ document, confirm, window, location: { replace: () => {} }, FormData: class {} },
+    ...{ CustomEvent: DetailEvent, Event, URL, URLSearchParams, AbortController },
+    ...{ setTimeout, clearTimeout, console },
+  });
+  const section = name =>
+    document.dispatchEvent(
+      new DetailEvent('threatlint:settings-section', { detail: { section: name } }),
+    );
+  const $ = id => document.getElementById(id);
+  return {
+    ...{ $, document, profile, requests, toasts, confirmed, answers, storage },
+    ...{ ready, section },
+  };
+}
+
 module.exports = {
+  organizationPage,
   FormAwareElement,
   aggregateForm,
   child,

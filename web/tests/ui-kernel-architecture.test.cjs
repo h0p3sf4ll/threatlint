@@ -675,7 +675,7 @@ const URL_SINKS = [
   ],
   ['login.js', "location.replace('/')", 'a fixed same-origin path'],
   ['login.js', "location.assign('/login?workspace=personal')", 'a fixed same-origin path'],
-  ['management-access.js', "location.replace('/login')", 'a fixed same-origin path'],
+  ['management-members.js', "location.replace('/login')", 'a fixed same-origin path'],
   ['management.js', "location.replace(profile.loginPath?.() || '/login')", SIGN_IN],
   ['management.js', 'a.href = href', "ticket links: the kernel's checkedHttpsUrl"],
   ['runtime-scan.js', 'link.href = window.ThreatlintProfile?.url?.(url) || url', SERVER_PATH],

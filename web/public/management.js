@@ -352,12 +352,25 @@
     if (!response.ok)
       throw Object.assign(new Error(result.error || `Request failed (${response.status})`), {
         status: response.status,
+        code: result.code,
       });
     return result;
   }
   const { can, applyAccess, loadAccess } = parts.createAccessPanel({
     $,
     document,
+    profile,
+    state,
+    api,
+    node,
+    noTickets,
+    refreshPullControls,
+    showMembers: () => members.show(),
+  });
+  const members = parts.createMembersPanel({
+    $,
+    document,
+    window,
     confirm,
     location,
     profile,
@@ -367,8 +380,10 @@
     button,
     option,
     toast,
-    noTickets,
-    refreshPullControls,
+    can,
+    focusLost,
+    loadAccess,
+    CustomEvent,
   });
   const issuePull = {
     sources: [],
@@ -1362,6 +1377,7 @@
   };
   const missing = [
     'createAccessPanel',
+    'createMembersPanel',
     'createOrganizationPanel',
     'createConnections',
     'createIntegrations',

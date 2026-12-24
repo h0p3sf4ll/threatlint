@@ -44,6 +44,7 @@ const PARTS = [
   'createConnections',
   'createIntegrations',
   'createManagement',
+  'createMembersPanel',
   'createOrganizationPanel',
   'createPullRequests',
   'createTicketDialogs',
@@ -495,6 +496,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
   // The factory each part script registers; a part not listed here fails the scenario.
   const FACTORIES = {
     'management-access.js': 'createAccessPanel',
+    'management-members.js': 'createMembersPanel',
     'management-organization.js': 'createOrganizationPanel',
     'management-connections.js': 'createConnections',
     'management-integrations.js': 'createIntegrations',
@@ -625,6 +627,7 @@ function loadWithThrowing(name, failure, page) {
 describe('Feature: a part whose factory throws while it is built', () => {
   for (const name of [
     'createAccessPanel',
+    'createMembersPanel',
     'createTicketDialogs',
     'createOrganizationPanel',
     'createConnections',
@@ -656,28 +659,27 @@ describe('Feature: a part whose factory throws while it is built', () => {
   }
 });
 
-describe('Feature: createAccessPanel owns roles, members and the page gating', () => {
+describe('Feature: createAccessPanel owns the role and the page gating', () => {
   function accessPanel(answer) {
     const { document, listeners } = pageDocument();
     const requests = [];
     const refreshes = [];
+    const shown = [];
     const state = { access: null };
     const panel = namespace().createAccessPanel({
       $: id => document.getElementById(id),
       document,
-      confirm: () => true,
-      location: { replace() {} },
       profile: { user: null },
       state,
       api: async path => {
         requests.push(path);
         return answer(path);
       },
-      ...helpers(document),
-      toast() {},
+      node: helpers(document).node,
       refreshPullControls: () => refreshes.push(true),
+      showMembers: () => shown.push(state.access.role),
     });
-    return { panel, document, listeners, requests, refreshes, state };
+    return { panel, document, listeners, requests, refreshes, shown, state };
   }
   const PERMISSIONS = ['review', 'manageFindings', 'manageSettings', 'manageMembers'];
 
@@ -687,7 +689,7 @@ describe('Feature: createAccessPanel owns roles, members and the page gating', (
     assert.deepEqual(f.requests, []);
     assert.deepEqual(f.listeners, []);
     assert.deepEqual(f.refreshes, []);
-    assert.equal(f.document.getElementById('management-members').children.length, 0);
+    assert.deepEqual(f.shown, []);
   });
 
   it('Scenario: Given access has not loaded, when any permission is asked, then can answers false, prototype names included', () => {
@@ -765,7 +767,7 @@ describe('Feature: each Management part registers one factory and takes window a
 
   it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
-    assert.equal(parts.length, 6);
+    assert.equal(parts.length, 7);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
   });
 

@@ -57,7 +57,8 @@ function createDesktopAccess({ organization, scopeKnown = () => true }) {
   }
 
   /**
-   * The answer to GET /api/access. Members are managed in the organization's own screens. explanation
+   * The answer to GET /api/access. Members are no part of it: who may change those of the open
+   * organization is answered with the list (routes/shared-members.cjs). explanation
    * is what the page tells a person who may only view, else null.
    */
   function answer(_req, res) {

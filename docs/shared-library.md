@@ -160,6 +160,19 @@ A report belongs to the organization that was open when its work **started** (a 
 
 The role applies in Threatlint Desktop as in the browser, while the organization is open. It also applies to an AI tool that connects to the running Workbench over [`POST /api/mcp`](mcp.md#the-open-organization): a viewer's tool can read, and starts and changes nothing. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
 
+### See and change the members
+
+**Settings → Roles & access** lists the members of the open organization: each person's name, GitHub username and role, who added them and when, and who has not accepted yet. Every member sees it. Administrators also see the open invitations with the day they expire, and change who is in:
+
+1. Under **Add a member**, enter a GitHub username, choose the role, and choose **Find**. Threatlint asks GitHub who that is and shows the name and the account number.
+2. Check that it is the right person, then choose **Add @octocat**. Only that account can join, also if its username changes later.
+3. If GitHub does not show the account or does not answer, choose **Invite @octocat** instead. Whoever signs in with that username within 7 days can join. A company's managed account may only be possible this way.
+4. Tell the person to sign in to Threatlint with GitHub. Threatlint sends no email. They join when they accept.
+
+**Save role** changes a role, **Remove access** removes someone, and **Revoke** takes an invitation back. What a removed person made for the organization stays there. What an administrator had added or invited, and nobody has accepted, ends when they are removed or get another role; the page then says who that was. An organization keeps at least one administrator. To leave yourself, use **Leave** in the organization's menu.
+
+The web app has the same screen for its own organizations, with email invitations: see [Organization access controls](web-app.md#organization-access-controls).
+
 ### Connections and settings of an organization
 
 When the library has migration 0005, **Settings → Integrations** shows the connections and settings of the open organization. Every member sees the same.

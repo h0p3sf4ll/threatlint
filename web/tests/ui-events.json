@@ -4,6 +4,7 @@
   "checked": [
     "the set of event names equals the names dispatched and heard in web/public",
     "dispatchers and listeners: the exact, sorted file lists",
+    "awaitsListener: names what will hear an event that nothing hears yet; it goes once something does",
     "detail: null, the top-level keys sent at every dispatch site, or $passThrough for an object passed whole",
     "bubbles",
     "relays: helpers that dispatch their first argument as the name",
@@ -253,6 +254,19 @@
       "bubbles": false,
       "note": "The dispatch side is not pinned.",
       "pinnedBy": ["finding-intelligence-ui.test.cjs"]
+    },
+    "threatlint:member-removed": {
+      "kind": "notice",
+      "summary": "An administrator removed someone from the open organization of the team library on Settings > Roles & access. Also sent when the removal was made and only the list could not be read again. Not sent by the web app, whose members have no GitHub account number.",
+      "dispatchers": ["management-members.js"],
+      "listeners": [],
+      "awaitsListener": "The list of tokens the removed person's computer had received, which goes into #organization-access-received.",
+      "detail": {
+        "member": "Who was removed: { githubId, login }. githubId is null for someone who had not accepted yet.",
+        "organization": "The organization's id."
+      },
+      "bubbles": false,
+      "pinnedBy": ["organization-members-ui.test.cjs"]
     },
     "threatlint:navigate": {
       "kind": "command",

@@ -29,7 +29,11 @@ const ROW = Object.freeze({
 });
 
 /** The octocat's Workbench, with Acme open, where Alice administers and the octocat has role. */
-async function inAcme(t, role = 'administrator', { sealer = codec, env = {} } = {}) {
+async function inAcme(
+  t,
+  role = 'administrator',
+  { sealer = codec, env = {}, integrations = {} } = {},
+) {
   const project = await startOrganizationsProject(t);
   const { stub } = project;
   const acme = project.organization({ name: 'Acme' });
@@ -39,7 +43,10 @@ async function inAcme(t, role = 'administrator', { sealer = codec, env = {} } = 
   t.mock.method(console, 'error', (...parts) => logged.push(parts.join(' ')));
   const harness = await startWorkbench(t, {
     env: { ...stub.env, THREATLINT_PROFILE_WORKER: undefined, ...env },
-    integrations: { sharedLibrary: { fetchImpl: stub.fetchImpl, timings: QUIET, sealer } },
+    integrations: {
+      ...integrations,
+      sharedLibrary: { fetchImpl: stub.fetchImpl, timings: QUIET, sealer },
+    },
   });
   const answers = [];
   /** Every answer and log line, and every request to the project, is searched for what was typed. */
