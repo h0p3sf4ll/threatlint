@@ -251,7 +251,10 @@ function fallbackVerdict(finding, reason = NOT_TRIAGED) {
   };
 }
 
-/** Verdicts for every finding: model-backed when possible, otherwise unverified TRUE POSITIVE. */
+/**
+ * Verdicts for every finding: model-backed when possible, otherwise unverified TRUE POSITIVE. onProgress may throw
+ * when the import cannot go on: every model run is then stopped, and triage() rejects with that error.
+ */
 async function triage(
   parsed,
   {
@@ -280,6 +283,18 @@ async function triage(
       verdicts.set(finding.id, fallbackVerdict(finding, warning));
     return verdicts;
   }
+  // Not thrown into a model run: there it counts as a failed call, or, from the output of a child process, ends
+  // the Workbench.
+  const halt = new AbortController();
+  const running = AbortSignal.any([halt.signal, ...(signal ? [signal] : [])]);
+  const progress = detail => {
+    if (running.aborted) return;
+    try {
+      onProgress(detail);
+    } catch (error) {
+      halt.abort(error);
+    }
+  };
   const systemPrompt = AGENTS[AGENT_ID].systemPrompt + SYSTEM_ADDENDUM;
   const starts = Array.from(
     { length: Math.ceil(parsed.findings.length / BATCH_SIZE) },
@@ -289,7 +304,7 @@ async function triage(
     starts,
     async start => {
       const batch = parsed.findings.slice(start, start + BATCH_SIZE);
-      onProgress(
+      progress(
         `Triaging findings ${start + 1}–${start + batch.length} of ${parsed.findings.length}`,
       );
       let returned = [];
@@ -299,17 +314,17 @@ async function triage(
           systemPrompt,
           userMessage: triagePrompt(parsed, batch, { workspace, filename, supportingEvidence }),
           repoPath: workspace?.repoPath || emptyRepo,
-          signal,
+          signal: running,
           override,
           purpose: 'review',
           agentId: AGENT_ID,
           onEvent: event => {
-            if (event.type === 'tool_executing') onProgress(`Reading source (${event.tool})`);
+            if (event.type === 'tool_executing') progress(`Reading source (${event.tool})`);
           },
         });
         returned = parseVerdicts(output);
       } catch (error) {
-        if (signal?.aborted) throw error;
+        if (running.aborted) throw error;
         const providerDetail = /credit balance|insufficient credits/i.test(error.message)
           ? 'the model provider has insufficient credits'
           : redact(error.message).slice(0, 200);
@@ -326,8 +341,10 @@ async function triage(
           : fallbackVerdict(finding, 'not triaged: the model returned no verdict for this finding'),
       ]);
     },
-    { concurrency: controls.maxConcurrency, signal },
-  );
+    { concurrency: controls.maxConcurrency, signal: running },
+  ).catch(error => {
+    throw halt.signal.aborted ? halt.signal.reason : error;
+  });
   return new Map(batches.flat());
 }
 
