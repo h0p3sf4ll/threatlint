@@ -126,18 +126,24 @@ def test_each_check_takes_its_first_title_without_reading_the_findings_again():
 
 def test_convert_writes_the_sarif_without_making_it_one_text_or_escaping_it(tmp_path, monkeypatch):
     report = write_xlsx(tmp_path / "r.xlsx", [HEADER, ["Low", "Pr\u00fcfung", "a.abap", "1", "x"]])
+    # Half of a surrogate pair is valid in JSON, but not in UTF-8: it stays an escape.
+    entry = {"check": "CustomPrFung", "path": "a.abap", "reason": "\ud800"}
+    tuning = tmp_path / "tuning.json"
+    tuning.write_text(json.dumps({"schema": abap.TUNING_SCHEMA, "suppressions": [entry]}))
     monkeypatch.setattr(abap.json, "dumps", lambda *_a, **_k: pytest.fail("one text in memory"))
     args = SimpleNamespace(
         abap_command="convert",
         report=report,
         source_root=None,
         config=None,
-        tuning=None,
+        tuning=tuning,
         output=tmp_path / "o.sarif",
     )
     assert abap.cmd_abap(args) == 0
     text = args.output.read_text(encoding="utf-8")
     assert '"text": "Pr\u00fcfung: x"' in text and text.endswith("}\n")
+    [result] = json.loads(text)["runs"][0]["results"]
+    assert result["suppressions"][0]["justification"] == "\ud800"
 
 
 def test_non_abap_workbooks_and_dtds_are_refused(tmp_path):

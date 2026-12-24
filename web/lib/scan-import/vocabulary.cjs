@@ -37,7 +37,8 @@ const norm = name =>
 
 const stripTags = value =>
   String(value ?? '')
-    .replace(/<[^>]*>/g, ' ')
+    // An open '<' matches to the end of the text and stays: a search again from each later '<' takes quadratic time.
+    .replace(/<[^>]*(>|$)/g, (tag, end) => (end ? ' ' : tag))
     .replace(/&nbsp;/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n\s*/g, '\n')

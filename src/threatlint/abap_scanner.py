@@ -1024,8 +1024,13 @@ def _write_sarif(findings: list[dict], args) -> int:
     config = read_config(args.config)
     tuning = read_tuning(args.tuning)
     document = to_sarif(findings, tuning=tuning, config=config)
-    with Path(args.output).expanduser().open("w", encoding="utf-8") as output:
-        # In pieces, not as one text in memory, and without \u escapes, which take six bytes for each character.
+    # In pieces, not as one text in memory, and without \u escapes, which take six bytes for each character. Only half
+    # of a surrogate pair, which UTF-8 cannot hold, is written as one: a failure here leaves a broken file.
+    with (
+        Path(args.output)
+        .expanduser()
+        .open("w", encoding="utf-8", errors="backslashreplace") as output
+    ):
         json.dump(document, output, indent=2, ensure_ascii=False)
         output.write("\n")
     suppressed = sum(1 for r in document["runs"][0]["results"] if r.get("suppressions"))

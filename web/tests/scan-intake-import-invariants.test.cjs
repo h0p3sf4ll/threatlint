@@ -13,6 +13,7 @@ process.env.THREATLINT_HOME = path.join(SANDBOX, 'home');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const scan = require('../lib/scan-import.cjs');
+const { parseAbapXlsx } = require('../lib/scan-import/parse-code-findings.cjs');
 const { scanImportBodyParsers } = require('../lib/routes/scan-import.cjs');
 const { parseReport } = require('../lib/reports.cjs');
 const { makeZip } = require('./helpers/zip-fixture.cjs');
@@ -327,6 +328,26 @@ describe('Feature: OWASP ABAP and SARIF intake', () => {
         scan.readReport(report(file)),
         /more than 4096 characters or a control character/,
       );
+  });
+
+  it('Scenario: Given a title with 200,000 opening brackets, when the report is parsed, then only its tags are removed, in linear time', async () => {
+    const open = '<'.repeat(200_000);
+    const workbook = xlsx([ABAP_HEADER, ['Low', `A <b>long</b> title ${open}`, 'a.abap', '1', '']]);
+    const started = performance.now();
+    const { findings } = await scan.parseScanReport(workbook);
+    assert.ok(performance.now() - started < 5000);
+    assert.equal(findings[0].title, `A long title ${open}`.slice(0, 200));
+  });
+
+  it('Scenario: Given findings that together take more bytes as JSON than the limit, when they are parsed, then the report is refused', () => {
+    const row = ['Low', '\u4e2d\u0001', 'a.abap', '1', '"'];
+    const { findings } = parseAbapXlsx([ABAP_HEADER, row]);
+    const size = Buffer.byteLength(JSON.stringify(findings[0]));
+    assert.equal(parseAbapXlsx([ABAP_HEADER, row, row], 2 * size).findings.length, 2);
+    assert.throws(
+      () => parseAbapXlsx([ABAP_HEADER, row, row], 2 * size - 1),
+      /hold too much text to save/,
+    );
   });
 
   it(

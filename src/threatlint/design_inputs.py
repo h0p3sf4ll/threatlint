@@ -104,7 +104,27 @@ class Bundle:
 
 def _clean(text: str | None) -> str:
     text = re.sub(r"<br\s*/?>", " ", text or "", flags=re.I)
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", text).replace("&nbsp;", " ")).strip()
+    # An open '<' matches to the end of the text and stays: a search again from each later '<' takes quadratic time.
+    text = re.sub(r"<[^>]*(>|\Z)", lambda tag: " " if tag[1] else tag[0], text)
+    return re.sub(r"\s+", " ", text.replace("&nbsp;", " ")).strip()
+
+
+def _without_scripts(html: str) -> str:
+    """A web page without its scripts and styles. One that never ends stays, and its end is searched for only once."""
+    ends = {name: re.compile(f"</{name}>", re.I | re.A) for name in ("script", "style")}
+    start = re.compile("<(script|style)", re.I | re.A)
+    kept, at = [], 0
+    tag = start.search(html)
+    while tag:
+        name, after = tag[1].lower(), tag.end()
+        if name in ends:
+            if end := ends[name].search(html, after):
+                kept.append(html[at : tag.start()])
+                at = after = end.end()
+            else:
+                del ends[name]
+        tag = start.search(html, after)
+    return " ".join([*kept, html[at:]])
 
 
 def _xml(text: str, name: str) -> ET.Element:
@@ -475,9 +495,7 @@ def extract(path: Path) -> Document | Image:
     if re.search(r"^\s*(openapi|swagger|asyncapi)\s*:", text[:2000], re.M):
         return Document(name, "API specification (YAML)", text)
     if ext in (".html", ".htm"):
-        return Document(
-            name, "Web page", _clean(re.sub(r"<(script|style)[\s\S]*?</\1>", " ", text, flags=re.I))
-        )
+        return Document(name, "Web page", _clean(_without_scripts(text)))
     return Document(
         name, TEXT_KINDS.get(ext) or (f"Source or text ({ext})" if ext else "Text"), text
     )

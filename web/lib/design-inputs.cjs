@@ -77,10 +77,29 @@ const fail = (message, status = 400) => {
 const clean = text =>
   String(text || '')
     .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
+    // An open '<' matches to the end of the text and stays: a search again from each later '<' takes quadratic time.
+    .replace(/<[^>]*(>|$)/g, (tag, end) => (end ? ' ' : tag))
     .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+/** A web page without its scripts and styles. One that never ends stays, and its end is searched for only once. */
+function withoutScripts(html) {
+  const ends = { script: /<\/script>/gi, style: /<\/style>/gi };
+  const start = /<(script|style)/gi;
+  let text = '',
+    at = 0;
+  for (let tag = start.exec(html); tag; tag = start.exec(html)) {
+    const name = tag[1].toLowerCase();
+    const end = ends[name];
+    if (!end) continue;
+    end.lastIndex = start.lastIndex;
+    if (end.test(html)) {
+      text += `${html.slice(at, tag.index)} `;
+      at = start.lastIndex = end.lastIndex;
+    } else ends[name] = null;
+  }
+  return text + html.slice(at);
+}
 const walk = (node, visit) => {
   visit(node);
   for (const child of node.children) walk(child, visit);
@@ -374,7 +393,7 @@ async function extract(name, buffer) {
   if (/^\s*(openapi|swagger|asyncapi)\s*:/m.test(text.slice(0, 2000)))
     return { kind: 'API specification (YAML)', text };
   if (ext === '.html' || ext === '.htm')
-    return { kind: 'Web page', text: clean(text.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')) };
+    return { kind: 'Web page', text: clean(withoutScripts(text)) };
   if (ext === '.xml') return { kind: 'XML', text: xmlText(text) };
   return { kind: TEXT_KINDS[ext] || (ext ? `Source or text (${ext})` : 'Text'), text };
 }

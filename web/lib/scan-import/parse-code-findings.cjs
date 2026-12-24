@@ -9,7 +9,7 @@
 
 const crypto = require('node:crypto');
 const { sourceEntry } = require('../scan-sources.cjs');
-const { SEVERITIES, clip, norm, stripTags, cweOf, dateOf } = require('./vocabulary.cjs');
+const { SEVERITIES, fail, clip, norm, stripTags, cweOf, dateOf } = require('./vocabulary.cjs');
 const { redactText, redactEvidenceText } = require('./redaction.cjs');
 const abapChecks = require('../abap-checks.cjs');
 
@@ -566,9 +566,13 @@ const ABAP_SEVERITY = {
   Low: 'LOW',
   Info: 'INFO',
 };
+// UTF-8 bytes of all findings together as JSON. The saved report and the history repeat a finding's path, title and
+// line, which many rows can share. 45,000 ordinary rows, the most a workbook can hold, take about 46 MB.
+const MAX_FINDINGS_SIZE = 64 * 1024 * 1024;
 /** The ABAP scanner's Message is the matched source line: literals from secret checks are removed before anything else sees it. */
-function parseAbapXlsx(rows) {
+function parseAbapXlsx(rows, limit = MAX_FINDINGS_SIZE) {
   const findings = [];
+  let size = 0;
   for (const row of rows.slice(1)) {
     const [severity, title, file, line, message] = [...row, '', '', '', '', '']
       .slice(0, 5)
@@ -609,6 +613,11 @@ function parseAbapXlsx(rows) {
           .slice(0, 32),
       },
     });
+    size += Buffer.byteLength(JSON.stringify(findings.at(-1)));
+    if (size > limit)
+      fail(
+        'The findings of this report hold too much text to save. Scan the folders of the export separately.',
+      );
   }
   return { target: 'OWASP ABAP Code Scanner report', host: '', scanDate: '', findings };
 }

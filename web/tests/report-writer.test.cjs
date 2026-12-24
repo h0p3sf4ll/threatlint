@@ -90,6 +90,24 @@ describe('Report conversion boundary', () => {
   });
 });
 
+describe('A history that cannot be saved', () => {
+  for (const [name, error, message, kept] of [
+    ['is too long: the report is taken out', new RangeError('Invalid string length'), /no room/, 0],
+    ['cannot be written now: the report waits for the next save', new Error('EBUSY'), /EBUSY/, 1],
+  ])
+    it(name, async t => {
+      const { writer, sessionId, store } = fixture(t, convertToPdf);
+      t.mock.method(store, 'save', () => {
+        throw error;
+      });
+      const markdown = '# Review\nNo material findings.\n';
+      await assert.rejects(writer.save('appsec-code-reviewer', markdown, sessionId), message);
+      assert.equal(store.sessions.get(sessionId).reports.length, kept);
+      const files = fs.readdirSync(path.join(store.directory, 'reports', sessionId));
+      assert.equal(files.length, 2 * kept);
+    });
+});
+
 describe('Saved report deletion', () => {
   const markdown = '# Review\nNo material findings.\n';
 

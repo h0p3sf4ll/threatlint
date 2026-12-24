@@ -184,6 +184,19 @@ describe('design inputs: extraction', () => {
     );
   });
 
+  it('removes tags, scripts and styles in linear time, and keeps what never ends', async () => {
+    const [bracket, script] = ['<'.repeat(200_000), '<script'.repeat(100_000)];
+    const paragraph = `<w:p>${'&lt;'.repeat(200_000)}</w:p>`;
+    const page = `<p>Web</p><STYLE>a</style><script>b</Script>tier ${script}<style>c</style> ${bracket}`;
+    const started = performance.now();
+    for (const [name, content, text] of [
+      ['design.docx', makeZip({ 'word/document.xml': paragraph }), bracket],
+      ['design.html', page, `Web tier ${script} ${bracket}`],
+    ])
+      assert.ok((await extract(name, content)).text === text, name);
+    assert.ok(performance.now() - started < 5000);
+  });
+
   it('refuses an Office part whose inflated size is not the size the archive declares', async () => {
     const parts = { 'word/document.xml': '<w:p xmlns:w="w"><w:t>Hidden</w:t></w:p>' };
     for (const declared of [() => 0, () => 1, length => length - 1, length => length + 1])

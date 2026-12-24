@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import time
 import urllib.parse
 import zipfile
 import zlib
@@ -129,6 +130,15 @@ def test_office_svg_sources_and_images(tmp_path):
     )
     image = di.extract(write(tmp_path, "board.png", b"\x89PNG\x00"))
     assert isinstance(image, di.Image) and image.media_type == "image/png"
+
+
+def test_tags_scripts_and_styles_are_removed_in_linear_time_and_what_never_ends_stays(tmp_path):
+    bracket, script = "<" * 200_000, "<script" * 100_000
+    page = f"<p>Web</p><STYLE>a</style><script>b</Script>tier {script}<style>c</style> {bracket}"
+    started = time.perf_counter()
+    text = di.extract(write(tmp_path, "design.html", page)).text
+    assert time.perf_counter() - started < 5
+    assert (text == f"Web tier {script} {bracket}") is True
 
 
 def test_unsafe_or_unsupported_inputs_are_refused(tmp_path):
