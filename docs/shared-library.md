@@ -194,7 +194,7 @@ Administrators and analysts choose **Work on this report** in the report reader.
 - **The copy is not your report.** It is not in your lists, and is never published. A Finding Review you make from it is a new report of yours, whose source names the report it was made from.
 - **It is the version you opened.** If the report is published again, the reader says **There is a newer version of this report**, and **Work on the newest version** opens that one. What you made from the older one stays.
 - **The source code is not on this computer.** Reviews and scans that read code say so: open the repository here for them. A Finding Review works from what the report says.
-- **Tickets** still cannot be made while an organization is open, because its trackers cannot be used yet.
+- **Tickets** still cannot be made or changed while an organization is open: Threatlint only reads its trackers, for triage and reviews.
 - **It shows only to you, in that organization.** If you lose access, it is no longer shown. Like all other work, its files stay on this computer's disk (see [Limits of organizations](#limits-of-organizations)).
 
 Reports of the ServiceNow AVIT review are never shared, so there is nothing to work on.
