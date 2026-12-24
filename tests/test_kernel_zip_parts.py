@@ -250,13 +250,17 @@ def test_given_a_cell_far_to_the_right_when_a_scanner_report_is_read_then_only_i
     assert abap_scanner.read_xlsx_rows(path) == [["", "Custom check"]]
 
 
+@pytest.mark.parametrize(("limit", "enough"), [("_MAX_XLSX_ROWS", 2), ("_MAX_XLSX_TEXT", 4)])
 def test_given_a_scanner_report_when_read_then_only_rows_with_text_are_kept_up_to_a_limit(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, limit, enough
 ):
-    path = _sheet(tmp_path, "", _cell("A", "x"), "<c/>", _cell("B", ""), _cell("A", "y"), "")
-    monkeypatch.setattr(abap_scanner, "_MAX_XLSX_ROWS", 2)
-    assert abap_scanner.read_xlsx_rows(path) == [["x"], ["y"]]
-    monkeypatch.setattr(abap_scanner, "_MAX_XLSX_ROWS", 1)
+    shared = '<c r="A1" t="s"><v>0</v></c>'  # its two bytes count for each row that names it
+    path = _sheet(tmp_path, "", shared, "<c/>", _cell("B", ""), shared, "")
+    with zipfile.ZipFile(path, "a") as book:
+        book.writestr("xl/sharedStrings.xml", "<sst><si><t>\u00e9</t></si></sst>")
+    monkeypatch.setattr(abap_scanner, limit, enough)
+    assert abap_scanner.read_xlsx_rows(path) == [["\u00e9"], ["\u00e9"]]
+    monkeypatch.setattr(abap_scanner, limit, enough - 1)
     with pytest.raises(abap_scanner.AbapError, match="sheet1.xml in the XLSX is too large"):
         abap_scanner.read_xlsx_rows(path)
 

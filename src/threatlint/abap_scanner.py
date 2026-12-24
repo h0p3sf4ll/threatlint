@@ -252,6 +252,8 @@ def _now() -> _dt.datetime:
 
 _MAX_XLSX_PART = 64 * 1024 * 1024
 _MAX_XLSX_ROWS = 400_000  # with text: a real report of five columns reaches the part limit first
+# UTF-8 bytes of all kept cells: a shared string counts for each cell that names it, as each finding copies it.
+_MAX_XLSX_TEXT = 128 * 1024 * 1024
 
 
 def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
@@ -279,7 +281,7 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
             if not sheets:
                 raise AbapError("The XLSX has no worksheet")
             sheet = "xl/worksheets/sheet1.xml" if "xl/worksheets/sheet1.xml" in names else sheets[0]
-            rows = []
+            rows, size = [], 0
             for row in xml(sheet, "row"):
                 values: list[str] = []
                 for cell in row.findall("c"):
@@ -302,7 +304,8 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                     values.append(text)
                 if any(values):
                     rows.append(values)
-                if len(rows) > _MAX_XLSX_ROWS:
+                    size += sum(len(text.encode()) for text in values)
+                if len(rows) > _MAX_XLSX_ROWS or size > _MAX_XLSX_TEXT:
                     raise AbapError(f"{sheet} in the XLSX is too large")
             return rows
     except (zipfile.BadZipFile, KeyError, ET.ParseError, PartTooLarge) as exc:
