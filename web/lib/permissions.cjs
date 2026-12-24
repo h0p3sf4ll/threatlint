@@ -42,6 +42,9 @@ const LIVE_READS = [
   /^\/api\/lmstudio\/models$/,
 ];
 
+/** pathname as routeOf answers it. */
+const isLiveRead = pathname => LIVE_READS.some(route => route.test(pathname));
+
 /** Writes that concern only the person: their sign-in, choice of organization, preferences, conversations. */
 const PERSONAL_WRITES = [
   /^\/api\/shared-library(?:\/|$)/,
@@ -51,17 +54,21 @@ const PERSONAL_WRITES = [
   /^\/api\/ui-preferences$/,
 ];
 
-function requiredPermission(method, pathname) {
-  const verb = String(method || '').toUpperCase();
-  // Express routes accept mixed case and an optional trailing slash by default.
-  pathname = String(pathname || '')
+const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+/** Express routes accept mixed case and an optional trailing slash by default. */
+const routeOf = pathname =>
+  String(pathname || '')
     .toLowerCase()
     .replace(/\/+$/, '');
+
+function requiredPermission(method, pathname) {
+  const verb = String(method || '').toUpperCase();
+  pathname = routeOf(pathname);
   // A personal sign-in, so that reviews can read keys; the setup is the company's.
   if (pathname === '/api/aws/login') return 'review';
   if (pathname.startsWith('/api/aws/')) return 'manageSettings';
-  if (['GET', 'HEAD', 'OPTIONS'].includes(verb))
-    return LIVE_READS.some(route => route.test(pathname)) ? 'review' : 'read';
+  if (SAFE_METHODS.includes(verb)) return isLiveRead(pathname) ? 'review' : 'read';
   if (
     pathname.startsWith('/api/access/') ||
     pathname.startsWith('/api/shared-library/members/') ||
@@ -92,8 +99,23 @@ function requiredPermission(method, pathname) {
   return 'review';
 }
 
+/**
+ * Whether a request is answered while nobody is signed in to a Workbench that requires it
+ * (desktop-access.cjs): every read of what is stored, so that the page loads under its login page,
+ * and the writes that concern only the person, their sign-in among them. A company's setup link too:
+ * it may come before the first sign-in, and the person confirms it in the app. Nothing here starts or
+ * changes work, or uses a saved credential: a live read waits for the sign-in.
+ */
+function allowedSignedOut(method, pathname) {
+  const verb = String(method || '').toUpperCase();
+  pathname = routeOf(pathname);
+  if (SAFE_METHODS.includes(verb)) return !isLiveRead(pathname);
+  if (PERSONAL_WRITES.some(route => route.test(pathname))) return true;
+  return verb === 'POST' && ['/api/metrics/query', '/api/aws/setup'].includes(pathname);
+}
+
 /** What a viewer of the organization `name` is told: the one wording for every answer and page. */
 const viewerText = name =>
   `You are a viewer in ${name}: you can look at everything, but not start or change anything. Ask an administrator of ${name} if you need to.`;
 
-module.exports = { ROLES, PERMISSIONS, requiredPermission, viewerText };
+module.exports = { ROLES, PERMISSIONS, requiredPermission, allowedSignedOut, viewerText };

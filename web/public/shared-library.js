@@ -2,22 +2,34 @@
 
 // The desktop's team library (Settings › Team library, the first-run banner and the header
 // identity of a member). Signed in, this Workbench shares its findings and reports with every
-// member of a team's library in Supabase; not signed in, it stays the local Workbench it always
-// was. The local server holds the sign-in and talks to the library (/api/shared-library, answered
-// from memory): the page never sees a token. Signing in, signing out and answering the consent
-// question reload the page, so every view starts again in the new mode, with no live mode switch. A
+// member of a team's library in Supabase; not signed in, npm start stays the local Workbench it
+// always was. The local server holds the sign-in and talks to the library (/api/shared-library,
+// answered from memory): the page never sees a token. Signing in, signing out (npm start) and
+// answering the consent question reload the page, so every view starts again in the new mode, with
+// no live mode switch. A
 // sign-in the library has not confirmed the membership of yet is checked again for a minute before
 // it goes on. Enter in the email field sends a code until one is typed, and Enter on a consent
 // choice saves it.
 //
 // The project's sign-in method decides the rest. With an email code (the default, and every status
 // without a method) the page is the same as before GitHub sign-in existed. With GitHub (status
-// method 'github'): a welcome dialog once per project, Sign in in the header, a dialog that waits
+// method 'github'): a welcome dialog once per project (npm start), Sign in in the header, a dialog that waits
 // while the person signs in in their browser (with the one-time start link to open or copy where
 // no browser was opened), and "Continue as @login?", which the person answers before anything is
 // stored; its Continue takes no click or key for the first second. The page follows a sign-in in
 // progress by reading the status every 1.5 seconds until it moves on or expires. On a store someone else has used (status.restricted) the consent question
 // offers only new reports, in both methods.
+//
+// The desktop requires a sign-in. Its login page (#desktop-login, over the whole window) shows while
+// nobody is signed in here, and there is no way past it; the local server starts no work meanwhile
+// either (lib/desktop-access.cjs). It holds the whole sign-in: Continue with GitHub, or the fields of
+// an email code, moved there from Settings. It also says why an account that is not a member cannot
+// go on, and what to do when this copy has no project to sign in to. When a sign-in ends while the
+// app is open, by Sign out or by the library (looked for every minute and when the window takes the
+// focus), the login page comes back over the page as it is: running work and typed text stay, and the
+// same person goes on where they were. For anybody else the page loads again. Until its first status
+// the page is covered (desktop-start.js). The welcome dialog, and every offer to go on without
+// signing in, is npm start's only.
 //
 // On a project with organizations (schema '0004') the section says what status.organization means for
 // this computer's reports; choosing, creating, joining and leaving them is shared-organizations.js,
@@ -26,10 +38,17 @@
   const $ = id => document.getElementById(id);
   const form = $('shared-library-form');
   if (!form) return;
+  /** What desktop-start.js covered shows from here on. */
+  const uncover = () => document.documentElement?.removeAttribute('data-starting');
+  // The desktop app (Electron), not npm start in a browser.
+  const desktop = Boolean(window.threatlintDesktop);
+  // Why the desktop cannot tell whether anybody is signed in, for its login page.
+  let unready = '';
   try {
     await window.ThreatlintProfile?.ready;
-  } catch {
-    return;
+  } catch (error) {
+    if (!desktop) return;
+    unready = error?.message || 'The local server did not answer.';
   }
   // The web portal signs in its own way and shares its library through the gateway: the section
   // leaves the General settings for good, so choosing that category never shows it.
@@ -62,8 +81,7 @@
   const FINISH = 'Finish signing in to the team library: choose which reports to share.';
   const SIGNED_OUT = 'Signed out of the team library: sign in again.';
   // GitHub mode (lib/shared-library/session.cjs and github-sign-in.cjs say the rest).
-  const GITHUB_LEAD =
-    'Sign in with GitHub to work with your team: everyone in it sees the same findings and reports. Without signing in, everything stays on this computer.';
+  const GITHUB_LEAD = `Sign in with GitHub to work with your team: everyone in it sees the same findings and reports.${desktop ? '' : ' Without signing in, everything stays on this computer.'}`;
   const RESTRICTED =
     'Reports already on this computer were saved before you signed in here and stay on this computer.';
   const CHECKING_ACCOUNT = 'Checking your account…';
@@ -100,6 +118,16 @@
   const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
   // As LOGIN of lib/shared-library/github-sign-in.cjs.
   const LOGIN = /^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$/;
+  // The desktop's login page.
+  const LOGIN_LEAD = 'Sign in to work with your team.';
+  const LOGIN_OFF =
+    'This copy of Threatlint cannot sign in, because it has no team library project.';
+  const LOGIN_WRONG =
+    'This copy of Threatlint cannot sign in, because its team library settings are not valid.';
+  const LOGIN_UNKNOWN = 'Threatlint could not check whether you are signed in.';
+  const RELOADING = 'Signed in. Reloading…';
+  // How often the desktop looks whether the sign-in has ended, or a membership has begun.
+  const SIGN_IN_CHECK_MS = 60 * 1000;
   const text = value => (typeof value === 'string' ? value.trim() : '');
   const whole = value => (Number.isInteger(value) && value >= 0 ? value : 0);
   const count = (value, noun) => `${value} ${noun}${value === 1 ? '' : 's'}`;
@@ -111,6 +139,13 @@
   // GitHub mode: the welcome dialog was answered or closed on this page; the page follows a
   // sign-in in progress (its dialogs show); a dialog step is being sent; the sign-in dialog's panel.
   let welcomeClosed = false;
+  // Whether the desktop's login page is due: null before the first status of this page. loginWhy is
+  // the reason it shows for that status. loaded is the sign-in this page goes on with: the account,
+  // and what the library was to it when the page loaded.
+  let loginDue = null;
+  let loginWhy = '';
+  const loaded = { account: '', mode: '' };
+  let reloading = false;
   let following = false;
   let followTurn = 0;
   let followUntil = 0;
@@ -221,11 +256,34 @@
   const consentField = (value = status) =>
     whole(value?.consent?.existing) ? 'shared-library-share-new' : 'shared-library-consent-save';
 
+  /** The desktop's sign-in is on its login page, so what is said about it is said there too. */
   function say(message) {
     $('shared-library-status').textContent = message;
+    if (desktop) $('desktop-login-status').textContent = message;
   }
   function fail(message) {
     $('shared-library-error').textContent = message;
+    if (desktop) $('desktop-login-error').textContent = message;
+  }
+  /** Loads the page again, once, after saying so. */
+  function reloadPage(message) {
+    if (reloading) return;
+    reloading = true;
+    say(message);
+    location.reload();
+  }
+
+  /** Why the account of a not_member status cannot go on, and what ends that. */
+  function remedyLine(value) {
+    const person = viaGitHub(value) ? personOf(value.person) : null;
+    const who = viaGitHub(value)
+      ? person
+        ? handleOf(person)
+        : 'this GitHub account'
+      : text(value.email) || member(value)?.email || 'this account';
+    const line = `Signed in as ${who}, but you are not a member of this ${viaGitHub(value) ? 'team ' : ''}library yet. Ask the library owner to add you`;
+    if (desktop) return `${line}: Threatlint goes on by itself once they have.`;
+    return viaGitHub(value) ? `${line}.` : `${line}, then sign out and sign in again.`;
   }
 
   /** "on 14 Dec 2026, 10:05": when a sync pass ended, in the reader's own format. */
@@ -320,10 +378,7 @@
           : `${unshared} reports saved before you signed in are not shared.`;
     const remedy = state === 'not_member';
     $('shared-library-remedy').hidden = !remedy;
-    if (remedy)
-      $('shared-library-remedy').textContent = github
-        ? `Signed in as ${person ? handleOf(person) : 'this GitHub account'}, but you are not a member of this team library yet. Ask the library owner to add you.`
-        : `Signed in as ${text(status.email) || user?.email || 'this account'}, but you are not a member of this library yet. Ask the library owner to add you, then sign out and sign in again.`;
+    if (remedy) $('shared-library-remedy').textContent = remedyLine(status);
     $('shared-library-privacy').hidden = state === 'off' || !project;
     if (project)
       $('shared-library-privacy').textContent =
@@ -337,6 +392,7 @@
       say(notice);
     renderBanner();
     setBusy(busy);
+    renderLogin();
     if (github) {
       // A sign-in in progress is followed wherever it started: this page, or before a reload.
       if (state === 'signing_in' || state === 'confirming') {
@@ -411,8 +467,8 @@
   /**
    * The seam for shared-organizations.js, only in the GitHub method: api(url, body) as here, but an
    * answer that is a status is shown first (and told to onStatus's listeners); status() is the one
-   * shown now, resultsLine() what it says about the results of work, and signIn starts a GitHub
-   * sign-in. A script that loads later finds the object; one
+   * shown now, resultsLine() what it says about the results of work, signIn starts a GitHub
+   * sign-in, and signOut signs out as the header does. A script that loads later finds the object; one
    * that is already there hears the event.
    */
   function publish() {
@@ -435,20 +491,25 @@
       closeDialog,
       reload: () => location.reload(),
       signIn: startSignIn,
+      signOut: async () => {
+        await afterSignOut(await api('/api/shared-library/sign-out', {}));
+      },
     });
     document.dispatchEvent(new CustomEvent('threatlint:shared-library-ready'));
   }
 
   /**
-   * The banner: the sign-in offer to a configured, signed-out desktop that has not dismissed it
-   * (naming the project and the backups caveat, and saying so when the library signed this computer
-   * out), or, to a member who has not answered the consent question, the way to finish signing in.
+   * The banner: with npm start, the sign-in offer to a configured, signed-out Workbench that has not
+   * dismissed it (naming the project and the backups caveat, and saying so when the library signed
+   * this computer out), or, to a member who has not answered the consent question, the way to finish
+   * signing in.
    */
   function renderBanner() {
     const project = text(status?.project);
     const state = stateOf(status);
     const finish = consentNeeded(status);
-    const offer = !viaGitHub(status) && state === 'signed_out' && status.bannerDismissed !== true;
+    const offer =
+      !desktop && !viaGitHub(status) && state === 'signed_out' && status.bannerDismissed !== true;
     $('shared-library-banner').hidden = bannerClosed || !(finish || offer);
     const lead = finish
       ? FINISH
@@ -606,7 +667,10 @@
         });
       }
       $('shared-library-code').value = '';
-      return afterSignIn(next, email);
+      const target = afterSignIn(next, email);
+      // The desktop signs in on its login page; the question and the progress line are in Settings.
+      if (desktop && !loginDue && (target || unconfirmed(next))) openSettings();
+      return target;
     }, 'shared-library-code');
   }
 
@@ -616,6 +680,7 @@
    * or a reload into the new mode. Answers the id of the control to focus, if any.
    */
   function afterSignIn(next, who) {
+    if (reloading) return null;
     if (consentNeeded(next)) {
       // The question is right here: the banner's way to it is not needed on this page.
       bannerClosed = true;
@@ -629,6 +694,8 @@
     }
     if (stateOf(next) === 'not_member') {
       say('');
+      // The desktop's login page says why.
+      if (desktop) return loginField();
       fail('');
       return 'shared-library-remedy';
     }
@@ -637,8 +704,11 @@
       checkMembership(who, MEMBERSHIP_RECHECKS);
       return null;
     }
-    say('Signed in. Reloading…');
-    location.reload();
+    if (desktop && goesOn(next)) {
+      say('');
+      return null;
+    }
+    reloadPage(RELOADING);
     return null;
   }
 
@@ -720,14 +790,24 @@
   async function signOut() {
     clearTimeout(membershipCheck);
     await act(
-      async () => {
-        await api('/api/shared-library/sign-out', {});
-        say('Signed out. Reloading…');
-        location.reload();
-      },
+      async () => afterSignOut(await api('/api/shared-library/sign-out', {})),
       null,
       'shared-library-sign-out',
     );
+  }
+
+  /**
+   * After a sign-out: npm start loads the page again, in local mode. The desktop keeps the page, with
+   * what runs and what is typed in it, under its login page, whose field to focus this answers.
+   */
+  async function afterSignOut(data) {
+    if (!desktop) {
+      reloadPage('Signed out. Reloading…');
+      return null;
+    }
+    await apply(data);
+    say(text(status.notice) || 'You are signed out.');
+    return loginField();
   }
 
   async function syncNow() {
@@ -766,6 +846,12 @@
     $('settings-shared-library').scrollIntoView?.({ block: 'start' });
   }
 
+  /** The field an email-code sign-in fills next. */
+  const emailField = () =>
+    stateOf(status) === 'code_sent' && $('shared-library-email').value
+      ? 'shared-library-code'
+      : 'shared-library-email';
+
   /** Opens Settings at the team library, with the field to fill next focused. */
   function openSection() {
     openSettings();
@@ -774,9 +860,7 @@
         ? consentField()
         : viaGitHub(status)
           ? 'shared-library-github-start'
-          : stateOf(status) === 'code_sent' && $('shared-library-email').value
-            ? 'shared-library-code'
-            : 'shared-library-email',
+          : emailField(),
     ).focus();
   }
 
@@ -818,8 +902,8 @@
     signout.addEventListener('click', async () => {
       signout.disabled = true;
       try {
-        await api('/api/shared-library/sign-out', {});
-        location.reload();
+        await afterSignOut(await api('/api/shared-library/sign-out', {}));
+        if (desktop) signout.disabled = false;
       } catch (error) {
         // Disabling it dropped the focus: Sign out takes it back once it works again.
         signout.disabled = false;
@@ -891,10 +975,159 @@
     if (select) target.select?.();
   }
 
+  // ── The desktop's login page ───────────────────────────────────────────────────────────────────
+
+  /** The account of a status's sign-in, to tell one person from another, or ''. */
+  const accountOf = value =>
+    viaGitHub(value)
+      ? personOf(value.person)?.githubId || ''
+      : text(value?.email).toLowerCase() || text(value?.user?.id);
+  /** What the library is to a sign-in. Which organization is open is shared-organizations.js's. */
+  const modeOf = value =>
+    value.schema === '0004' ? '0004' : `${text(value.schema)} ${value.active === true}`;
+
+  /**
+   * Whether this page goes on with a sign-in as it is: the same person's as before, unchanged, or a
+   * first one that has a question or a membership check to finish. Any other needs the page loaded
+   * again, and nothing of somebody else's page is ever shown to the person who signs in next.
+   */
+  function goesOn(value) {
+    const account = accountOf(value);
+    if (loaded.account && loaded.account !== account) return false;
+    if (consentNeeded(value) || unconfirmed(value)) return true;
+    return Boolean(loaded.account) && loaded.mode === modeOf(value);
+  }
+
+  /**
+   * The desktop's login page: due while nobody who may use the library is signed in, under the
+   * dialogs of a sign-in in progress. A sign-in that this page cannot go on with keeps it up until
+   * the page has loaded again.
+   */
+  function renderLogin() {
+    if (!desktop) return;
+    const first = loginDue === null;
+    const state = stateOf(status);
+    const signedIn = state === 'signed_in';
+    const trying = state === 'signing_in' || state === 'confirming';
+    if (first && signedIn)
+      Object.assign(loaded, { account: accountOf(status), mode: modeOf(status) });
+    if (loginDue && signedIn && !goesOn(status)) {
+      reloadPage(RELOADING);
+      return;
+    }
+    const back = loginDue === true && signedIn;
+    loginDue = trying ? loginDue !== false : !signedIn;
+    uncover();
+    const dialog = $('desktop-login');
+    if (!loginDue) {
+      loaded.account ||= accountOf(status);
+      closeDialog(dialog);
+      if (back) {
+        // The lists were read again, or refused, while nobody was signed in.
+        document.dispatchEvent(new CustomEvent('threatlint:signed-in'));
+        focusPage();
+      }
+      return;
+    }
+    const github = viaGitHub(status);
+    const off = state === 'off';
+    const refused = state === 'not_member';
+    const wrong = text(status.configError);
+    const project = text(status.project);
+    $('desktop-login-description').textContent = off
+      ? wrong
+        ? LOGIN_WRONG
+        : LOGIN_OFF
+      : LOGIN_LEAD;
+    $('desktop-login-setup').hidden = !off;
+    $('desktop-login-latest').hidden = Boolean(wrong);
+    $('desktop-login-sign-in').hidden = !(github || refused);
+    $('desktop-login-sign-in').textContent = refused
+      ? 'Use another account'
+      : 'Continue with GitHub';
+    $('desktop-login-email').hidden = github || off || refused;
+    // desktop-start.js opened it when the first status took long, and said so: that is over now.
+    const shows = dialog.open && !first;
+    if (!shows) {
+      // What Settings said before the sign-in ended is not about the next one.
+      $('desktop-login-status').textContent = '';
+      $('desktop-login-error').textContent = '';
+    }
+    const why = off ? wrong : refused ? remedyLine(status) : '';
+    if (why || loginWhy) $('desktop-login-error').textContent = why;
+    loginWhy = why;
+    $('desktop-login-footnote').textContent = [
+      github && 'Signing in opens GitHub in your browser.',
+      project && `${storedReports(status)} stored in the Supabase project ${project}.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (shows) return;
+    openDialog(dialog);
+    // Said once it shows: a live region that appears with its text is often not read out.
+    $('desktop-login-status').textContent = text(status.notice);
+    focusLogin();
+  }
+
+  /**
+   * The login page has closed over this page. The control that opened it is mostly gone or was turned
+   * off, so the focus goes to the question that is left, else to the page.
+   */
+  function focusPage() {
+    const active = document.activeElement;
+    // A control of a dialog that has just closed can still have it, until the browser draws again.
+    const dialog = active?.closest?.('dialog');
+    if (active && active !== document.body && !(dialog && !dialog.open)) return;
+    $($('shared-library-banner').hidden ? 'main' : 'shared-library-banner-sign-in').focus();
+  }
+
+  /** The control of the login page to use next, or '' when it has none. */
+  function loginField() {
+    if (!$('desktop-login-sign-in').hidden) return 'desktop-login-sign-in';
+    if (stateOf(status) === 'off')
+      return $('desktop-login-latest').hidden ? '' : 'desktop-login-download';
+    return emailField();
+  }
+  const focusLogin = () => focusSoon(loginField());
+
+  /** The login page of a desktop that cannot tell whether anybody is signed in. */
+  function renderUnknown(message) {
+    loginDue = true;
+    uncover();
+    $('desktop-login-description').textContent = LOGIN_UNKNOWN;
+    $('desktop-login-sign-in').textContent = 'Try again';
+    $('desktop-login-sign-in').hidden = false;
+    fail(message);
+    openDialog($('desktop-login'));
+    focusLogin();
+  }
+
+  /** The login page's button: sign in with GitHub, use another account, or try to read again. */
+  function loginChoice() {
+    if (!status) {
+      location.reload();
+      return undefined;
+    }
+    // An email sign-in that is stored has to end before its fields can take another address.
+    return viaGitHub(status) ? startSignIn() : signOut();
+  }
+
+  /**
+   * Looks whether the sign-in has ended, or a membership has begun, since the last status. An
+   * unchanged status is left alone: what the page says about a step stays.
+   */
+  async function checkSignIn() {
+    const idle = () => !document.hidden && !busy && !answering && !following && !reloading;
+    if (!status || !idle()) return;
+    const next = await api('/api/shared-library').then(statusOf, () => null);
+    if (next && idle() && JSON.stringify(next) !== JSON.stringify(status)) render(next);
+  }
+
   /** The welcome dialog, once per project: shown until it is answered or closed on this page. */
   function renderWelcome() {
     const dialog = $('welcome-dialog');
     const show =
+      !desktop &&
       viaGitHub(status) &&
       status.welcome === true &&
       stateOf(status) === 'signed_out' &&
@@ -962,7 +1195,6 @@
     if (link && link !== linkSeen.link) linkSeen = { link, at: Date.now() };
     // Electron opens the browser itself; where it could not, the link is there to copy by hand
     // (its clipboard API is off). In a browser tab (npm start) the link is the way to sign in.
-    const desktop = Boolean(window.threatlintDesktop);
     const unopened = !finishing && desktop && signIn.opened !== true && Boolean(link);
     const local = !finishing && !desktop && Boolean(link);
     // Opened, but the browser has not taken the link: Open it again, in the body, never the footer.
@@ -1015,7 +1247,7 @@
     $('github-sign-in-announce').textContent = message;
   }
 
-  /** Why the sign-in did not finish, with Try again and Continue without signing in. */
+  /** Why the sign-in did not finish, with Try again and a way back (Close on the desktop). */
   function renderFailed(message) {
     following = false;
     followTurn++;
@@ -1113,6 +1345,7 @@
     for (const id of [
       'shared-library-github-start',
       'web-signin',
+      'desktop-login-sign-in',
       'welcome-sign-in',
       'welcome-continue',
       'github-sign-in-reopen',
@@ -1183,6 +1416,7 @@
     followTurn++;
     closeDialog($('github-sign-in-dialog'));
     return dialogStep(async () => {
+      if (loginDue) focusLogin();
       try {
         await apply(await api('/api/shared-library/sign-in/cancel', {}));
       } catch (error) {
@@ -1191,7 +1425,7 @@
     });
   }
 
-  /** Continue without signing in, after a sign-in that did not finish (and for the welcome). */
+  /** Continue without signing in, after a sign-in that did not finish; the desktop's Close. */
   function continueWithout() {
     flowTurn++;
     following = false;
@@ -1199,6 +1433,10 @@
     welcomeClosed = true;
     closeDialog($('github-sign-in-dialog'));
     closeDialog($('github-confirm-dialog'));
+    if (desktop) {
+      if (loginDue) focusLogin();
+      return Promise.resolve();
+    }
     if (status?.welcome !== true) return Promise.resolve();
     return dialogStep(async () => {
       try {
@@ -1269,9 +1507,11 @@
     const person = personOf(next.person);
     const checking = unconfirmed(next);
     const target = afterSignIn(next, person ? handleOf(person) : 'GitHub');
-    // The question, the remedy, or the membership check's progress line: all in Settings.
-    if (target || checking) openSettings();
+    // The question, the remedy, or the membership check's progress line: all in Settings (on the
+    // desktop, the remedy is on its login page).
+    if ((target || checking) && !loginDue) openSettings();
     if (target) focusSoon(target);
+    else if (desktop && !loginDue) focusPage();
   }
 
   /** Copy sign-in link (npm start): to the clipboard, else shown to copy by hand. */
@@ -1290,8 +1530,9 @@
 
   /**
    * A dialog the person closed (Escape, or a click outside it): the welcome stays closed for this
-   * page; waiting, it is Cancel; a sign-in that did not finish, Continue without signing in; the
-   * confirmation, Not me.
+   * page; waiting, it is Cancel; a sign-in that did not finish, Continue without signing in (on the
+   * desktop, back to the login page); the confirmation, Not me. The login page opens again: only a
+   * sign-in closes it.
    */
   function closedByPerson(dialog, act) {
     dialog.addEventListener('close', () => {
@@ -1301,6 +1542,11 @@
   }
   closedByPerson($('welcome-dialog'), () => {
     welcomeClosed = true;
+  });
+  closedByPerson($('desktop-login'), () => {
+    if (!loginDue) return;
+    openDialog($('desktop-login'));
+    focusLogin();
   });
   closedByPerson($('github-sign-in-dialog'), () => {
     if (!$('github-sign-in-failed').hidden) return continueWithout();
@@ -1314,6 +1560,7 @@
   $('github-sign-in-dialog').addEventListener('cancel', event => {
     if (panel === 'finishing') event.preventDefault();
   });
+  $('desktop-login-sign-in').addEventListener('click', () => void loginChoice());
   $('welcome-sign-in').addEventListener('click', () => void startSignIn());
   $('welcome-continue').addEventListener('click', () => {
     welcomeClosed = true;
@@ -1336,14 +1583,25 @@
   $('github-confirm-continue').addEventListener('click', () => void answerConfirm(true));
   $('github-confirm-not-me').addEventListener('click', () => void answerConfirm(false));
 
-  form.addEventListener('submit', event => {
+  const submitted = event => {
     event.preventDefault();
     if (!$('shared-library-consent').hidden) void saveConsent();
     else if (!$('shared-library-sign-in').hidden) {
       if ($('shared-library-code').value.trim()) void verify();
       else void sendCode();
     }
-  });
+  };
+  form.addEventListener('submit', submitted);
+  if (desktop) {
+    // Settings is behind the login page, so the fields of an email code move there, as they are.
+    $('desktop-login-email').append($('shared-library-sign-in'));
+    $('desktop-login-email').addEventListener('submit', submitted);
+    $('shared-library-skip').hidden = true;
+    $('shared-library-lead-local').hidden = true;
+    $('github-sign-in-continue').textContent = 'Close';
+    window.addEventListener('focus', () => void checkSignIn());
+    setInterval(() => void checkSignIn(), SIGN_IN_CHECK_MS);
+  }
   // Enter submits the form through its default button, Sign in, whose click verifies. Before a code
   // is typed, Enter in the email field sends one instead; Enter on a consent choice saves it.
   $('shared-library-email').addEventListener('keydown', event => {
@@ -1391,9 +1649,13 @@
 
   // What web-profile.js read at start, or a fresh read when it has nothing.
   const first = statusOf(window.ThreatlintProfile?.sharedLibrary);
-  if (first) {
+  if (unready) renderUnknown(unready);
+  else if (first) {
     render(first);
     void countUnpublished();
-  } else await refresh();
+  } else {
+    await refresh();
+    if (desktop && !status) renderUnknown($('shared-library-error').textContent);
+  }
   if (!viaGitHub(status)) showMember();
 })();

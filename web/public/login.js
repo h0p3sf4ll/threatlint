@@ -19,8 +19,7 @@
       : 'That account isn’t a member of this organization. Use your own workspace, or ask an administrator to invite you.',
   };
   let pending = true,
-    currentUser = null,
-    anonymousUser = null;
+    currentUser = null;
   function setPending(value, status = '') {
     pending = value;
     for (const button of document.querySelectorAll('#workspace-options button'))
@@ -94,10 +93,7 @@
   function showProviders(config) {
     for (const provider of Array.isArray(config.enabledProviders) ? config.enabledProviders : [])
       enabledProviders.add(provider);
-    // An anonymous workspace is personal: a company entry point or an invitation never offers one.
-    if (config.company || invited) enabledProviders.delete('anonymous');
     for (const button of buttons) button.hidden = !enabledProviders.has(button.dataset.identity);
-    $('anonymous-note').hidden = !enabledProviders.has('anonymous');
     $('identity-sso-divider').hidden =
       !enabledProviders.has('sso') ||
       !['github', 'apple'].some(provider => enabledProviders.has(provider));
@@ -414,27 +410,9 @@
   for (const button of buttons)
     button.addEventListener('click', async () => {
       if (pending || !enabledProviders.has(button.dataset.identity)) return;
-      const anonymous = button.dataset.identity === 'anonymous';
-      setPending(true, anonymous ? 'Opening an anonymous workspace…' : 'Opening secure sign-in…');
+      setPending(true, 'Opening secure sign-in…');
       $('login-error').textContent = '';
       try {
-        if (anonymous && anonymousUser) {
-          // This browser already has an anonymous workspace: go back to it rather than replace it.
-          goHome(anonymousUser);
-          return;
-        }
-        if (anonymous) {
-          const result = await window.ThreatlintAuth.loginAnonymous();
-          try {
-            const channel = new BroadcastChannel('threatlint-auth');
-            channel.postMessage({ type: 'session-changed' });
-            channel.close();
-          } catch {
-            /* other tabs recheck on focus */
-          }
-          goHome(result.user);
-          return;
-        }
         await window.ThreatlintAuth.login(button.dataset.identity);
       } catch (error) {
         showError(error);
@@ -493,11 +471,6 @@
         if (response.ok) {
           const result = await response.json();
           currentUser = result.user;
-          // An anonymous workspace has no organizations: offer the sign-in options instead.
-          if (currentUser?.anonymous) {
-            anonymousUser = currentUser;
-            currentUser = null;
-          }
           if (currentUser) {
             await loadWorkspaces({ automatic: params.get('choose') !== '1' });
             showNotice(params);

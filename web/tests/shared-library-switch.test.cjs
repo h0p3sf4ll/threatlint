@@ -399,7 +399,7 @@ describe('Feature: reports saved before signing in that are not shared are expla
     assert.equal((await library.findings({})).notice, expected);
     assert.match(
       unsharedNotice(1),
-      /^1 report saved on this computer before you signed in is not shared, so it is not listed here\. Sign out to see it/,
+      /^1 report saved on this computer before you signed in is not shared, so it is not listed here\. Choose On this computer to see it/,
     );
     shared.state.unshared = 0;
     assert.equal((await library.list({})).notice, undefined);
@@ -416,6 +416,38 @@ describe('Feature: reports saved before signing in that are not shared are expla
       },
     });
     assert.equal((await library.list({})).notice, OFFLINE_NOTICE);
+  });
+});
+
+describe('Feature: a member sees what this computer holds without signing out', () => {
+  for (const [what, options] of [
+    ['reachable', { unshared: 1 }],
+    ['out of reach', { answers: { list: () => Promise.reject(offline()) } }],
+  ])
+    it(`Scenario: Given a project that is ${what}, when a member asks for the reports and findings here, then the local library answers, each marked as here with no owner, and the shared side is never asked`, async () => {
+      const { local, shared, library } = setup(options);
+      const query = { here: '1', q: 'model' };
+      const listed = await library.list(query);
+      const found = await library.findings(query);
+      const report = { id: REPORT_ID, title: 'Local model', owner: null, mine: null, here: true };
+      assert.deepEqual(listed.reports, [report]);
+      assert.equal(listed.total, 1);
+      assert.deepEqual(found.findings, [{ reportId: REPORT_ID, id: 'TM-001', report }]);
+      assert.equal(listed.notice, undefined);
+      assert.deepEqual(local.calls, [
+        ['list', query],
+        ['findings', query],
+      ]);
+      assert.deepEqual(shared.calls, [], 'nothing is read from the project or shared with it');
+    });
+
+  it('Scenario: Given a report here that is not shared, when a member opens and downloads it, then this computer’s copy answers, marked as here, and an unknown one is still a 404', async () => {
+    const { library } = setup({ answers: { get: null, artifact: null, holds: false } });
+    const { markdown, owner, here } = await library.get(REPORT_ID);
+    assert.deepEqual([markdown, owner, here], ['# Local\n', null, true]);
+    assert.equal((await library.file(REPORT_ID, 'md')).path, '/saved/report.md');
+    for (const read of [library.get('unknown'), library.file('unknown', 'md')])
+      assert.equal((await failure(read)).status, 404);
   });
 });
 

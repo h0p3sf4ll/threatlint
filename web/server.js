@@ -127,6 +127,8 @@ function buildInfo() {
  * launchSecret (the desktop's per-launch secret, lib/launch-secret.cjs: every API request, every
  * request that is not a GET or HEAD and every WebSocket upgrade must carry it; without one nothing
  * changes until enableLaunchTokens(), which `npm start` calls),
+ * requireSignIn (the desktop app: nothing is started or changed while nobody is signed in to the team
+ * library, lib/desktop-access.cjs; off by default, so `npm start` and a profile worker work without),
  * claims and updateLane (test seams: the record claims and update lane every set and every manual write share),
  * runProvider (replaces model calls for reviews and conversations in tests/recordings),
  * integrations ({ semgrepVersion, fetchImpl, readParameters, semgrepToken, threatlintCli, convertToPdf } for external I/O;
@@ -373,7 +375,10 @@ function createWorkbench(options = {}) {
   });
   app.use(securityHeaders(server, { launch }));
   // The person's role in the open organization decides on every /api request and socket action.
-  const access = createDesktopAccess({ organization: () => shared?.openOrganization() ?? null });
+  const access = createDesktopAccess({
+    organization: () => shared?.openOrganization() ?? null,
+    signedIn: options.requireSignIn === true ? () => shared?.signedIn() ?? false : null,
+  });
   app.use(access.middleware);
   // Scan reports, design inputs and MCP support 25 MB uploads; other routes keep the 7 MB JSON limit.
   scanImportBodyParsers(app);

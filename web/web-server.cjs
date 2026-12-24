@@ -47,7 +47,8 @@ function createWebApp(options = {}) {
   const origin = webOrigin(
     options.origin || process.env.THREATLINT_WEB_ORIGIN || 'https://app.threatlint.dev',
   );
-  const configuration = auth0Configuration(origin, options.auth0);
+  const logLine = typeof options.log === 'function' ? options.log : line => console.error(line);
+  const configuration = auth0Configuration(origin, options.auth0, process.env, logLine);
   // GitHub sign-ins get a Supabase Auth user (lib/supabase-users.cjs) when the gateway holds
   // the team library's secret key. options.supabaseUsers replaces the environment's settings; false is off.
   const supabaseProject =
@@ -93,7 +94,6 @@ function createWebApp(options = {}) {
   let auth, workers, access, companies, organizations, invitations, librarySync, records;
   // Settles once the organization records are brought up to date at startup (never rejects).
   let recordsStartup = Promise.resolve();
-  const logLine = typeof options.log === 'function' ? options.log : line => console.error(line);
   // The gateway's PostgreSQL database (web/lib/data/database.cjs), when main() or a test gives one.
   const database = options.database || null;
   // The gateway's JSON document stores: files under `directory` unless a documents adapter is given.
@@ -348,8 +348,6 @@ function createWebApp(options = {}) {
         signal: authShutdown.signal,
       }),
     ...(typeof options.log === 'function' ? { log: options.log } : {}),
-    // Tests shorten an anonymous workspace's lifetime or lower the cap; production keeps 24 h and 100.
-    ...(options.anonymous ? { anonymous: options.anonymous } : {}),
   });
   app.use(async (req, res, next) => {
     try {
@@ -461,7 +459,6 @@ function createWebApp(options = {}) {
     // These 5xx errors carry a message written for the person who made the request.
     const explained =
       error.code === 'profile_capacity' ||
-      error.code === 'anonymous_capacity' ||
       error.code === 'organization_management_unavailable' ||
       error.code === 'organization_operation_unavailable' ||
       // The invitation email provider refused or could not be reached (lib/mailer.cjs).

@@ -635,6 +635,20 @@
         "ui-shell-findings-invariants.test.cjs"
       ]
     },
+    "threatlint:signed-in": {
+      "kind": "notice",
+      "summary": "On the desktop, the person whose sign-in ended while the app was open has signed in again, and the page goes on as it was. workbench-reports.js reads its lists again, and the source pickers list the accounts that were not asked while nobody was signed in.",
+      "dispatchers": ["shared-library.js"],
+      "listeners": [
+        "review-source.js",
+        "sources-page.js",
+        "two-shell.js",
+        "workbench-reports.js"
+      ],
+      "detail": null,
+      "bubbles": false,
+      "pinnedBy": ["shared-library-ui.test.cjs", "ui-shell-findings-invariants.test.cjs"]
+    },
     "threatlint:source-activated": {
       "kind": "notice",
       "summary": "Management activated a saved connection. The Sources page lists and activates its connections again.",

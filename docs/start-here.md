@@ -32,7 +32,7 @@ If you are unsure, start with the web app. You can add the others later; they do
 ## Step 2a: Open the web app (no installation)
 
 1. Go to [app.threatlint.dev](https://app.threatlint.dev), or the link your company gave you.
-2. Choose **Log in** and sign in with one of the offered accounts (for example GitHub), or continue as an anonymous user when the site offers it.
+2. Choose **Log in** and sign in with one of the offered accounts (for example GitHub).
 3. If you belong to a company workspace, pick it from the organization menu at the top. Otherwise you are in your personal workspace.
 
 **It worked if** you see the Workbench home screen with **Review code** and **Findings**.
@@ -58,7 +58,7 @@ The desktop app runs on macOS 13 or later, Windows 10 or later, and current Linu
    - **Windows:** on "Windows protected your PC", choose **More info → Run anyway**.
 4. For PDF reports, install Python 3 from [python.org](https://www.python.org/downloads/) if you do not have it (on Windows, tick **Add python.exe to PATH**), then restart Threatlint.
 
-No Threatlint account is needed on the desktop.
+The app opens on its login page: choose **Continue with GitHub**, sign in in your browser, and confirm the account in Threatlint.
 
 **It worked if** the Workbench window opens with **Review code** on the left.
 

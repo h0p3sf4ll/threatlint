@@ -5,7 +5,10 @@
  * window (httpOnly, SameSite=Strict, a session cookie), and launch-secret.js does nothing there. CI
  * does not start Electron (tests/desktop-smoke.cjs, npm run test:desktop, is run by hand), so this
  * proves in CI that Chromium sends that cookie with every kind of request the window makes: page
- * fetches, POSTs, the WebSocket, a download link and window.open. No model, scanner or network calls.
+ * fetches, POSTs, the WebSocket, a download link and window.open. The Workbench requires a sign-in, as
+ * the desktop's does: before one the window comes online under its login page and starts nothing. The
+ * sign-in is the local Supabase stub's (helpers/supabase-auth-stub.cjs). No model, scanner or network
+ * calls.
  */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -26,6 +29,7 @@ for (const key of [
   'BEDROCK_API_KEY',
 ])
   delete process.env[key];
+const { startSupabaseAuthStub, OCTOCAT } = require('./helpers/supabase-auth-stub.cjs');
 const { createWorkbench } = require('../server.js');
 const { saveReportFromPage } = require('./helpers/desktop-report.cjs');
 
@@ -56,10 +60,16 @@ async function downloadedText(download) {
 (async () => {
   // As main.cjs makes it: 32 random bytes, given to the Workbench and to the window's cookie only.
   const launchSecret = crypto.randomBytes(32).toString('base64url');
+  const stub = await startSupabaseAuthStub(null, { syncMe: '0004' });
+  Object.assign(process.env, stub.env);
   const workbench = createWorkbench({
     storageDir: path.join(temporary, 'store'),
-    integrations,
+    integrations: {
+      ...integrations,
+      sharedLibrary: { fetchImpl: stub.fetchImpl, openExternal: async () => true },
+    },
     launchSecret,
+    requireSignIn: true,
     runProvider: async () => {
       throw new Error('The desktop cookie test runs no model');
     },
@@ -104,9 +114,37 @@ async function downloadedText(download) {
     assert.equal(await page.locator('.launch-required').count(), 0);
     assert.equal(await page.evaluate(() => document.cookie.includes('threatlint_launch')), false);
 
-    // A POST from the page (a workspace, then a report saved over MCP), as the desktop smoke does.
+    // Nobody is signed in: the login page is up, and the server answers no POST that starts work.
+    await page.locator('#desktop-login[open]').waitFor();
     const repository = path.join(temporary, 'repository');
     fs.mkdirSync(repository);
+    await assert.rejects(
+      saveReportFromPage(page, { repoPath: repository, markdown: MARKDOWN }),
+      /POST \/api\/session\/local answered 403/,
+    );
+    assert.deepEqual(
+      answers.filter(([, status]) => status === 403),
+      [['/api/session/local', 403]],
+      'the page itself was refused nothing',
+    );
+    // Signed in from the login page, the window loads again without it.
+    await page.locator('#desktop-login-sign-in').click();
+    await page.locator('#github-sign-in-cancel').waitFor();
+    const link = await page.evaluate(async () => {
+      const response = await fetch('/api/shared-library');
+      return (await response.json()).signIn.link;
+    });
+    await stub.browse(link, { user: OCTOCAT });
+    await page.locator('#github-confirm-dialog[open]').waitFor();
+    await Promise.all([
+      page.waitForEvent('load'),
+      page.locator('#github-confirm-continue').click(),
+    ]);
+    await page.locator('#connection-status.online').waitFor();
+    assert.equal(await page.locator('#desktop-login[open]').count(), 0);
+    answers.length = 0;
+
+    // A POST from the page (a workspace, then a report saved over MCP), as the desktop smoke does.
     const report = await saveReportFromPage(page, { repoPath: repository, markdown: MARKDOWN });
     assert.match(report.mdUrl, /^\/api\/report\//);
 
@@ -135,7 +173,7 @@ async function downloadedText(download) {
 
     const refused = answers.filter(([, status]) => status === 403);
     assert.deepEqual(refused, [], 'no request of the window was refused');
-    assert.ok(answers.length > 5, `the window made API requests (${answers.length})`);
+    assert.ok(answers.length > 1, `the window made API requests (${answers.length})`);
 
     // Any other program on this computer has no cookie: it is refused.
     const bare = await fetch(`${origin}/api/access`);
@@ -143,11 +181,12 @@ async function downloadedText(download) {
     assert.equal((await bare.json()).code, 'launch_secret_required');
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: with only the desktop launch cookie, the window comes online, posts, downloads through a link and window.open, and page scripts cannot read it; without it, requests are refused.',
+      'PASS: with only the desktop launch cookie, the window comes online on its login page and starts nothing; signed in, it posts, downloads through a link and window.open, and page scripts cannot read it; without it, requests are refused.',
     );
   } finally {
     await browser.close();
     await workbench.close();
+    await stub.close();
     fs.rmSync(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 })().catch(error => {

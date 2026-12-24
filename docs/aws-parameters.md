@@ -15,7 +15,7 @@ Each secret in a connect sub-card of **Settings → Integrations** can come from
 
 If your administrator gave you a **setup code**, or your installer already includes your company's settings, you need no AWS CLI, Python or profile.
 
-1. Open Threatlint Desktop. A banner offers **Sign in**; you can also use **Settings → Integrations → Company AWS sign-in**.
+1. Open Threatlint Desktop and [sign in to the app](profiles.md#sign-in-to-the-desktop-app). A banner then offers **Sign in**; you can also use **Settings → Integrations → Company AWS sign-in**.
 2. If asked, paste the setup code under **Company AWS sign-in** and choose **Save setup code**, or click the `threatlint://setup?c=…` link your administrator sent. Threatlint shows the sign-in portal and asks you to confirm before it saves anything. This is needed once.
 3. Choose **Sign in with your company**. A private window of your default browser (Incognito, InPrivate, Private Window) opens the company sign-in page; approve it, including MFA. If no private window can open, Threatlint shows a link to paste into one. It never uses a normal window.
 4. Return to Threatlint. In a connect sub-card, choose **AWS Parameter Store** as the secret's source and name the parameter: Threatlint reads it with your company session when you choose **Connect**. A reference that names an AWS CLI profile of its own is read with that profile instead.
@@ -41,7 +41,7 @@ Give people one of these. Neither contains a secret.
 
   Threatlint no longer loads every key at sign-in, so `awsParameterPrefix` and a `"parameters"` list are accepted and saved but not read: tell people the parameter names to enter in each connect sub-card, for example `/your-team/threatlint/THREATLINT_DOJO_TOKEN`.
 
-- **A company installer.** Put the same JSON in `web/build-assets/org.json` before running `npm --prefix web run desktop:dist`. It is packaged as `resources/org.json`, and users see **Sign in** on first launch with nothing to paste. Settings in a user's own `~/.threatlint/org.json` take precedence.
+- **A company installer.** Put the same JSON in `web/build-assets/org.json` before running `npm --prefix web run desktop:dist`. It is packaged as `resources/org.json`, and users see **Sign in** on the company banner once they have [signed in to the app](profiles.md#sign-in-to-the-desktop-app), with nothing to paste. The desktop app requires that sign-in, so add the team library's project (`supabaseUrl`, `supabasePublishableKey` and `supabaseSignIn`, see [Connect Threatlint to the library](shared-library.md#connect-threatlint-to-the-library)) to the same file: without it, nobody can sign in to that copy. A copy built with this file does not update itself, because the public release would replace your settings: build and hand out a new installer for each version. Settings in a user's own `~/.threatlint/org.json` take precedence.
 
 Grant the role `ssm:GetParameters` on the prefix and `kms:Decrypt` for SecureStrings.
 

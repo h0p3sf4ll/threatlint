@@ -13,13 +13,11 @@ const HEX_32 = /^[0-9a-f]{64}$/;
 const HUMAN_SUBJECT = /^(?:apple|github|waad|ad|adfs|samlp|oidc|oauth2)\|[^\x00-\x1f\x7f]+$/;
 // Google sign-in was removed. Saved Google users still load and can be revoked, but never hold a session.
 const RETIRED_SUBJECT = /^google-oauth2\|[^\x00-\x1f\x7f]+$/;
-// Anonymous workspaces: the gateway itself vouches for them, under an issuer no Auth0 tenant can have,
-// so an Auth0 token can never name one. They are personal only and end with their session.
+// Anonymous workspaces were removed. The gateway itself vouched for them, under an issuer no Auth0 tenant
+// can have. Saved ones still load and are never deleted, but no session opens them again.
 const ANONYMOUS_ISSUER = 'https://anonymous.threatlint.invalid/';
 const ANONYMOUS_SUBJECT =
   /^anonymous\|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const ANONYMOUS_TTL_MS = 24 * 60 * 60 * 1000;
-const ANONYMOUS_LIMIT = 100;
 
 function anonymousIdentity(user) {
   return (
@@ -82,7 +80,6 @@ function publicUser(user) {
     email: user.email,
     displayName: user.displayName,
     ...(user.company ? { company: { ...user.company } } : {}),
-    ...(anonymousIdentity(user) ? { anonymous: true } : {}),
   };
 }
 function tokenHash(token) {
@@ -263,31 +260,6 @@ function createAuth({
       : [...state.users, user];
     return issue(user, input.expiresAt, users);
   }
-  /**
-   * A new anonymous personal workspace and its session, for at most ttlMs. An anonymous workspace
-   * whose sessions have all ended can never be reached again, so its record is dropped here (its
-   * profile data stays on disk). At most limit anonymous workspaces are live at once.
-   */
-  function establishAnonymous({ ttlMs = ANONYMOUS_TTL_MS, limit = ANONYMOUS_LIMIT } = {}) {
-    const current = now();
-    const live = new Set(
-      state.sessions.filter(item => item.expiresAt > current).map(item => item.userId),
-    );
-    const users = state.users.filter(user => !anonymousIdentity(user) || live.has(user.id));
-    if (users.filter(anonymousIdentity).length >= limit)
-      throw Object.assign(
-        new Error('Anonymous access is at capacity. Sign in with an account, or try again later.'),
-        { status: 503, code: 'anonymous_capacity' },
-      );
-    const user = {
-      id: crypto.randomUUID(),
-      issuer: ANONYMOUS_ISSUER,
-      subject: `anonymous|${crypto.randomUUID()}`,
-      displayName: 'Anonymous user',
-      email: '',
-    };
-    return issue(user, current + ttlMs, [...users, user]);
-  }
   function authenticate(req) {
     const token = requestToken(req);
     if (!token) return null;
@@ -295,8 +267,8 @@ function createAuth({
     const session = state.sessions.find(item => item.tokenHash === hash);
     if (!session || session.expiresAt <= now()) return null;
     const user = state.users.find(item => item.id === session.userId);
-    // A session saved before its sign-in provider was removed ends here.
-    if (!user || !(validSubject(user.subject) || anonymousIdentity(user))) return null;
+    // A session saved before its sign-in provider, or anonymous access, was removed ends here.
+    if (!user || !validSubject(user.subject)) return null;
     return { user: publicUser(user), tokenHash: hash, expiresAt: session.expiresAt };
   }
   function logout(req) {
@@ -341,7 +313,7 @@ function createAuth({
     const sessions = state.sessions.filter(session => !ids.has(session.userId));
     if (sessions.length !== state.sessions.length) persist({ ...state, sessions });
   }
-  return { establish, establishAnonymous, authenticate, logout, identity, profile, revoke };
+  return { establish, authenticate, logout, identity, profile, revoke };
 }
 
-module.exports = { createAuth, sessionCookie, clearCookie, COOKIE_NAME, ANONYMOUS_ISSUER };
+module.exports = { createAuth, sessionCookie, clearCookie, COOKIE_NAME };

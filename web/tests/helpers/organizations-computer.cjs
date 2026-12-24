@@ -2,8 +2,8 @@
 
 /**
  * One computer, two organizations: a whole Workbench whose people belong to Acme and Beta, over the 0004
- * project in memory (supabase-orgs-fake.cjs). computer(t, { runProvider, integrations, env, sourceManagers })
- * answers it with the steps a person takes: signIn(user), signOut(), open(org), closeOrganization() and
+ * project in memory (supabase-orgs-fake.cjs). computer(t, { runProvider, integrations, env,
+ * sourceManagers, requireSignIn }) answers it with the steps a person takes: signIn(user), signOut(), open(org), closeOrganization() and
  * refresh(). OCTOCAT is an analyst of both and ALICE_GITHUB the administrator of both; project.member(),
  * end() and suspend() change that, and refresh() lets the computer know. No network, scanner or model.
  */
@@ -90,7 +90,13 @@ function endless() {
 /** One computer whose people belong to Acme and Beta. */
 async function computer(
   t,
-  { runProvider = async () => REVIEW, integrations = {}, env = {}, sourceManagers } = {},
+  {
+    runProvider = async () => REVIEW,
+    integrations = {},
+    env = {},
+    sourceManagers,
+    requireSignIn = false,
+  } = {},
 ) {
   t.mock.method(console, 'error', () => {});
   const project = await startOrganizationsLibrary(t);
@@ -109,6 +115,7 @@ async function computer(
       ...env,
     },
     sourceManagers,
+    requireSignIn,
     runProvider,
     runtimeScanner: runtime,
     integrations: {

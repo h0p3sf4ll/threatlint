@@ -26,12 +26,6 @@ test('operators explicitly advertise configured social and enterprise providers 
     },
   );
   assert.deepEqual(config.enabledProviders, ['github', 'apple', 'sso']);
-  assert.deepEqual(
-    auth0Configuration(origin, {}, { AUTH0_ENABLED_PROVIDERS: 'github,sso,anonymous' })
-      .enabledProviders,
-    ['github', 'sso', 'anonymous'],
-  );
-  assert.equal('anonymous' in config.connections, false);
   assert.equal(config.connections.github, 'github-production');
   assert.deepEqual(auth0Configuration(origin, { enabledProviders: ['sso'] }, {}).enabledProviders, [
     'sso',
@@ -82,6 +76,38 @@ test('a provider list that still names Google or GitLab fails startup and says w
     () => auth0Configuration(origin, { enabledProviders: ['gitlab'] }, {}),
     /GitLab sign-in was removed/,
   );
+});
+
+test('a provider list that still names anonymous starts without it and says so once; alone it fails startup', () => {
+  const start = (options, value) => {
+    const lines = [];
+    const config = auth0Configuration(origin, options, { AUTH0_ENABLED_PROVIDERS: value }, line =>
+      lines.push(line),
+    );
+    return { config, lines };
+  };
+  for (const [options, value] of [
+    [{}, 'github,sso,anonymous'],
+    [{}, 'anonymous, github,anonymous,sso'],
+    [{ enabledProviders: ['github', 'sso', 'anonymous'] }, undefined],
+  ]) {
+    const { config, lines } = start(options, value);
+    assert.deepEqual(config.enabledProviders, ['github', 'sso']);
+    assert.doesNotMatch(JSON.stringify(config), /anonymous/);
+    assert.deepEqual(lines, [
+      'Anonymous access was removed: anonymous in AUTH0_ENABLED_PROVIDERS is ignored. Take it out of the list.',
+    ]);
+  }
+  assert.deepEqual(start({}, 'github,sso').lines, []);
+  for (const [options, value] of [
+    [{}, 'anonymous'],
+    [{ enabledProviders: ['anonymous'] }, undefined],
+  ])
+    assert.throws(
+      () => start(options, value),
+      /Anonymous access was removed: replace anonymous with github, apple or sso in AUTH0_ENABLED_PROVIDERS/,
+    );
+  assert.throws(() => start({}, 'github,anonymous,password'), /must list configured providers/);
 });
 
 test('Google subjects never sign in but saved ones stay readable; GitHub and custom social subjects sign in', () => {

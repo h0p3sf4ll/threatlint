@@ -92,6 +92,7 @@ async function page(
     web = false,
     early = false,
     unread = false,
+    desktop = false,
     explanation = '',
   } = {},
 ) {
@@ -184,6 +185,7 @@ async function page(
       explanation,
       fetch,
     },
+    ...(desktop ? { threatlintDesktop: {} } : {}),
     navigator: {},
     crypto: { randomUUID: () => `00000000-0000-4000-8000-00000000000${(uuids += 1)}` },
     sessionStorage: {
@@ -217,6 +219,7 @@ async function page(
       timers.push(timer);
       return timer;
     },
+    setInterval() {},
     clearTimeout: timer => {
       if (timers.includes(timer)) timers.splice(timers.indexOf(timer), 1);
     },
@@ -525,17 +528,26 @@ describe('Feature: the header names the open organization and holds its menu', (
     assert.equal(p.reloads(), 0, 'nothing is decided during a sign-in');
   });
 
-  it('Scenario: Given Sign out, when it is chosen, then the sign-in ends and the page loads again', async () => {
-    const out = status({}, { state: 'signed_out', person: null, organization: undefined });
-    const p = await page(OPEN(), {
-      table: { 'POST /api/shared-library/sign-out': response(out) },
+  for (const [what, desktop, then] of [
+    ['npm start', false, 'the page loads again'],
+    ['the desktop', true, 'its login page shows over the page as it is'],
+  ])
+    it(`Scenario: Given ${what}, when Sign out is chosen, then the sign-in ends and ${then}`, async () => {
+      const out = status({}, { state: 'signed_out', person: null, organization: undefined });
+      const p = await page(OPEN(), {
+        desktop,
+        table: { 'POST /api/shared-library/sign-out': response(out) },
+      });
+      await p.click('organization-menu-button');
+      p.state.status = out;
+      p.item('Sign out').click();
+      await settle(8);
+      assert.deepEqual(p.sent('POST /api/shared-library/sign-out'), [{}]);
+      assert.equal(p.reloads(), desktop ? 0 : 1);
+      assert.equal(p.node('desktop-login').open === true, desktop);
+      if (desktop) assert.equal(p.text('desktop-login-status'), 'You are signed out.');
+      assert.equal(p.open(), false);
     });
-    await p.click('organization-menu-button');
-    p.item('Sign out').click();
-    await settle(8);
-    assert.deepEqual(p.sent('POST /api/shared-library/sign-out'), [{}]);
-    assert.equal(p.reloads(), 1);
-  });
 });
 
 describe('Feature: the dialog opens by itself on what the status asks for', () => {

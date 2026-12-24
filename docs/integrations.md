@@ -62,7 +62,7 @@ Pulled issues appear in the issue inbox with their source, status, and native li
 
 ServiceNow is a pull-only source here. It uses the saved instance and credentials without a second connection setup. Refresh its rows with **Pull issues**. The inbox cannot create, manually import, or close ServiceNow records; use the separate [AVIT review and closure workflow](avit-integration.md).
 
-Company administrators and analysts can pull issues into their company's inbox. Viewers can read the inbox. Personal web profiles and the desktop app use their own connection and ticket scope; desktop use does not require a Threatlint login.
+Company administrators and analysts can pull issues into their company's inbox. Viewers can read the inbox. Personal web profiles and the desktop app use their own connection and ticket scope. The desktop app requires a [sign-in](profiles.md#sign-in-to-the-desktop-app); `npm start` does not.
 
 ### Create or import a specific ticket
 

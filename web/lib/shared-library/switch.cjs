@@ -24,7 +24,12 @@
  * every later one until they sign in again, carries notice SIGNED_OUT.
  * While active, list() and findings() carry a notice when reports saved here before the member chose
  * "share only new reports" are not shared (shared.unshared()), since the team library lists none of
- * them. The member's own report that this computer no longer holds (deleted here, still shared) opens
+ * them. With here=1 in the query, list() and findings() answer from this computer instead: every report
+ * saved here, shared or not, so that nobody has to sign out to see one. Each is marked here: true with
+ * no owner (on a store that others have used it may be theirs), and nothing is shared by it. get() and
+ * file() answer such a report from this computer too, marked the same way, once the team library has
+ * said that it does not have it.
+ * The member's own report that this computer no longer holds (deleted here, still shared) opens
  * from the team library: its previewUrl is the library's and its sessionId null.
  * remove() is shared only: unreachable, it answers 503 library_unavailable. A 4xx HttpError (a bad
  * query, an unknown report, another member's report) passes through; anything else is 503
@@ -103,7 +108,7 @@ const elsewhere = () =>
 /** The notice of a shared answer that leaves out the member's reports that are not shared. */
 function unsharedNotice(count) {
   const one = count === 1;
-  return `${one ? '1 report' : `${count} reports`} saved on this computer before you signed in ${one ? 'is' : 'are'} not shared, so ${one ? 'it is' : 'they are'} not listed here. Sign out to see ${one ? 'it' : 'them'}, or share ${one ? 'it' : 'them'} in Settings → General → Team library.`;
+  return `${one ? '1 report' : `${count} reports`} saved on this computer before you signed in ${one ? 'is' : 'are'} not shared, so ${one ? 'it is' : 'they are'} not listed here. Choose On this computer to see ${one ? 'it' : 'them'}, or share ${one ? 'it' : 'them'} in Settings → General → Team library.`;
 }
 
 const offlineNotice = name =>
@@ -255,6 +260,10 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     ...finding,
     report: { ...finding.report, owner: owner(user), mine: true },
   });
+
+  /** The member asks for what this computer holds, not for the team library. */
+  const wantsHere = query => String(query?.here ?? '') === '1';
+  const savedHere = report => ({ ...report, owner: null, mine: null, here: true });
 
   // ── An organization's library ───────────────────────────────────────────────
 
@@ -509,6 +518,10 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     if (open) return organizationList(open, query);
     const user = member();
     if (!user) return localAnswer(local.list(query));
+    if (wantsHere(query)) {
+      const answer = local.list(query);
+      return { ...answer, reports: answer.reports.map(savedHere) };
+    }
     const filters = model.parseReportFilters(query);
     return sharedRead(
       async () => {
@@ -541,6 +554,16 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     if (open) return organizationFindings(open, query);
     const user = member();
     if (!user) return localAnswer(local.findings(query));
+    if (wantsHere(query)) {
+      const answer = local.findings(query);
+      return {
+        ...answer,
+        findings: answer.findings.map(finding => ({
+          ...finding,
+          report: savedHere(finding.report),
+        })),
+      };
+    }
     const filters = model.parseFindingFilters(query);
     return sharedRead(
       async () => {
@@ -600,8 +623,10 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
           await shared.refresh({ urgent: true });
           report = await shared.repository.get(shared.viewer(), reportId);
         }
-        if (!report) throw notFound();
-        return detach(report);
+        if (report) return detach(report);
+        // Saved here and not shared: the cards of On this computer lead here.
+        if (here(reportId)) return savedHere(local.get(reportId));
+        throw notFound();
       },
       () => offlineRead(() => ({ ...ownReport(local.get(reportId), user), notice: OFFLINE })),
       () => localAnswer(local.get(reportId)),
@@ -619,7 +644,10 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       async () => {
         const found = await shared.repository.artifact(shared.viewer(), reportId, wanted);
         if (found) return found;
-        if (!(await shared.holds(reportId))) throw notFound();
+        if (!(await shared.holds(reportId))) {
+          if (here(reportId)) return local.file(reportId, wanted);
+          throw notFound();
+        }
         throw new HttpError(`This report has no ${model.FORMAT_NAMES[wanted]} version`, 404);
       },
       () => offlineRead(() => local.file(reportId, wanted)),

@@ -618,6 +618,10 @@
         void resume();
       }
     });
+    // The desktop asked no source while nobody was signed in (shared-library.js).
+    document.addEventListener('threatlint:signed-in', () => {
+      if (!$('view-twoshell').hidden && !state.loaded) void loadSources();
+    });
     if (location.hash === '#twoshell') {
       void loadSources();
       void resume();

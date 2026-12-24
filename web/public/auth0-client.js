@@ -234,24 +234,6 @@
       );
     return token;
   }
-  /** Opens a temporary anonymous personal workspace on the gateway; no identity provider is involved. */
-  async function loginAnonymous() {
-    const { config } = await initialize();
-    if (config.company || !config.enabledProviders?.includes('anonymous'))
-      throw new Error('Anonymous access is not available here. Sign in with an account.');
-    clearPendingCompany();
-    const response = await fetch('/auth/anonymous', {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok)
-      throw new Error(result.error || 'Anonymous access could not start. Please try again.');
-    return result;
-  }
   async function logout() {
     const { client, config } = await initialize();
     clearPendingCompany();
@@ -260,7 +242,6 @@
   window.ThreatlintAuth = {
     initialize,
     login,
-    loginAnonymous,
     loginOrganization,
     completeRedirect,
     accessToken,

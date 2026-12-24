@@ -31,7 +31,13 @@ const MARKUP = {
 
 const KERNEL = 'ui-kernel.js';
 /** Scripts that must never read the kernel: login.html loads them, and it has no kernel. */
-const NO_KERNEL = ['auth0-client.js', 'launch-secret.js', 'login.js', 'web-profile.js'];
+const NO_KERNEL = [
+  'auth0-client.js',
+  'desktop-start.js',
+  'launch-secret.js',
+  'login.js',
+  'web-profile.js',
+];
 
 /** Identity scripts: they are the transport, or run before sign-in, so they call fetch itself. */
 const IDENTITY = {
@@ -703,8 +709,6 @@ const URL_SINKS = [
   ],
   ['sources-page.js', 'link.href = href', "repository links: the kernel's checkedPlainHttpsUrl"],
   ['two-shell.js', 'link.href = url', BLOB],
-  ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
-  // Signing out of an anonymous workspace goes straight back to the sign-in page.
   ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
   [
     'web-profile.js',
