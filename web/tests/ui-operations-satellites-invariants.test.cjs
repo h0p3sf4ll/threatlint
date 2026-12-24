@@ -405,13 +405,25 @@ describe('Feature: the *-Shell fleet scan', () => {
     },
   );
 
-  it('Scenario: Given the scan shown while nobody was signed in, when somebody signs in, then its refused sources load again, and those that had loaded after a later sign-in', async () => {
+  it('Scenario: Given the scan shown while nobody was signed in, when somebody signs in, then its refused sources load again, and those that had loaded after a later sign-in or a Refresh; what was unticked stays so, and a new source is ticked', async () => {
     let signedIn = false;
+    let session = 0;
+    const accounts = ['kept', 'left-out'];
     const page = twoShellPage({
+      // Each load connects the saved source again, so it has another id.
+      sources: async () => [
+        { id: `saved-${++session}`, provider: 'gitlab', label: 'Saved', savedConnectionId: 's-gl' },
+      ],
       route: router([
         [
           '/api/scm/connections',
-          () => (signedIn ? response([]) : response({ error: 'Sign in first.' }, { status: 403 })),
+          () =>
+            signedIn
+              ? response([
+                  { id: `saved-${session}`, provider: 'gitlab', account: 'saved' },
+                  ...accounts.map(account => ({ id: account, provider: 'github', account })),
+                ])
+              : response({ error: 'Sign in first.' }, { status: 403 }),
         ],
         ['/api/detect-xshell/scans', response([])],
       ]),
@@ -420,10 +432,28 @@ describe('Feature: the *-Shell fleet scan', () => {
     page.open();
     await settle(6);
     signedIn = true;
-    for (const expected of [2, 3]) {
-      page.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+    const signsIn = () => page.document.dispatchEvent(new DetailEvent('threatlint:signed-in'));
+    const refresh = () => page.node('twoshell-refresh').click();
+    const all = page.node('twoshell-all-sources');
+    const boxes = () => [...page.node('twoshell-sources').querySelectorAll('input')];
+    const tick = (box, checked) => {
+      box.checked = checked;
+      box.dispatchEvent(new Event('change'));
+    };
+    const ticked = () => boxes().map(box => box.checked);
+    for (const [again, expected, change] of [
+      [signsIn, [true, true, true], () => [0, 2].forEach(at => tick(boxes()[at], false))],
+      [signsIn, [false, true, false], () => accounts.push('new')],
+      [refresh, [false, true, false, true], () => tick(all, true)],
+      [refresh, [true, true, true, true], () => tick(all, false)],
+      [signsIn, [false, false, false, false], () => {}],
+    ]) {
+      const before = loads();
+      again();
       await settle(6);
-      assert.equal(loads(), expected);
+      assert.equal(loads(), before + 1);
+      assert.deepEqual(ticked(), expected);
+      change();
     }
   });
 
