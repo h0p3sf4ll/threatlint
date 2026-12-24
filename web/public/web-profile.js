@@ -212,11 +212,6 @@
           throw new Error('Sign out could not complete. Please try again.');
         sessionRevoked = true;
         channel?.postMessage({ type: 'session-changed' });
-        // An anonymous workspace never went through the identity provider: there is nothing to end there.
-        if (profile.user.anonymous) {
-          location.replace(loginPath());
-          return;
-        }
         await window.ThreatlintAuth.logout();
       } catch (error) {
         if (sessionRevoked) {

@@ -761,7 +761,7 @@ const OTHER_SINKS = {
   'sidekick.js': 1,
   'sources-page.js': 1,
   'two-shell.js': 1,
-  'web-profile.js': 4,
+  'web-profile.js': 3,
   'workbench-false-positives.js': 1,
 };
 

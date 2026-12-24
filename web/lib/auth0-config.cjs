@@ -5,9 +5,18 @@ const DEFAULTS = Object.freeze({
   clientId: 'eysUAb8yPNapU4TXqRHpIfhSX4xC4Qqy',
   audience: 'https://threatlint.dev/api',
 });
-// anonymous is not an Auth0 connection: the gateway itself opens a temporary personal workspace.
-const PROVIDERS = new Set(['github', 'apple', 'sso', 'anonymous']);
-function auth0Configuration(origin, options = {}, env = process.env) {
+const PROVIDERS = new Set(['github', 'apple', 'sso']);
+/**
+ * The public sign-in settings, which GET /auth/config answers. A provider list that names google or
+ * gitlab fails, because the deployment would lose a sign-in it relies on. anonymous is ignored with one
+ * log line instead: without it people still sign in with an account, so an upgrade never stops there.
+ */
+function auth0Configuration(
+  origin,
+  options = {},
+  env = process.env,
+  log = line => console.error(line),
+) {
   const domain = options.domain || env.AUTH0_DOMAIN || DEFAULTS.domain;
   const clientId = options.clientId || env.AUTH0_CLIENT_ID || DEFAULTS.clientId;
   const audience = options.audience || env.AUTH0_AUDIENCE || DEFAULTS.audience;
@@ -34,26 +43,34 @@ function auth0Configuration(origin, options = {}, env = process.env) {
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(value))
       throw new Error('Invalid Auth0 social connection name');
   const requestedProviders = options.enabledProviders ?? env.AUTH0_ENABLED_PROVIDERS ?? 'github';
-  const enabledProviders = Array.isArray(requestedProviders)
+  const listedProviders = Array.isArray(requestedProviders)
     ? [...requestedProviders]
     : typeof requestedProviders === 'string' && requestedProviders.length <= 128
       ? requestedProviders.split(',').map(value => value.trim())
       : [];
-  if (enabledProviders.includes('google'))
+  if (listedProviders.includes('google'))
     throw new Error(
       'Google sign-in was removed: replace google with github in AUTH0_ENABLED_PROVIDERS',
     );
-  if (enabledProviders.includes('gitlab'))
+  if (listedProviders.includes('gitlab'))
     throw new Error('GitLab sign-in was removed: take gitlab out of AUTH0_ENABLED_PROVIDERS');
+  const enabledProviders = listedProviders.filter(value => value !== 'anonymous');
+  const anonymousListed = enabledProviders.length !== listedProviders.length;
+  if (anonymousListed && !enabledProviders.length)
+    throw new Error(
+      'Anonymous access was removed: replace anonymous with github, apple or sso in AUTH0_ENABLED_PROVIDERS',
+    );
   if (
     !enabledProviders.length ||
     enabledProviders.some(value => !PROVIDERS.has(value)) ||
     new Set(enabledProviders).size !== enabledProviders.length
   ) {
-    throw new Error(
-      'AUTH0_ENABLED_PROVIDERS must list configured providers: github, apple, sso, anonymous',
-    );
+    throw new Error('AUTH0_ENABLED_PROVIDERS must list configured providers: github, apple, sso');
   }
+  if (anonymousListed)
+    log(
+      'Anonymous access was removed: anonymous in AUTH0_ENABLED_PROVIDERS is ignored. Take it out of the list.',
+    );
   return {
     provider: 'auth0',
     domain: domain.toLowerCase(),

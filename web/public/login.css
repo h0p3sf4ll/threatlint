@@ -252,19 +252,6 @@ html[data-starting] body {
 .identity-button.identity-sso:hover:not(:disabled) {
   background: #acf0da;
 }
-.identity-button.identity-anonymous {
-  border-style: dashed;
-  background: transparent;
-  color: #c4d1cc;
-  font-weight: 500;
-}
-.anonymous-note {
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.6;
-  text-align: center;
-  margin: -4px 0 0;
-}
 .identity-divider {
   display: flex;
   align-items: center;

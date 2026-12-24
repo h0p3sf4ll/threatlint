@@ -710,8 +710,6 @@ const URL_SINKS = [
   ['sources-page.js', 'link.href = href', "repository links: the kernel's checkedPlainHttpsUrl"],
   ['two-shell.js', 'link.href = url', BLOB],
   ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
-  // Signing out of an anonymous workspace goes straight back to the sign-in page.
-  ['web-profile.js', 'location.replace(loginPath())', SIGN_IN],
   [
     'web-profile.js',
     "location.replace(`${canonical}${location.hash || ''}`)",
