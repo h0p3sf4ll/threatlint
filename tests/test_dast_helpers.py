@@ -381,3 +381,12 @@ def test_scratch_dir_falls_back_to_system_temp_when_unset(monkeypatch):
         or os.path.dirname(created) == tempfile.gettempdir()
     )
     os.rmdir(created)
+
+
+@pytest.mark.parametrize("piece", ["eyJaaaaaaaa-", "a."])
+def test_given_a_long_run_of_token_characters_when_redacted_then_what_follows_it_is_hidden(piece):
+    run = piece * (1_000_000 // len(piece))
+    jwt = ".".join(["eyJ" + "a" * 9, "b" * 9, "c" * 9])
+    assert dast_evidence.redact_text(f"{run} x{jwt} https://user:pass@host") == (
+        f"{run} x<redacted jwt> https://user:<redacted>@host"
+    )

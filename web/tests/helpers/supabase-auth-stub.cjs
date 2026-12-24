@@ -476,8 +476,9 @@ async function startSupabaseAuthStub(
     } catch {
       body = text;
     }
+    const name = nameOf(req.method, url);
     const call = {
-      name: nameOf(req.method, url),
+      name,
       method: req.method,
       path: url.pathname,
       query: Object.fromEntries(url.searchParams),
@@ -485,8 +486,9 @@ async function startSupabaseAuthStub(
       headers: { ...req.headers },
     };
     stub.calls.push(call);
-    if (stub.holds[call.name]) await stub.holds[call.name].gate;
-    const reply = stub.failures[call.name]?.(call) || (await answer(req, url, call));
+    if (Object.hasOwn(stub.holds, name)) await stub.holds[name].gate;
+    const failure = Object.hasOwn(stub.failures, name) && stub.failures[name](call);
+    const reply = failure || (await answer(req, url, call));
     const headers = { ...reply.headers };
     if (reply.body !== null && reply.body !== undefined)
       headers['content-type'] = 'application/json';

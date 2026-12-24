@@ -11,8 +11,9 @@
  * Only GET/HEAD requests are sent to the target. The only non-GET requests are
  * the explicitly configured OAuth token endpoint and form-login endpoint.
  * DNS answers are validated and pinned per request; private, loopback, and
- * link-local addresses require an explicit allowPrivate opt-in. Redirects are
- * never followed. Credentials are held in memory for the scan only and are
+ * link-local addresses require an explicit allowPrivate opt-in. A hosted profile
+ * worker honours the opt-in only where privateHostsAllowed (pinned-https.cjs) does,
+ * and never for loopback or link-local addresses. Redirects are never followed. Credentials are held in memory for the scan only and are
  * never included in snapshots, events, or exports.
  *
  * Snapshot: { id, status, target, startedAt, finishedAt, requests[], findings[],
@@ -25,6 +26,7 @@ const dns = require('node:dns');
 const http = require('node:http');
 const https = require('node:https');
 const { isIP } = require('node:net');
+const { publicAddress, reservedAddress, privateHostsAllowed } = require('./pinned-https.cjs');
 
 const LIMITS = Object.freeze({
   maxRequests: 100,
@@ -99,6 +101,22 @@ function privateAddress(address) {
   return true;
 }
 
+const hostedWorker = () => Boolean(process.env.THREATLINT_PROFILE_WORKER);
+/** The configuration with its private-network opt-in dropped where this deployment refuses private networks. */
+const withinDeployment = config =>
+  privateHostsAllowed() || !config?.authorization
+    ? config
+    : { ...config, authorization: { ...config.authorization, allowPrivate: false } };
+/** Whether a request may not go to this address. A hosted worker never reaches loopback or link-local ones. */
+function refusedAddress(address, allowPrivate) {
+  if (hostedWorker()) return allowPrivate ? reservedAddress(address) : !publicAddress(address);
+  return !allowPrivate && privateAddress(address);
+}
+const privateAdvice = () =>
+  hostedWorker()
+    ? 'This deployment does not scan it. Use the desktop app for an approved private environment'
+    : 'Explicitly allow private-network targets for an approved environment';
+
 function checkedUrl(raw, allowPrivate, label = 'target') {
   let url;
   try {
@@ -117,9 +135,7 @@ function checkedUrl(raw, allowPrivate, label = 'target') {
       host.endsWith('.local') ||
       (isIP(host) && privateAddress(host)))
   ) {
-    fail(
-      `The ${label} is private or loopback. Explicitly allow private-network targets for an approved environment`,
-    );
+    fail(`The ${label} is private or loopback. ${privateAdvice()}`);
   }
   return url;
 }
@@ -608,10 +624,8 @@ function createRuntimeScanner(options = {}) {
           ),
         );
     if (!answers.length) fail('The target host did not resolve', 502);
-    if (!allowPrivate && answers.some(answer => privateAddress(answer.address)))
-      fail(
-        'The target resolved to a private address. Explicitly allow private-network targets for an approved environment',
-      );
+    if (answers.some(answer => refusedAddress(answer.address, allowPrivate)))
+      fail(`The target resolved to a private address. ${privateAdvice()}`);
     return answers[0];
   }
 
@@ -1176,7 +1190,7 @@ function createRuntimeScanner(options = {}) {
   }
 
   function start(config) {
-    const scope = validateConfig(config);
+    const scope = validateConfig(withinDeployment(config));
     if ([...scans.values()].filter(scan => scan.status === 'running').length >= 2)
       fail('Two runtime scans are already running', 429);
     if (scans.size >= LIMITS.scans) scans.delete(scans.keys().next().value);
@@ -1240,7 +1254,7 @@ function createRuntimeScanner(options = {}) {
   }
 
   async function startBrowser(config) {
-    const scope = validateAuthorization(config);
+    const scope = validateAuthorization(withinDeployment(config));
     for (const [key, session] of browsers)
       if (session.expires < Date.now()) {
         session.browser?.close().catch(() => {});

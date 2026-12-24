@@ -9,7 +9,12 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { createSourceManagers, SOURCE_MANAGER_CAPABILITIES } = require('../lib/scm.cjs');
+const {
+  createSourceManagers,
+  pinnedGitEnvironment,
+  SOURCE_MANAGER_CAPABILITIES,
+} = require('../lib/scm.cjs');
+const { git } = require('./helpers/test-git.cjs');
 
 // Every credential, DNS answer, provider response and Git run below is synthetic.
 const FIXTURES = path.join(__dirname, 'fixtures', 'js-source-control');
@@ -821,6 +826,12 @@ describe('Feature: Checkout ordering and Git process options', () => {
     },
   );
 
+  it('Scenario: Given the config files of a checkout, when this computer’s Git reads them, then they are readable and empty', () => {
+    const env = pinnedGitEnvironment(os.tmpdir(), [{ address: PUBLIC, family: 4 }], SELF);
+    for (const name of ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM'])
+      assert.equal(git(os.tmpdir(), ['config', '--file', env[name], '--list']), '');
+  });
+
   it(
     'Scenario: Given any platform, when Git runs, then it gets a fixed PATH, null-device config ' +
       'files and only the clone carries the scoped header and DNS pin',
@@ -839,8 +850,8 @@ describe('Feature: Checkout ordering and Git process options', () => {
         const env = options.env;
         const entries = gitConfig(env);
         assert.equal(env.PATH, expectedPath);
-        assert.equal(env.GIT_CONFIG_GLOBAL, os.devNull);
-        assert.equal(env.GIT_CONFIG_SYSTEM, os.devNull);
+        assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
+        assert.equal(env.GIT_CONFIG_SYSTEM, '/dev/null');
         assert.equal(entries.get('core.hooksPath'), os.devNull);
         assert.equal(entries.get('core.attributesFile'), os.devNull);
         assert.equal(env.LANG, 'C');

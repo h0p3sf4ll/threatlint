@@ -284,7 +284,9 @@ def test_github_issue_comment_flow_posts_marked_reply(tmp_path, monkeypatch):
     prompt = model_call["body"]["messages"][0]["content"]
     assert "CR-002" in prompt and "cursor.execute" in prompt and "why is CR-002 high?" in prompt
     posted = [
-        item for item in fake.requests if item["method"] == "POST" and "github.com" in item["url"]
+        item
+        for item in fake.requests
+        if item["method"] == "POST" and item["url"].startswith("https://api.github.com/")
     ]
     assert len(posted) == 1 and posted[0]["url"].endswith("/issues/7/comments")
     assert (

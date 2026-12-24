@@ -1,12 +1,14 @@
 import json
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from threatlint import guard, ide
 from threatlint.guard import RULES_BY_ID, scan_text
+from threatlint.guard.scanning import SUPPRESS, SUPPRESS_FILE
 
 AWS = "AKIA" + "IOSFODNN7EXAMPLE"
 GH = "ghp_" + "a" * 36
@@ -283,3 +285,15 @@ def test_file_level_suppression_names_rules():
 def test_suppression_lists_multiple_rules():
     line = "subprocess.run(eval(x), shell=True, check=False)  # threatlint-ignore: TL-PY-EVAL, TL-PY-SHELL constant fixture"
     assert not scan_text(line, language="python")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "marker"),
+    [(SUPPRESS, "threatlint-ignore:"), (SUPPRESS_FILE, "threatlint-ignore-file:")],
+    ids=["line", "file"],
+)
+def test_suppression_patterns_reject_a_repeated_rule_prefix_quickly(pattern, marker):
+    # Each repeat used to double the time: 24 of them took many seconds.
+    started = time.perf_counter()
+    assert not pattern.search(marker + "TL-A-" * 24 + "\nnot\none line")
+    assert time.perf_counter() - started < 0.5

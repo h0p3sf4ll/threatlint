@@ -226,7 +226,7 @@ it('authorizes company entry pages from verified organization membership and rej
   }
   assert.equal(
     (await app.call('/c/%2F%2Fevil.example/login', { cookie: good.cookie })).status,
-    404,
+    400,
   );
   const matched = await app.call('/c/acme/', { cookie: good.cookie });
   assert.equal(matched.status, 200);

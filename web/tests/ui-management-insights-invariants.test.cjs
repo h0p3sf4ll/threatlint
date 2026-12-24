@@ -13,11 +13,11 @@ const {
   idsFromIndexHtml,
   loadPublicScript,
   loadWithKernel,
-  publicSource,
   response,
   settle,
 } = require('./helpers/dom.cjs');
 const { AVIT_INSTANCE, rowsFor } = require('./helpers/hostile-urls.cjs');
+const { indexScripts } = require('./helpers/index-scripts.cjs');
 
 const INSTANCE = 'https://acme.service-now.com';
 // The record link fpreview-run.js builds from the instance for AVIT0000001.
@@ -691,11 +691,7 @@ describe('Feature: charts render untrusted labels as text without style attribut
 });
 
 describe('Feature: the unit scripts load deferred, same-origin and in dependency order', () => {
-  const html = publicSource('index.html');
-  const scripts = [...html.matchAll(/<script\b([^>]*)>/g)].map(match => ({
-    src: /\ssrc="([^"]+)"/.exec(match[1])?.[1],
-    deferred: /\sdefer\b/.test(match[1]),
-  }));
+  const scripts = indexScripts();
   const position = name => scripts.findIndex(script => script.src === `/${name}`);
   const parts = [
     'management-access.js',

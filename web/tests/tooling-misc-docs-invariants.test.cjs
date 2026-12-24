@@ -73,6 +73,32 @@ function site(t) {
 
 const sha = text => `'sha256-${crypto.createHash('sha256').update(text).digest('base64')}'`;
 
+describe('Feature: the documentation site publishes a guide as it is written', () => {
+  const { markdown } = require(path.join(DOCS_SITE, 'docusaurus.config.js'));
+  const { publishedIds } = require(path.join(DOCS_SITE, 'navigation.cjs'));
+  const fileOf = id => path.join(DOCS_SITE, '..', 'docs', `${id}.md`);
+
+  it('Scenario: Given a code block with a comment that names a <placeholder>, when the guide is read, then the comment keeps it', () => {
+    const fileContent = '# Guide\n\n```sh\n#  Review <path>\n```\n';
+    const read = markdown.preprocessor({ filePath: fileOf('index'), fileContent });
+    assert.equal(read, fileContent);
+  });
+
+  it('Scenario: Given each published guide without a title of its own, when the site reads it, then its title is its first heading, which holds no tag', async () => {
+    for (const id of publishedIds) {
+      const content = fs.readFileSync(fileOf(id), 'utf8').replaceAll('\r\n', '\n');
+      if (/^---\n(?:.+\n)*?title: /.test(content)) continue;
+      const { frontMatter } = await markdown.parseFrontMatter({
+        filePath: fileOf(id),
+        defaultParseFrontMatter: async () => ({ frontMatter: {}, content }),
+      });
+      assert.ok(content.includes(`# ${frontMatter.title}\n`), id);
+      // Nothing cleans a heading: a tag in one would show as text in the page title and sidebar.
+      assert.doesNotMatch(frontMatter.title, /</, id);
+    }
+  });
+});
+
 describe('Feature: documentation CSP and retired routes in .htaccess', () => {
   function build(t) {
     const fixture = site(t);

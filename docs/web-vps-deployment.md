@@ -56,6 +56,7 @@ THREATLINT_PROFILE_IMAGE=threatlint-profile:local
 THREATLINT_PROFILE_NAMESPACE=threatlint-production
 THREATLINT_MAX_PROFILES=3
 THREATLINT_WEB_HOST=127.0.0.1
+THREATLINT_WEB_TRUST_PROXY=1
 PORT=3000
 THREATLINT_DATABASE_URL=postgres://threatlint:<password>@127.0.0.1:5432/threatlint
 ```
@@ -233,7 +234,15 @@ sudo nginx -T | grep gzip
 sudo systemctl reload nginx
 ```
 
-The diff should show only the compression lines. If it shows anything else, the server's copy has local changes: review them before installing. `nginx -T` prints the whole configuration nginx loads, with every included file; the `grep` output should hold the site file's six directives, from `gzip on;` to `gzip_types text/css text/javascript image/svg+xml;` (the comments and the distribution's `nginx.conf` can add other `gzip` lines). If they are missing, the site is not enabled: check its link in `/etc/nginx/sites-enabled`. If `nginx -t` fails, put the backup back with `sudo install -o root -g root -m 0644 /root/threatlint-web.nginx.bak /etc/nginx/sites-available/threatlint-web` and do not reload.
+Then check that nginx names each visitor to the gateway:
+
+```sh
+grep 'proxy_set_header X-Real-IP' /etc/nginx/sites-enabled/threatlint-web
+```
+
+If this prints nothing, the server still has an older site file: install it and reload nginx as above first. Only when it prints the line, add `THREATLINT_WEB_TRUST_PROXY=1` to `/etc/threatlint-web/web.env` if it is not there and restart the gateway. Without the setting all visitors share one sign-in limit, so one of them can use it up for everyone. With the setting but without the line, a visitor can send any `X-Real-IP` and avoid the limit.
+
+The diff should show only the compression lines and the `X-Real-IP` header. If it shows anything else, the server's copy has local changes: review them before installing. `nginx -T` prints the whole configuration nginx loads, with every included file; the `grep` output should hold the site file's six directives, from `gzip on;` to `gzip_types text/css text/javascript image/svg+xml;` (the comments and the distribution's `nginx.conf` can add other `gzip` lines). If they are missing, the site is not enabled: check its link in `/etc/nginx/sites-enabled`. If `nginx -t` fails, put the backup back with `sudo install -o root -g root -m 0644 /root/threatlint-web.nginx.bak /etc/nginx/sites-available/threatlint-web` and do not reload.
 
 Check it from any machine. Send `Accept-Encoding: gzip` and look for `Content-Encoding: gzip` and `Vary: Accept-Encoding` in the answer:
 

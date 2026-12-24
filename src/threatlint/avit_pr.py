@@ -24,7 +24,7 @@ from types import MappingProxyType
 from . import servicenow as sn, tls
 from .kernel import secret_box, transport
 from .kernel.program_search import with_program_search
-from .avit_redaction import KNOWN_TOKENS
+from .avit_redaction import KNOWN_TOKENS, token_matches
 from .avit_report import ResolveError, verdict_for
 from .finding_review import _structure, is_conservative, report_fields
 from .scm import handoff
@@ -34,16 +34,29 @@ _MAX_FILE = 1024 * 1024
 _MAX_FILES = 20
 _SHA = re.compile(r"[a-f0-9]{40}")
 # Credential shapes a fix patch, a changed file or a PR title may never contain; mask_secrets also hides them from
-# the evidence follow-up prompt. A matched authorization scheme or XML tag stays readable: only the value is masked.
-_SECRET = re.compile(
-    KNOWN_TOKENS + r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
-    r"|(?i:(?:password|passwd|secret|token|api[_-]?key|connection[_-]?string)[\w.-]*[\"']?\s*[:=]\s*[\"'][A-Za-z0-9+/=._~-]{16,}[\"'])"
-    # Authorization: Bearer <token> or SSWS <Okta API token>, with a digit so prose ("Bearer authentication") is not.
-    r"|(?i:\b(?:bearer|basic|ssws)[ \t]+)(?P<scheme>(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,})"
+# the evidence follow-up prompt. A match is masked from its only group on, or whole without one, so an authorization
+# scheme or XML tag stays readable. Each pattern searches the whole text: one that began at a name's or a tag's start
+# would miss a name that directly follows another pattern's match. (?>...) reads such a name or tag once.
+_SECRETS = (
+    re.compile(
+        KNOWN_TOKENS + r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
+        # Authorization: Bearer <token> or SSWS <Okta API token>, with a digit so prose ("Bearer authentication") is not.
+        r"|(?i:\b(?:bearer|basic|ssws)[ \t]+)((?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,})"
+    ),
+    # db_password = "...", with a name of any length.
+    re.compile(
+        r"(?<![\w.-])(?>[\w.-]*?((?:password|passwd|secret|token|api[_-]?key|connection[_-]?string)))[\w.-]*+[\"']?"
+        r"\s*[:=]\s*[\"'][A-Za-z0-9+/=._~-]{16,}[\"']",
+        re.I,
+    ),
     # <password>…</password>, <con:clientSecret>…, <stringProp name="password">…: a credential-named XML element's text.
-    r"|(?i:(?:<[\w.:-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.:-]{0,64}(?:\s[^<>]*)?"
-    r"|\b(?:name|key)\s*=\s*[\"'][\w.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]{0,64}[\"'][^<>]*)>)"
-    r"(?P<xml>[^<>\s${}]{8,})(?=<)"
+    re.compile(
+        r"(?:<[\w.:-]{0,64}(?:password|passwd|secret|token|api[_-]?key|credential)[\w.:-]{0,64}(?:\s[^<>]*)?"
+        r"|(?<![^<>])(?>[^<>]*?\b(?:name|key)\s*=\s*[\"'][\w.-]{0,64}"
+        r"(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]{0,64}[\"'])[^<>]*+)>"
+        r"([^<>\s${}]{8,})(?=<)",
+        re.I,
+    ),
 )
 # A diff that removes a hardcoded credential must repeat it on its removed lines, which the reviewer may never
 # write, and removing it from HEAD leaves it in Git history: a confirmed Secrets finding gets no source-fix PR.
@@ -71,15 +84,22 @@ SECRETS_REMEDIATION = (
 
 
 def mask_secrets(text: str) -> str:
-    """Replace each _SECRET match with [REDACTED], keeping a matched scheme word or XML tag in front of it."""
+    """Replace each _SECRETS match with [REDACTED], keeping a matched scheme word or XML tag in front of it."""
 
-    def replace(match: re.Match) -> str:
-        for group in ("scheme", "xml"):
-            if match[group] is not None:
-                return match[0][: match.start(group) - match.start()] + "[REDACTED]"
-        return "[REDACTED]"
+    masked, read = "", 0
+    for start, end in sorted(
+        (match.start(match.lastindex or 0), match.end())
+        for pattern in _SECRETS
+        for match in token_matches(pattern, text)
+    ):
+        if start >= read:
+            masked += text[read:start] + "[REDACTED]"
+        read = max(read, end)
+    return masked + text[read:]
 
-    return _SECRET.sub(replace, text)
+
+def _has_secret(text: str) -> bool:
+    return any(any(token_matches(pattern, text)) for pattern in _SECRETS)
 
 
 def _skip(reason: str) -> dict:
@@ -92,8 +112,8 @@ def _summary(value: str) -> str:
     # The raw value too: an XML credential element is only recognizable before its brackets are removed.
     if (
         not text
-        or _SECRET.search(raw)
-        or _SECRET.search(text)
+        or _has_secret(raw)
+        or _has_secret(text)
         or re.search(r"[A-Za-z0-9_+/.=-]{24,}", text)
     ):
         return "Remediate the reviewed security finding"
@@ -176,7 +196,7 @@ def _patch(report: str) -> str:
     patch = match["patch"]
     if not patch.strip() or len(patch.encode()) > _MAX_PATCH or "\x00" in patch:
         raise ResolveError("The proposed fix patch is empty, binary, or too large")
-    if _SECRET.search(patch) or "[REDACTED]" in patch:
+    if _has_secret(patch) or "[REDACTED]" in patch:
         raise ResolveError(
             "The proposed fix contains credential-like or redacted content; prepare a safe patch manually"
         )
@@ -295,7 +315,7 @@ def _prepare(repo: Path, patch: str, head: str) -> tuple[list[dict], str]:
                     content = raw.decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise ResolveError("The proposed fix requires UTF-8 text files") from exc
-                if "\x00" in content or _SECRET.search(content):
+                if "\x00" in content or _has_secret(content):
                     raise ResolveError(
                         "The proposed fix contains binary or credential-like content"
                     )

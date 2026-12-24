@@ -215,6 +215,20 @@ def test_given_office_parts_at_the_cap_when_extracted_then_only_larger_archives_
         assert di.extract(path).text == "Kept"
 
 
+def test_given_compressed_drawio_pages_inflating_past_the_cap_together_when_extracted_then_refused(
+    tmp_path, monkeypatch
+):
+    diagram = _drawio_page("<mxGraphModel><root/></mxGraphModel>")
+    page = diagram.removeprefix("<mxfile>").removesuffix("</mxfile>")
+    path = _write(tmp_path, "pages.drawio", f"<mxfile>{page * 3}</mxfile>")
+    size = len(urllib.parse.quote("<mxGraphModel><root/></mxGraphModel>"))
+    monkeypatch.setattr(di, "MAX_ARCHIVE", size * 3 + 1)
+    assert di.extract(path).text.count("Page: Page") == 3
+    monkeypatch.setattr(di, "MAX_ARCHIVE", size * 3 - 1)
+    with pytest.raises(di.DesignInputError, match="pages inflate beyond the size limit"):
+        di.extract(path)
+
+
 def test_given_a_compressed_drawio_page_inflating_past_10_mib_when_loaded_then_it_is_truncated(
     tmp_path,
 ):
