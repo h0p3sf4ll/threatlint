@@ -1,0 +1,1141 @@
+-- The triage decisions of an organization, in a Supabase project (the contract:
+-- deploy/supabase/organizations-contract.md, section 12): what its administrators and analysts decided
+-- about the findings of its reports, who and when, and on what evidence.
+--
+-- Apply it as the project's postgres role, after 0005 and in the same way: in the Dashboard SQL
+-- editor, or with the Supabase MCP apply_migration (each runs it as one transaction). With psql, run
+-- it as one transaction that stops at the first error:
+-- psql --single-transaction -v ON_ERROR_STOP=1 -f <file>.
+-- It can be applied again: tables, columns and indexes are created only when missing, functions are
+-- replaced, triggers are dropped and created again, and the grants are applied again. The owner's
+-- limits in threatlint_private.settings stay as they are. 0005 can still be applied again after it.
+--
+-- It follows the rules of 0004 and 0005: a person is their GitHub number; every rule is written once
+-- as threatlint_private.op_*(p_actor bigint, ...), with a wrapper public.threatlint_* for the desktop
+-- (EXECUTE for authenticated) and one public.threatlint_gw_* for the web gateway (EXECUTE for
+-- threatlint_gateway); no API role reads a table; nothing is deleted; a refusal is raised as
+-- '<code>: <text>' with 0004's codes. Recording a decision moves the organization's 'decisions' number
+-- as its last step. It writes no event: the decision's own row, which never changes, says who and when.
+--
+-- A decision is about findings as a published version of a report says them, and it is never changed:
+-- a new one is added, and the newest of a finding is the current one, computed when it is read. Which
+-- finding of the report's current version is the same one is decided by same_finding() alone. When it
+-- is not sure, two findings are kept apart: a decision on the wrong one would hide a vulnerability.
+--
+-- The reasons and the evidence are stored as they are, like the findings they are about, because the
+-- members' apps read them directly. They may hold source code.
+--
+-- What it creates, all in threatlint_private: finding_decisions, finding_decision_findings,
+-- finding_decision_basis, finding_decision_evidence, finding_decision_citations. It adds one column
+-- to settings (a limit).
+
+-- ── Preconditions ────────────────────────────────────────────────────────────
+
+do $$
+declare
+  v_ready boolean := false;
+begin
+  if to_regclass('threatlint_private.schema_version') is not null then
+    select exists (select 1 from threatlint_private.schema_version v where v.version = '0005')
+      into v_ready;
+  end if;
+  if not v_ready then
+    raise exception 'Apply 0005_threatlint_organization_data.sql first. Nothing was changed';
+  end if;
+  if not exists (
+    select 1 from pg_roles where rolname = current_user and (rolsuper or rolbypassrls)
+  ) then
+    raise exception 'Apply this migration as the postgres role (it must bypass row level security), not as %', current_user;
+  end if;
+end
+$$;
+
+-- ── Tables ───────────────────────────────────────────────────────────────────
+
+-- The limit of this migration, beside those of 0004 and 0005: the decisions of an organization in a
+-- day. One decision may be about up to 100 findings. 0005's changes_per_group bounds all of them.
+alter table threatlint_private.settings
+  add column if not exists decisions_per_org_per_day integer not null default 5000
+    check (decisions_per_org_per_day >= 0);
+
+-- One decision: what was decided, why, by whom and when. The ids of the decisions of one finding go up
+-- in the order they were made: each is given while the finding's report is locked.
+create table if not exists threatlint_private.finding_decisions (
+  id bigint generated always as identity primary key,
+  org_id text not null references threatlint_private.organizations (id),
+  disposition text not null check (
+    disposition in ('TRUE POSITIVE', 'FALSE POSITIVE', 'REMEDIATED')
+  ),
+  reason text not null check (char_length(reason) between 1 and 8000),
+  safe_behavior text not null default '' check (char_length(safe_behavior) <= 8000),
+  decided_by bigint not null check (decided_by > 0),
+  decided_at timestamptz not null default clock_timestamp(),
+  constraint finding_decisions_safe_check check (
+    disposition <> 'FALSE POSITIVE' or safe_behavior <> ''
+  ),
+  constraint finding_decisions_org_key unique (org_id, id)
+);
+create index if not exists finding_decisions_org_at_idx
+  on threatlint_private.finding_decisions (org_id, decided_at);
+
+-- The findings a decision is about, each as the version that was current then says it. org_id is part
+-- of both foreign keys, so a decision never names a finding of another organization.
+create table if not exists threatlint_private.finding_decision_findings (
+  decision_id bigint not null,
+  org_id text not null,
+  report_id text not null,
+  version text not null,
+  position integer not null,
+  constraint finding_decision_findings_pkey primary key (decision_id, report_id, position),
+  constraint finding_decision_findings_decision_fkey foreign key (org_id, decision_id)
+    references threatlint_private.finding_decisions (org_id, id),
+  constraint finding_decision_findings_finding_fkey foreign key (org_id, report_id, version, position)
+    references public.threatlint_findings (org_id, report_id, version, position)
+);
+create index if not exists finding_decision_findings_finding_idx
+  on threatlint_private.finding_decision_findings (org_id, report_id, version, position);
+
+-- The claims a decision rests on, in the order they were given.
+create table if not exists threatlint_private.finding_decision_basis (
+  decision_id bigint not null references threatlint_private.finding_decisions (id),
+  position integer not null check (position between 0 and 29),
+  claim text not null check (char_length(claim) between 1 and 4000),
+  primary key (decision_id, position)
+);
+
+-- The evidence a decision added. verified: the person attested that they checked it, and how. What it
+-- refutes is a claim of an earlier decision.
+create table if not exists threatlint_private.finding_decision_evidence (
+  decision_id bigint not null references threatlint_private.finding_decisions (id),
+  position integer not null check (position between 0 and 99),
+  path text not null default '' check (char_length(path) <= 2000),
+  line integer check (line between 1 and 100000000),
+  reference text not null default '' check (char_length(reference) <= 3000),
+  quote text not null default '' check (char_length(quote) <= 12000),
+  kind text not null check (char_length(kind) between 1 and 60),
+  verified boolean not null,
+  verification_method text not null default '' check (char_length(verification_method) <= 2000),
+  refutes_decision_id bigint,
+  refutes_position integer,
+  primary key (decision_id, position),
+  constraint finding_decision_evidence_place_check check (path <> '' or reference <> ''),
+  constraint finding_decision_evidence_verified_check check (
+    not verified or (quote <> '' and verification_method <> '')
+  ),
+  constraint finding_decision_evidence_refutes_check check (
+    (refutes_decision_id is null) = (refutes_position is null)
+    and (refutes_decision_id is null or refutes_decision_id < decision_id)
+  ),
+  constraint finding_decision_evidence_refutes_fkey foreign key (refutes_decision_id, refutes_position)
+    references threatlint_private.finding_decision_basis (decision_id, position)
+);
+
+-- The evidence each claim rests on: of the same decision, or of an earlier one.
+create table if not exists threatlint_private.finding_decision_citations (
+  decision_id bigint not null,
+  basis_position integer not null,
+  evidence_decision_id bigint not null,
+  evidence_position integer not null,
+  constraint finding_decision_citations_pkey
+    primary key (decision_id, basis_position, evidence_decision_id, evidence_position),
+  constraint finding_decision_citations_order_check check (evidence_decision_id <= decision_id),
+  constraint finding_decision_citations_basis_fkey foreign key (decision_id, basis_position)
+    references threatlint_private.finding_decision_basis (decision_id, position),
+  constraint finding_decision_citations_evidence_fkey
+    foreign key (evidence_decision_id, evidence_position)
+    references threatlint_private.finding_decision_evidence (decision_id, position)
+);
+
+-- ── No deletes ───────────────────────────────────────────────────────────────
+
+-- As in 0004: row level security on (no policy: only the functions below read these tables), and
+-- triggers that refuse DELETE, TRUNCATE and UPDATE. No row of these tables ever changes. Each trigger
+-- fires always.
+do $$
+declare
+  v_table text;
+begin
+  foreach v_table in array array[
+    'finding_decisions', 'finding_decision_findings', 'finding_decision_basis',
+    'finding_decision_evidence', 'finding_decision_citations'
+  ] loop
+    execute format('alter table threatlint_private.%I enable row level security', v_table);
+    execute format('drop trigger if exists %I on threatlint_private.%I',
+      v_table || '_no_delete', v_table);
+    execute format(
+      'create trigger %I before delete on threatlint_private.%I for each row execute function threatlint_private.no_delete()',
+      v_table || '_no_delete', v_table
+    );
+    execute format('alter table threatlint_private.%I enable always trigger %I',
+      v_table, v_table || '_no_delete');
+    execute format('drop trigger if exists %I on threatlint_private.%I',
+      v_table || '_no_truncate', v_table);
+    execute format(
+      'create trigger %I before truncate on threatlint_private.%I for each statement execute function threatlint_private.no_delete()',
+      v_table || '_no_truncate', v_table
+    );
+    execute format('alter table threatlint_private.%I enable always trigger %I',
+      v_table, v_table || '_no_truncate');
+    execute format('drop trigger if exists %I on threatlint_private.%I',
+      v_table || '_append_only', v_table);
+    execute format(
+      'create trigger %I before update on threatlint_private.%I for each row execute function threatlint_private.no_delete()',
+      v_table || '_append_only', v_table
+    );
+    execute format('alter table threatlint_private.%I enable always trigger %I',
+      v_table, v_table || '_append_only');
+  end loop;
+end
+$$;
+
+-- ── Which finding is the same ────────────────────────────────────────────────
+
+-- Whether two findings of versions of ONE report are the same finding: every word of them is the same.
+-- Only its place in the report may differ. The caller compares only findings of one report: what a
+-- report publishes says neither which repository nor which revision it was made from, so nothing
+-- shows that a finding of another report is the same one, however much it looks like it.
+create or replace function threatlint_private.same_finding(
+  p_one public.threatlint_findings,
+  p_other public.threatlint_findings
+)
+returns boolean
+language sql
+immutable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select p_one.org_id = p_other.org_id and p_one.report_id = p_other.report_id
+    and p_one.finding_id = p_other.finding_id
+    and p_one.fingerprint = p_other.fingerprint
+    and p_one.title = p_other.title
+    and p_one.severity = p_other.severity
+    and p_one.confidence = p_other.confidence
+    and p_one.disposition = p_other.disposition
+    and p_one.unverified = p_other.unverified
+    and p_one.rule = p_other.rule
+    and p_one.cwe = p_other.cwe
+    and p_one.scanner = p_other.scanner
+    and p_one.location is not distinct from p_other.location
+    and p_one.evidence::text = p_other.evidence::text
+    and p_one.body = p_other.body
+$$;
+
+-- The findings of the current versions of p_org's live reports that have decisions, one row for each
+-- decision of each: all of them, or those of report p_report. The newest decision of a finding is
+-- the one with the largest id.
+create or replace function threatlint_private.decided_findings(
+  p_org text,
+  p_report text default null
+)
+returns table (report_id text, version text, "position" integer, decision_id bigint)
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select distinct r.id, r.version, c.position, n.decision_id
+  from threatlint_private.finding_decision_findings n
+    join public.threatlint_reports r
+      on r.org_id = n.org_id and r.id = n.report_id and r.deleted_at is null
+    join public.threatlint_findings d
+      on d.org_id = n.org_id and d.report_id = n.report_id and d.version = n.version
+        and d.position = n.position
+    join public.threatlint_findings c
+      on c.org_id = r.org_id and c.report_id = r.id and c.version = r.version
+        and c.finding_id = d.finding_id
+  where n.org_id = p_org and (p_report is null or n.report_id = p_report)
+    and threatlint_private.same_finding(c, d)
+$$;
+
+-- ── Reading what was sent ────────────────────────────────────────────────────
+
+-- The number of a JSON value that is a whole number from 0 to p_max; else null.
+create or replace function threatlint_private.whole_number(p_value jsonb, p_max bigint)
+returns bigint
+language sql
+immutable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select case when jsonb_typeof(p_value) = 'number' and (p_value #>> '{}') ~ '^[0-9]{1,15}$'
+    then case when (p_value #>> '{}')::bigint <= p_max then (p_value #>> '{}')::bigint end
+  end
+$$;
+
+-- Whether a JSON value is a text of p_min to p_max characters, and not of spaces only when p_min > 0.
+create or replace function threatlint_private.is_text_of(
+  p_value jsonb,
+  p_min integer,
+  p_max integer
+)
+returns boolean
+language sql
+immutable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select coalesce(
+    jsonb_typeof(p_value) = 'string'
+      and char_length(p_value #>> '{}') between p_min and p_max
+      and (p_min = 0 or btrim(p_value #>> '{}') <> ''),
+    false
+  )
+$$;
+
+-- The evidence of a decision as it is sent, one row each in its order. decision_problem() comes first.
+create or replace function threatlint_private.sent_evidence(p_decision jsonb)
+returns table (
+  "position" integer,
+  path text,
+  line integer,
+  reference text,
+  quote text,
+  kind text,
+  verified boolean,
+  verification_method text,
+  refutes_decision_id bigint,
+  refutes_position integer
+)
+language sql
+immutable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select (e.ord - 1)::integer, e.item ->> 'path', (e.item ->> 'line')::integer,
+    e.item ->> 'reference', e.item ->> 'quote', e.item ->> 'kind',
+    (e.item ->> 'verified')::boolean, e.item ->> 'method',
+    (e.item #>> '{refutes,decision}')::bigint, (e.item #>> '{refutes,position}')::integer
+  from jsonb_array_elements(p_decision -> 'evidence') with ordinality as e(item, ord)
+$$;
+
+-- What the claims of a decision cite, as it is sent: a null decision is this one's own evidence.
+create or replace function threatlint_private.sent_citations(p_decision jsonb)
+returns table (basis_position integer, evidence_decision_id bigint, evidence_position integer)
+language sql
+immutable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select (b.ord - 1)::integer, (c.item ->> 'decision')::bigint, (c.item ->> 'position')::integer
+  from jsonb_array_elements(p_decision -> 'basis') with ordinality as b(item, ord)
+    cross join lateral jsonb_array_elements(b.item -> 'evidence') as c(item)
+$$;
+
+-- What is wrong with a decision as it is sent, whatever findings it is about, or null:
+-- {disposition, reason, safeBehavior, evidence: [{path, line, reference, quote, kind, verified, method,
+-- refutes: {decision, position} | null}], basis: [{claim, evidence: [{decision | null, position}]}]}.
+create or replace function threatlint_private.decision_problem(p_decision jsonb)
+returns text
+language plpgsql
+immutable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  c_bytes constant integer := 524288;
+  c_id constant bigint := 999999999999999;
+begin
+  if jsonb_typeof(p_decision) is distinct from 'object' then
+    return 'the decision is missing';
+  end if;
+  if octet_length(p_decision::text) > c_bytes then
+    return 'a decision with its evidence is at most 512 KiB';
+  end if;
+  if coalesce(p_decision ->> 'disposition', '')
+      not in ('TRUE POSITIVE', 'FALSE POSITIVE', 'REMEDIATED') then
+    return 'a decision is TRUE POSITIVE, FALSE POSITIVE or REMEDIATED';
+  end if;
+  if not threatlint_private.is_text_of(p_decision -> 'reason', 1, 8000) then
+    return 'a decision has a reason of 1 to 8000 characters';
+  end if;
+  if not threatlint_private.is_text_of(p_decision -> 'safeBehavior', 0, 8000) then
+    return 'the safe behavior is a text of at most 8000 characters';
+  end if;
+  if p_decision ->> 'disposition' = 'FALSE POSITIVE'
+      and btrim(p_decision ->> 'safeBehavior') = '' then
+    return 'a false positive needs verified safe behavior';
+  end if;
+
+  if jsonb_typeof(p_decision -> 'evidence') is distinct from 'array' then
+    return 'the evidence is a list';
+  end if;
+  if jsonb_array_length(p_decision -> 'evidence') > 100 then
+    return 'a decision adds at most 100 pieces of evidence';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_decision -> 'evidence') e(item)
+    where not (
+      jsonb_typeof(e.item) = 'object'
+      and threatlint_private.is_text_of(e.item -> 'path', 0, 2000)
+      and threatlint_private.is_text_of(e.item -> 'reference', 0, 3000)
+      and threatlint_private.is_text_of(e.item -> 'quote', 0, 12000)
+      and threatlint_private.is_text_of(e.item -> 'kind', 1, 60)
+      and threatlint_private.is_text_of(e.item -> 'method', 0, 2000)
+      and coalesce(jsonb_typeof(e.item -> 'verified') = 'boolean', false)
+      and (coalesce(jsonb_typeof(e.item -> 'line'), 'null') = 'null'
+        or coalesce(threatlint_private.whole_number(e.item -> 'line', 100000000), 0) > 0)
+      and (coalesce(jsonb_typeof(e.item -> 'refutes'), 'null') = 'null'
+        or (jsonb_typeof(e.item -> 'refutes') = 'object'
+          and threatlint_private.whole_number(e.item #> '{refutes,decision}', c_id) is not null
+          and threatlint_private.whole_number(e.item #> '{refutes,position}', 29) is not null))
+    )
+  ) then
+    return 'a piece of evidence is not complete, or too long';
+  end if;
+  if exists (
+    select 1 from threatlint_private.sent_evidence(p_decision) e
+    where (btrim(e.path) = '' and btrim(e.reference) = '')
+      or (e.verified and (btrim(e.quote) = '' or btrim(e.verification_method) = ''))
+  ) then
+    return 'evidence needs a path or a reference, and verified evidence a quote and how it was verified';
+  end if;
+
+  if jsonb_typeof(p_decision -> 'basis') is distinct from 'array' then
+    return 'the basis is a list';
+  end if;
+  if jsonb_array_length(p_decision -> 'basis') not between 1 and 30 then
+    return 'a decision has 1 to 30 claims as its basis';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_decision -> 'basis') b(item)
+    where not (
+      jsonb_typeof(b.item) = 'object'
+      and threatlint_private.is_text_of(b.item -> 'claim', 1, 4000)
+      and coalesce(jsonb_typeof(b.item -> 'evidence') = 'array', false)
+    )
+  ) then
+    return 'a claim is a text of 1 to 4000 characters with a list of evidence';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_decision -> 'basis') b(item)
+    where jsonb_array_length(b.item -> 'evidence') not between 1 and 100
+      or exists (
+        select 1 from jsonb_array_elements(b.item -> 'evidence') c(item)
+        where jsonb_typeof(c.item) <> 'object'
+          or threatlint_private.whole_number(c.item -> 'position', 99) is null
+          or (coalesce(jsonb_typeof(c.item -> 'decision'), 'null') <> 'null'
+            and threatlint_private.whole_number(c.item -> 'decision', c_id) is null)
+      )
+  ) then
+    return 'a claim cites 1 to 100 pieces of evidence';
+  end if;
+  if exists (
+    select 1 from threatlint_private.sent_citations(p_decision) c
+    group by c.basis_position, c.evidence_decision_id, c.evidence_position
+    having count(*) > 1
+  ) then
+    return 'a claim cites each piece of evidence once';
+  end if;
+  if exists (
+    select 1 from threatlint_private.sent_citations(p_decision) c
+    where c.evidence_decision_id is null
+      and not exists (
+        select 1 from threatlint_private.sent_evidence(p_decision) e
+        where e.position = c.evidence_position and e.verified
+      )
+  ) then
+    return 'a claim cites verified evidence only';
+  end if;
+  return null;
+end
+$$;
+
+-- What the evidence of a decision as it is sent lacks for a finding whose earlier decisions are
+-- p_history (their ids, in order; an empty array for none), or null. These are the rules of
+-- web/lib/finding-intelligence-graph.cjs reviewFinding:
+-- - what is cited or refuted besides its own evidence belongs to an earlier decision of this finding;
+-- - a false positive or a remediation is changed to something else only with new verified evidence
+--   that refutes a claim of the decision which closed the finding, and which the new basis cites. A
+--   place and quote that is there already is not new, whatever it is called now;
+-- - a remediation cites new verified evidence of the kind 'remediation'.
+create or replace function threatlint_private.decision_evidence_problem(
+  p_decision jsonb,
+  p_history bigint[]
+)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_disposition text := p_decision ->> 'disposition';
+  v_was text;
+  v_closed_by bigint;
+begin
+  if exists (
+    select 1 from threatlint_private.sent_citations(p_decision) c
+    where c.evidence_decision_id is not null
+      and not exists (
+        select 1 from threatlint_private.finding_decision_evidence o
+        where o.decision_id = c.evidence_decision_id and o.position = c.evidence_position
+          and o.verified and o.decision_id = any (p_history)
+      )
+  ) then
+    return 'a claim cites verified evidence of this finding only';
+  end if;
+  if exists (
+    select 1 from threatlint_private.sent_evidence(p_decision) e
+    where e.refutes_decision_id is not null
+      and not exists (
+        select 1 from threatlint_private.finding_decision_basis o
+        where o.decision_id = e.refutes_decision_id and o.position = e.refutes_position
+          and o.decision_id = any (p_history)
+      )
+  ) then
+    return 'evidence refutes a claim of an earlier decision of this finding only';
+  end if;
+
+  select d.disposition into v_was
+    from threatlint_private.finding_decisions d
+    where d.id = any (p_history)
+    order by d.id desc
+    limit 1;
+  if v_was in ('FALSE POSITIVE', 'REMEDIATED') and v_was <> v_disposition then
+    -- The first of the decisions in a row that say the same as the newest one.
+    select min(d.id) into v_closed_by
+      from threatlint_private.finding_decisions d
+      where d.id = any (p_history)
+        and d.id > coalesce((
+          select max(o.id) from threatlint_private.finding_decisions o
+          where o.id = any (p_history) and o.disposition <> v_was
+        ), 0);
+    if not exists (
+      select 1
+      from threatlint_private.sent_evidence(p_decision) e
+        join threatlint_private.sent_citations(p_decision) c
+          on c.evidence_decision_id is null and c.evidence_position = e.position
+      where e.verified and e.refutes_decision_id = v_closed_by
+        and not exists (
+          select 1 from threatlint_private.finding_decision_evidence o
+          where o.decision_id = any (p_history) and o.path = e.path
+            and o.line is not distinct from e.line and o.reference = e.reference
+            and o.quote = e.quote
+        )
+    ) then
+      return 'changing a closed decision needs new verified evidence that refutes its basis';
+    end if;
+  end if;
+
+  if v_disposition = 'REMEDIATED' and not exists (
+    select 1
+    from threatlint_private.sent_evidence(p_decision) e
+      join threatlint_private.sent_citations(p_decision) c
+        on c.evidence_decision_id is null and c.evidence_position = e.position
+    where e.verified and e.kind = 'remediation'
+      and not exists (
+        select 1 from threatlint_private.finding_decision_evidence o
+        where o.decision_id = any (p_history) and o.path = e.path
+          and o.line is not distinct from e.line and o.reference = e.reference
+          and o.quote = e.quote and o.kind = e.kind and o.verified
+          and o.verification_method = e.verification_method
+      )
+  ) then
+    return 'a remediation needs new verified evidence of the fix';
+  end if;
+  return null;
+end
+$$;
+
+-- ── Operations ───────────────────────────────────────────────────────────────
+
+-- One decision with all it says: {id, disposition, reason, safeBehavior, by, at, evidence: [{path, line,
+-- reference, quote, kind, verified, method, refutes}], basis: [{claim, evidence: [{decision, position}]}]}.
+-- A piece of evidence is named by its decision and its place in that decision's evidence.
+create or replace function threatlint_private.decision_entry(p_decision bigint)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select jsonb_build_object(
+    'id', d.id,
+    'disposition', d.disposition,
+    'reason', d.reason,
+    'safeBehavior', d.safe_behavior,
+    'by', threatlint_private.person_ref(d.decided_by),
+    'at', d.decided_at,
+    'evidence', (
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'path', e.path, 'line', e.line, 'reference', e.reference, 'quote', e.quote,
+        'kind', e.kind, 'verified', e.verified, 'method', e.verification_method,
+        'refutes', case when e.refutes_decision_id is not null then jsonb_build_object(
+          'decision', e.refutes_decision_id, 'position', e.refutes_position
+        ) end
+      ) order by e.position), '[]'::jsonb)
+      from threatlint_private.finding_decision_evidence e
+      where e.decision_id = d.id
+    ),
+    'basis', (
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'claim', b.claim,
+        'evidence', (
+          select coalesce(jsonb_agg(jsonb_build_object(
+            'decision', c.evidence_decision_id, 'position', c.evidence_position
+          ) order by c.evidence_decision_id, c.evidence_position), '[]'::jsonb)
+          from threatlint_private.finding_decision_citations c
+          where c.decision_id = b.decision_id and c.basis_position = b.position
+        )
+      ) order by b.position), '[]'::jsonb)
+      from threatlint_private.finding_decision_basis b
+      where b.decision_id = d.id
+    )
+  )
+  from threatlint_private.finding_decisions d
+  where d.id = p_decision
+$$;
+
+-- The current decision of every finding of p_org that has one, for every member: {change, reports:
+-- [{id, version, findings: [{position, findingId, fingerprint, decision, disposition, by, at}]}], next},
+-- by report id. Whole reports, until the next one would take the page past 5000 findings; next is the id
+-- to pass as p_after for the next page, null on the last one. change is the organization's 'decisions'
+-- number: a client that reads several pages starts again when it differs between them.
+create or replace function threatlint_private.op_decisions(
+  p_actor bigint,
+  p_org text,
+  p_after text
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  c_page constant bigint := 5000;
+begin
+  perform threatlint_private.check_actor(p_actor);
+  perform threatlint_private.member_role(p_actor, p_org);
+  return (
+    with newest as (
+      select f.report_id, f.version, f.position, max(f.decision_id) as decision_id
+      from threatlint_private.decided_findings(p_org) f
+      where p_after is null or f.report_id collate "C" > p_after collate "C"
+      group by f.report_id, f.version, f.position
+    ), reports as (
+      select n.report_id, n.version,
+        sum(count(*)) over (order by n.report_id collate "C") as total,
+        row_number() over (order by n.report_id collate "C") as place
+      from newest n
+      group by n.report_id, n.version
+    ), page as (
+      select r.report_id, r.version, r.place from reports r where r.total <= c_page or r.place = 1
+    )
+    select jsonb_build_object(
+      'change', coalesce((
+        select c.number from threatlint_private.organization_changes c
+        where c.org_id = p_org and c.change_group = 'decisions'
+      ), 0),
+      'reports', (
+        select coalesce(jsonb_agg(jsonb_build_object(
+          'id', g.report_id,
+          'version', g.version,
+          'findings', (
+            select jsonb_agg(jsonb_build_object(
+              'position', n.position,
+              'findingId', f.finding_id,
+              'fingerprint', f.fingerprint,
+              'decision', d.id,
+              'disposition', d.disposition,
+              'by', threatlint_private.person_ref(d.decided_by),
+              'at', d.decided_at
+            ) order by n.position)
+            from newest n
+              join threatlint_private.finding_decisions d on d.id = n.decision_id
+              join public.threatlint_findings f
+                on f.org_id = p_org and f.report_id = n.report_id and f.version = n.version
+                  and f.position = n.position
+            where n.report_id = g.report_id
+          )
+        ) order by g.place), '[]'::jsonb)
+        from page g
+      ),
+      'next', case when (select count(*) from reports) > (select count(*) from page)
+        then (select g.report_id from page g order by g.place desc limit 1) end
+    )
+  );
+end
+$$;
+
+-- Every decision about the findings of live report p_report as its current version says them, for every
+-- member: {change, report, version, findings: [{position, findingId, title, fingerprint, alike,
+-- decisions: [id]}], decisions: [decision_entry]}, the ids and the entries oldest first; or null
+-- without that report. alike counts the findings of that version with this id and fingerprint: more
+-- than one, and only their position tells them apart.
+create or replace function threatlint_private.op_report_decisions(
+  p_actor bigint,
+  p_org text,
+  p_report text
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  perform threatlint_private.check_actor(p_actor);
+  perform threatlint_private.member_role(p_actor, p_org);
+  return (
+    with decided as (
+      select f.position, f.decision_id
+      from threatlint_private.decided_findings(p_org, p_report) f
+    )
+    select jsonb_build_object(
+      'change', coalesce((
+        select c.number from threatlint_private.organization_changes c
+        where c.org_id = p_org and c.change_group = 'decisions'
+      ), 0),
+      'report', r.id,
+      'version', r.version,
+      'findings', (
+        select coalesce(jsonb_agg(jsonb_build_object(
+          'position', f.position,
+          'findingId', f.finding_id,
+          'title', f.title,
+          'fingerprint', f.fingerprint,
+          'alike', (
+            select count(*) from public.threatlint_findings a
+            where a.org_id = f.org_id and a.report_id = f.report_id and a.version = f.version
+              and a.finding_id = f.finding_id and a.fingerprint = f.fingerprint
+          ),
+          'decisions', g.ids
+        ) order by f.position), '[]'::jsonb)
+        from (
+          select d.position, jsonb_agg(d.decision_id order by d.decision_id) as ids
+          from decided d group by d.position
+        ) g
+          join public.threatlint_findings f
+            on f.org_id = r.org_id and f.report_id = r.id and f.version = r.version
+              and f.position = g.position
+      ),
+      'decisions', (
+        select coalesce(
+          jsonb_agg(threatlint_private.decision_entry(i.id) order by i.id), '[]'::jsonb)
+        from (select distinct d.decision_id as id from decided d) i
+      )
+    )
+    from public.threatlint_reports r
+    where r.org_id = p_org and r.id = p_report and r.deleted_at is null
+  );
+end
+$$;
+
+-- Records one decision about 1 to 100 findings p_findings = [{report, version, position, from}]: all of
+-- them, or none. version is the report's current one, else conflict: the finding may say something else
+-- now. from is the id of the newest decision the person saw, null for none; when that is not the
+-- newest any more: conflict, with who decided. p_decision is as decision_problem() says, and its
+-- evidence must hold for each finding by itself (decision_evidence_problem). Administrators and
+-- analysts only, and not in a suspended organization. Answers the new decision_entry.
+create or replace function threatlint_private.op_record_decision(
+  p_actor bigint,
+  p_org text,
+  p_findings jsonb,
+  p_decision jsonb
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  c_findings constant integer := 100;
+  c_id constant bigint := 999999999999999;
+  v_settings threatlint_private.settings;
+  v_problem text;
+  v_item record;
+  v_version text;
+  v_history bigint[];
+  v_newest bigint;
+  v_id bigint;
+begin
+  perform threatlint_private.check_actor(p_actor);
+  if threatlint_private.member_role(p_actor, p_org, 'share') = 'viewer' then
+    perform threatlint_private.deny('forbidden', 'a viewer cannot record a decision');
+  end if;
+  perform threatlint_private.require_not_suspended(p_org);
+
+  if jsonb_typeof(p_findings) is distinct from 'array' then
+    perform threatlint_private.refuse('invalid', 'name the findings as a list');
+  end if;
+  if jsonb_array_length(p_findings) not between 1 and c_findings then
+    perform threatlint_private.refuse('invalid', 'a decision is about 1 to 100 findings');
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_findings) f(item)
+    where not (
+      jsonb_typeof(f.item) = 'object'
+      and threatlint_private.is_text_of(f.item -> 'report', 1, 128)
+      and threatlint_private.is_text_of(f.item -> 'version', 1, 24)
+      and threatlint_private.whole_number(f.item -> 'position', 4999) is not null
+      and (coalesce(jsonb_typeof(f.item -> 'from'), 'null') = 'null'
+        or threatlint_private.whole_number(f.item -> 'from', c_id) is not null)
+    )
+  ) then
+    perform threatlint_private.refuse('invalid', 'a finding is {report, version, position, from}');
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_findings) f(item)
+    group by f.item ->> 'report', f.item ->> 'position'
+    having count(*) > 1
+  ) then
+    perform threatlint_private.refuse('invalid', 'name each finding once');
+  end if;
+  v_problem := threatlint_private.decision_problem(p_decision);
+  if v_problem is not null then
+    perform threatlint_private.refuse('invalid', v_problem);
+  end if;
+
+  v_settings := threatlint_private.settings_row();
+  if (select count(*) from threatlint_private.finding_decisions d
+      where d.org_id = p_org and d.decided_at > now() - interval '1 day')
+      >= v_settings.decisions_per_org_per_day then
+    perform threatlint_private.refuse('limit',
+      'this organization recorded ' || v_settings.decisions_per_org_per_day
+        || ' decisions in the last day; try again tomorrow');
+  end if;
+  if coalesce((select c.number from threatlint_private.organization_changes c
+      where c.org_id = p_org and c.change_group = 'decisions'), 0)
+      >= v_settings.changes_per_group then
+    perform threatlint_private.refuse('limit',
+      'this organization reached ' || v_settings.changes_per_group
+        || ' decisions, the most it may record');
+  end if;
+
+  -- One decision at a time for each report, always in the order of the ids, so two never wait for each
+  -- other; and no new version meanwhile. A wait ends after 3 s (member_role set it), as 55P03.
+  perform 1 from public.threatlint_reports r
+    where r.org_id = p_org
+      and r.id in (select f.item ->> 'report' from jsonb_array_elements(p_findings) f(item))
+    order by r.id collate "C"
+    for update;
+
+  for v_item in
+    select f.item ->> 'report' as report_id, f.item ->> 'version' as version,
+      (f.item ->> 'position')::integer as place, (f.item ->> 'from')::bigint as seen
+    from jsonb_array_elements(p_findings) f(item)
+    order by 1, 3
+  loop
+    select r.version into v_version from public.threatlint_reports r
+      where r.org_id = p_org and r.id = v_item.report_id and r.deleted_at is null;
+    if not found then
+      perform threatlint_private.refuse('not_found', 'this report is no longer there');
+    end if;
+    if v_version <> v_item.version then
+      perform threatlint_private.refuse(
+        'conflict', 'this report was published again after you opened it'
+      );
+    end if;
+    if not exists (
+      select 1 from public.threatlint_findings f
+      where f.org_id = p_org and f.report_id = v_item.report_id and f.version = v_version
+        and f.position = v_item.place
+    ) then
+      perform threatlint_private.refuse('not_found', 'this finding is not in the report');
+    end if;
+    select coalesce(array_agg(d.decision_id order by d.decision_id), array[]::bigint[])
+      into v_history
+      from threatlint_private.decided_findings(p_org, v_item.report_id) d
+      where d.position = v_item.place;
+    v_newest := v_history[cardinality(v_history)];
+    if v_newest is distinct from v_item.seen then
+      perform threatlint_private.refuse('conflict', coalesce('@' || (
+          select p.login
+          from threatlint_private.finding_decisions d
+            join threatlint_private.people p on p.github_id = d.decided_by
+          where d.id = v_newest
+        ), 'another member') || ' decided this after you opened it');
+    end if;
+    v_problem := threatlint_private.decision_evidence_problem(p_decision, v_history);
+    if v_problem is not null then
+      perform threatlint_private.refuse('invalid', v_problem);
+    end if;
+  end loop;
+
+  insert into threatlint_private.finding_decisions (
+    org_id, disposition, reason, safe_behavior, decided_by
+  )
+  values (
+    p_org, p_decision ->> 'disposition', p_decision ->> 'reason', p_decision ->> 'safeBehavior',
+    p_actor
+  )
+  returning id into v_id;
+  insert into threatlint_private.finding_decision_findings (
+    decision_id, org_id, report_id, version, position
+  )
+  select v_id, p_org, f.item ->> 'report', f.item ->> 'version', (f.item ->> 'position')::integer
+    from jsonb_array_elements(p_findings) f(item);
+  insert into threatlint_private.finding_decision_basis (decision_id, position, claim)
+  select v_id, (b.ord - 1)::integer, b.item ->> 'claim'
+    from jsonb_array_elements(p_decision -> 'basis') with ordinality as b(item, ord);
+  insert into threatlint_private.finding_decision_evidence (
+    decision_id, position, path, line, reference, quote, kind, verified, verification_method,
+    refutes_decision_id, refutes_position
+  )
+  select v_id, e.position, e.path, e.line, e.reference, e.quote, e.kind, e.verified,
+      e.verification_method, e.refutes_decision_id, e.refutes_position
+    from threatlint_private.sent_evidence(p_decision) e;
+  insert into threatlint_private.finding_decision_citations (
+    decision_id, basis_position, evidence_decision_id, evidence_position
+  )
+  select v_id, c.basis_position, coalesce(c.evidence_decision_id, v_id), c.evidence_position
+    from threatlint_private.sent_citations(p_decision) c;
+  perform threatlint_private.record_change(p_org, 'decisions');
+  return threatlint_private.decision_entry(v_id);
+end
+$$;
+
+-- ── Desktop wrappers ─────────────────────────────────────────────────────────
+
+create or replace function public.threatlint_decisions(p_org text, p_after text default null)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+set statement_timeout = '25s'
+as $$
+  select threatlint_private.op_decisions(threatlint_private.desktop_actor(), p_org, p_after)
+$$;
+
+create or replace function public.threatlint_report_decisions(p_org text, p_report text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+set statement_timeout = '25s'
+as $$
+  select threatlint_private.op_report_decisions(
+    threatlint_private.desktop_actor(), p_org, p_report
+  )
+$$;
+
+create or replace function public.threatlint_record_decision(
+  p_org text,
+  p_findings jsonb,
+  p_decision jsonb
+)
+returns jsonb
+language sql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+set statement_timeout = '25s'
+as $$
+  select threatlint_private.op_record_decision(
+    threatlint_private.desktop_actor(), p_org, p_findings, p_decision
+  )
+$$;
+
+-- ── Gateway wrappers ─────────────────────────────────────────────────────────
+
+create or replace function public.threatlint_gw_decisions(
+  p_actor bigint,
+  p_org text,
+  p_after text default null
+)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select threatlint_private.op_decisions(threatlint_private.gw_actor(p_actor), p_org, p_after)
+$$;
+
+create or replace function public.threatlint_gw_report_decisions(
+  p_actor bigint,
+  p_org text,
+  p_report text
+)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select threatlint_private.op_report_decisions(
+    threatlint_private.gw_actor(p_actor), p_org, p_report
+  )
+$$;
+
+create or replace function public.threatlint_gw_record_decision(
+  p_actor bigint,
+  p_org text,
+  p_findings jsonb,
+  p_decision jsonb
+)
+returns jsonb
+language sql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select threatlint_private.op_record_decision(
+    threatlint_private.gw_actor(p_actor), p_org, p_findings, p_decision
+  )
+$$;
+
+-- ── Grants ───────────────────────────────────────────────────────────────────
+--
+-- Supabase and PostgreSQL grant every new table and function to the API roles and to PUBLIC, so what
+-- this migration made is revoked here and then granted explicitly. The grants of 0004 and 0005 stay
+-- as they are.
+
+do $$
+declare
+  v_roles text := 'public, anon, authenticated, service_role, threatlint_gateway';
+  v_name text;
+begin
+  for v_name in
+    select p.oid::regprocedure::text from pg_proc p
+    where (p.pronamespace = 'threatlint_private'::regnamespace and p.proname in (
+        'same_finding', 'decided_findings', 'whole_number', 'is_text_of', 'sent_evidence',
+        'sent_citations', 'decision_problem', 'decision_evidence_problem', 'decision_entry',
+        'op_decisions', 'op_report_decisions', 'op_record_decision'
+      ))
+      or (p.pronamespace = 'public'::regnamespace
+        and p.proname ~ '^threatlint_(gw_)?(decisions|report_decisions|record_decision)$')
+  loop
+    execute format('revoke all on function %s from %s', v_name, v_roles);
+  end loop;
+  foreach v_name in array array[
+    'finding_decisions', 'finding_decision_findings', 'finding_decision_basis',
+    'finding_decision_evidence', 'finding_decision_citations'
+  ] loop
+    execute format('revoke all on table threatlint_private.%I from %s', v_name, v_roles);
+  end loop;
+  execute format(
+    'revoke all on sequence %s from %s',
+    pg_get_serial_sequence('threatlint_private.finding_decisions', 'id'), v_roles
+  );
+end
+$$;
+
+grant execute on function public.threatlint_decisions(text, text),
+  public.threatlint_report_decisions(text, text),
+  public.threatlint_record_decision(text, jsonb, jsonb)
+  to authenticated;
+
+grant execute on function public.threatlint_gw_decisions(bigint, text, text),
+  public.threatlint_gw_report_decisions(bigint, text, text),
+  public.threatlint_gw_record_decision(bigint, text, jsonb, jsonb)
+  to threatlint_gateway;
+
+insert into threatlint_private.schema_version (version) values ('0006')
+on conflict (version) do nothing;
+
+-- ── Verification ─────────────────────────────────────────────────────────────
+--
+-- Fails the migration (and so undoes it) unless what 0004 and 0005 assert of their own functions and
+-- tables also holds with those of this migration: who may execute what, no grant on a private table,
+-- security definer with a fixed search_path, the triggers, and no foreign key that cascades.
+
+do $$
+declare
+  v_role text;
+  v_bad text;
+  v_no_delete oid := 'threatlint_private.no_delete()'::regprocedure;
+  v_tables regclass[] := array[
+    'threatlint_private.finding_decisions', 'threatlint_private.finding_decision_findings',
+    'threatlint_private.finding_decision_basis', 'threatlint_private.finding_decision_evidence',
+    'threatlint_private.finding_decision_citations'
+  ]::regclass[];
+  -- Every function of threatlint_private that an API role may execute is one of 0004's policy
+  -- helpers; of the public ones, the desktop's are authenticated's and the gateway's its own.
+  v_helpers oid[] := array[
+    'threatlint_private.caller_github_id()'::regprocedure,
+    'threatlint_private.my_org_ids()'::regprocedure,
+    'threatlint_private.may_read_object(text)'::regprocedure,
+    'threatlint_private.may_upload_object(text)'::regprocedure,
+    'threatlint_private.may_change_object(text)'::regprocedure,
+    'threatlint_private.is_pending_object(text)'::regprocedure
+  ]::oid[];
+begin
+  foreach v_role in array array['anon', 'authenticated', 'service_role', 'threatlint_gateway'] loop
+    if has_schema_privilege(v_role, 'threatlint_private', 'USAGE') then
+      raise exception 'Verification failed: % has USAGE on the schema threatlint_private', v_role;
+    end if;
+    select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text)
+      into v_bad
+      from pg_proc p
+      where ((p.pronamespace = 'threatlint_private'::regnamespace)
+          or (p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_%'
+            and p.proname <> 'threatlint_before_user_created'
+            and p.proname not like 'threatlint\_gateway\_%'))
+        and has_function_privilege(v_role, p.oid, 'EXECUTE') <> (case
+          when v_role = 'authenticated' then p.oid = any (v_helpers)
+            or (p.pronamespace = 'public'::regnamespace and p.proname not like 'threatlint\_gw\_%')
+          when v_role = 'threatlint_gateway'
+            then p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_gw\_%'
+          else false
+        end);
+    if v_bad is not null then
+      raise exception 'Verification failed: % must execute exactly its own functions; these differ: %', v_role, v_bad;
+    end if;
+    select string_agg(t::text, ', ' order by t::text) into v_bad from unnest(v_tables) t
+      where has_table_privilege(
+          v_role, t, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+        or has_any_column_privilege(v_role, t, 'SELECT, INSERT, UPDATE, REFERENCES');
+    if v_bad is not null then
+      raise exception 'Verification failed: % holds a grant on %', v_role, v_bad;
+    end if;
+    if has_sequence_privilege(v_role,
+        pg_get_serial_sequence('threatlint_private.finding_decisions', 'id'),
+        'USAGE, SELECT, UPDATE') then
+      raise exception 'Verification failed: % holds a grant on the sequence of finding_decisions', v_role;
+    end if;
+  end loop;
+
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text)
+    into v_bad
+    from pg_proc p
+    where ((p.pronamespace = 'threatlint_private'::regnamespace
+          and p.proname not like 'gateway\_%' and p.proname <> 'refuse_hard_delete')
+        or (p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_%'
+          and p.proname not like 'threatlint\_gateway\_%'
+          and p.proname <> 'threatlint_before_user_created'))
+      and not (p.prosecdef
+        and 'search_path=pg_catalog, pg_temp' = any (coalesce(p.proconfig, array[]::text[]))
+        and p.proowner = (select r.oid from pg_roles r where r.rolname = current_user));
+  if v_bad is not null then
+    raise exception 'Verification failed: these functions are not security definer with search_path pg_catalog, pg_temp owned by %: %', current_user, v_bad;
+  end if;
+
+  -- (pg_trigger.tgtype: 1 row, 2 before, 8 delete, 16 update, 32 truncate; tgenabled 'A': always.)
+  select string_agg(t::text, ', ' order by t::text)
+    into v_bad
+    from unnest(v_tables) t
+    where not (select c.relrowsecurity from pg_class c where c.oid = t)
+      or exists (
+        select 1 from unnest(array[1 | 2 | 8, 2 | 32, 1 | 2 | 16]) as wanted(bits)
+        where not exists (
+          select 1 from pg_trigger g
+          where g.tgrelid = t and g.tgfoid = v_no_delete and g.tgenabled = 'A'
+            and g.tgtype::integer & wanted.bits = wanted.bits
+        )
+      );
+  if v_bad is not null then
+    raise exception 'Verification failed: these tables lack row level security or a trigger refusing DELETE, TRUNCATE or UPDATE that fires always: %', v_bad;
+  end if;
+
+  select string_agg(format('%s on %s', c.conname, c.conrelid::regclass), ', ' order by c.conname)
+    into v_bad
+    from pg_constraint c
+    where c.contype = 'f' and c.conrelid = any (v_tables)
+      and (c.confdeltype not in ('a', 'r') or c.confupdtype not in ('a', 'r'));
+  if v_bad is not null then
+    raise exception 'Verification failed: these foreign keys change rows: %', v_bad;
+  end if;
+
+  if exists (
+    select 1 from pg_publication_tables t
+    where t.pubname = 'supabase_realtime' and t.schemaname = 'threatlint_private'
+  ) then
+    raise exception 'Verification failed: a table of threatlint_private is in the supabase_realtime publication';
+  end if;
+end
+$$;

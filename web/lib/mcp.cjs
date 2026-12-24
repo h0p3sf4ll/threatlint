@@ -108,6 +108,20 @@ function createMcpServer(dependencies) {
         }
       },
     );
+  /** A tool that shows or changes findings: what an open organization decided about them is read first. */
+  const findingTool = (name, description, inputSchema, action, options = {}) =>
+    tool(
+      name,
+      description,
+      inputSchema,
+      async (input, extra) => {
+        const repoId = store.sessions.get(input.sessionId)?.repoPath;
+        // A decision is made from what was last read, so that a newer one is told and not passed over.
+        if (repoId) await intelligence.refresh({ repoId, ifUnknown: options.readOnly === false });
+        return action(input, extra);
+      },
+      options,
+    );
   const paging = {
     offset: z.number().int().min(0).optional(),
     limit: z.number().int().min(1).max(100).optional(),
@@ -234,7 +248,7 @@ function createMcpServer(dependencies) {
         command: require('shell-quote').quote(['git', command, ...args]),
       }),
   );
-  tool(
+  findingTool(
     'list_findings',
     'Read revision-bound findings, composites and review status in a workspace.',
     {
@@ -258,7 +272,7 @@ function createMcpServer(dependencies) {
       return overview;
     },
   );
-  tool(
+  findingTool(
     'get_finding',
     'Read one finding or paginate its evidence, observations and review history.',
     {
@@ -315,7 +329,7 @@ function createMcpServer(dependencies) {
     integrations: dependencies.integrations,
   });
   require('./mcp-findings.cjs').registerFindingTools({
-    tool,
+    tool: findingTool,
     z,
     id,
     workspace,

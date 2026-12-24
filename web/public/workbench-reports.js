@@ -907,6 +907,81 @@
     );
   }
 
+  // ── The shared decisions of an organization (organization-decisions.js) ────────
+
+  /** The page's shared decisions while an organization is open, else null. */
+  const sharedDecisions = () =>
+    organization() && window.ThreatlintDecisions?.isOn() ? window.ThreatlintDecisions : null;
+  /** How to draw the decision of a row of the findings table again. */
+  const decisionCells = new WeakMap();
+
+  /** The newest decision on a finding of the table, drawn into node; nothing without one. */
+  function drawDecision(node, finding) {
+    const decided = sharedDecisions()?.newest(finding);
+    node.replaceChildren();
+    if (decided)
+      node.append(
+        el('span', 'disposition-badge', `Decided: ${decided.disposition}`),
+        el('span', 'library-location', sharedDecisions().said(decided)),
+      );
+  }
+  /** Draws them all again where they stand: the rows, their order and the focus stay. */
+  function redrawDecisions() {
+    for (const row of $('findings-rows').children) decisionCells.get(row)?.();
+    const note = sharedDecisions()?.note() || '';
+    $('findings-decisions-note').textContent = note;
+    $('findings-decisions-note').hidden = !note;
+    void loadDecisions(state.report);
+  }
+
+  /**
+   * Reads every decision about the open report and puts each on its finding: on the same place, ID and
+   * text only, since the copy on this computer may be of another version than the library's.
+   */
+  async function loadDecisions(report) {
+    if (!sharedDecisions() || !report?.id || report.example || !$('report-dialog').open) return;
+    let answer;
+    try {
+      answer = await sharedDecisions().history(report.id);
+    } catch (error) {
+      answer = { failure: error.message };
+    }
+    if (state.report !== report) return;
+    const before = JSON.stringify([report.decisionNote, report.decisionsRead]);
+    report.decisionNote = answer.failure || answer.notice || sharedDecisions().note();
+    if (!answer.failure) {
+      report.decisionsRead = answer.findings;
+      const byId = new Map(answer.decisions.map(decision => [decision.id, decision]));
+      (report.findings || []).forEach((finding, position) => {
+        const row = answer.findings.find(
+          each =>
+            each.position === position &&
+            each.findingId === finding.id &&
+            each.fingerprint === finding.fingerprint,
+        );
+        finding.decisions = row ? row.decisions.map(id => byId.get(id)) : [];
+        finding.reviewedDisposition = finding.decisions.at(-1)?.disposition;
+      });
+    }
+    if (before !== JSON.stringify([report.decisionNote, report.decisionsRead])) renderFindings();
+  }
+
+  /** What is decided about a finding of the reader, and its history. */
+  function decisionHistory(finding) {
+    const newest = finding.decisions.at(-1);
+    const details = el('details', 'decision-history');
+    const count = finding.decisions.length;
+    details.append(
+      el(
+        'summary',
+        '',
+        `Decided: ${newest.disposition} · ${sharedDecisions().said(newest)}${count > 1 ? ` · ${count} decisions` : ''}`,
+      ),
+      sharedDecisions().list(finding.decisions),
+    );
+    return details;
+  }
+
   function findingRow(finding) {
     const report = finding?.report && typeof finding.report === 'object' ? finding.report : {};
     const row = el('tr');
@@ -931,6 +1006,13 @@
         ),
       );
     else disposition.append(el('span', 'subtle', 'None'));
+    if (sharedDecisions()) {
+      const decision = el('div', 'library-decision');
+      disposition.append(decision);
+      const draw = () => drawDecision(decision, finding);
+      decisionCells.set(row, draw);
+      draw();
+    }
     row.append(
       el('td', 'library-mono', text(finding?.id)),
       what,
@@ -1542,6 +1624,10 @@
         `${findingId} is not among this report's parsed findings; every finding is shown.`,
         true,
       );
+    if (sharedDecisions()) {
+      void loadDecisions(report);
+      return;
+    }
     // A library payload names its workspace itself: only a workspace report falls back to the open one.
     const sessionId = report.sessionId || (here(report) ? state.session?.id : null);
     if (!report.example && report.id && sessionId && workable(report))
@@ -1636,6 +1722,8 @@
     // A render replaces the cards: the focus on the target card moves to its replacement.
     const refocus = !!target && !!document.activeElement && list.contains(document.activeElement);
     list.replaceChildren();
+    if (state.report?.decisionNote)
+      list.append(el('p', 'report-shared-note', state.report.decisionNote));
     const own = !state.report?.example && state.report?.id && workable(state.report);
     const canReview =
       own &&
@@ -1692,6 +1780,7 @@
         header.append(el('span', 'disposition-badge', `Reviewed: ${finding.reviewedDisposition}`));
       const body = el('div', 'markdown');
       safeMarkdown(body, finding.body);
+      const decided = finding.decisions?.length ? [decisionHistory(finding)] : [];
       const actions = el('div', 'finding-card-actions');
       if (canReview)
         actions.append(
@@ -1783,7 +1872,7 @@
             `Download the one-page PDF summary for ${finding.id}`,
           ),
         );
-      card.append(header, body, actions);
+      card.append(header, ...decided, body, actions);
       list.append(card);
     }
     if (!findings.length) {
@@ -1805,6 +1894,7 @@
   }
   /** The Findings page (findings table and Report library) and the reader. */
   function wireReportReader() {
+    document.addEventListener('threatlint:decisions', redrawDecisions);
     $('refresh-reports').addEventListener('click', () => {
       void reloadLibrary({ force: true });
       refreshReports().catch(error => toast(error.message, true));

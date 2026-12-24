@@ -1,0 +1,301 @@
+'use strict';
+
+/**
+ * The triage decisions of an organization, for both apps (deploy/supabase/organizations-contract.md
+ * §12): the newest one of each finding of its reports, the history of a report's, and a new one.
+ * Everything read is kept in memory only, never on a disk.
+ *
+ *   createOrganizationDecisions({ now, log }) -> { of(place), forget() }
+ *
+ *   place = { org, name, reader, call }, as in metric-facts.cjs; name is what the organization is called
+ *
+ *   of(place) -> {
+ *     latest({ ifUnknown })   asks the project what changed and reads that: { available, change, library,
+ *                             at, current, reports }. reports is a Map of report id to { version,
+ *                             findings: Map of position to { decision, disposition, by, at } }.
+ *                             available is false for a project without migration 0006, which has none.
+ *                             current is false when the project could not say more now: these are the
+ *                             last complete ones then, of `at`. Without any, the project's error is
+ *                             thrown. ifUnknown asks nothing when something is known already
+ *     known()                 the same from memory, or null
+ *     load(ids)               reads the histories of those reports that are not known as they are now
+ *     history(id)             a report's, from memory: { version, findings: [{ position, findingId,
+ *                             title, fingerprint, alike, decisions }], decisions: [entry] } as the
+ *                             project tells it, or null when nothing in it is decided
+ *     published(id)           the findings of the report's current version: { version, findings:
+ *                             [{ position, findingId, title, fingerprint }] }, or null without it
+ *     record({ findings, decision })   records one decision (op_record_decision) and answers it
+ *   }
+ *
+ * - What applies to a finding depends on the report's current version too, so both the 'decisions' and
+ *   the 'library' number have to be the same for nothing to be read again.
+ * - A decision is recorded at the project or not at all. When the answer to one is lost, the report is
+ *   read again, and only what is found there is told as recorded.
+ * - What is kept is one reader's: another person asks for their own.
+ */
+const { HttpError } = require('../http.cjs');
+const { isAccessOver } = require('./metric-facts.cjs');
+
+/** How often a reading starts again because something changed under it. */
+const ROUNDS = 6;
+/** How many reports are asked for at the same time. */
+const AT_ONCE = 4;
+/** How many readers' decisions are kept; the one asked longest ago goes first. */
+const MAX_READERS = 50;
+/** PostgREST and PostgreSQL for a function that is not there: a project without migration 0006. */
+const NO_FUNCTION = new Set(['PGRST202', '42883']);
+const DECIDED_BY = /^(@[a-z0-9][a-z0-9_-]{0,60}) decided this /;
+
+const refusal = (message, status, code) => Object.assign(new HttpError(message, status), { code });
+const badAnswer = () =>
+  Object.assign(new Error('The project answered with something unexpected'), {
+    code: 'bad_answer',
+  });
+
+/** What everyone is told about a project that has no decisions. */
+const outdated = name =>
+  refusal(
+    `The library of ${name} cannot keep shared decisions yet. The library owner has to update it.`,
+    409,
+    'library_outdated',
+  );
+/** Someone else was first. who: '@login', or another member. */
+const decidedMeanwhile = who =>
+  refusal(
+    `${who} decided this after you opened it. Nothing was recorded. Read that decision, then record yours.`,
+    409,
+    'changed_meanwhile',
+  );
+const publishedMeanwhile = () =>
+  refusal(
+    'This report was published again after you opened it. Nothing was recorded. Open it again, then record your decision.',
+    409,
+    'changed_meanwhile',
+  );
+
+/** The HttpError for a refusal that says something of its own about a decision, or error. */
+function toldAs(error, { name }) {
+  if (NO_FUNCTION.has(error?.code)) return outdated(name);
+  const said = String(error?.message ?? '');
+  switch (error instanceof HttpError ? '' : error?.code) {
+    case 'conflict':
+      if (/published again/.test(said)) return publishedMeanwhile();
+      return decidedMeanwhile(DECIDED_BY.exec(said)?.[1] ?? 'Another member');
+    case 'not_found':
+      return refusal(
+        `This finding is no longer in the library of ${name}. Nothing was recorded.`,
+        404,
+        'not_found',
+      );
+    case 'forbidden':
+      return refusal(
+        `Only administrators and analysts of ${name} can record a decision. Nothing was recorded.`,
+        403,
+        'role_forbidden',
+      );
+    case 'suspended':
+      return refusal(
+        `${name} is suspended by the library owner. Its decisions can be read, and none can be recorded.`,
+        409,
+        'suspended',
+      );
+    case 'limit':
+      return refusal(
+        `${name} has reached the most decisions its library takes for now. Nothing was recorded. Try again tomorrow, or ask the library owner.`,
+        409,
+        'limit',
+      );
+    case 'invalid':
+      return refusal(
+        'The team library did not accept this decision. Nothing was recorded. Check the evidence and try again.',
+        400,
+        'invalid',
+      );
+    default:
+      return error;
+  }
+}
+
+/** Whether the project may have done what was asked although no answer says so. */
+const isUnclear = error => error?.kind === 'unavailable' && error.code !== 'signed_out';
+
+/** One page after the other: { change, reports }, or null when something changed meanwhile. */
+async function listDecisions({ org, call }) {
+  const reports = new Map();
+  let change = null,
+    after = null;
+  do {
+    const page = await call('decisions', { p_org: org, p_after: after });
+    if (!Array.isArray(page?.reports) || !Number.isSafeInteger(page.change)) throw badAnswer();
+    if (change !== null && page.change !== change) return null;
+    ({ change } = page);
+    for (const { id, version, findings } of page.reports)
+      reports.set(id, {
+        version,
+        findings: new Map(findings.map(({ position, ...newest }) => [position, newest])),
+      });
+    // The ids go up, so a page that does not would be asked for without end.
+    if (page.next !== null && !(page.next > (after ?? ''))) throw badAnswer();
+    after = page.next;
+  } while (after !== null);
+  return { change, reports };
+}
+
+/** What a report's history depends on: its version and the newest decision of each finding. */
+const signatureOf = ({ version, findings }) =>
+  JSON.stringify([version, [...findings].map(([position, { decision }]) => [position, decision])]);
+
+function createOrganizationDecisions({
+  now = Date.now,
+  log = message => console.error(message),
+} = {}) {
+  /** What is kept, by organization and reader; the one asked longest ago first. */
+  const kept = new Map();
+
+  function entryOf({ org, reader }) {
+    const key = `${org} ${reader}`;
+    const entry = kept.get(key) ?? { known: null, histories: new Map(), reading: null };
+    kept.delete(key);
+    kept.set(key, entry);
+    if (kept.size > MAX_READERS) kept.delete(kept.keys().next().value);
+    return entry;
+  }
+  const drop = ({ org, reader }) => kept.delete(`${org} ${reader}`);
+
+  async function numbersOf({ org, call }) {
+    const { library, decisions } =
+      (await call('organization_state', { p_org: org }))?.changes ?? {};
+    if (!Number.isSafeInteger(library) || !Number.isSafeInteger(decisions)) throw badAnswer();
+    return { library, change: decisions };
+  }
+
+  async function load(entry, place) {
+    for (let round = 0; round < ROUNDS; round++) {
+      const { library, change } = await numbersOf(place);
+      const { known } = entry;
+      if (known?.available && known.library === library && known.change === change) return known;
+      let list;
+      try {
+        list = await listDecisions(place);
+      } catch (error) {
+        if (!NO_FUNCTION.has(error?.code)) throw error;
+        return { available: false, change: null, library, reports: new Map() };
+      }
+      // A decision that came between the two calls is in the list: its number is then higher.
+      if (list && list.change >= change) return { available: true, library, ...list };
+    }
+    throw Object.assign(new Error('The decisions changed again and again while they were read'), {
+      code: 'changing',
+    });
+  }
+
+  async function read(entry, place) {
+    try {
+      entry.known = { ...(await load(entry, place)), at: now(), current: true };
+    } catch (error) {
+      if (isAccessOver(error) || !entry.known) {
+        drop(place);
+        throw error;
+      }
+      log(`Organization data: the last known decisions are shown (${error?.code || 'error'}).`);
+      entry.known = { ...entry.known, current: false };
+    }
+    for (const [id, { signature }] of entry.histories) {
+      const report = entry.known.reports.get(id);
+      if (!report || signatureOf(report) !== signature) entry.histories.delete(id);
+    }
+    return entry.known;
+  }
+
+  /** The histories of ids that are decided and not known: a few reports at a time. */
+  async function loadHistories(entry, { org, call }, ids) {
+    const reports = entry.known?.reports ?? new Map();
+    const missing = [...new Set(ids)].filter(id => reports.has(id) && !entry.histories.has(id));
+    for (let at = 0; at < missing.length; at += AT_ONCE)
+      await Promise.all(
+        missing.slice(at, at + AT_ONCE).map(async id => {
+          const signature = signatureOf(reports.get(id));
+          const answer = await call('report_decisions', { p_org: org, p_report: id });
+          if (answer === null) return;
+          if (!Array.isArray(answer?.findings) || !Array.isArray(answer.decisions))
+            throw badAnswer();
+          entry.histories.set(id, { signature, answer });
+        }),
+      );
+  }
+
+  /** The decision that is there although its answer was lost, or null. */
+  async function recordedAnyway({ org, reader, call }, { findings: [about], decision }) {
+    const answer = await call('report_decisions', { p_org: org, p_report: about.report });
+    const ids = answer?.findings?.find(({ position }) => position === about.position)?.decisions;
+    const newest = answer?.decisions?.find(({ id }) => id === ids?.at(-1));
+    const isIt =
+      newest &&
+      newest.id !== about.from &&
+      String(newest.by?.githubId) === String(reader) &&
+      newest.disposition === decision.disposition &&
+      newest.reason === decision.reason;
+    return isIt ? newest : null;
+  }
+
+  async function record(place, { findings, decision }) {
+    const { org, call } = place;
+    try {
+      return await call('record_decision', {
+        p_org: org,
+        p_findings: findings,
+        p_decision: decision,
+      });
+    } catch (error) {
+      if (!isUnclear(error)) throw toldAs(error, place);
+      const there = await recordedAnyway(place, { findings, decision }).catch(() => null);
+      if (there) return there;
+      log(`Organization data: a decision was not confirmed (${error.code || 'error'}).`);
+      throw refusal(
+        `${place.name} did not confirm that your decision was recorded. Load the page again to see whether it is there before you record it again.`,
+        503,
+        'not_confirmed',
+      );
+    }
+  }
+
+  function of(place) {
+    return {
+      latest({ ifUnknown = false } = {}) {
+        const entry = entryOf(place);
+        if (ifUnknown && entry.known) return Promise.resolve(entry.known);
+        entry.reading ??= read(entry, place).finally(() => {
+          entry.reading = null;
+        });
+        return entry.reading;
+      },
+      known: () => entryOf(place).known,
+      load: ids => loadHistories(entryOf(place), place, ids),
+      history: id => entryOf(place).histories.get(id)?.answer ?? null,
+      async published(id) {
+        const answer = await place.call('get_report', { p_org: place.org, p_id: id });
+        if (!answer) return null;
+        if (!answer.report?.version || !Array.isArray(answer.findings)) throw badAnswer();
+        return {
+          version: answer.report.version,
+          findings: answer.findings.map(row => ({
+            position: row.position,
+            findingId: row.finding_id,
+            title: row.title,
+            fingerprint: row.fingerprint,
+          })),
+        };
+      },
+      record: request => record(place, request),
+    };
+  }
+
+  return { of, forget: () => kept.clear() };
+}
+
+module.exports = {
+  createOrganizationDecisions,
+  outdated,
+  decidedMeanwhile,
+  publishedMeanwhile,
+};

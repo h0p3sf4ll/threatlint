@@ -107,6 +107,8 @@ const ROUTES = {
     POST /api/shared-library/organizations/not-now
     GET /api/shared-library/members
     GET /api/organization/changes
+    GET /api/organization/decisions
+    GET /api/organization/decisions/:report
     GET /api/access
     GET /api/management/issue-sources
     GET /api/management/connections

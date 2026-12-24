@@ -31,17 +31,34 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   function composite(req) {
     return compositeInWorkspace(intelligence, req.params.id, () => session(req).repoPath);
   }
+  /** Reads what an organization decided about the findings of the workspace, before they are shown. */
+  async function refresh(req) {
+    const selected = store.sessions.get(req.body?.sessionId || req.query?.sessionId);
+    // Without a workspace the request is refused below, with the words of what it asked for.
+    return selected ? intelligence.refresh({ repoId: selected.repoPath }) : null;
+  }
+  /** An overview, and with an organization open what is known of its decisions. */
+  async function overview(req, filters) {
+    const decisions = await refresh(req);
+    return { ...intelligence.overview(filters()), ...(decisions ? { decisions } : {}) };
+  }
+  /** work(req) once the decisions it shows are read. */
+  const decided = (work, options) =>
+    handle(async req => {
+      await refresh(req);
+      return work(req);
+    }, options);
   app.get(
     '/api/intelligence/overview',
-    handle(req => intelligence.overview(scope(req))),
+    handle(req => overview(req, () => scope(req))),
   );
   app.get(
     '/api/intelligence/findings/:id',
-    handle(req => finding(req)),
+    decided(req => finding(req)),
   );
   app.post(
     '/api/intelligence/sync',
-    handle(req => {
+    handle(async req => {
       const selected = session(req);
       const results = [],
         errors = [];
@@ -56,7 +73,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
         imported: results.filter(item => !item.duplicate).length,
         duplicates: results.filter(item => item.duplicate).length,
         errors,
-        overview: intelligence.overview({ repoId: selected.repoPath }),
+        overview: await overview(req, () => ({ repoId: selected.repoPath })),
       };
     }),
   );
@@ -76,7 +93,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   );
   app.post(
     '/api/intelligence/findings/resolve',
-    handle(req => {
+    handle(async req => {
       const selected = session(req);
       if (req.body?.confirm !== true)
         throw new HttpError('Confirm resolution of the selected findings');
@@ -84,12 +101,12 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
       if (!Array.isArray(ids) || !ids.length || ids.length > 100)
         throw new HttpError('Select between 1 and 100 findings');
       for (const id of ids) findingInWorkspace(intelligence, id, () => selected.repoPath);
-      return { resolved: intelligence.resolveMany(ids, req.body?.review) };
+      return { resolved: await intelligence.resolveMany(ids, req.body?.review) };
     }),
   );
   app.post(
     '/api/intelligence/composites',
-    handle(
+    decided(
       req => {
         const selected = session(req);
         for (const node of req.body?.contributors || []) {
@@ -115,13 +132,13 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   // so a hand-edited chain never returns another workspace's finding or one the ledger lacks.
   app.get(
     '/api/intelligence/composites/:id',
-    handle(req =>
+    decided(req =>
       contributorsInWorkspace(intelligence, composite(req), () => session(req).repoPath),
     ),
   );
   app.post(
     '/api/intelligence/composites/:id/servicenow-preview',
-    handle(req =>
+    decided(req =>
       serviceNowPreview(
         contributorsInWorkspace(intelligence, composite(req), () => session(req).repoPath),
         intelligence.snapshot().findings,
@@ -130,7 +147,7 @@ function registerFindingIntelligenceRoutes(app, { intelligence, store }) {
   );
   app.post(
     '/api/intelligence/developer-risk-preview',
-    handle(req => {
+    decided(req => {
       const selected = session(req);
       return developerRiskPreview(workspaceFindings(intelligence, selected.repoPath), req.body);
     }),

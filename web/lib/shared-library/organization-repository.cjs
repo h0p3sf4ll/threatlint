@@ -544,7 +544,7 @@ function createOrganizationRepository({
     };
   }
 
-  /** { findings: LibraryFinding[], total, offset, limit }: the PG library's findings answer. */
+  /** { findings: LibraryFinding[], total, offset, limit }: the PG library's answer, with positions. */
   async function findings(context, filters) {
     checkContext(context);
     const who = viewerOf(context);
@@ -566,7 +566,12 @@ function createOrganizationRepository({
     for (const row of items) {
       const record = findingRecord(row, who, ownerIdOf);
       const finding = record && findingFrom(row);
-      if (finding) answers.push(model.findingDto(finding, record, who.id));
+      // Its position is what a decision about it names (organization-decisions.cjs).
+      if (finding)
+        answers.push({
+          ...model.findingDto(finding, record, who.id),
+          position: finding.position,
+        });
     }
     return { findings: answers, total, offset: filters.offset, limit: filters.limit };
   }

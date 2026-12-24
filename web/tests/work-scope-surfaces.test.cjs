@@ -21,6 +21,7 @@ const {
   OCTOCAT,
   ALICE_GITHUB,
 } = require('./helpers/organizations-computer.cjs');
+const { callMcp } = require('./helpers/mcp-call.cjs');
 const onePager = require('../lib/one-pager.cjs');
 const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { ACCESS_ENDED } = require('../lib/work-scope.cjs');
@@ -39,19 +40,6 @@ const REPOSITORY = {
   fullName: 'octo/shop',
   defaultBranch: 'main',
   webUrl: 'https://github.com/octo/shop',
-};
-
-/** Calls one MCP tool over HTTP; answers its result, or the text it was refused with. */
-const mcp = c => async (name, args) => {
-  const { status, body } = await c.harness.request(
-    'POST',
-    '/api/mcp',
-    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
-    { Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
-  );
-  assert.equal(status, 200, JSON.stringify(body));
-  const { isError, content, structuredContent } = body.result;
-  return isError ? { refused: content[0].text } : { result: structuredContent.result };
 };
 
 /** A call that says when it began and waits until it is let go. */
@@ -127,7 +115,7 @@ const refusedAs = (answer, status, pattern, what) => {
 describe('Feature: what is asked of Acme’s work while Beta is open finds nothing', () => {
   it('Scenario: Given a workspace, a review job and a report of Acme, when an MCP client asks from Beta, then no tool finds the workspace', async t => {
     const c = await inAcme(t);
-    const call = mcp(c);
+    const call = callMcp(c.harness);
     const report = await reviewed(c);
     const started = await call('start_review', {
       sessionId: c.sessionId,
@@ -255,7 +243,7 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     assert.equal(await connected(), false);
     const { message } = connectionsNotUsed({ name: 'Acme' });
     refusedAs(await triage(c.acme.id), 409, new RegExp(`^${message}$`), 'triage');
-    const tool = await mcp(c)('triage_tickets', {
+    const tool = await callMcp(c.harness)('triage_tickets', {
       ...{ tracker: 'jira', references: 'SEC-7', ...MODEL, confirm: true },
     });
     assert.match(tool.refused, /^Threatlint cannot use the connections of Acme/);

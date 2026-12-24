@@ -39,9 +39,9 @@ const { SOURCE_META, avitMetricsItems } = require('../tracker-metrics.cjs');
 const servicenow = require('../servicenow.cjs');
 const issueTrackers = require('../ticket-ingestion.cjs');
 const defectdojo = require('../defectdojo-metrics.cjs');
-const { handle, sendError, HttpError } = require('../http.cjs');
+const { handle, HttpError } = require('../http.cjs');
 const { writeFileAtomic } = require('../atomic-file.cjs');
-const { organizationChanged } = require('../organization-data/refusals.cjs');
+const { organizationRequests } = require('../organization-data/open-organization.cjs');
 
 const CSV_COLUMNS = [
   'timestamp',
@@ -115,37 +115,16 @@ const inFileName = ({ id, name }) =>
     .replace(/^-|-$/g, '') || id;
 
 function registerOrganizationMetricsRoutes(app, { organizationFor }) {
-  /** The open organization of the request, or null; 409 when its page shows another one, or none. */
-  async function openFor(req) {
-    const open = (await organizationFor(req)) ?? null;
-    const named = req.query.organization;
-    if (named !== undefined && named !== (open?.id ?? 'none')) throw organizationChanged();
-    return open;
-  }
-
-  /** work(open, req, res) with an organization open; else the request goes on. */
-  const inOrganization =
-    (work, options = {}) =>
-    async (req, res, next) => {
-      let open;
-      try {
-        open = await openFor(req);
-      } catch (error) {
-        return sendError(res, error);
-      }
-      if (!open) return next();
-      return handle(() => work(open, req, res), options)(req, res);
-    };
-
+  const inOrganization = organizationRequests({ organizationFor });
   const whose = ({ id, name }) => ({ organization: { id, name } });
 
   /** The facts to count, and what an answer says about them. Every report has the source 'report'. */
   async function numbersOf(open, chosen) {
     // First, so that a page without a connection says that, whatever sources were chosen on it.
-    const { facts, change, at, current } = await open.metricFacts();
+    const { facts, change, decisions = null, at, current } = await open.metricFacts();
     if (chosen !== 'all' && chosen.some(id => id !== 'report'))
       throw refusal(notYet(open.name), 'not_yet_available');
-    const about = { ...whose(open), change, ...(current ? {} : { completeAt: at }) };
+    const about = { ...whose(open), change, decisions, ...(current ? {} : { completeAt: at }) };
     return { facts, about };
   }
 

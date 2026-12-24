@@ -186,6 +186,15 @@
         "ui-shell-pages-invariants.test.cjs"
       ]
     },
+    "threatlint:decisions": {
+      "kind": "notice",
+      "summary": "The shared triage decisions of the open organization changed, or whether they can be read. The pages that show a finding draw them again.",
+      "dispatchers": ["organization-decisions.js"],
+      "listeners": ["finding-intelligence.js", "workbench-reports.js"],
+      "detail": null,
+      "bubbles": false,
+      "pinnedBy": ["organization-decisions-ui.test.cjs"]
+    },
     "threatlint:design-inputs": {
       "kind": "notice",
       "summary": "The design inputs changed (an upload started, finished or was removed). The shell re-evaluates its run controls and republishes context.",
@@ -737,6 +746,7 @@
         "finding-intelligence.js",
         "insights.js",
         "management.js",
+        "organization-decisions.js",
         "scan-import.js",
         "scanners.js",
         "security-platform.js",

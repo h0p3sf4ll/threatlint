@@ -169,8 +169,8 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
       confirm: z.literal(true),
       review,
     },
-    ({ sessionId, findingId, review: input }) =>
-      reviewSummary(intelligence.review(selectedFinding(sessionId, findingId).id, input)),
+    async ({ sessionId, findingId, review: input }) =>
+      reviewSummary(await intelligence.review(selectedFinding(sessionId, findingId).id, input)),
     write,
   );
 
@@ -183,10 +183,11 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
       confirm: z.literal(true),
       review: review.omit({ disposition: true }),
     },
-    ({ sessionId, findingIds, review: input }) => {
+    async ({ sessionId, findingIds, review: input }) => {
       workspace(sessionId);
       for (const findingId of findingIds) selectedFinding(sessionId, findingId);
-      return { resolved: intelligence.resolveMany(findingIds, input).map(reviewSummary) };
+      const resolved = await intelligence.resolveMany(findingIds, input);
+      return { resolved: resolved.map(reviewSummary) };
     },
     write,
   );

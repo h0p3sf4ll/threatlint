@@ -8,128 +8,24 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { descendants, publicSource } = require('./helpers/dom.cjs');
-const { bootShell, buttonIn, reply } = require('./helpers/shell-fixture.cjs');
+const { buttonIn, reply } = require('./helpers/shell-fixture.cjs');
+const {
+  ACME,
+  BETA,
+  HERE,
+  THEIRS,
+  report,
+  finding,
+  open,
+  asked,
+  shown,
+  summary,
+  press,
+} = require('./helpers/organization-reports-page.cjs');
 const { parseCss } = require('./helpers/css-reader.cjs');
 
-const ACME = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
-const BETA = { id: 'org_beta', slug: 'beta', name: 'Beta', role: 'analyst' };
-const USER = { id: '583231', name: 'The Octocat', email: '' };
-const CREATED = Date.parse('2026-12-04T05:06:07.000Z');
-const HERE = organization => ({ id: organization.id, name: organization.name });
-
-/** A report of the library; the person's own unless overridden. */
-function report(overrides = {}) {
-  const id = overrides.id || 'r1';
-  return {
-    id,
-    title: 'Payments threat model',
-    label: 'Threat model',
-    agentId: 'appsec-threat-modeler',
-    sourceKind: 'agent-review',
-    sourceLabel: 'Threat model',
-    workspace: 'payments-api',
-    createdAt: CREATED,
-    findingCount: 1,
-    owner: { id: '583231', name: 'The Octocat' },
-    mine: true,
-    mdUrl: `/api/library/reports/${id}/md`,
-    pdfUrl: null,
-    docxUrl: null,
-    previewUrl: `/api/library/reports/${id}`,
-    sessionId: null,
-    upload: null,
-    quality: { status: 'pass', issueCount: 0 },
-    ...overrides,
-  };
-}
-const THEIRS = report({
-  id: 'r2',
-  title: 'Checkout code review',
-  owner: { id: '1', name: 'Alice' },
-  mine: false,
-});
-const finding = (from, overrides = {}) => ({
-  reportId: from.id,
-  id: 'TM-001',
-  title: 'Unauthenticated refund endpoint',
-  severity: 'HIGH',
-  disposition: 'TRUE POSITIVE',
-  location: 'src/refunds.js:41',
-  report: from,
-  ...overrides,
-});
-
-/**
- * The shell on the Findings page, loaded with `organization` open (null: none) and `active` as the
- * status says. `answer` is what a library answer adds (a function of the URL, or an object);
- * `status` what GET /api/shared-library answers; both can be replaced on the returned page.
- */
-async function open({
-  organization = ACME,
-  active = true,
-  web = false,
-  reports = [report(), THEIRS],
-  findings = [finding(report()), finding(THEIRS, { id: 'CR-1' })],
-  answer = { organization: HERE(ACME) },
-  status = { state: 'signed_in', organization: { active: ACME } },
-  route,
-  confirm = true,
-  sharedLibrary = {
-    configured: true,
-    method: 'github',
-    schema: '0004',
-    organization: organization && { active: organization },
-  },
-} = {}) {
-  const live = { answer, status, route };
-  const page = await bootShell({
-    sessions: [{ id: 's1', repoPath: '/repos/payments-api', reportCount: 0 }],
-    lastSession: 's1',
-    hash: '#reports',
-    preferences: { provider: 'lmstudio', models: { lmstudio: 'fixture-model' } },
-    confirm,
-    profile: { id: 'u1' },
-    beforeShell: window => {
-      Object.assign(window.ThreatlintProfile, {
-        web,
-        shared: active,
-        user: active ? USER : null,
-        organization,
-        sharedLibrary,
-        startsFor: () => ({ organization: organization?.id ?? 'none' }),
-      });
-    },
-    route: request => {
-      const own = live.route?.(request);
-      if (own) return own;
-      if (request.url === '/api/shared-library') return reply(live.status);
-      const url = new URL(request.url, 'http://workbench.test');
-      if (request.method !== 'GET' || !url.pathname.startsWith('/api/library/')) return undefined;
-      const more = typeof live.answer === 'function' ? live.answer(url) : live.answer;
-      if (url.pathname === '/api/library/facets')
-        return reply({ reports: reports.length, findings: findings.length, ...more });
-      const [key, rows] = url.pathname.endsWith('/findings')
-        ? ['findings', findings]
-        : ['reports', reports];
-      return reply({ [key]: rows, total: rows.length, unpublished: [], ...more });
-    },
-  });
-  let reloads = 0;
-  page.location.reload = () => {
-    reloads += 1;
-  };
-  return Object.assign(page, { live, reloads: () => reloads });
-}
-const asked = (page, path, since = 0) =>
-  page.after(since).filter(request => request.url.startsWith(path));
-const shown = (page, id) => page.node(id).hidden === false;
-const summary = page => page.node('reports-workspace').textContent;
 const deletes = page =>
   descendants(page.node('report-list'), item => item.textContent === 'Delete…').length;
-async function press(page, id) {
-  page.node(id).click();
-  await page.flush();
-}
 
 describe('Feature: the Findings page names the open organization', () => {
   it('Scenario: Given an analyst in Acme, when the page opens, then it says who sees the reports, shows owners, and any report can be deleted', async () => {

@@ -23,10 +23,20 @@
     $('intelligence-selection-count').textContent = `${resolutionSelected.length} selected`;
     $('intelligence-resolve-selected').disabled = !resolutionSelected.length || resolving;
   }
+  /**
+   * With an organization open, the newest decision that each finding is shown with: the project refuses
+   * a decision when someone else has made another one since.
+   */
+  function openedWith(findings) {
+    if (!viewData()?.decisions) return {};
+    const newest = findings.map(item => [item.id, item.reviewHistory.at(-1)?.id ?? null]);
+    return { from: Object.fromEntries(newest) };
+  }
   function bulkReview() {
     if (!resolutionSelected.length || resolving) return;
     const ids = [...resolutionSelected],
-      sessionId = state.session?.id;
+      sessionId = state.session?.id,
+      opened = openedWith(allFindings().filter(item => ids.includes(item.id)));
     const container = $('intelligence-bulk-review');
     container.replaceChildren();
     const form = node('form', undefined, 'intelligence-form panel');
@@ -97,6 +107,7 @@
                 },
               ],
               basis: [{ claim: reason.value, evidenceIds: [0] }],
+              ...opened,
             },
           },
           sessionId,
@@ -307,7 +318,7 @@
       state.selected = state.selected.filter(id => visible.has(id));
       render();
       $('intelligence-status').textContent =
-        `${result.summary.findings} logical findings in ${branch || 'all observed branches'}${revision ? ' at the selected revision' : ', using the latest observation per issue'}. Summary and chains follow this scope; the decision filter applies to finding cards.`;
+        `${result.summary.findings} logical findings in ${branch || 'all observed branches'}${revision ? ' at the selected revision' : ', using the latest observation per issue'}. Summary and chains follow this scope; the decision filter applies to finding cards.${decisionsNote(result)}`;
     } catch (error) {
       if (generation === state.scopeGeneration)
         $('intelligence-status').textContent = error.message;
@@ -456,6 +467,7 @@
             newEvidence: [evidence],
             basis: [{ claim: claim.value, evidenceIds: [0] }],
             safeBehavior: safe.value,
+            ...openedWith([finding]),
           },
           sessionId,
         );
@@ -467,6 +479,30 @@
       }
     });
     return details;
+  }
+  /** Who made a decision of an organization; a decision of this computer names nobody. */
+  const memberOf = event => (event.by?.login ? `@${event.by.login}` : 'a member');
+  const decidedBy = event =>
+    event?.by ? ` by ${memberOf(event)}, ${new Date(event.at).toLocaleString()}` : '';
+  /** What to say about the decisions of the open organization, or ''. */
+  function decisionsNote({ decisions }) {
+    if (!decisions) return '';
+    const { organization, available, current, at } = decisions;
+    if (!available)
+      return ` The library of ${organization.name} cannot keep shared decisions yet, so none can be recorded. The library owner has to update it.`;
+    if (current) return ` Decisions are shared with everyone in ${organization.name}.`;
+    return ` These are the decisions of ${organization.name} as of ${new Date(at).toLocaleString()}. Newer ones cannot be read right now.`;
+  }
+  /** Another member decided something. What is being written on the page stays. */
+  function decisionsChanged() {
+    if (!state.session || !state.data || $('view-intelligence').hidden) return;
+    const writes = [...$('intelligence-findings').querySelectorAll('details')].some(
+      item => item.open && item.querySelector('form'),
+    );
+    if (writes || $('intelligence-bulk-review').children.length)
+      $('intelligence-status').textContent =
+        'A decision was recorded since this page was loaded. Refresh evidence to see it; what you typed is not kept.';
+    else void refresh();
   }
   function renderFindings() {
     const findings = (
@@ -514,7 +550,7 @@
         node('h3', finding.title),
         node(
           'p',
-          `${finding.severity} · ${finding.disposition} · ${shortRevision(finding)}`,
+          `${finding.severity} · ${finding.disposition}${decidedBy(finding.reviewHistory.at(-1))} · ${shortRevision(finding)}`,
           'small subtle',
         ),
         node(
@@ -581,7 +617,7 @@
         evidence.append(
           node(
             'p',
-            `${new Date(event.at).toLocaleString()} · ${event.disposition}: ${event.reason}`,
+            `${new Date(event.at).toLocaleString()}${event.by ? ` · ${memberOf(event)}` : ''} · ${event.disposition}: ${event.reason}`,
             'small',
           ),
         );
@@ -1086,6 +1122,7 @@
     $('intelligence-disposition').addEventListener('change', () => {
       if (state.scopeReady) renderFindings();
     });
+    document.addEventListener('threatlint:decisions', decisionsChanged);
     $('chain-form').addEventListener('submit', saveChain);
     $('coaching-form').addEventListener('submit', previewCoaching);
     $('coaching-form').addEventListener('input', clearCoachingPreview);

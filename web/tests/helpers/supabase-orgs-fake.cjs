@@ -21,7 +21,8 @@
  * It answers threatlint_sync_me, create_, accept_, decline_, open_, leave_ and delete_organization,
  * members, add_member, invite, revoke_invitation, set_role, remove_member, organization_state and
  * id_taken (false: the fake keeps no reports), and the functions of 0005 (its connections and
- * settings: helpers/supabase-orgs-data-fake.cjs). A well-formed call of another library function is left to the next
+ * settings: helpers/supabase-orgs-data-fake.cjs) and 0006 (its decisions:
+ * helpers/supabase-orgs-decisions-fake.cjs). A well-formed call of another library function is left to the next
  * stub.extend handler, or to the stub's 404. 0001's threatlint_members table is archived: 404 PGRST205.
  *
  * stub.syncMe keeps its meaning. '0004' (the default) is this project; 'missing' is the project
@@ -34,6 +35,7 @@
 const crypto = require('node:crypto');
 const { startSupabaseAuthStub, githubIdentity, ALICE_GITHUB } = require('./supabase-auth-stub.cjs');
 const { organizationData, DATA_FUNCTIONS } = require('./supabase-orgs-data-fake.cjs');
+const { organizationDecisions, DECISION_FUNCTIONS } = require('./supabase-orgs-decisions-fake.cjs');
 
 const RPC_PATH = '/rest/v1/rpc/';
 const LOGIN = /^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$/;
@@ -107,6 +109,7 @@ const FUNCTIONS = Object.freeze({
   threatlint_id_taken: { p_org: 'text', p_id: 'text' },
   threatlint_organization_state: { p_org: 'text' },
   ...DATA_FUNCTIONS,
+  ...DECISION_FUNCTIONS,
 });
 
 /** 0004's other library functions: only their argument names are checked here. */
@@ -1122,6 +1125,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       timestamp,
       micros: event => microsOf(event.at),
     }),
+    ...organizationDecisions(project, { deny, refuse, memberRole, personRef, timestamp }),
   };
 
   // ── PostgREST ──

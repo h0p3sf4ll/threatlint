@@ -95,6 +95,7 @@ const { pauseStoredGitHubSession } = require('./lib/shared-library/session-file.
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
 const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
 const { registerSharedMemberRoutes } = require('./lib/routes/shared-members.cjs');
+const { registerOrganizationDecisionRoutes } = require('./lib/routes/organization-decisions.cjs');
 const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
 const {
   createLaunchGuard,
@@ -180,7 +181,12 @@ function createWorkbench(options = {}) {
   );
   const avitAggregate = createAvitAggregateStore(store.directory);
   const designInputs = createDesignInputs();
-  const intelligence = createScopedIntelligence({ directory: store.directory, work });
+  const intelligence = createScopedIntelligence({
+    directory: store.directory,
+    work,
+    organizationFor: () => shared?.organizationData() ?? null,
+    reportOf: id => shownReports.find(id)?.report ?? null,
+  });
   let securityScanner;
   // The person's own trackers do not stand in for those of an open organization, older files included.
   const refuseOwnTrackers = () => {
@@ -490,6 +496,9 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store: shownStore });
+  registerOrganizationDecisionRoutes(app, {
+    organizationFor: () => shared?.organizationData() ?? null,
+  });
   registerLibraryRoutes(app, { library: shared?.library || library });
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   registerSharedOrganizationRoutes(app, { shared });
