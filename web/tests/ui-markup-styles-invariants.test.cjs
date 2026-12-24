@@ -177,6 +177,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/operations.js',
         '/review-source.js',
         '/management-access.js',
+        '/management-members.js',
         '/management-organization.js',
         '/management-connections.js',
         '/management-integrations.js',

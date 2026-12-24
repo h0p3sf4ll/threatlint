@@ -34,7 +34,7 @@ const {
   CONFIRM_MS,
   TEXTS,
 } = require('../lib/shared-library/github-sign-in.cjs');
-const { opened } = require('../lib/shared-library/organization-state.cjs');
+const { opened, emptyRecord } = require('../lib/shared-library/organization-state.cjs');
 const { createSharedPublisher } = require('../lib/shared-library/publisher.cjs');
 const { pauseStoredGitHubSession } = require('../lib/shared-library/session-file.cjs');
 const { FILE: PEOPLE_FILE, MAX_PEOPLE } = require('../lib/shared-library/sharing-rule.cjs');
@@ -954,9 +954,13 @@ describe('Feature: Continue stores the sign-in and asks the project which librar
     assert.equal(status.notice, 'Checking your account…');
     assert.equal(status.membership, undefined);
     assert.equal(saved(context.file).githubSession.schema, null);
+    assert.equal(context.session.knowsPerson(), false, 'it may have organizations');
     context.stub.syncMe = '0004';
     assert.equal(await context.session.checkMembership(), null);
     assert.equal(context.session.status().schema, '0004');
+    assert.equal(context.session.knowsPerson(), false, 'nothing says which one is open');
+    context.session.updateOrganizationRecord(context.session.pin(), () => emptyRecord());
+    assert.equal(context.session.knowsPerson(), true);
     assert.equal(context.session.status().membership, 'none');
     context.stub.syncMe = 'missing';
     const restarted = context.make();
@@ -1282,7 +1286,19 @@ describe('Feature: the v2 file keeps tokens sealed and nothing of the attempt', 
     const plain = context.make({ secretBox: null });
     assert.equal(plain.status().state, 'signed_out');
     assert.equal(plain.status().notice, NOTICES.unreadable);
+    assert.equal(plain.knowsPerson(), false, 'an organization may be open there');
     assert.deepEqual(saved(context.file).githubSession, stored);
+  });
+
+  it('Scenario: Given a sign-in file that is damaged, when it is read, then who is signed in is not known until the file is written again; without a file nobody is', async t => {
+    const context = await setup(t);
+    assert.equal(context.session.knowsPerson(), true);
+    fs.writeFileSync(context.file, '{ "version": 2,');
+    const session = context.make();
+    assert.equal(session.status().state, 'signed_out');
+    assert.equal(session.knowsPerson(), false);
+    session.dismissBanner();
+    assert.equal(session.knowsPerson(), true);
   });
 
   it('Scenario: Given a whole sign-in, when every file in the store and every log line is read, then none holds the verifier, the nonce, the start id, the code or GitHub’s own tokens', async t => {
@@ -1477,6 +1493,47 @@ describe('Feature: the sign-in file keeps each person’s organizations', () => 
     assert.equal(saved(context.file).organizations[KEY].active, 'org_acme');
     return context;
   }
+
+  for (const [how, act, known] of [
+    ['nothing is done', () => {}, false],
+    ['the banner is dismissed', session => session.dismissBanner(), false],
+    ['the person signs out', session => session.signOut(), true],
+    ['Continue without signing in is chosen', session => session.markWelcomed(), true],
+    [
+      'the person signs in and has nothing open',
+      async (session, context) => {
+        await signedIn({ ...context, session });
+        session.updateOrganizationRecord(session.pin(), () => emptyRecord());
+      },
+      true,
+    ],
+  ])
+    it(`Scenario: Given the project ended the sign-in with Acme open, when Threatlint restarts and ${how}, then whose work is done here is ${known ? '' : 'not '}known, also after the next restart`, async t => {
+      const context = await withRecord(t);
+      const { session, stub } = context;
+      assert.equal(session.knowsPerson(), true);
+      stub.refreshTokens.clear();
+      await rejection(session.accessToken({ refused: await session.accessToken() }));
+      assert.equal(session.status().state, 'signed_out');
+      assert.equal(session.knowsPerson(), false);
+      await context.make({ config: { ...stub.config, signIn: 'email' } }).signOut();
+      const again = context.make();
+      assert.equal(again.status().organizationEnded, true, 'email mode leaves it as it was');
+      assert.equal(again.knowsPerson(), false);
+      await act(again, context);
+      assert.equal(again.knowsPerson(), known);
+      assert.equal(context.make().knowsPerson(), known);
+    });
+
+  it('Scenario: Given nothing was open, when the project ends the sign-in, then own work goes on', async t => {
+    const context = await withRecord(t);
+    const { session, stub } = context;
+    session.updateOrganizationRecord(session.pin(), () => emptyRecord());
+    stub.refreshTokens.clear();
+    await rejection(session.accessToken({ refused: await session.accessToken() }));
+    assert.equal(session.status().state, 'signed_out');
+    assert.equal(session.knowsPerson(), true);
+  });
 
   it('Scenario: Given an open organization, when the person signs out, then the record stays and nobody reads it; when they sign in again, then it is theirs', async t => {
     const context = await withRecord(t);

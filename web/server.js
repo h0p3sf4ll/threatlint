@@ -380,7 +380,19 @@ function createWorkbench(options = {}) {
   });
   app.use(securityHeaders(server, { launch }));
   // The person's role in the open organization decides on every /api request and socket action.
-  const access = createDesktopAccess({ organization: () => shared?.openOrganization() ?? null });
+  const access = createDesktopAccess({
+    organization: () => shared?.openOrganization() ?? null,
+    // With settings that are not valid, a sign-in with an organization open may be saved here. A
+    // Workbench that does not listen (stdio) has none, and in a worker the gateway decides.
+    scopeKnown: () =>
+      shared
+        ? shared.scopeKnown()
+        : !(
+            sharedConfig?.error &&
+            server.listening &&
+            process.env.THREATLINT_PROFILE_WORKER !== '1'
+          ),
+  });
   app.use(access.middleware);
   // Scan reports, design inputs and MCP support 25 MB uploads; other routes keep the 7 MB JSON limit.
   scanImportBodyParsers(app);
@@ -508,6 +520,7 @@ function createWorkbench(options = {}) {
   registerSharedMemberRoutes(app, { shared });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
+    access,
     store: shownStore,
     intelligence,
     reports: shownReports,

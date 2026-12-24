@@ -26,6 +26,7 @@
  *     githubSession: { protection, userId, githubId, login, name, schema, refreshToken,
  *                      accessToken, expiresAt, member } | null,
  *     organizations?: { "<host>|<GitHub number>": PersonRecord },
+ *     organizationEnded?: "<host>",
  *     githubSessionPaused?: true }
  *
  * - session is the email sign-in, githubSession the GitHub one; each mode uses its own. Version 1
@@ -56,6 +57,10 @@
  *   anything else of the file is judged, so it outlives a sign-out and a change of project. It never
  *   holds a token, an email or a key, and is left out while it is empty. An older build drops it: this
  *   computer then asks again.
+ * - organizationEnded is the project that ended a sign-in, not the person, while they had an
+ *   organization open here: nobody is signed in, and the work that goes on may still be meant for it
+ *   (knowsPerson()). It goes at a new sign-in, a sign-out, or Continue without signing in. An older
+ *   build drops it.
  * - welcomedProject is the project whose welcome dialog was answered (Continue without signing in,
  *   or a sign-in): it is shown once per project.
  * - protection 'safeStorage': the two token fields hold base64 ciphertext of the secretBox Electron
@@ -390,6 +395,7 @@ function createSharedSession({
     session: null,
     githubSession: null,
     organizations: undefined,
+    organizationEnded: undefined,
   };
   /** The session's plain tokens, once load() has read them; null while unread or unreadable. */
   let tokens = null;
@@ -397,6 +403,8 @@ function createSharedSession({
   let notice = '';
   /** True when the stored session cannot be read here; it stays stored until replaced. */
   let unreadable = false;
+  /** True while the file is there but could not be read: who is signed in is not known. */
+  let fileUnread = false;
   let refreshing = null;
   let loading = null;
   let closed = false;
@@ -473,8 +481,10 @@ function createSharedSession({
     try {
       raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch (error) {
-      if (error?.code !== 'ENOENT')
+      if (error?.code !== 'ENOENT') {
+        fileUnread = true;
         log('Shared library: the saved sign-in file could not be read; starting signed out.');
+      }
       return;
     }
     const value = objectOf(raw) || {};
@@ -492,6 +502,8 @@ function createSharedSession({
     // Before the returns below: the next write would lose it for a person who is signed out.
     saved.organizations =
       method === 'github' ? readOrganizations(value.organizations) : value.organizations;
+    if (typeof value.organizationEnded === 'string' && value.organizationEnded.length <= 300)
+      saved.organizationEnded = value.organizationEnded;
     const email = storedSession(value.session);
     // Email mode keeps the GitHub sign-in as the file had it, without reading it.
     const github =
@@ -643,6 +655,7 @@ function createSharedSession({
         method === 'github' && !Object.keys(saved.organizations || {}).length
           ? undefined
           : saved.organizations,
+      organizationEnded: saved.organizationEnded,
       // Email mode keeps a GitHub sign-in it does not use, and says so: GitHub mode then narrows that
       // person's consent when it takes the sign-in up again (read()).
       ...(method === 'email' && saved.githubSession ? { githubSessionPaused: true } : {}),
@@ -651,6 +664,7 @@ function createSharedSession({
       // After close() a late write (a refresh that outlived it) never creates the folder again.
       if (!closed) fs.mkdirSync(storageDir, { recursive: true, mode: 0o700 });
       writeFileAtomic(file, `${JSON.stringify(content, null, 2)}\n`);
+      fileUnread = false;
     } catch (error) {
       log(`Shared library: the sign-in file could not be saved (${error?.code || 'error'}).`);
       throw refusal(TEXTS.not_saved(), 500, 'not_saved');
@@ -1088,12 +1102,19 @@ function createSharedSession({
       // The last person's refresh in flight answers nothing for this one, who must not wait for it.
       refreshing = null;
       schemaAsked = null;
+      saved.organizationEnded = undefined;
       tellPerson();
     }
     writeQuietly();
   }
 
-  function clearSession(withNotice = '') {
+  /** byProject: the project ended the sign-in, and the person did not ask for it. */
+  function clearSession(withNotice = '', { byProject = false } = {}) {
+    // Email mode leaves it as it was found, like the other GitHub fields.
+    if (method === 'github') {
+      if (!byProject) saved.organizationEnded = undefined;
+      else if (organizationRecord(pin())?.active) saved.organizationEnded = config.host;
+    }
     saved[FIELD] = null;
     tokens = null;
     unreadable = false;
@@ -1251,6 +1272,9 @@ function createSharedSession({
       // Publishing follows the stored sign-in, so a sign-in in progress never pauses or ends it.
       active: stored === 'signed_in' && schema === '0001' && Boolean(user) && answered,
       bannerDismissed: saved.bannerDismissed,
+      ...(current === 'signed_out' && saved.organizationEnded === config.host
+        ? { organizationEnded: true }
+        : {}),
       ...(said ? { notice: said } : {}),
       protection: record?.protection || (box ? 'safeStorage' : 'sealed'),
       ...(schema === '0004' && organizations !== null ? { organizations } : {}),
@@ -1385,7 +1409,7 @@ function createSharedSession({
 
   /** The person's organization record as saved, a frozen copy, or null (none, or not current). */
   function organizationRecord(who) {
-    if (!isCurrent(who)) return null;
+    if (!who || !isCurrent(who)) return null;
     const record = saved.organizations?.[personKey(config.host, who.githubId)];
     return record ? frozen(structuredClone(record)) : null;
   }
@@ -1407,6 +1431,22 @@ function createSharedSession({
   /** Which library the project runs, as the stored sign-in knows it: '0001', '0004' or null. */
   function schema() {
     return pin() ? active().schema : null;
+  }
+
+  /**
+   * Whether this computer knows whose work is done here: which library the project runs and, on a
+   * 0004 project, what the person has open. It does not in GitHub mode while the file or the stored
+   * sign-in cannot be read here, before the project has said which library it runs, while there is no
+   * record of the person's organizations (it could not be saved, or no sync listed them), nor after
+   * the project ended the sign-in with an organization open (organizationEnded).
+   */
+  function knowsPerson() {
+    if (method !== 'github') return true;
+    if (fileUnread) return false;
+    const session = active();
+    if (!session) return saved.organizationEnded !== config.host;
+    // An unreadable sign-in has no pin, so no record either.
+    return session.schema === '0001' || Boolean(session.schema && organizationRecord(pin()));
   }
 
   /** The session of a verify, PKCE or refresh answer, or a SupabaseError when it is not one. */
@@ -1488,7 +1528,7 @@ function createSharedSession({
       });
     } catch (error) {
       if (error instanceof SupabaseError && error.kind === 'auth' && SESSION_GONE.has(error.code)) {
-        if (active() === session) clearSession(NOTICES.signedOut);
+        if (active() === session) clearSession(NOTICES.signedOut, { byProject: true });
         throw signedOutError();
       }
       throw error;
@@ -2040,7 +2080,7 @@ function createSharedSession({
     if (!session || session.userId !== userId) return;
     const token = tokens?.accessToken;
     lastError = failureText({ errorCode: code });
-    clearSession('');
+    clearSession('', { byProject: true });
     endAtProject(token);
   }
 
@@ -2138,7 +2178,7 @@ function createSharedSession({
     requireMethod('github');
     saved.welcomedProject = config.host;
     lastError = null;
-    write();
+    saveField('organizationEnded', undefined);
     emit();
     return status();
   }
@@ -2200,6 +2240,10 @@ function createSharedSession({
     const session = active();
     if (!session) {
       notice = '';
+      if (method === 'github' && saved.organizationEnded) {
+        saved.organizationEnded = undefined;
+        writeQuietly();
+      }
       emit();
       return status();
     }
@@ -2322,6 +2366,7 @@ function createSharedSession({
     isCurrent,
     exclusive,
     schema,
+    knowsPerson,
     organizationRecord,
     updateOrganizationRecord,
     onSynced,

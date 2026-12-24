@@ -7352,6 +7352,17 @@
   width: auto;
   max-width: 155px;
 }
+.management-member .management-member-role {
+  flex: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+.management-member-offer:not(:empty) {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
 .management-readonly {
   opacity: 0.65;
 }

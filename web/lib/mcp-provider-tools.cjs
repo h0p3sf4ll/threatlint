@@ -4,12 +4,14 @@ const { MODEL_PROVIDERS, providerSources, listConfiguredModels } = require('./mo
 
 function registerProviderTools({ tool, z, integrations = {} }) {
   const externalRead = { readOnly: true, openWorld: true };
+  // What the Workbench shows every member: which sign-ins and settings there are, never their use.
+  const shown = { ...externalRead, permission: 'read' };
   tool(
     'get_model_providers',
     'Discover supported model providers, environment/CLI credential source labels, and configured review/chat defaults. Never returns keys or login tokens.',
     {},
     () => providerSources(integrations),
-    externalRead,
+    shown,
   );
   tool(
     'list_models',
@@ -39,7 +41,7 @@ function registerProviderTools({ tool, z, integrations = {} }) {
         })),
       };
     },
-    externalRead,
+    shown,
   );
 }
 

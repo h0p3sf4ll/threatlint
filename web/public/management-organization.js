@@ -216,6 +216,12 @@
 
   // ── What the computers of people who left received ───────────────────────────────────────────
 
+  function secretsReceived(secrets) {
+    const list = node('ul');
+    for (const { name, label, receivedAt } of secrets)
+      list.append(node('li', '', `${name}: ${label}, received${dayOf(receivedAt)}`));
+    return list;
+  }
   /** For administrators: each saved secret that somebody who is no longer a member received. */
   function renderReceived() {
     const people = current()?.received || [];
@@ -224,14 +230,51 @@
       ...people.map(({ login, leftAt, secrets }) => {
         const entry = node('li');
         const who = login ? `@${login}` : 'A former member';
-        entry.append(node('strong', '', `${who} left${dayOf(leftAt)}`));
-        const list = node('ul');
-        for (const { name, label, receivedAt } of secrets)
-          list.append(node('li', '', `${name}: ${label}, received${dayOf(receivedAt)}`));
-        entry.append(list);
+        entry.append(node('strong', '', `${who} left${dayOf(leftAt)}`), secretsReceived(secrets));
         return entry;
       }),
     );
+  }
+  /** The same for the person just removed under Roles & access (management-members.js), where that was done. */
+  let removals = 0;
+  async function showReceivedBy({ detail }) {
+    const { organization, member } = detail;
+    const place = $('organization-access-received');
+    const removal = ++removals;
+    const show = (...parts) => {
+      if (removal !== removals) return;
+      place.hidden = !parts.length;
+      place.replaceChildren(...parts);
+    };
+    show();
+    if (organization !== current()?.id || !member.login) return;
+    const who = `@${member.login}`;
+    let answer;
+    try {
+      answer = await api(CONNECTIONS);
+    } catch {
+      show(
+        node(
+          'p',
+          '',
+          `Which tokens the computer of ${who} received could not be read. Look under Tokens to replace in Settings → Integrations.`,
+        ),
+      );
+      return;
+    }
+    if (answer.organization?.id !== organization) return;
+    take(answer);
+    renderConnections();
+    const left = current().received?.find(({ login }) => login === member.login);
+    if (left)
+      show(
+        node(
+          'p',
+          '',
+          `The computer of ${who} received these tokens. Replace them at their services; Settings → Integrations lists them until you do.`,
+        ),
+        secretsReceived(left.secrets),
+      );
   }
 
   /** Shows text about the open organization in place of what is said of this computer's connections. */
@@ -263,5 +306,5 @@
 
   const historyButton = connection => button('History', () => openHistory(connection));
 
-  return { take, readFailed, mayChange, placed, factsOf, historyButton };
+  return { take, readFailed, mayChange, placed, factsOf, historyButton, showReceivedBy };
 };

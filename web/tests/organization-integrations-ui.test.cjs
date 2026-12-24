@@ -9,16 +9,9 @@
  */
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
-const {
-  DetailEvent,
-  createDocument,
-  createStorage,
-  plain,
-  response,
-  settle,
-} = require('./helpers/dom.cjs');
+const { DetailEvent, plain, settle } = require('./helpers/dom.cjs');
 const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
-const { FormAwareElement, aggregateForm, loadManagementPage } = require('./helpers/management.cjs');
+const { organizationPage } = require('./helpers/management.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
 const { noService } = require('./helpers/credential-service.cjs');
 const { BOB_GITHUB } = require('./helpers/supabase-orgs-fake.cjs');
@@ -36,52 +29,14 @@ async function until(predicate, what) {
 
 /** The Management page of the person of a Workbench, on the Integrations settings unless closed. */
 async function pageOf({ api, acme }, { storage = new Map(), settings = true, before } = {}) {
-  const document = createDocument({
-    autoCreate: true,
-    Element: FormAwareElement,
-    focusRules: true,
+  const page = organizationPage({
+    ...{ api, storage, before, organization: { id: acme.id, name: 'Acme' } },
   });
-  document.register('view-management').hidden = true;
-  aggregateForm(document);
-  before?.(document);
-  const requests = [];
-  const toasts = [];
-  document.addEventListener('threatlint:toast', event => toasts.push(event.detail.message));
-  const confirmed = [];
-  const confirm = question => confirmed.push(question) > 0;
-  let ready;
-  const profile = {
-    web: false,
-    user: null,
-    person: { githubId: '583231' },
-    organization: { id: acme.id, name: 'Acme' },
-    noTickets: () => connectionsNotUsed({ name: 'Acme' }).message, // role-controls.test.cjs holds the page's
-    storage: createStorage(storage),
-    ready: new Promise(resolve => {
-      ready = resolve;
-    }),
-    fetch: async (url, { method, body } = {}) => {
-      const sent = body ? JSON.parse(body) : undefined;
-      requests.push({ url, method: method || 'GET', body: sent });
-      const answer = await api(url, sent, method || 'GET');
-      return response(answer.body, { status: answer.status });
-    },
-    loginPath: () => '/login',
-  };
-  loadManagementPage({
-    ...{ document, confirm, window: { ThreatlintProfile: profile, confirm } },
-    ...{ location: { replace: () => {} }, FormData: class {} },
-    ...{ CustomEvent: DetailEvent, Event, URL, URLSearchParams, AbortController },
-    ...{ setTimeout, clearTimeout, console },
-  });
-  const $ = id => document.getElementById(id);
+  const { $, requests, section } = page;
+  page.profile.noTickets = () => connectionsNotUsed({ name: 'Acme' }).message; // role-controls.test.cjs holds the page's
   const answered = () => $('organization-note').textContent;
-  ready();
+  page.ready();
   await until(answered, 'the connections loaded when the page started');
-  const section = name =>
-    document.dispatchEvent(
-      new DetailEvent('threatlint:settings-section', { detail: { section: name } }),
-    );
   if (settings) {
     section('integrations');
     await until(() => $('management-connections').querySelectorAll('li').length, 'the rows');
@@ -106,7 +61,7 @@ async function pageOf({ api, acme }, { storage = new Map(), settings = true, bef
       item => item.dataset.setting === name,
     );
   return {
-    ...{ $, document, requests, toasts, confirmed, storage, section },
+    ...page,
     ...{ row, action, card, buttons, press, submit, setting },
   };
 }

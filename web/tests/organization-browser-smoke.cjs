@@ -355,6 +355,9 @@ async function administrator(browser, { harness }) {
   await at.laidOut('Integrations');
   await at.settings('access');
   await says('#settings-access', 'You are an administrator in Acme.');
+  await says('#management-members', 'Organization members');
+  await page.locator('#management-members').getByRole('button', { name: 'Find' }).waitFor();
+  await at.laidOut('Roles & access');
 
   await at.go('metrics');
   await says('#view-metrics', 'These are the numbers of Acme');
@@ -527,6 +530,8 @@ async function viewer(browser, { harness, acme }) {
   await at.laidOut('Integrations of a viewer');
   await at.settings('access');
   await says('#settings-access', 'You are a viewer in Acme.');
+  await says('#management-members', 'Organization members');
+  assert.equal(await page.locator('#management-members :is(button, select, input)').count(), 0);
   at.clean('as a viewer');
   const refused = await page.evaluate(async organization => {
     const response = await window.ThreatlintProfile.fetch('/api/sidekick/jobs', {

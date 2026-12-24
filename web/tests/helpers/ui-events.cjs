@@ -496,7 +496,10 @@ function checkCatalogue(catalogue, { scans, ipc = [], tests = { names: {}, text:
     const listens = sites.filter(site => site.role === 'listen');
     if (!dispatches.length)
       problems.push(`${name} is never dispatched: remove its entry or the event`);
-    if (!listens.length) problems.push(`${name} is never heard: remove its entry or the event`);
+    if (!listens.length && !entry.awaitsListener)
+      problems.push(`${name} is never heard: remove its entry or the event`);
+    if (listens.length && entry.awaitsListener)
+      problems.push(`${name} is heard now: remove "awaitsListener" from its entry`);
     checkFiles(name, entry, 'dispatchers', 'dispatches it from', dispatches, problems);
     checkFiles(name, entry, 'listeners', 'listens for it in', listens, problems);
     checkDetail(name, entry, dispatches, problems);

@@ -73,6 +73,11 @@ the process uses `~/.threatlint/workbench`. Keep state outside the repository be
 Avoid separate processes writing the same profile concurrently. Saved CLI integration settings
 use `THREATLINT_HOME` or `~/.threatlint`; selecting a state directory does not relocate them.
 
+The stdio server does not know which organization is open in a running Workbench. Everything it
+starts is your own work, saved in its profile and never delivered to an organization, and it does
+not list what an organization's work left in that profile. To work in the open organization, use
+[`POST /api/mcp`](#the-open-organization) of the running Workbench.
+
 For provider-backed reviews, authenticate on the server host. Use an inherited
 `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, or sign in to the installed Codex/Claude Code CLI
 before selecting that provider. Pass the provider and model in the review request; opening
@@ -571,7 +576,7 @@ the contents of `launch-secret` in the `npm start` data folder (`$THREATLINT_STA
 `~/.threatlint/workbench`), which changes at every start. The desktop app's Workbench answers
 only its own window, so point a local client at `npm start` or use stdio. Hosted servers retain
 Auth0 session and profile authorization. HTTP clients need an authorized existing session
-cookie; there is no separate MCP OAuth registration flow. Viewer accounts cannot invoke it.
+cookie; there is no separate MCP OAuth registration flow. Viewer accounts cannot invoke it there.
 Use stdio when a client cannot supply existing session authentication. Workspace paths refer
 to the server host, including hosted containers.
 
@@ -579,6 +584,27 @@ to the server host, including hosted containers.
 should not require an `Mcp-Session-Id`. Background jobs belong to the profile worker and can
 be polled by later requests. A fresh HTTP request does not create a new job store; stopping
 the stdio process or profile worker ends its in-memory jobs.
+
+### The open organization
+
+On your computer, a client of `POST /api/mcp` works in the [organization](shared-library.md#organizations)
+that is open in that Workbench, as its page does. With none open, it works with your own work.
+
+- What a tool starts belongs to the organization that was open when it started, and its report is
+  delivered there, also when you open another one before it ends.
+- Workspaces, findings, reports, scans, imports and jobs are those of the organization open now.
+  After a switch, the ID of a job of another organization is answered as not found, until you open
+  that organization again.
+- Your role there applies to each tool. A viewer's client can connect, list and read. A tool that
+  starts or changes something, or asks a source host or a model provider, is refused with the
+  sentence the Workbench shows.
+- While Threatlint cannot tell which organization is open, for example because your saved sign-in or
+  the settings of the team library cannot be read, every tool is refused. It does not fall back to
+  your own work.
+- If the library ends your sign-in while an organization is open, every tool is refused from then on,
+  also after a restart, until you sign in again. If you cannot sign in, choose **Continue without
+  signing in** in the sign-in dialog to go on with your own work. With no organization open, the
+  tools go on with your own work.
 
 Stdio messages and HTTP requests are bounded to 36 MiB; HTTP permits eight concurrent requests
 per profile, and tools permit eight active operations across transports. Tool result

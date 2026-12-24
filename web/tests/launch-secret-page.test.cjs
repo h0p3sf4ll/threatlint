@@ -753,7 +753,7 @@ const OTHER_SINKS = {
   'insights.js': 2,
   'launch-secret.js': 1,
   'login.js': 4,
-  'management-access.js': 1,
+  'management-members.js': 1,
   'management.js': 2,
   'scan-import.js': 2,
   'scanners.js': 1,

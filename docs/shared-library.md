@@ -158,7 +158,20 @@ A report belongs to the organization that was open when its work **started** (a 
 - **Analysts** start work, decide findings, and see and delete every report. They can read the configuration, but not change it.
 - **Viewers** see and download everything, and start, change and delete nothing. They can still switch organizations, leave, sign out and change their own preferences. Cards and forms for starting work are not shown to them, and one line at the top of the page says why.
 
-The role applies in Threatlint Desktop as in the browser, while the organization is open. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
+The role applies in Threatlint Desktop as in the browser, while the organization is open. It also applies to an AI tool that connects to the running Workbench over [`POST /api/mcp`](mcp.md#the-open-organization): a viewer's tool can read, and starts and changes nothing. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
+
+### See and change the members
+
+**Settings → Roles & access** lists the members of the open organization: each person's name, GitHub username and role, who added them and when, and who has not accepted yet. Every member sees it. Administrators also see the open invitations with the day they expire, and change who is in:
+
+1. Under **Add a member**, enter a GitHub username, choose the role, and choose **Find**. Threatlint asks GitHub who that is and shows the name and the account number.
+2. Check that it is the right person, then choose **Add @octocat**. Only that account can join, also if its username changes later.
+3. If GitHub does not show the account or does not answer, choose **Invite @octocat** instead. Whoever signs in with that username within 7 days can join. A company's managed account may only be possible this way.
+4. Tell the person to sign in to Threatlint with GitHub. Threatlint sends no email. They join when they accept.
+
+**Save role** changes a role, **Remove access** removes someone, and **Revoke** takes an invitation back. What a removed person made for the organization stays there. What an administrator had added or invited, and nobody has accepted, ends when they are removed or get another role; the page then says who that was. An organization keeps at least one administrator. To leave yourself, use **Leave** in the organization's menu.
+
+The web app has the same screen for its own organizations, with email invitations: see [Organization access controls](web-app.md#organization-access-controls).
 
 ### Connections and settings of an organization
 
@@ -174,7 +187,7 @@ Threatlint uses the saved connections for source control, Jira, Azure Boards and
 
 - **Tokens are encrypted by the library's credential service**, which the library owner sets up ([Saved tokens](../deploy/supabase/README.md#saved-tokens-the-credential-service)). Until then, a connection can be saved without its token.
 - **When you use a connection, your computer receives its token**, also when **Connect source** connects the organization's sources as it opens. Threatlint does not show it or write it to disk, and keeps it in memory for as long as the source is connected, but somebody who controls the computer could read it.
-- **When someone leaves**, administrators see **Tokens to replace** on the same page: the tokens that person's computer received. Create a new one at the service and revoke the old one there, then save the new one here. An entry goes away when a new one is saved or the connection is removed, even if the old one still works at the service: removing a connection here does not revoke its token.
+- **When someone leaves**, administrators see **Tokens to replace** on the same page, and under **Roles & access** right after a removal: the tokens that person's computer received. Create a new one at the service and revoke the old one there, then save the new one here. An entry goes away when a new one is saved or the connection is removed, even if the old one still works at the service: removing a connection here does not revoke its token.
 
 **Company AWS sign-in**, under **On this computer**, is not part of the organization's configuration.
 
@@ -220,6 +233,7 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 ### Limits of organizations
 
 - A report that someone has downloaded cannot be recalled.
+- An AI tool that starts Threatlint itself, over [stdio](mcp.md#install-and-connect-over-stdio), does not know which organization is open. What it does is your own work.
 - A changed role, or a suspension, shows within about a minute while a Threatlint window is visible. Otherwise it shows at the next sync, at most 10 minutes later, or when the library refuses something.
 - Workspaces, conversations, scans, imports, review sets and findings on this computer show only to the person, and in the organization, they were made for. Anyone who uses the same operating-system account can still read the files on its disk: use separate accounts for people who share a computer.
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
