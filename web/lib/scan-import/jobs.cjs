@@ -21,7 +21,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { providerRequest, redact } = require('../pipeline.cjs');
-const { createOwner, createRecordFile, isGone } = require('../shared-records.cjs');
+const { createOwner, createRecordFile, isGone, mergeFields } = require('../shared-records.cjs');
 const { ACCESS_ENDED, OWN_WORK, sameScope } = require('../work-scope.cjs');
 const { requireRepository } = require('../working-copies.cjs');
 const servicenow = require('../servicenow.cjs');
@@ -50,6 +50,7 @@ const BATCH_CONCURRENCY = environmentLimit('THREATLINT_BATCH_CONCURRENCY', 3, 8)
 
 const MAX_SUPPORTING_EVIDENCE = 16_000;
 const MAX_JOBS = 200;
+const SAVE_AGAIN_MS = 5000;
 // The final statuses. A job in any other one whose owner is gone was cut short by a restart.
 const TERMINAL = ['done', 'error', 'cancelled'];
 // Posting needs a finished report, so a stopped import has never written to a tracker.
@@ -195,7 +196,7 @@ function interrupt(job) {
  * @property {number} createdAt
  * @property {number} updatedAt
  * @property {{project: string, githubId: string, org: string}} [organization] whose job it is; never answered
- * @property {{id: string, pid: number, since: number}} [owner] the runner of a live import or upload; never answered
+ * @property {{id: string, pid: number, uptime: number}} [owner] the runner of a live import or upload; never answered
  * @property {number} [reviewedCount]
  * @property {string} [error]
  */
@@ -229,7 +230,7 @@ function createScanImports({
 }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
   const owner = createOwner();
-  const saved = createRecordFile(index, { isOwn: owner.owns });
+  const saved = createRecordFile(index, { isOwn: owner.owns, together: togetherIn });
   const jobs = new Map();
   const listeners = new Set();
   const admitImport = createLimiter(BATCH_CONCURRENCY, 32);
@@ -237,6 +238,8 @@ function createScanImports({
   // The signals cancel() aborted. close() aborts the rest at shutdown, and those end as errors.
   const stopped = new WeakSet();
   let closed = false;
+  /** The timer of a save that is still to be done, because the file could not be written; else null. */
+  let again = null;
   if (index && fs.existsSync(index)) {
     try {
       for (const job of saved.read()) jobs.set(job.id, job);
@@ -246,25 +249,58 @@ function createScanImports({
     }
   }
 
-  function save() {
-    if (index) saved.save([...jobs.values()]);
+  /**
+   * A job that this process and another one both changed: what each changed, and while its work is done
+   * here only that, except for the posts to scanners, which any process may do. The later post counts.
+   */
+  function togetherIn(ours, theirs, base) {
+    const posts = [theirs, ours].flatMap(job => Object.entries(job.scanners ?? {}));
+    posts.sort(([, one], [, other]) => one.postedAt - other.postedAt);
+    const job = owner.owns(ours) ? ours : mergeFields(ours, theirs, base);
+    return { ...job, scanners: Object.fromEntries(posts) };
   }
 
-  /** The jobs, with what another process saved since; asked before each read and change. */
+  /**
+   * Work goes on when its state cannot be saved: a report that ServiceNow took is there all the same.
+   * The jobs are then saved with the next change, or on their own a little later.
+   */
+  function save() {
+    try {
+      write();
+    } catch {
+      again ??= setTimeout(saveLatest, SAVE_AGAIN_MS);
+      again.unref();
+    }
+  }
+  function saveLatest() {
+    clearTimeout(again);
+    again = null;
+    latest();
+    save();
+  }
+  /** Saves the jobs, or throws. */
+  function write() {
+    if (!index) return;
+    saved.save([...jobs.values()]);
+    clearTimeout(again);
+    again = null;
+  }
+
+  /**
+   * The jobs, with what another process saved since; asked before each read and change. The listeners
+   * hear of the jobs that are no longer as they were.
+   */
   function latest() {
     if (!index) return jobs;
     // The report of an import that ended there is in the store.
-    if (saved.refresh(jobs)) store.refresh();
+    const taken = saved.refresh(jobs);
+    if (taken) store.refresh();
     const left = [...jobs.values()].filter(job => isLive(job) && isGone(job.owner));
-    if (!left.length) return jobs;
     for (const job of left) interrupt(job);
     // Saved as such at once, so it reads the same after every start (its upload time feeds the Report
     // library's version of the report).
-    try {
-      save();
-    } catch {
-      /* unwritable: the next update saves it, and the time in interrupt() does not change */
-    }
+    if (left.length) save();
+    for (const job of new Set([...(taken ?? []), ...left])) tell(job);
     return jobs;
   }
 
@@ -293,12 +329,19 @@ function createScanImports({
     };
   }
 
+  /** Changes, saves and announces a job; changes.scanners holds only the posts that are new. */
   function update(job, changes) {
     latest();
-    Object.assign(job, changes, { updatedAt: Date.now() });
+    const scanners = { ...job.scanners, ...changes.scanners };
+    Object.assign(job, changes, changes.scanners && { scanners }, { updatedAt: Date.now() });
     if (!isLive(job)) delete job.owner;
     else if (changes.status || changes.upload) job.owner = owner.name;
     save();
+    tell(job);
+  }
+
+  function tell(job) {
+    if (!listeners.size) return;
     const event = {
       type: 'scan_import_update',
       id: job.id,
@@ -609,7 +652,12 @@ function createScanImports({
     // The limit counts one scope at a time: a full organization never pushes out own imports.
     const kept = [...jobs.values()].filter(item => sameScope(item.organization, context));
     for (const old of kept.slice(0, -MAX_JOBS)) jobs.delete(old.id);
-    save();
+    try {
+      write();
+    } catch (error) {
+      jobs.delete(id); // refused: nothing would run it
+      throw error;
+    }
     // The caller's answer describes the job as accepted; the background run starts mutating `job` immediately.
     const accepted = { id: job.id, status: job.status };
     // Independent uploads may overlap. Supporting evidence and session keys remain only in this closure; admission is bounded.
@@ -732,11 +780,17 @@ function createScanImports({
     closed = true;
     for (const item of pending.values()) item.controller.abort();
     await idle();
-    // An aborted upload stops where it was; it is recorded as interrupted, as after a restart.
-    for (const job of jobs.values())
-      if (liveUpload(job.upload) && owner.owns(job))
-        update(job, { upload: interruptedUpload(job) });
-    owner.release();
+    try {
+      // An aborted upload stops where it was; it is recorded as interrupted, as after a restart.
+      for (const job of jobs.values())
+        if (liveUpload(job.upload) && owner.owns(job))
+          update(job, { upload: interruptedUpload(job) });
+      if (again) saveLatest();
+    } finally {
+      clearTimeout(again);
+      // What could not be saved is then interrupted by the next runner that reads it.
+      owner.release();
+    }
   };
   return {
     create,

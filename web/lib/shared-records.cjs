@@ -16,7 +16,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
-const { writeFileAtomic } = require('./atomic-file.cjs');
+const { whenReleased, writeFileAtomic } = require('./atomic-file.cjs');
 
 /** What tells one version of a file from the next, as each write makes a new file; null without one. */
 function versionOf(file) {
@@ -36,7 +36,7 @@ const owners = new Set();
 
 /** One Workbench as the owner of what it works on: name is what its records say, in `owner`. */
 function createOwner() {
-  const name = Object.freeze({ id: crypto.randomUUID(), pid: process.pid, since: Date.now() });
+  const name = Object.freeze({ id: crypto.randomUUID(), pid: process.pid, uptime: os.uptime() });
   owners.add(name.id);
   return {
     name,
@@ -48,12 +48,13 @@ function createOwner() {
 /**
  * Whether nobody works any more on a record that names this owner: its process ended, or there is no
  * name, as in a record of an earlier version. An unrelated program that got the process id of one that
- * crashed since the computer started counts as that one until it ends too.
+ * crashed counts as that one until it ends too, unless the computer has been up for less time than when
+ * the owner began (not told from the clock, which may be set while the owner works).
  */
 function isGone(owner) {
   if (!Number.isInteger(owner?.pid) || owner.pid <= 0) return true;
   if (owner.pid === process.pid) return !owners.has(owner.id);
-  if (owner.since < Date.now() - os.uptime() * 1000) return true;
+  if (os.uptime() < owner.uptime - 1) return true; // macOS counts whole seconds
   try {
     process.kill(owner.pid, 0); // ends nothing: it only asks
     return false;
@@ -62,9 +63,20 @@ function isGone(owner) {
   }
 }
 
+/** One record that both changed since base, as an object with the fields that each changed; ours first. */
+function mergeFields(ours, theirs, base = {}) {
+  const merged = { ...theirs };
+  for (const key of new Set([...Object.keys(base), ...Object.keys(ours)])) {
+    if (same(ours[key], base[key])) continue;
+    if (key in ours) merged[key] = ours[key];
+    else delete merged[key];
+  }
+  return merged;
+}
+
 /**
  * ours and theirs, which both began as base, as one list: ours first, in their order. One that isOwn()
- * stays as it is here, whatever the other process did to it.
+ * counts as changed here, so another process neither deletes nor replaces it.
  */
 function mergeRecords(
   base,
@@ -76,9 +88,8 @@ function mergeRecords(
   const merged = [];
   for (const [key, record] of mine) {
     const [was, their] = [before.get(key), other.get(key)];
-    const unchanged = was !== undefined && same(record, was);
-    if (isOwn(record)) merged.push(record);
-    else if (their === undefined) {
+    const unchanged = was !== undefined && same(record, was) && !isOwn(record);
+    if (their === undefined) {
       if (!unchanged) merged.push(record); // else the other process deleted it
     } else if (unchanged) merged.push(same(their, was) ? record : their);
     else merged.push(was !== undefined && same(their, was) ? record : together(record, their, was));
@@ -100,10 +111,13 @@ function createRecordFile(
   const recordsIn = found => JSON.parse(found).filter(isValid).map(savedForm);
   let text = '[]';
   let version = null;
+  /** Why the last changed() could not read the file, or null. */
+  let unread = null;
 
   function read() {
-    version = versionOf(file); // first, so that a write in between counts as a new version
-    const found = fs.readFileSync(file, 'utf8');
+    const now = versionOf(file); // first, so that a write in between counts as a new version
+    const found = whenReleased(() => fs.readFileSync(file, 'utf8'));
+    version = now; // not before: one that could not be read is still unknown
     const records = recordsIn(found);
     text = found;
     return records;
@@ -111,14 +125,18 @@ function createRecordFile(
 
   /** listed() with what another process wrote since, or null when none did. */
   function changed(listed) {
+    unread = null;
     const now = versionOf(file);
     if (now === null || now === version) return null;
     const base = recordsIn(text);
     let theirs;
     try {
       theirs = read();
-    } catch {
-      return null; // damaged: the next write replaces it, as it always did
+    } catch (error) {
+      // A damaged one is replaced by the next write. One that cannot be read now may be whole: save()
+      // leaves it alone, and the next call reads it again.
+      if (error.code && error.code !== 'ENOENT') unread = error;
+      return null;
     }
     return mergeRecords(base, listed(), theirs, { together, isOwn });
   }
@@ -128,25 +146,30 @@ function createRecordFile(
     read,
     /**
      * Takes over into records (id -> record) what another process wrote; listed() is what is saved.
-     * Answers whether there was anything.
+     * Answers the records that are new or not as they were, or null when nobody wrote.
      */
     refresh(records, listed = () => [...records.values()]) {
       const merged = file && changed(listed);
-      if (!merged) return false;
+      if (!merged) return null;
+      const taken = [];
       const kept = keyed(merged, ({ id }) => id);
       for (const id of [...records.keys()]) if (!kept.has(id)) records.delete(id);
       // Into the same object: work that runs holds it.
       for (const [id, record] of kept) {
         const held = records.get(id);
+        if (held === record) continue;
         if (!held) records.set(id, record);
-        else if (held !== record) {
+        else {
           for (const key of Object.keys(savedForm(held))) if (!(key in record)) delete held[key];
           Object.assign(held, record);
         }
+        taken.push(records.get(id));
       }
-      return true;
+      return taken;
     },
+    /** Writes the file whole; throws when it cannot be written, or refresh() could not read it. */
     save(records) {
+      if (unread) throw unread;
       const next = JSON.stringify(records, null, 2);
       writeFileAtomic(file, next, { ifModeRefused: 'continue' });
       [text, version] = [next, versionOf(file)];
@@ -154,4 +177,4 @@ function createRecordFile(
   };
 }
 
-module.exports = { createOwner, createRecordFile, isGone, mergeRecords, versionOf };
+module.exports = { createOwner, createRecordFile, isGone, mergeFields, mergeRecords, versionOf };

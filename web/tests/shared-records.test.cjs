@@ -13,9 +13,11 @@ const onePager = require('../lib/one-pager.cjs');
 const { createStore } = require('../lib/store.cjs');
 const { createConversations } = require('../lib/chat.cjs');
 const { createFindingIntelligenceStore } = require('../lib/finding-intelligence.cjs');
-const { mergeRecords } = require('../lib/shared-records.cjs');
+const { createOwner, mergeRecords } = require('../lib/shared-records.cjs');
 const { createReportWriter } = require('../lib/report-writer.cjs');
 const { createScanImports } = require('../lib/scan-import.cjs');
+const scanners = require('../lib/scanners.cjs');
+const servicenow = require('../lib/servicenow.cjs');
 const { temporaryDirectory, withEnvironment } = require('./helpers/fs-env.cjs');
 const { verifiedEvidence } = require('./helpers/intelligence-ledger.cjs');
 const { convertToPdf } = require('./helpers/pdf.cjs');
@@ -35,6 +37,18 @@ function importsOn(root, options = {}) {
   const store = createStore(root);
   const reports = createReportWriter(store, { convertToPdf });
   return createScanImports({ store, reports, ...options });
+}
+/** While on(), fs[method] refuses the file called name, as Windows does while a program holds it. */
+function holding(t, method, name) {
+  const original = fs[method];
+  let held = false;
+  t.mock.method(Atomics, 'wait', () => 'timed-out');
+  t.mock.method(fs, method, (...args) => {
+    if (held && args.some(arg => path.basename(String(arg)) === name))
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return original.apply(fs, args);
+  });
+  return { on: () => (held = true), off: () => (held = false) };
 }
 const report = timestamp => ({ id: `r${timestamp}`, timestamp });
 
@@ -117,6 +131,20 @@ describe('Feature: a store takes over what another process saved', () => {
       made.push(store.create('/repo/next'));
       assert.deepEqual(idsIn(root, 'sessions.json'), [...made].sort());
     }
+  });
+
+  it('Scenario: Given a file that another program holds, when a store saves, then it writes nothing over it, and the next save has the work of both', t => {
+    const root = folder(t);
+    const [first, second] = [1, 2].map(() => createStore(root));
+    const theirs = second.create('/repo/theirs');
+    const file = holding(t, 'readFileSync', 'sessions.json');
+    file.on();
+    assert.throws(() => first.create('/repo/ours'), { code: 'EBUSY' });
+    file.off();
+    assert.deepEqual(idsIn(root, 'sessions.json'), [theirs]);
+    first.save();
+    assert.equal(first.sessions.size, 2);
+    assert.deepEqual(idsIn(root, 'sessions.json'), [...first.sessions.keys()].sort());
   });
 
   it('Scenario: Given a report that cannot be deleted because the history cannot be written, when another process has saved one there, then neither is lost', async t => {
@@ -208,6 +236,16 @@ describe('Feature: only the process that runs an import changes it while it runs
     return { reached: reached.promise, open: opened.resolve, wait };
   }
   const statuses = root => saved(root, NAME).map(({ status }) => status);
+  /** The saved settings of ServiceNow and SonarQube, which the test answers for. */
+  const trackers = t =>
+    withEnvironment(t, {
+      THREATLINT_HOME: folder(t),
+      THREATLINT_SNOW_INSTANCE: 'https://example.service-now.com',
+      THREATLINT_SNOW_CLIENT_ID: 'fixture-client',
+      THREATLINT_SNOW_CLIENT_SECRET: 'fixture-secret',
+      THREATLINT_SONAR_URL: 'https://sonar.example.test',
+      THREATLINT_SONAR_TOKEN: 'fixture-token',
+    });
 
   it('Scenario: Given two imports under way, when another process opens the folder, then both go on, only their own process can stop one, and one that is done has no error in either', async t => {
     const root = folder(t);
@@ -229,6 +267,8 @@ describe('Feature: only the process that runs an import changes it while it runs
     assert.deepEqual(statuses(root), ['triaging', 'triaging']);
     const shown = second.get(one.job.id);
     assert.deepEqual([shown.status, shown.error, 'owner' in shown], ['triaging', undefined, false]);
+    const told = [];
+    second.subscribe(({ id, status }) => told.push([id, status]));
     assert.throws(() => second.cancel(two.job.id), {
       status: 409,
       message: /cannot be stopped here/,
@@ -240,6 +280,11 @@ describe('Feature: only the process that runs an import changes it while it runs
     await one.done;
     const done = second.get(one.job.id);
     assert.deepEqual([done.status, done.error, done.reportUnavailable], ['done', undefined, false]);
+    second.list();
+    assert.deepEqual(told, [
+      [one.job.id, 'done'],
+      [two.job.id, 'cancelled'],
+    ]);
     await (
       await second.create(scanReport())
     ).done;
@@ -248,13 +293,9 @@ describe('Feature: only the process that runs an import changes it while it runs
   });
 
   for (const when of ['before', 'after'])
-    it(`Scenario: Given a process that opened the folder ${when} another began to upload a report, when it is asked to upload it too and then closes, then it refuses, and the upload stays under way until its own process ends it`, async t => {
-      withEnvironment(t, {
-        THREATLINT_HOME: folder(t),
-        THREATLINT_SNOW_INSTANCE: 'https://example.service-now.com',
-        THREATLINT_SNOW_CLIENT_ID: 'fixture-client',
-        THREATLINT_SNOW_CLIENT_SECRET: 'fixture-secret',
-      });
+    it(`Scenario: Given a process that opened the folder ${when} another began to upload a report, when it is asked to upload it too, posts it to SonarQube and then closes, then it refuses the upload, which stays under way until its own process ends it, and the post is kept`, async t => {
+      trackers(t);
+      t.mock.method(scanners, 'resolveSonar', async () => ({ attachments: [], closed: true }));
       t.mock.method(onePager, 'optionalAttachment', async (_file, name) => ({ name, content: '' }));
       const root = folder(t);
       const upload = gate();
@@ -269,26 +310,106 @@ describe('Feature: only the process that runs an import changes it while it runs
       await assert.rejects(second.upload(job.id, { confirm: true }), {
         ...{ status: 409, message: /already being uploaded/ },
       });
+      const post = { tool: 'sonar', references: 'SONAR-AYxExampleKey01', confirm: true };
+      assert.equal((await second.postScanner(job.id, post)).ok, true);
       await second.close();
       const state = () => saved(root, NAME)[0].upload.state;
       assert.equal(state(), 'uploading');
       await first.close();
       assert.equal(state(), 'failed');
-      assert.match(importsOn(root).get(job.id).upload.message, /^Interrupted: /);
+      const left = importsOn(root).get(job.id);
+      assert.match(left.upload.message, /^Interrupted: /);
+      assert.equal(left.scanners.sonar?.ok, true);
+      assert.equal(first.get(job.id).scanners.sonar?.ok, true);
     });
 
-  it('Scenario: Given imports that others left under way, when a process reads them, then one whose owner is gone is interrupted, at the start or once it is gone, and one whose owner may work is left alone', t => {
+  it('Scenario: Given imports whose state cannot be saved during triage and after ServiceNow took the report, when they go on, then they end as they should, and that is saved a little later', async t => {
+    trackers(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const root = folder(t);
-    const [now, other] = [Date.now(), process.ppid];
+    const file = holding(t, 'renameSync', NAME);
+    t.mock.method(servicenow, 'attachReview', async () => {
+      assert.equal(saved(root, NAME)[0].status, 'done', 'saved with the next change');
+      file.on();
+      return { attachments: [{ name: 'review.md' }] };
+    });
+    const override = async () => {
+      file.on();
+      return '[]';
+    };
+    const imports = importsOn(root, { override });
+    t.after(() => imports.close());
+    imports.subscribe(({ scanImport }) => {
+      if (scanImport.status === 'done' && !scanImport.upload) file.off();
+    });
+    const fields = { provider: 'lmstudio', model: 'stub', number: 'ISST0012345' };
+    const { job, done } = await imports.create(scanReport(fields));
+    await done;
+    const { status, upload } = imports.get(job.id);
+    assert.deepEqual([status, upload.state], ['done', 'succeeded']);
+    file.off();
+    assert.equal(saved(root, NAME)[0].upload.state, 'uploading');
+    t.mock.timers.tick(5000);
+    assert.equal(saved(root, NAME)[0].upload.state, 'succeeded');
+  });
+
+  it('Scenario: Given an upload under way, when its process closes and cannot save that, then the next one on the folder reads it as interrupted', async t => {
+    trackers(t);
+    const root = folder(t);
+    const upload = gate();
+    t.mock.method(servicenow, 'attachReview', (_to, _number, _report, { signal }) =>
+      upload.wait(signal),
+    );
+    const first = importsOn(root);
+    const { job } = await first.create(scanReport({ number: 'ISST0012345' }));
+    await upload.reached;
+    const file = holding(t, 'renameSync', NAME);
+    file.on();
+    await first.close();
+    file.off();
+    assert.equal(saved(root, NAME)[0].upload.state, 'uploading');
+    const next = importsOn(root).get(job.id);
+    assert.deepEqual([next.upload.state, next.upload.retryable], ['failed', true]);
+  });
+
+  it('Scenario: Given an import that another process saved, when the file cannot be read, then a new import is refused and nothing is written over, and once it can be read both work', async t => {
+    const root = folder(t);
+    const [first, second] = [1, 2].map(() => importsOn(root));
+    t.after(() => second.close());
+    const one = await first.create(scanReport());
+    await one.done;
+    const file = holding(t, 'readFileSync', NAME);
+    file.on();
+    assert.deepEqual(second.list(), []);
+    await assert.rejects(second.create(scanReport()), { code: 'EBUSY' });
+    file.off();
+    assert.deepEqual(idsIn(root, NAME), [one.job.id]);
+    assert.deepEqual(
+      second.list().map(({ id }) => id),
+      [one.job.id],
+    );
+    const two = await second.create(scanReport());
+    await two.done;
+    const both = [one.job.id, two.job.id].sort();
+    assert.deepEqual(idsIn(root, NAME), both);
+  });
+
+  it('Scenario: Given imports that others left under way, when a process reads them, then one whose owner is gone is interrupted, at the start or once it is gone, and one whose owner may work is left alone, also when the clock was set forward', t => {
+    const root = folder(t);
+    const other = process.ppid;
+    const { name, release } = createOwner();
+    release();
     const owners = {
       unnamed: undefined,
-      crashed: { id: 'x', pid: 11, since: now },
-      restarted: { id: 'x', pid: other, since: 1 },
-      reused: { id: 'x', pid: process.pid, since: now },
-      group: { id: 'x', pid: 0, since: now },
-      running: { id: 'x', pid: other, since: now },
-      protected: { id: 'x', pid: 12, since: now },
+      crashed: { ...name, pid: 11 },
+      restarted: { ...name, pid: other, uptime: name.uptime + 3600 },
+      reused: name,
+      group: { ...name, pid: 0 },
+      running: { ...name, pid: other },
+      protected: { ...name, pid: 12 },
     };
+    const clock = Date.now() + (name.uptime + 3600) * 1000;
+    t.mock.method(Date, 'now', () => clock);
     const list = Object.entries(owners).map(([id, owner]) => ({ id, status: 'triaging', owner }));
     fs.writeFileSync(path.join(root, NAME), JSON.stringify(list));
     const codes = { 11: 'ESRCH', 12: 'EPERM' };

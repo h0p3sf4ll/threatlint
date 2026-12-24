@@ -16,15 +16,35 @@
  * 'fail' (the default) throws before the rename; 'continue' renames anyway. Continuing is safe
  * because the file was created with mode 0600, so a volume that honours modes never holds it wider,
  * and on a volume that ignores modes no chmod could have narrowed it. Any other chmod error fails
- * before the rename either way. Callers own serialization, directory creation (and its 0700 mode)
- * and how a failure is reported; the kernel never creates directories. fs is called through the
- * shared node:fs object at call time, so test spies on fs see every step.
+ * before the rename either way.
+ *
+ * Windows refuses to replace a file that another program has open, if only to read it, so there the
+ * rename is tried again for a moment (whenReleased()). Callers own serialization, directory
+ * creation (and its 0700 mode) and how a failure is reported; the kernel never creates directories.
+ * fs is called through the shared node:fs object at call time, so test spies on fs see every step.
  */
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 /** The chmod codes with which a volume says it does not support file modes. */
 const MODE_REFUSED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+
+/** What Windows answers while another program holds a file; elsewhere they are lasting refusals. */
+const HELD = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const PAUSES_MS = [5, 10, 20, 40, 80];
+
+/** The result of action(), which on Windows is tried again, for about 0.2 s, while a file is held. */
+function whenReleased(action) {
+  for (const pause of process.platform === 'win32' ? PAUSES_MS : []) {
+    try {
+      return action();
+    } catch (error) {
+      if (!HELD.has(error?.code)) throw error;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+  }
+  return action();
+}
 
 function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
   if (ifModeRefused !== 'fail' && ifModeRefused !== 'continue')
@@ -48,7 +68,7 @@ function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
         if (!(ifModeRefused === 'continue' && MODE_REFUSED.has(error?.code))) throw error;
       }
     }
-    fs.renameSync(temporary, file);
+    whenReleased(() => fs.renameSync(temporary, file));
   } catch (error) {
     if (ours) {
       try {
@@ -61,4 +81,4 @@ function writeFileAtomic(file, data, { ifModeRefused = 'fail' } = {}) {
   }
 }
 
-module.exports = { writeFileAtomic };
+module.exports = { whenReleased, writeFileAtomic };
