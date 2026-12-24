@@ -132,11 +132,48 @@ describe('Feature: source control with the organization’s connection', () => {
 });
 
 describe('Feature: the names of the Azure DevOps organizations, for Sidekick', () => {
-  for (const role of ['analyst', 'viewer'])
-    it(`Scenario: Given Acme with an Azure DevOps token, when a member who is ${role} opens Sidekick, then the names are listed, and no token is opened, handed over or recorded as received`, async t => {
+  const names = { organizations: ['fabrikam', 'contoso'], default: 'fabrikam' };
+  const workbook = Buffer.concat([Buffer.from('PK'), Buffer.alloc(100)]).toString('base64');
+  const inFabrikam = ['--organization', 'fabrikam'];
+  // What the CLI is run with, and the connections it is handed: null is no hand-off at all.
+  const asked = [['orgs'], []];
+  for (const [role, does, [path, body], commands] of [
+    ['viewer', 'opens Sidekick', ['orgs'], [asked]],
+    ['analyst', 'opens Sidekick', ['orgs'], [asked]],
+    [
+      ...['analyst', 'saves a loadout that names no organization'],
+      ['loadouts', { name: 'Team A', text: 'api, Platform' }],
+      [asked, [['loadout-save', 'Team A', ...inFabrikam], []]],
+    ],
+    [
+      ...['analyst', 'saves a loadout for one organization'],
+      ['loadouts', { name: 'Team A', text: 'api, Platform', organization: 'contoso' }],
+      [[['loadout-save', 'Team A', '--organization', 'contoso'], []]],
+    ],
+    [
+      ...['analyst', 'imports a vReport'],
+      ['import', { content: workbook, loadout: 'Team A' }],
+      [asked, [['import', '<file>', '--loadout', 'Team A', ...inFabrikam], []]],
+    ],
+    [
+      ...['analyst', 'deletes older actions'],
+      ['actions/purge', { days: 30 }],
+      [[['actions-purge', '30'], null]],
+    ],
+    [
+      ...['analyst', 'searches AVITs'],
+      ['avit/search', {}],
+      [[['avit-search', '--limit', '100', '--offset', '0'], null]],
+    ],
+  ])
+    it(`Scenario: Given Acme with an Azure DevOps token, when a member who is ${role} ${does}, then the command gets names at most, and no token is opened, handed over or recorded as received`, async t => {
       const handed = [];
       const sidekickCli = async (args, _input, _onLine, { env }) => {
-        handed.push([args, JSON.parse(env[SCM_CREDENTIALS_ENV]).connections]);
+        const given = env[SCM_CREDENTIALS_ENV];
+        handed.push([
+          args.map(arg => (arg.endsWith('.xlsx') ? '<file>' : arg)),
+          given ? JSON.parse(given).connections : null,
+        ]);
         return { code: 0, json: { organizations: ['fabrikam'], default: 'fabrikam' } };
       };
       const here = await connected(t, { integrations: { sidekickCli } });
@@ -149,10 +186,10 @@ describe('Feature: the names of the Azure DevOps organizations, for Sidekick', (
       );
       await here.as(role);
       here.served.length = 0;
-      const { status, body } = await here.api('/api/sidekick/orgs');
-      assert.equal(status, 200, JSON.stringify(body));
-      assert.deepEqual(body, { organizations: ['fabrikam', 'contoso'], default: 'fabrikam' });
-      assert.deepEqual(handed, [[['orgs'], []]]);
+      const answer = await here.api(`/api/sidekick/${path}`, body);
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      if (path === 'orgs') assert.deepEqual(answer.body, names);
+      assert.deepEqual(handed, commands);
       assert.deepEqual([here.served, here.receivers(azure), here.services], [[], [], []]);
     });
 });

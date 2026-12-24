@@ -18,7 +18,8 @@
  *
  * The list of Azure DevOps organizations needs names only, and every member and a signed-out page may read
  * it. So no secret is opened, minted or received for it: the names come from
- * integrations.sourceOrganizations() (null: no saved connection, so the CLI names its own sign-ins).
+ * integrations.sourceOrganizations() (null: no saved connection, so the CLI names its own sign-ins). Saving a
+ * loadout and importing a vReport ask no source either: they get the default one's name, and no token.
  */
 
 const crypto = require('node:crypto');
@@ -49,10 +50,10 @@ const MATCHING_HINT =
 const REVERSAL_HINT =
   'A reversal reopens AVITs by record ID, so it could reach any AVIT on the instance.';
 
-/** Commands that read or change only what Sidekick keeps on this computer: they get no token. */
-const LOCAL_COMMANDS = new Set([
+/** Commands that ask no source: what Sidekick keeps on this computer, and ServiceNow. They get no source token. */
+const NO_SOURCE_COMMANDS = new Set([
   ...['loadouts', 'loadout-delete', 'runs', 'rows', 'run-delete', 'trends', 'actions'],
-  'owner-cache-clear',
+  ...['actions-purge', 'owner-cache-clear', 'avit-search'],
 ]);
 
 /**
@@ -71,7 +72,7 @@ function registerSidekickRoutes(
    * once is for what is open now.
    */
   const handoffOf = async ([command], organization) =>
-    LOCAL_COMMANDS.has(command) ? NO_HANDOFF : scmCredentials({ work: organization });
+    NO_SOURCE_COMMANDS.has(command) ? NO_HANDOFF : scmCredentials({ work: organization });
   /** Run a Sidekick command with its hand-off; its error and log lines are redacted of the tokens. */
   async function run(args, input, onLine, scm) {
     const redacting = onLine
@@ -160,15 +161,24 @@ function registerSidekickRoutes(
     return result.json;
   }
 
+  /** The empty hand-off keeps the CLI from naming the sign-ins it has itself on this computer. */
+  const namesOnly = connected => (connected ? handoffFor([], { only: true }) : NO_HANDOFF);
+
   /** The configured organizations as the CLI names them, then those of the saved connections. */
-  async function organizations() {
-    const connected = await sourceOrganizations();
-    // The empty hand-off keeps the CLI from naming the sign-ins it has itself on this computer.
-    const scm = connected ? handoffFor([], { only: true }) : NO_HANDOFF;
-    const answer = await call(['orgs'], undefined, scm);
+  async function organizations(connected) {
+    const answer = await call(['orgs'], undefined, namesOnly(connected));
     if (!connected?.length) return answer;
     const names = [...new Set([...(answer?.organizations ?? []), ...connected])];
     return { ...answer, organizations: names, default: names[0] };
+  }
+
+  /** Runs a command that files repositories under the organization the request names, else the default one. */
+  async function fileUnder(organization, args, input) {
+    const connected = await sourceOrganizations();
+    // With no name of a connection the CLI finds the default one itself.
+    const name =
+      organization || (connected?.length ? (await organizations(connected)).default : '');
+    return call([...args, ...(name ? ['--organization', name] : [])], input, namesOnly(connected));
   }
 
   /** A job of the scope shown now (work-scope.cjs). */
@@ -292,7 +302,7 @@ function registerSidekickRoutes(
   // ── Reads ────────────────────────────────────────────────────────────────
   app.get(
     '/api/sidekick/orgs',
-    handle(() => organizations()),
+    handle(async () => organizations(await sourceOrganizations())),
   );
   app.get(
     '/api/sidekick/loadouts',
@@ -397,14 +407,12 @@ function registerSidekickRoutes(
             .map(e => [e.repo, e.project, e.organization].filter(Boolean).join(', '))
             .join('\n')
         : text(req.body?.text, 200_000);
-      return call(
+      return fileUnder(
+        req.body?.organization && need(text(req.body.organization, 50), ORG, 'organization'),
         [
           'loadout-save',
           need(text(req.body?.name, 80), NAME, 'loadout name'),
           ...(req.body?.renameFrom ? ['--rename-from', text(req.body.renameFrom, 80)] : []),
-          ...(req.body?.organization
-            ? ['--organization', need(text(req.body.organization, 50), ORG, 'organization')]
-            : []),
         ],
         lines,
       );
@@ -447,7 +455,7 @@ function registerSidekickRoutes(
       );
       fs.writeFileSync(temp, content, { mode: 0o600 });
       try {
-        return await call([
+        return await fileUnder('', [
           'import',
           temp,
           '--loadout',

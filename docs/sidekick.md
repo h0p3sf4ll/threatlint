@@ -49,6 +49,7 @@ threatlint sidekick trends YOUR_LOADOUT --months 12
 
 Each command writes one JSON result to stdout; progress is JSON lines on stderr.
 `loadout-save NAME` accepts `repository, project[, organization]` lines on stdin.
+With `import`, `--organization` names the organization of the rows that have none.
 Use command help for import, row filtering, stale-branch reports, and retrying
 failed rows with `report --only-failed-from RUN_ID`.
 

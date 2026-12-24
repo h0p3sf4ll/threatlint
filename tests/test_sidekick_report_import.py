@@ -67,7 +67,12 @@ def test_no_complete_repository_identity_is_rejected():
         report_import.import_rows([["r"], ["", "p"]], ["repository", "project"], "o", store.METRICS)
 
 
-def test_import_preserves_reader_and_normalizer_monkeypatch_seams(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "named, expected", [((), "synthetic"), (("contoso",), "contoso")], ids=["default", "named"]
+)
+def test_import_preserves_reader_and_normalizer_monkeypatch_seams(
+    monkeypatch, tmp_path, named, expected
+):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
     monkeypatch.setattr(reports, "read_xlsx", lambda path: [["custom", "Project"], ["r", "p"]])
     normalize = reports._norm
@@ -77,9 +82,9 @@ def test_import_preserves_reader_and_normalizer_monkeypatch_seams(monkeypatch, t
     monkeypatch.setattr(store, "default_organization", lambda: "synthetic")
     source = tmp_path / "synthetic.xlsx"
     source.write_bytes(b"synthetic workbook; reader is mocked")
-    result = reports.import_report(str(source), "L", "2026-10-01")
+    result = reports.import_report(str(source), "L", "2026-10-01", *named)
     [row] = reports.run_rows(result["runId"])
-    assert row["repository"] == "r" and row["organization"] == "synthetic"
+    assert row["repository"] == "r" and row["organization"] == expected
     assert row["status"] == "complete"
 
 

@@ -327,8 +327,10 @@ def branch_report(organization: str, project: str, repository: str, stale_days: 
     return {"workbook": str(path), "total": len(branches), "stale": len(stale), "rows": stale}
 
 
-def import_report(path: str, loadout: str, date: str = "") -> dict:
-    """File an externally produced vReport under a loadout and date (one run per loadout per day)."""
+def import_report(path: str, loadout: str, date: str = "", organization: str = "") -> dict:
+    """File an externally produced vReport under a loadout and date (one run per loadout per day).
+
+    `organization` is that of the rows that name none, without it the default one."""
     date = date or dt.date.today().isoformat()
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
         raise SidekickError("The date must be YYYY-MM-DD")
@@ -340,7 +342,8 @@ def import_report(path: str, loadout: str, date: str = "") -> dict:
             raise SidekickError(f"{loadout} already has a report on {date}")
     table = read_xlsx(path)
     columns = import_columns(table, aliases=ALIASES, normalize=_norm)
-    rows = import_rows(table[1:], columns, store.default_organization(), store.METRICS)
+    default_org = organization or store.default_organization()
+    rows = import_rows(table[1:], columns, default_org, store.METRICS)
     copy = store.data_dir() / "reports" / f"{Path(path).stem}_imported_{uuid.uuid4().hex[:8]}.xlsx"
     shutil.copyfile(path, copy)
     run_id = store.record_run(
