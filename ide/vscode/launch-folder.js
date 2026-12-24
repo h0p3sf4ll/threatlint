@@ -28,18 +28,21 @@ function isWithin(folder, file) {
   return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..';
 }
 
-/** Whether folder or one above it is a link, or cannot be looked at. */
-function hasLink(folder) {
+/**
+ * Whether folder or one above it, up to but without top, is a link, wherever it leads, or cannot be
+ * looked at. One that does not exist yet is none.
+ */
+function hasLink(folder, top) {
+  if (isWithin(folder, top)) return false;
   try {
     if (fs.lstatSync(folder).isSymbolicLink()) return true;
   } catch (error) {
     if (error.code !== 'ENOENT') return true;
   }
-  const above = path.dirname(folder);
-  return above !== folder && hasLink(above);
+  return hasLink(path.dirname(folder), top);
 }
 
-/** Whether folder lies in the user's profile, both as it is written and with its links resolved. */
+/** Whether folder lies in the user's profile, with no link in its path below the profile folder. */
 function isInProfile(folder) {
   const written = path.resolve(folder);
   const { APPDATA, LOCALAPPDATA } = process.env;
@@ -47,17 +50,16 @@ function isInProfile(folder) {
     own =>
       own &&
       isWithin(realOf(own), realOf(written)) &&
-      (isWithin(own, written) || !hasLink(written)),
+      !hasLink(written, isWithin(own, written) ? own : path.parse(written).root),
   );
 }
 
 /** The folder with the launch files of the Workbench whose data folder is store, or null for none. */
 function secretFolder(store, { platform = process.platform } = {}) {
   if (platform !== 'win32' || isInProfile(store)) return store;
-  const launch = path.join(os.homedir(), '.threatlint', 'launch');
-  if (!isInProfile(launch)) return null;
-  const name = crypto.createHash('sha256').update(realOf(store).toLowerCase()).digest('hex');
-  return path.join(launch, name.slice(0, 16));
+  const id = crypto.createHash('sha256').update(path.resolve(store).toLowerCase()).digest('hex');
+  const folder = path.join(os.homedir(), '.threatlint', 'launch', id.slice(0, 16));
+  return isInProfile(folder) ? folder : null;
 }
 
 module.exports = { secretFolder };

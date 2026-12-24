@@ -902,7 +902,7 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
         said.mock.calls.map(call => call.arguments),
         [
           [
-            `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${harness.storage} is outside your Windows profile.`,
+            `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${harness.storage} is outside your Windows profile or reached by a link.`,
           ],
         ],
       );

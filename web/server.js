@@ -728,7 +728,7 @@ function createWorkbench(options = {}) {
         launch.writeSecretFile(folder, { port: server.address().port });
         if (folder !== store.directory)
           console.log(
-            `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${store.directory} is outside your Windows profile.`,
+            `Threatlint Workbench: the launch secret for scripts is in ${folder}, because ${store.directory} is outside your Windows profile or reached by a link.`,
           );
       } catch {
         console.error(

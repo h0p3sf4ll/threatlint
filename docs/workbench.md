@@ -257,7 +257,7 @@ threatlint setup --seal-secrets          # add --json for a list of the files it
 On Windows a file is as private as the folder it is in. Other accounts cannot open your user profile, where Threatlint keeps its data by default. When `THREATLINT_STATE_DIR` or `THREATLINT_HOME` names a folder elsewhere, such as `D:\threatlint`, every account on the computer can usually open it, and often change what is in it: your reports, sessions, and saved connections with their `secrets.key`.
 
 - **Threatlint does not check or change the permissions of a data folder.** A folder that it makes gets those of the folder it is made in. To keep other accounts out, use a folder in your profile, or close the folder yourself.
-- **`npm start` names each data folder outside your profile every time it starts**, also after you have closed it. The desktop app and the CLI do not. A link outside your profile that leads into it counts as outside.
+- **`npm start` names each data folder outside your profile every time it starts**, also after you have closed it. The desktop app and the CLI do not. A data folder that is reached by a link counts as outside, also when the link is in your profile and wherever it leads, and when `%USERPROFILE%\.threatlint` itself is a link, `npm start` writes no launch secret file.
 - **The launch secret of `npm start`** is never written there. It is in `%USERPROFILE%\.threatlint\launch`, in a folder that `npm start` names.
 
 To close a folder that only Threatlint uses, stop Threatlint and run this in PowerShell with your folder's path. Make the folder first if it is not there yet. Never run the command on a whole drive or on a folder with other data in it:
