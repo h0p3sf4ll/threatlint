@@ -60,6 +60,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_BRANCH: ${{ github.base_ref || github.event.repository.default_branch }}
           # off: a called gate, or a proposed fix. Otherwise on, or no-key without the secret.
           FIXING: >-
@@ -99,6 +100,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_BRANCH: ${{ github.base_ref || github.event.repository.default_branch }}
         run: |
           mv tool "$RUNNER_TEMP/security-gate-tool"

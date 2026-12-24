@@ -104,6 +104,11 @@ def pinned(*identifiers, severity="high", **changes):
     return [{"ghsa_id": name, "severity": severity, **changes} for name in identifiers]
 
 
+def affecting(*names):
+    """One advisory in the list of all advisories, for these packages."""
+    return {"vulnerabilities": [{"package": {"name": name.split("@")[0]}} for name in names]}
+
+
 CLEAN = (package(),)
 LOCKFILES = {"web/package-lock.json": ""}
 
@@ -113,7 +118,8 @@ class GitHub:
     Answers by kind and ref. A list of lists of analyses is given out one poll at a time, and a
     dictionary of alerts by ref. Packages are those of the commit under test, and base those of the
     base branch of a pull request. Files are the tracked files of the commit under test, and known is
-    what the advisory database has, by ecosystem and package@version.
+    what the advisory database has, by ecosystem and package@version, spelled exactly like this. By
+    ecosystem alone, it is the list of all advisories, which otherwise names these packages.
     """
 
     def __init__(
@@ -149,8 +155,16 @@ class GitHub:
             return polls.pop(0) if len(polls) > 1 else polls[0]
         if path == "advisories":
             asked = parse_qs(query, strict_parsing=True)
-            kind = f"advisories {asked['ecosystem'][0]} {asked['affects'][0]}"
-            self.answers.setdefault(kind, ())
+            kind = f"advisories {asked['ecosystem'][0]}"
+            if "affects" in asked:
+                names = [f"{kind} {name}" for name in asked["affects"][0].split(",")]
+                answers = [self.answers[name] for name in names if name in self.answers]
+                refused = [answer for answer in answers if isinstance(answer, Exception)]
+                kind += " affects"
+                self.answers[kind] = refused[0] if refused else sum(answers, [])
+            else:
+                names = [name.split(" ")[2] for name in self.answers if name.startswith(f"{kind} ")]
+                self.answers.setdefault(kind, [affecting("other", *names)])
         answer = self.answers[kind]
         assert comparison is (kind == "dependency-graph/compare")
         if comparison and path.endswith(f"/{GATE.FIRST_COMMIT}...{OLD}"):
@@ -298,6 +312,7 @@ def test_given_a_pull_request_when_codeql_used_either_ref_then_the_alerts_of_bot
     "env,reason",
     [
         ({**PULL_REQUEST, "HEAD_REPOSITORY": "other/repo"}, "comes from a fork"),
+        ({**PULL_REQUEST, "PR_AUTHOR": "dependabot[bot]"}, "Dependabot opened this pull request"),
         ({**PUSH, "GITHUB_REF": "refs/heads/feature/x"}, "Open a pull request into main instead"),
     ],
 )
@@ -454,8 +469,39 @@ PINNED_ACTION = f"steps:\n  - uses: some/action/sub@{HEAD} # v1.2.3\n"
             ],
             0,
         ),
+        # GitHub finds a name only in its own spelling, and has some packages in two.
+        ({REQUIREMENTS: "jinja2==3.1.5\n"}, {"pip Jinja2@3.1.5": pinned(ADVISORY)}, [], 1),
+        ({REQUIREMENTS: "a_b.c==1.0\n"}, {"pip A-b-C@1.0": pinned(ADVISORY)}, [], 1),
+        (
+            {REQUIREMENTS: "PILLOW==1.0\n"},
+            {"pip Pillow@1.0": pinned(ADVISORY), "pip pillow@1.0": pinned(OTHER)},
+            [],
+            2,
+        ),
+        (
+            {WORKFLOW: PINNED_ACTION.replace("some", "SOME")},
+            {"actions Some/Action@1.2.3": pinned(ADVISORY)},
+            [],
+            1,
+        ),
+        (
+            {WORKFLOW: "uses: some/action@v1"},
+            {"actions Some/Action": pinned(ADVISORY)},
+            [],
+            1,
+        ),
+        # Two repositories, not two spellings of one.
+        (
+            {WORKFLOW: "uses: some/my_action@v1.2.3"},
+            {"actions some/my-action@1.2.3": pinned(ADVISORY)},
+            [],
+            0,
+        ),
     ],
-    ids=["action", "python", "two-files", "other-version", "low", "withdrawn", "dismissed"],
+    ids=[
+        *("action", "python", "two-files", "other-version", "low", "withdrawn", "dismissed"),
+        *("case", "separators", "two-spellings", "action-case", "no-version", "other-action"),
+    ],
 )
 def test_given_an_exact_version_in_a_file_when_judged_then_the_advisory_database_is_asked(
     files, known, alerts, blocking
@@ -639,6 +685,15 @@ PINNED = "actions some/action@1.2.3"
                 (REFUSED, "gave no answer"),
                 (pinned("x](y)"), "no identifier"),
                 (pinned(None), "no identifier"),
+            )
+        ),
+        # Without the names in all advisories, another spelling of this one could hide its own.
+        *(
+            (ready(files={WORKFLOW: PINNED_ACTION}, known={"actions": answer}), reason, PUSH)
+            for answer, reason in (
+                (REFUSED, "gave no answer"),
+                ([], "lists no advisories for actions"),
+                ([{"vulnerabilities": None}], "not a list of records"),
             )
         ),
         *(

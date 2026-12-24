@@ -22,8 +22,9 @@ An empty list of Dependabot alerts proves nothing: GitHub can know an advisory a
 the gate also reads the advisories that GitHub lists for the packages of the commit, on a pull
 request of its merge commit. GitHub leaves files out of that list without a word, so every lockfile
 has to be in it, and the actions and the exactly pinned Python packages are looked up one by one in
-GitHub's advisory database. Each advisory blocks unless a person dismissed its Dependabot alert. An
-open alert blocks too, except on a pull request whose merge commit no longer has what it is about.
+GitHub's advisory database, under every spelling that it has of their names. Each advisory blocks
+unless a person dismissed its Dependabot alert. An open alert blocks too, except on a pull request
+whose merge commit no longer has what it is about.
 
 Anyone can read the log, the summary, the annotations and the outputs of a run, and GitHub shows an
 open alert only to people with write access. So what is printed here holds counts by severity and
@@ -54,9 +55,13 @@ BLOCKING = ("critical", "high", "medium")
 # For a rule without a security severity: the severity of the rule itself.
 RULE_SEVERITY = {"error": "high", "warning": "medium", "note": "low"}
 CLOSED = ("dismissed", "fixed")
+# How GitHub writes the author of a pull request that Dependabot opened. No person can have this name.
+DEPENDABOT = "dependabot[bot]"
 
 WAIT_SECONDS = 45 * 60
 POLL_SECONDS = 30
+# For every page of an answer: the Python advisories were 72 pages in December 2026 and took a minute.
+ANSWER_SECONDS = 5 * 60
 ATTEMPTS = 3
 # The newest commit may lack a category: its upload is late, or that language failed. With one commit
 # to compare with, the next one would then pass without that language.
@@ -203,7 +208,9 @@ def github(endpoint, *, pages=False, comparison=False, run=subprocess.run, sleep
     for attempt in range(1, ATTEMPTS + 1):
         status = ""
         try:
-            result = run(args, capture_output=True, text=True, encoding="utf-8", timeout=120)
+            result = run(
+                args, capture_output=True, text=True, encoding="utf-8", timeout=ANSWER_SECONDS
+            )
         except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
             result = None
         if result is not None and result.returncode == 0:
@@ -267,6 +274,12 @@ def target(env):
         raise NotEvaluated(
             "This pull request comes from a fork, and GitHub runs no CodeQL analysis for it. A "
             "maintainer who has read the change can push it to a branch of this repository and "
+            "open a pull request from there."
+        )
+    if env.get("PR_AUTHOR") == DEPENDABOT:
+        raise NotEvaluated(
+            "Dependabot opened this pull request, and GitHub runs no CodeQL analysis for it. A "
+            "maintainer who has read the change can push it to a new branch of this repository and "
             "open a pull request from there."
         )
     number = int(env["PR_NUMBER"])
@@ -402,9 +415,14 @@ def dependency(level, tool, url=None):
     return {"severity": level if level in RANK else "medium", "tool": tool, "url": url}
 
 
+def one_spelling(package, ecosystem="pip"):
+    """The same package can be written Pillow and pillow, or a_b and a-b."""
+    # For actions, a_b and a-b are two repositories.
+    return package.lower() if ecosystem == "actions" else re.sub(r"[-_.]+", "-", package.lower())
+
+
 def advisory_key(manifest, package, identifier):
-    # The same package can be written Pillow and pillow, or a_b and a-b.
-    return manifest, re.sub(r"[-_.]+", "-", package.lower()), identifier
+    return manifest, one_spelling(package), identifier
 
 
 def ordered(version):
@@ -511,12 +529,29 @@ def pins(files):
     return found
 
 
+def spellings(api, ecosystem):
+    """The names that GitHub's advisories have for each package, by their one spelling."""
+    names = {}
+    for advisory in api(f"advisories?ecosystem={ecosystem}&per_page=100", pages=True):
+        for affected in listed(advisory.get("vulnerabilities"), "the packages of an advisory"):
+            name = text(field(affected, "package", "name"))
+            names.setdefault(one_spelling(name, ecosystem), set()).add(name)
+    if not names:
+        raise NotEvaluated(f"GitHub lists no advisories for {ecosystem}.")
+    return names
+
+
 def add_pinned(api, files, found):
     """Add what GitHub's advisory database has on the versions that the files of a commit name."""
+    spelled = {}
     for (ecosystem, package, version), paths in sorted(pins(files).items()):
+        if ecosystem not in spelled:
+            spelled[ecosystem] = spellings(api, ecosystem)
+        # GitHub looks a name up letter for letter, and its advisories have both Pillow and pillow.
+        names = {package, *spelled[ecosystem].get(one_spelling(package, ecosystem), ())}
         # Without a version, GitHub answers with every advisory of the package.
-        affects = quote(f"{package}@{version}" if version else package, safe="")
-        query = f"ecosystem={ecosystem}&affects={affects}&per_page=100"
+        affects = ",".join(f"{name}@{version}" if version else name for name in sorted(names))
+        query = f"ecosystem={ecosystem}&affects={quote(affects, safe='')}&per_page=100"
         for advisory in api(f"advisories?{query}", pages=True):
             if advisory.get("withdrawn_at"):
                 continue

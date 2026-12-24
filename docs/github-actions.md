@@ -75,7 +75,8 @@ until the gate has passed for its commit. A copy of the repository skips it. The
 reviews keep [their own gate settings](#warn-vs-fail).
 
 A failed check stops a merge only when a branch rule for `main` requires it. Require
-**Security gate** and **Semgrep source scan** there.
+**Security gate** and **Semgrep source scan** there. Before that, open an ordinary pull request and
+check that its gate gets past CodeQL: without an analysis, no pull request passes.
 
 **What blocks.** An open code scanning or Dependabot alert that is critical, high or medium, and an
 advisory of that severity that GitHub lists for a package of the commit. A code scanning rule
@@ -95,6 +96,10 @@ these exact versions in GitHub's advisory database itself:
 
 Write the exact version of an action next to its commit, as in `# v4.3.0`. With `# v4` or no version,
 every advisory that the action ever had counts.
+
+The spelling of a name does not matter: `jinja2` also finds the advisories of `Jinja2`, and `python_jose`
+those of `python-jose`. For an action, only upper and lower case do not matter. To know the spellings, the
+gate reads the names in all advisories for actions and for Python, which takes about a minute.
 
 Every critical, high or medium advisory blocks, unless a person dismissed the Dependabot alert for the
 same package, file and advisory. A dismissal covers only the versions in the range that the alert
@@ -132,6 +137,14 @@ its results as a public artifact.
   the docs starts none.
 - The pull request comes from a fork. GitHub runs no CodeQL analysis for it: a maintainer who has read
   the change can push it to a branch of the repository.
+- Dependabot opened the pull request. GitHub's default CodeQL setup did not analyze any of its pull
+  requests here, so the gate ends at once. A maintainer who has read the change can push it to a new
+  branch, open a pull request from there and close Dependabot's:
+
+  ```bash
+  git fetch origin
+  git push origin origin/DEPENDABOT_BRANCH:refs/heads/NEW_BRANCH
+  ```
 - Somebody started the gate by hand on a branch other than `main`. Open a pull request instead.
 
 **What is not covered.**
