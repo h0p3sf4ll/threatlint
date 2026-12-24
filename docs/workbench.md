@@ -257,7 +257,7 @@ threatlint setup --seal-secrets          # add --json for a list of the files it
 On Windows a file is as private as the folder it is in. Other accounts cannot open your user profile, where Threatlint keeps its data by default. When `THREATLINT_STATE_DIR` or `THREATLINT_HOME` names a folder elsewhere, such as `D:\threatlint`:
 
 - **A folder that the Workbench makes** is closed to every account but yours, SYSTEM and Administrators. When it cannot be closed, the Workbench names it at once. If another program changes the folder before it is closed, the Workbench shows an error and saves nothing there.
-- **A folder that was there before** keeps its permissions, because you may share it on purpose. Folders directly on a drive are usually open to every account on the computer, which can then read your reports, sessions, and saved connections with their `secrets.key`. `npm start` names such a folder each time it starts.
+- **A folder that was there before** keeps its permissions, because you may share it on purpose. Folders directly on a drive are usually open to every account on the computer, which can then read your reports, sessions, and saved connections with their `secrets.key`. `npm start` names such a folder each time it starts. It also names a folder that another account owns, or that lies in one which other accounts may rename, because they could open or replace it later.
 - **The launch secret of `npm start`** is never written there. It is in `%USERPROFILE%\.threatlint\launch`, in a folder that `npm start` names.
 
 To close a folder that only Threatlint uses, stop Threatlint and run this in PowerShell with your folder's path. Never run it on a whole drive or on a folder with other data in it:
@@ -266,7 +266,13 @@ To close a folder that only Threatlint uses, stop Threatlint and run this in Pow
 icacls "D:\threatlint" /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 ```
 
-If `npm start` still names the folder, somebody was given access to it by name: remove them under **Properties → Security**. A disk without permissions, such as a USB drive with FAT or exFAT, cannot be closed, so use a folder in your profile instead. The Workbench does not change the permissions of a folder on a network drive, because the server may know you by another account: whoever manages the server can close it, or use a folder in your profile.
+If `npm start` still names the folder, one of these is the reason:
+
+- **Somebody was given access to it by name.** Remove them under **Properties → Security**.
+- **Another account owns it**, as **Properties → Security → Advanced** shows. That account can open it again at any time, so use a new folder that the Workbench makes.
+- **It lies in another folder outside your profile**, such as `D:\tools\threatlint`: other accounts may be able to rename `D:\tools`. Use a folder directly on the drive, or one in your profile.
+
+A disk without permissions, such as a USB drive with FAT or exFAT, cannot be closed, so use a folder in your profile instead. The Workbench does not change the permissions of a folder on a network drive, because the server may know you by another account: whoever manages the server can close it, or use a folder in your profile.
 
 ## Get help
 

@@ -10,7 +10,8 @@
  * - makePrivateFolder(): a folder that Threatlint makes there itself is closed to other accounts, or
  *   the user is told at once: a disk without permissions or a network drive.
  * - sayOpenFolders(): one that was there before keeps its access list, since the user may share it on
- *   purpose or keep other things in it, and the user is told.
+ *   purpose or keep other things in it, and the user is told. Its owner and the folders above it count
+ *   too: an owner can always open a folder again, and who may rename a folder can put another there.
  *
  * Elsewhere than on Windows the modes do all of this. git-shadow.cjs has the calls that read and write
  * an access list; it loads only for a folder outside the profile, so a usual start runs no program.
@@ -22,6 +23,20 @@ const path = require('node:path');
 
 /** The rights to read a file or list a folder: FILE_READ_DATA and the generic read. */
 const READ_RIGHTS = 0x1 | 0x80000000;
+
+/** The rights to rename or delete a folder: DELETE on it, or FILE_DELETE_CHILD on the one above. */
+const DELETE_RIGHT = 0x10000;
+const DELETE_CHILD_RIGHT = 0x40;
+/** The rights to give oneself any other: WRITE_DAC, WRITE_OWNER and the generic all. */
+const TAKE_RIGHTS = 0x40000 | 0x80000 | 0x10000000;
+
+/** TrustedInstaller, which owns the root of the system drive. */
+const TRUSTED_INSTALLER = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464';
+/** Who may own a folder besides the user: SYSTEM, Administrators and TrustedInstaller. */
+const SYSTEM_OWNERS = ['SY', 'BA', TRUSTED_INSTALLER];
+
+/** What git-shadow.cjs readSecurity() gives for a folder: its owner, its group and its access list. */
+const SECURITY = /^O:(S-[\d-]+|[A-Z]{2})(?:G:(?:S-[\d-]+|[A-Z]{2}))?(D:.*)$/;
 
 /** The folders that sayOpenFolders() has named. */
 const named = new Set();
@@ -135,15 +150,35 @@ function makePrivateFolder(folder) {
   if (outside) sayOpenFolders([folder]);
 }
 
-/** Whether nobody but the user, SYSTEM and Administrators may read or change what is in folder. */
-function isClosed(folder, user) {
-  const { privateDacl, readAccessListInto, WRITE_RIGHTS } = require('./git-shadow.cjs');
-  try {
-    const list = readAccessListInto(folder, launchFolder());
-    return privateDacl(list, user, WRITE_RIGHTS | READ_RIGHTS);
-  } catch {
-    return false;
-  }
+/** folder and the folders above it, up to the root of its drive. */
+function chainOf(folder) {
+  const above = path.dirname(folder);
+  return above === folder ? [folder] : [folder, ...chainOf(above)];
+}
+
+/** An access list without the entries that only new files and folders inherit, and TrustedInstaller's. */
+function entriesOnFolder(list) {
+  return list.replace(/\([^()]*\)/g, entry => {
+    const [, flags, , , , sid] = entry.slice(1, -1).split(';');
+    return /^(?:..)*IO/.test(flags) || sid === TRUSTED_INSTALLER ? '' : entry;
+  });
+}
+
+/**
+ * Whether nobody but the user, SYSTEM and Administrators may read or change what is in folder, or put
+ * another folder in its place. `security` has what readSecurity() gives for each folder of its chain.
+ */
+function isClosed(folder, user, security) {
+  const { privateDacl, WRITE_RIGHTS } = require('./git-shadow.cjs');
+  return chainOf(folder).every(at => {
+    const [, owner, list] = SECURITY.exec(security.get(at)) ?? [];
+    const isOwn = owner === user || (owner === 'LA' && String(user).endsWith('-500'));
+    if (!owner || (!isOwn && !SYSTEM_OWNERS.includes(owner))) return false;
+    if (at === folder) return privateDacl(list, user, WRITE_RIGHTS | READ_RIGHTS);
+    // Nobody can rename the root of a drive, and Windows lets every account "delete" that of a data drive.
+    const rename = path.dirname(at) === at ? 0 : DELETE_RIGHT;
+    return privateDacl(entriesOnFolder(list), user, DELETE_CHILD_RIGHT | TAKE_RIGHTS | rename);
+  });
 }
 
 /**
@@ -153,17 +188,16 @@ function isClosed(folder, user) {
  */
 function sayOpenFolders(folders, { say = line => console.error(line) } = {}) {
   if (process.platform !== 'win32') return;
-  const outside = folders.filter(folder => folder && fs.existsSync(folder) && !isInProfile(folder));
+  const there = folders.filter(folder => folder && fs.existsSync(folder) && !isInProfile(folder));
+  const outside = [...new Set(there.map(realOf))].filter(folder => !named.has(folder));
   if (!outside.length) return;
-  try {
-    // An access list is read through a file, which no other account may be able to change.
-    if (isInProfile(launchFolder())) fs.mkdirSync(launchFolder(), { recursive: true });
-  } catch {
-    /* Then no list can be read, and each folder counts as open. */
-  }
-  const user = require('./git-shadow.cjs').currentUserSid();
-  for (const folder of new Set(outside.map(realOf))) {
-    if (named.has(folder) || isClosed(folder, user)) continue;
+  const { currentUserSid, readSecurity } = require('./git-shadow.cjs');
+  const user = currentUserSid();
+  const chain = [...new Set(outside.flatMap(chainOf))];
+  const read = readSecurity(chain);
+  const security = new Map(chain.map((folder, index) => [folder, read[index]]));
+  for (const folder of outside) {
+    if (isClosed(folder, user, security)) continue;
     named.add(folder);
     say(
       `Threatlint Workbench: other accounts may be able to open ${folder}, where Threatlint keeps your reports or saved connections. Close it to them, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`,

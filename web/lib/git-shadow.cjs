@@ -1606,34 +1606,60 @@ const WHOAMI_ARGS = ['/user', '/fo', 'csv', '/nh'];
 const WHOAMI_USER = /^"[^"\r\n]*","(S-1-[0-9]+(?:-[0-9]+)+)"\s*$/;
 
 /**
- * On Windows the process's own user SID, read with whoami (Node has no call for it) started by its
- * absolute path under SystemRoot (a bare name could find another whoami on PATH, Git's for one),
- * closed input, a time limit; null when it cannot be read. The test guard allows exactly this call
- * (web/tests/helpers/no-child-process.cjs).
+ * What a program of Windows prints: started by its absolute path under SystemRoot's System32 (a bare
+ * name could find another whoami on PATH, Git's for one) with little more than the variables of
+ * extra, closed input, a time limit. Throws when it cannot start or fails.
+ */
+function systemProgramOutput(program, args, extra = {}) {
+  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+  if (!root || !/^[A-Za-z]:[\\/]/.test(root)) throw new Error('SystemRoot is not a folder');
+  const { withProgramSearch } = require('./program-search.cjs');
+  const env = { ...extra };
+  for (const key of ['SystemRoot', 'SYSTEMROOT', 'WINDIR'])
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  return require('node:child_process').execFileSync(path.join(root, 'System32', program), args, {
+    env: withProgramSearch(env),
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: GIT_TIMEOUT_MS,
+    windowsHide: true,
+    encoding: 'latin1',
+  });
+}
+
+/**
+ * On Windows the process's own user SID, read with whoami (Node has no call for it); null when it
+ * cannot be read. The test guard allows exactly this call (web/tests/helpers/no-child-process.cjs).
  */
 function currentUserSid() {
-  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
-  if (!root || !/^[A-Za-z]:[\\/]/.test(root)) return null;
   try {
-    const { withProgramSearch } = require('./program-search.cjs');
-    const env = {};
-    for (const key of ['SystemRoot', 'SYSTEMROOT', 'WINDIR'])
-      if (process.env[key] !== undefined) env[key] = process.env[key];
-    const printed = require('node:child_process').execFileSync(
-      path.join(root, 'System32', 'whoami.exe'),
-      WHOAMI_ARGS,
-      {
-        env: withProgramSearch(env),
-        stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: GIT_TIMEOUT_MS,
-        windowsHide: true,
-        encoding: 'latin1',
-      },
-    );
-    const match = WHOAMI_USER.exec(printed.trim());
+    const match = WHOAMI_USER.exec(systemProgramOutput('whoami.exe', WHOAMI_ARGS).trim());
     return match ? match[1] : null;
   } catch {
     return null;
+  }
+}
+
+// Prints one line for each folder in THREATLINT_FOLDERS, empty when it cannot be read. The names are
+// never part of the command. Get-Acl reads a link itself, not the folder it leads to (measured).
+const READ_SECURITY =
+  "$env:THREATLINT_FOLDERS -split '\\|' | ForEach-Object { try { (Get-Acl -LiteralPath $_ -ErrorAction Stop).Sddl } catch { '' } }";
+
+/**
+ * On Windows the owner and the access list of each folder (absolute paths), as SDDL
+ * (O:<owner>G:<group>D:<list>), '' for one that cannot be read. One start of Windows PowerShell reads
+ * them all, about 0.3 s: icacls does not tell the owner. For private-folder.cjs; the builder has no
+ * need of it. No test may start it, so each answers for it.
+ */
+function readSecurity(folders) {
+  try {
+    const lines = systemProgramOutput(
+      path.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', READ_SECURITY],
+      { THREATLINT_FOLDERS: folders.join('|') },
+    ).split(/\r?\n/);
+    return folders.map((_, index) => lines[index] ?? '');
+  } catch {
+    return folders.map(() => '');
   }
 }
 
@@ -1973,6 +1999,7 @@ module.exports = {
   PRIVATE_FOLDER,
   currentUserSid,
   readAccessListInto,
+  readSecurity,
   inside,
   indexNameRefused,
   parseListing,

@@ -4,8 +4,8 @@
  * Which folders keep the Workbench's files from other accounts on Windows (lib/private-folder.cjs, and
  * the VS Code extension's copy of one rule, ide/vscode/launch-folder.js). Each test has a made-up
  * profile in the run's temporary folder and a folder beside it, as if on another disk. The Windows rows
- * start the real icacls and whoami, on those folders only. tooling-misc-invariants.test.cjs has the
- * whole way from npm start to the extension.
+ * start the real icacls and whoami, on those folders only; the tests answer for the PowerShell that reads
+ * who owns a folder. tooling-misc-invariants.test.cjs has the whole way from npm start to the extension.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,20 +14,47 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { profileEnvironment, withEnvironment, temporaryDirectory } = require('./helpers/fs-env.cjs');
 const { sayOpenFolders, secretFolder } = require('../lib/private-folder.cjs');
+const gitShadow = require('../lib/git-shadow.cjs');
 const extension = require('../../ide/vscode/launch-folder.js');
 
 const ON_WINDOWS = {
   skip: process.platform !== 'win32' && 'Windows only: elsewhere the file modes keep others out',
 };
 
-/** { profile, disk }: the profile of this process until the test ends, and a folder outside it. */
+const ANOTHER_ACCOUNT = 'S-1-5-21-1-2-3-1002';
+const TRUSTED_INSTALLER = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464';
+
+/** The user of this process, read once. */
+let readSid;
+const userSid = () => (readSid ??= gitShadow.currentUserSid());
+
+/**
+ * { profile, disk, security }: the profile of this process until the test ends, a folder outside it, and
+ * what PowerShell says of a folder (owner and access list) where a test sets it. It says of the others
+ * that the user owns them, with the list icacls reads, and that those above disk are the system's.
+ */
 function computer(t) {
   const root = fs.realpathSync.native(temporaryDirectory(t, 'threatlint-private-folder-'));
   const profile = path.join(root, 'profile');
   const disk = path.join(root, 'disk');
   for (const folder of [profile, disk]) fs.mkdirSync(folder);
   withEnvironment(t, profileEnvironment(profile));
-  return { profile, disk };
+  const security = new Map();
+  const { protectFolder, readAccessListInto } = gitShadow;
+  // The temporary folder of some computers lets other accounts in, and disk would inherit that.
+  if (process.platform === 'win32') protectFolder(disk);
+  const say = folder =>
+    security.get(folder) ??
+    (folder.startsWith(disk)
+      ? `O:${userSid()}G:BA${readAccessListInto(folder, root)}`
+      : 'O:SYG:SYD:P(A;OICI;FA;;;SY)');
+  const start = childProcess.execFileSync;
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) =>
+    path.basename(file) === 'powershell.exe'
+      ? options.env.THREATLINT_FOLDERS.split('|').map(say).join('\r\n')
+      : start(file, args, options),
+  );
+  return { profile, disk, security };
 }
 
 /** A folder that was there before Threatlint, which every local account may read. */
@@ -120,11 +147,119 @@ describe('Feature: a data folder outside the Windows profile is closed to other 
     t => {
       const { disk } = computer(t);
       const shared = sharedFolder(disk, 'shared');
-      const { readAccessListInto } = require('../lib/git-shadow.cjs');
-      const before = readAccessListInto(shared, disk);
+      const before = gitShadow.readAccessListInto(shared, disk);
       makers['the session history'](shared).save();
       assert.deepEqual(openOnes([shared]), [shared]);
-      assert.equal(readAccessListInto(shared, disk), before);
+      assert.equal(gitShadow.readAccessListInto(shared, disk), before);
+    },
+  );
+
+  // What Windows says of a folder that was there before, and of the ones around it. `mine` is a list for
+  // the user and SYSTEM alone, and `drive` the root of a data drive as Windows formats it.
+  const mine = user => `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;${user})`;
+  const drive =
+    'O:BAG:SYD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1301bf;;;AU)(A;OICIIO;SDGXGWGR;;;AU)(A;OICI;0x1200a9;;;BU)';
+  const system = `O:${TRUSTED_INSTALLER}G:SYD:P(A;;FA;;;${TRUSTED_INSTALLER})(A;OICIIO;GA;;;CO)`;
+  const FOUND = [
+    [
+      'the user owns, on a data drive',
+      { folder: user => `O:${user}${mine(user)}`, root: drive },
+      false,
+    ],
+    [
+      'Administrators own, on the system drive',
+      { folder: user => `O:BAG:BA${mine(user)}`, root: system },
+      false,
+    ],
+    [
+      'the user owns, by its owner rights',
+      { folder: user => `O:${user}G:BAD:P(A;OICI;FA;;;OW)` },
+      false,
+    ],
+    ['another account owns', { folder: user => `O:${ANOTHER_ACCOUNT}G:BA${mine(user)}` }, true],
+    [
+      'another account owns, open to its owner',
+      { folder: () => `O:${ANOTHER_ACCOUNT}G:BAD:P(A;OICI;FA;;;OW)` },
+      true,
+    ],
+    [
+      'the user owns, in a folder that others may rename',
+      { above: () => 'O:BAG:BAD:AI(A;OICIID;0x1301bf;;;AU)' },
+      true,
+    ],
+    [
+      'the user owns, in a folder whose entries others may delete',
+      { above: () => 'O:BAG:BAD:P(A;;DT;;;BU)' },
+      true,
+    ],
+    [
+      'the user owns, in a folder that another account owns',
+      { above: user => `O:${ANOTHER_ACCOUNT}G:BA${mine(user)}` },
+      true,
+    ],
+    ['nobody can say who owns', { folder: () => '' }, true],
+  ];
+  for (const [whose, says, open] of FOUND)
+    it(
+      `Scenario: Given a data folder that only the user may read and that ${whose}, when the Workbench starts, then the user is ${open ? 'told' : 'told nothing'}`,
+      ON_WINDOWS,
+      t => {
+        const { disk, security } = computer(t);
+        const folder = path.join(disk, 'data');
+        fs.mkdirSync(folder);
+        const user = userSid();
+        gitShadow.protectFolder(folder, user);
+        if (says.folder) security.set(folder, says.folder(user));
+        if (says.above) security.set(disk, says.above(user));
+        if (says.root) security.set(path.parse(disk).root, says.root);
+        assert.deepEqual(openOnes([folder]), open ? [folder] : []);
+      },
+    );
+
+  it(
+    'Scenario: Given another account that makes the data folder just before Threatlint does, when Threatlint keeps data there, then the user is told at once',
+    ON_WINDOWS,
+    t => {
+      const { disk, security } = computer(t);
+      const folder = path.join(disk, 'data');
+      const lines = consoleLines(t);
+      const make = fs.mkdirSync;
+      t.mock.method(fs, 'mkdirSync', (made, ...rest) => {
+        if (made === folder && !fs.existsSync(folder)) {
+          make(folder);
+          const user = userSid();
+          gitShadow.protectFolder(folder, user);
+          security.set(folder, `O:${ANOTHER_ACCOUNT}G:BA${mine(user)}`);
+        }
+        return make(made, ...rest);
+      });
+      makers['the session history'](folder);
+      assert.deepEqual(lines, [openFolder(folder)]);
+    },
+  );
+
+  it(
+    'Scenario: Given folders to look at, when their owners are read, then the PowerShell of Windows runs once with a fixed command that has no folder name in it, and no answer leaves each one unknown',
+    ON_WINDOWS,
+    t => {
+      const folders = ["D:\\it's $(here)", 'D:\\'];
+      let answer = () => 'O:BAD:P\r\n\r\n';
+      const start = t.mock.method(childProcess, 'execFileSync', () => answer());
+      assert.deepEqual(gitShadow.readSecurity(folders), ['O:BAD:P', '']);
+      const [[file, args, options], ...more] = start.mock.calls.map(call => call.arguments);
+      assert.deepEqual(more, []);
+      const system = path.join(process.env.SystemRoot, 'System32');
+      assert.equal(file, path.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+      assert.deepEqual(args, [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "$env:THREATLINT_FOLDERS -split '\\|' | ForEach-Object { try { (Get-Acl -LiteralPath $_ -ErrorAction Stop).Sddl } catch { '' } }",
+      ]);
+      assert.equal(options.env.THREATLINT_FOLDERS, folders.join('|'));
+      answer = () => assert.fail('it cannot start');
+      assert.deepEqual(gitShadow.readSecurity(folders), ['', '']);
     },
   );
 
@@ -147,8 +282,7 @@ describe('Feature: a data folder outside the Windows profile is closed to other 
       t => {
         const { disk } = computer(t);
         const users = sharedFolder(disk, 'users');
-        const { readAccessListInto } = require('../lib/git-shadow.cjs');
-        const before = readAccessListInto(users, disk);
+        const before = gitShadow.readAccessListInto(users, disk);
         const folder = path.join(disk, 'data');
         withEnvironment(t, { THREATLINT_HOME: folder });
         const start = childProcess.execFileSync;
@@ -163,7 +297,7 @@ describe('Feature: a data folder outside the Windows profile is closed to other 
         assert.throws(makers['the secrets key'], {
           message: `Another program changed ${folder} while Threatlint was making it, so Threatlint saved nothing there. Check that folder and delete it, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`,
         });
-        assert.equal(readAccessListInto(users, disk), before);
+        assert.equal(gitShadow.readAccessListInto(users, disk), before);
         assert.deepEqual(fs.readdirSync(users), []);
       },
     );
@@ -184,10 +318,12 @@ describe('Feature: a data folder outside the Windows profile is closed to other 
       });
       makers['the session history'](folder);
       assert.deepEqual(lines, [openFolder(folder)]);
-      const { readAccessListInto } = require('../lib/git-shadow.cjs');
       const other = path.join(shared, 'other');
       fs.mkdirSync(other);
-      assert.equal(readAccessListInto(folder, disk), readAccessListInto(other, disk));
+      assert.equal(
+        gitShadow.readAccessListInto(folder, disk),
+        gitShadow.readAccessListInto(other, disk),
+      );
     },
   );
 

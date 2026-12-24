@@ -887,6 +887,10 @@ describe('Feature: the VS Code Workbench command opens npm start through a one-t
     async t => {
       const profile = temporary(t);
       const said = t.mock.method(console, 'log', () => {});
+      // The system owns every folder: the real answer takes PowerShell (private-folder.test.cjs).
+      t.mock.method(require('../lib/git-shadow.cjs'), 'readSecurity', folders =>
+        folders.map(() => 'O:SYG:SYD:P(A;OICI;FA;;;SY)'),
+      );
       const harness = await startWorkbench(t, { env: profileEnvironment(profile) });
       harness.workbench.enableLaunchTokens();
       const launch = path.join(profile, '.threatlint', 'launch');
