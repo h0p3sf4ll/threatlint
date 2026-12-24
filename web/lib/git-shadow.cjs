@@ -1644,6 +1644,37 @@ function currentUserSid() {
 const READ_SECURITY =
   "$env:THREATLINT_FOLDERS -split '\\|' | ForEach-Object { try { (Get-Acl -LiteralPath $_ -ErrorAction Stop).Sddl } catch { '' } }";
 
+/** Starts Windows PowerShell with one of the fixed commands here; see systemProgramOutput. */
+const powerShellOutput = (command, variables) =>
+  systemProgramOutput(
+    path.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+    variables,
+  );
+
+// Makes THREATLINT_FOLDER with the list in THREATLINT_LIST, both given to Windows in one call: a watcher
+// of the folder above sees no later change of the list (measured). One that is there stays as it is.
+const MAKE_FOLDER =
+  "$ErrorActionPreference = 'Stop'; $list = New-Object System.Security.AccessControl.DirectorySecurity; $list.SetSecurityDescriptorSddlForm($env:THREATLINT_LIST); [void][System.IO.Directory]::CreateDirectory($env:THREATLINT_FOLDER, $list)";
+
+/**
+ * On Windows makes folder (an absolute path) for user (a SID), SYSTEM and Administrators alone, the list
+ * of protectFolder with user. It has that list from the start, so no other account can open it first and
+ * keep it open; mkdir and icacls leave a moment for that. Whether PowerShell could do it. For
+ * private-folder.cjs, as readSecurity: no test may start it.
+ */
+function makeUserFolder(folder, user) {
+  try {
+    powerShellOutput(MAKE_FOLDER, {
+      THREATLINT_FOLDER: folder,
+      THREATLINT_LIST: `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${user})`,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * On Windows the owner and the access list of each folder (absolute paths), as SDDL
  * (O:<owner>G:<group>D:<list>), '' for one that cannot be read. One start of Windows PowerShell reads
@@ -1652,11 +1683,8 @@ const READ_SECURITY =
  */
 function readSecurity(folders) {
   try {
-    const lines = systemProgramOutput(
-      path.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', READ_SECURITY],
-      { THREATLINT_FOLDERS: folders.join('|') },
-    ).split(/\r?\n/);
+    const variables = { THREATLINT_FOLDERS: folders.join('|') };
+    const lines = powerShellOutput(READ_SECURITY, variables).split(/\r?\n/);
     return folders.map((_, index) => lines[index] ?? '');
   } catch {
     return folders.map(() => '');
@@ -1979,6 +2007,7 @@ module.exports = {
   KEPT_GENERATIONS,
   LOG_TAIL,
   classify,
+  makeUserFolder,
   parseAllowed,
   readSettings,
   formatProblem,

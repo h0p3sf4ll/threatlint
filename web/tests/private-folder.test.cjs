@@ -4,8 +4,8 @@
  * Which folders keep the Workbench's files from other accounts on Windows (lib/private-folder.cjs, and
  * the VS Code extension's copy of one rule, ide/vscode/launch-folder.js). Each test has a made-up
  * profile in the run's temporary folder and a folder beside it, as if on another disk. The Windows rows
- * start the real icacls and whoami, on those folders only; the tests answer for the PowerShell that reads
- * who owns a folder. tooling-misc-invariants.test.cjs has the whole way from npm start to the extension.
+ * start the real icacls and whoami, on those folders only; the tests answer for the PowerShell that makes
+ * a folder with its access list and reads who owns one. tooling-misc-invariants.test.cjs has the whole way from npm start to the extension.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -29,11 +29,13 @@ let readSid;
 const userSid = () => (readSid ??= gitShadow.currentUserSid());
 
 /**
- * { profile, disk, security }: the profile of this process until the test ends, a folder outside it, and
- * what PowerShell says of a folder (owner and access list) where a test sets it. It says of the others
- * that the user owns them, with the list icacls reads, and that those above disk are the system's.
+ * { profile, disk, security, programs }: the profile of this process until the test ends, a folder
+ * outside it, what PowerShell says of a folder (owner and access list) where a test sets it, and the
+ * words of each program that Threatlint started. It says of the other folders that the user owns them,
+ * with the list icacls reads, and that those above disk are the system's. With makes: false it cannot
+ * make a folder.
  */
-function computer(t) {
+function computer(t, { makes = true } = {}) {
   const root = fs.realpathSync.native(temporaryDirectory(t, 'threatlint-private-folder-'));
   const profile = path.join(root, 'profile');
   const disk = path.join(root, 'disk');
@@ -48,13 +50,26 @@ function computer(t) {
     (folder.startsWith(disk)
       ? `O:${userSid()}G:BA${readAccessListInto(folder, root)}`
       : 'O:SYG:SYD:P(A;OICI;FA;;;SY)');
+  const programs = [];
+  let answering = false;
+  const powerShell = ({ THREATLINT_FOLDERS: folders, THREATLINT_FOLDER: folder }) => {
+    if (folders !== undefined) return folders.split('|').map(say).join('\r\n');
+    if (!makes) throw new Error('PowerShell may not make it');
+    if (fs.mkdirSync(folder, { recursive: true }) !== undefined) protectFolder(folder, userSid());
+    return '';
+  };
   const start = childProcess.execFileSync;
-  t.mock.method(childProcess, 'execFileSync', (file, args, options) =>
-    path.basename(file) === 'powershell.exe'
-      ? options.env.THREATLINT_FOLDERS.split('|').map(say).join('\r\n')
-      : start(file, args, options),
-  );
-  return { profile, disk, security };
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    if (!answering) programs.push([path.basename(file), ...args]);
+    if (path.basename(file) !== 'powershell.exe') return start(file, args, options);
+    answering = true;
+    try {
+      return powerShell(options.env);
+    } finally {
+      answering = false;
+    }
+  });
+  return { profile, disk, security, programs };
 }
 
 /** A folder that was there before Threatlint, which every local account may read. */
@@ -238,30 +253,76 @@ describe('Feature: a data folder outside the Windows profile is closed to other 
     },
   );
 
-  it(
-    'Scenario: Given folders to look at, when their owners are read, then the PowerShell of Windows runs once with a fixed command that has no folder name in it, and no answer leaves each one unknown',
-    ON_WINDOWS,
-    t => {
-      const folders = ["D:\\it's $(here)", 'D:\\'];
-      let answer = () => 'O:BAD:P\r\n\r\n';
-      const start = t.mock.method(childProcess, 'execFileSync', () => answer());
-      assert.deepEqual(gitShadow.readSecurity(folders), ['O:BAD:P', '']);
-      const [[file, args, options], ...more] = start.mock.calls.map(call => call.arguments);
-      assert.deepEqual(more, []);
-      const system = path.join(process.env.SystemRoot, 'System32');
-      assert.equal(file, path.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
-      assert.deepEqual(args, [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
+  // An account that opened the folder while it was open to it can move it away after it is closed.
+  for (const [how, makes] of [
+    ['with its access list in one step', true],
+    ['only with the list of the one above it', false],
+  ])
+    it(
+      `Scenario: Given no data folder yet, when Windows can make it ${how}, then ${makes ? 'its list is never changed and nothing is said' : 'Threatlint closes it and the user is told at once'}`,
+      ON_WINDOWS,
+      t => {
+        const { disk, programs } = computer(t, { makes });
+        const lines = consoleLines(t);
+        const folder = path.join(disk, 'data');
+        makers['the session history'](folder);
+        assert.deepEqual(lines, makes ? [] : [openFolder(folder)]);
+        const changes = programs.filter(([file, at]) => file === 'icacls' && at === folder);
+        assert.deepEqual(
+          changes.map(([, , word]) => word),
+          makes ? [] : ['/reset', '/inheritance:r'],
+        );
+        const list = gitShadow.readAccessListInto(folder, disk);
+        assert.ok(gitShadow.privateDacl(list, userSid(), 0xffffffff), list);
+      },
+    );
+
+  const FOLDERS = ["D:\\it's $(here)", 'D:\\'];
+  const COMMANDS = [
+    {
+      what: 'the owners of folders are read',
+      run: () => gitShadow.readSecurity(FOLDERS),
+      command:
         "$env:THREATLINT_FOLDERS -split '\\|' | ForEach-Object { try { (Get-Acl -LiteralPath $_ -ErrorAction Stop).Sddl } catch { '' } }",
-      ]);
-      assert.equal(options.env.THREATLINT_FOLDERS, folders.join('|'));
-      answer = () => assert.fail('it cannot start');
-      assert.deepEqual(gitShadow.readSecurity(folders), ['', '']);
+      variables: { THREATLINT_FOLDERS: FOLDERS.join('|') },
+      result: ['O:BAD:P', ''],
+      failed: ['', ''],
     },
-  );
+    {
+      what: 'a folder is made for the user alone',
+      run: () => gitShadow.makeUserFolder(FOLDERS[0], ANOTHER_ACCOUNT),
+      command:
+        "$ErrorActionPreference = 'Stop'; $list = New-Object System.Security.AccessControl.DirectorySecurity; $list.SetSecurityDescriptorSddlForm($env:THREATLINT_LIST); [void][System.IO.Directory]::CreateDirectory($env:THREATLINT_FOLDER, $list)",
+      variables: {
+        THREATLINT_FOLDER: FOLDERS[0],
+        THREATLINT_LIST: `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${ANOTHER_ACCOUNT})`,
+      },
+      result: true,
+      failed: false,
+    },
+  ];
+  for (const { what, run, command, variables, result, failed } of COMMANDS)
+    it(
+      `Scenario: Given a folder with quotes in its name, when ${what}, then the PowerShell of Windows runs once with a fixed command that has no folder name in it, and a failure is noticed`,
+      ON_WINDOWS,
+      t => {
+        let answer = () => 'O:BAD:P\r\n\r\n';
+        const start = t.mock.method(childProcess, 'execFileSync', () => answer());
+        assert.deepEqual(run(), result);
+        const [[file, args, options], ...more] = start.mock.calls.map(call => call.arguments);
+        assert.deepEqual(more, []);
+        const system = path.join(process.env.SystemRoot, 'System32');
+        assert.equal(file, path.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+        const words = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command];
+        assert.deepEqual(args, words);
+        const given = Object.entries(options.env).filter(([name]) =>
+          name.startsWith('THREATLINT_'),
+        );
+        assert.deepEqual(Object.fromEntries(given), variables);
+        answer = () => assert.fail('it cannot start');
+        assert.deepEqual(run(), failed);
+      },
+    );
 
   /** What another account may do to the new folder before it is closed to it. */
   const intruders = {
@@ -277,10 +338,10 @@ describe('Feature: a data folder outside the Windows profile is closed to other 
   };
   for (const [what, intrude] of Object.entries(intruders))
     it(
-      `Scenario: Given a new data folder that is not closed yet, when another account ${what}, then no key is made there, the user is told, and the access list of the user's folder stays`,
+      `Scenario: Given a new data folder that Windows could not make closed, when another account ${what}, then no key is made there, the user is told, and the access list of the user's folder stays`,
       ON_WINDOWS,
       t => {
-        const { disk } = computer(t);
+        const { disk } = computer(t, { makes: false });
         const users = sharedFolder(disk, 'users');
         const before = gitShadow.readAccessListInto(users, disk);
         const folder = path.join(disk, 'data');

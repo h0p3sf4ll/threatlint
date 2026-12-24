@@ -7,8 +7,8 @@
  * D:\threatlint, usually lets every local account read it, and often change it.
  *
  * - secretFolder(): the files that open a running Workbench never go into such a folder.
- * - makePrivateFolder(): a folder that Threatlint makes there itself is closed to other accounts, or
- *   the user is told at once: a disk without permissions or a network drive.
+ * - makePrivateFolder(): a folder that Threatlint makes there itself is closed to other accounts from
+ *   the start, or the user is told at once: a disk without permissions, a network drive, no PowerShell.
  * - sayOpenFolders(): one that was there before keeps its access list, since the user may share it on
  *   purpose or keep other things in it, and the user is told. Its owner and the folders above it count
  *   too: an owner can always open a folder again, and who may rename a folder can put another there.
@@ -38,7 +38,7 @@ const SYSTEM_OWNERS = ['SY', 'BA', TRUSTED_INSTALLER];
 /** What git-shadow.cjs readSecurity() gives for a folder: its owner, its group and its access list. */
 const SECURITY = /^O:(S-[\d-]+|[A-Z]{2})(?:G:(?:S-[\d-]+|[A-Z]{2}))?(D:.*)$/;
 
-/** The folders that sayOpenFolders() has named. */
+/** The folders that sayOpen() has named. */
 const named = new Set();
 
 /** Where folder really is, links resolved, also when it or folders above it do not exist yet. */
@@ -102,28 +102,36 @@ function isStill(file, made) {
 }
 
 /**
- * Closes folder, just made, to every account but SYSTEM, Administrators and the user by name (the owner
- * of what an elevated process makes is Administrators). When that fails, or when this process can then
- * not use the folder, it inherits its parent's list again, as when it was made. Until it is closed,
- * another account may be able to put files in it, or a folder or link of its own in its place: throws then.
+ * Makes sure that this process can use folder, just made, once close() has closed it. When it cannot, or
+ * when close() fails, the folder inherits its parent's list, as any new one.
  */
-function closeFolder(folder, user) {
-  const { protectFolder, resetFolder } = require('./git-shadow.cjs');
-  const made = fs.lstatSync(folder, { bigint: true });
-  let found = [];
+function keepUsable(folder, close = () => {}) {
   try {
-    protectFolder(folder, user);
-    found = fs.readdirSync(folder);
+    close();
     const file = path.join(folder, `check-${crypto.randomBytes(8).toString('hex')}`);
     fs.writeFileSync(file, '', { flag: 'wx' });
     fs.rmSync(file);
   } catch {
     try {
-      resetFolder(folder);
+      require('./git-shadow.cjs').resetFolder(folder);
     } catch {
       /* A disk without access lists. */
     }
   }
+}
+
+/**
+ * Closes folder, just made with its parent's list, to every account but SYSTEM, Administrators and the
+ * user by name (the owner of what an elevated process makes is Administrators). Until it is closed,
+ * another account may be able to put files in it, or a folder or link of its own in its place: throws then.
+ */
+function closeFolder(folder, user) {
+  const made = fs.lstatSync(folder, { bigint: true });
+  let found = [];
+  keepUsable(folder, () => {
+    require('./git-shadow.cjs').protectFolder(folder, user);
+    found = fs.readdirSync(folder);
+  });
   if (found.length || !isStill(folder, made))
     throw new Error(
       `Another program changed ${folder} while Threatlint was making it, so Threatlint saved nothing there. Check that folder and delete it, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`,
@@ -132,22 +140,29 @@ function closeFolder(folder, user) {
 
 /**
  * Makes folder, and those above it that are missing, for the user alone; one that is there stays as it
- * is. On Windows, outside the profile, the topmost new one is made and closed first, and the others
- * inherit its list. One on a network drive is left as it is, because its server may know the user by
- * another SID. The user is told at once of a new folder that is not closed.
+ * is. On Windows, outside the profile, the topmost new one is made first, closed from the start, and the
+ * others inherit its list. One on a network drive is left as it is, because its server may know the user
+ * by another SID. The user is told at once of a new folder that is not closed, and of one that could only
+ * be closed after it was made: who opened it before that can still move it away and put another there.
  */
 function makePrivateFolder(folder) {
   const top = process.platform === 'win32' ? topmostMissing(path.resolve(folder)) : null;
   const outside = top !== null && !isInProfile(top);
-  if (outside) {
-    const onNetwork = realOf(top).startsWith('\\\\');
-    // Read first: it takes a program, and the new folder is open until it is closed.
-    const user = onNetwork ? null : require('./git-shadow.cjs').currentUserSid();
+  let wasOpen = false;
+  if (outside && !realOf(top).startsWith('\\\\')) {
+    const { currentUserSid, makeUserFolder } = require('./git-shadow.cjs');
+    // Read first: it takes a program, and a folder that mkdirSync makes is open until it is closed.
+    const user = currentUserSid();
+    if (user && makeUserFolder(top, user)) keepUsable(top);
     // mkdirSync gives undefined when another process has made it meanwhile.
-    if (fs.mkdirSync(top, { recursive: true }) !== undefined && user) closeFolder(top, user);
+    else if (fs.mkdirSync(top, { recursive: true }) !== undefined && user) {
+      closeFolder(top, user);
+      wasOpen = true;
+    }
   }
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  if (outside) sayOpenFolders([folder]);
+  if (wasOpen) sayOpen(realOf(folder));
+  else if (outside) sayOpenFolders([folder]);
 }
 
 /** folder and the folders above it, up to the root of its drive. */
@@ -181,12 +196,21 @@ function isClosed(folder, user, security) {
   });
 }
 
+/** Says, once, that other accounts may open folder, a real path. */
+function sayOpen(folder, say = line => console.error(line)) {
+  if (named.has(folder)) return;
+  named.add(folder);
+  say(
+    `Threatlint Workbench: other accounts may be able to open ${folder}, where Threatlint keeps your reports or saved connections. Close it to them, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`,
+  );
+}
+
 /**
  * Says which of the folders with the user's data other accounts may open, as far as it can tell: at the
  * start of the Workbench, and when it makes one; each folder once. On Windows only, and only for a folder
  * outside the profile. Never throws.
  */
-function sayOpenFolders(folders, { say = line => console.error(line) } = {}) {
+function sayOpenFolders(folders, { say } = {}) {
   if (process.platform !== 'win32') return;
   const there = folders.filter(folder => folder && fs.existsSync(folder) && !isInProfile(folder));
   const outside = [...new Set(there.map(realOf))].filter(folder => !named.has(folder));
@@ -196,13 +220,7 @@ function sayOpenFolders(folders, { say = line => console.error(line) } = {}) {
   const chain = [...new Set(outside.flatMap(chainOf))];
   const read = readSecurity(chain);
   const security = new Map(chain.map((folder, index) => [folder, read[index]]));
-  for (const folder of outside) {
-    if (isClosed(folder, user, security)) continue;
-    named.add(folder);
-    say(
-      `Threatlint Workbench: other accounts may be able to open ${folder}, where Threatlint keeps your reports or saved connections. Close it to them, or use a folder in your user profile: see "A data folder outside your Windows profile" in docs/workbench.md.`,
-    );
-  }
+  for (const folder of outside) if (!isClosed(folder, user, security)) sayOpen(folder, say);
 }
 
 module.exports = { isInProfile, makePrivateFolder, sayOpenFolders, secretFolder };
