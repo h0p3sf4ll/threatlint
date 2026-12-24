@@ -3,7 +3,8 @@
 /**
  * Minimal, read-only ZIP reader for Office documents (.docx, .pptx, .vsdx): lists entries and inflates the ones asked
  * for. Untrusted input, so: stored and deflate entries only, no paths are written anywhere, and every entry and the
- * total inflated size are capped (zip-bomb guard).
+ * total inflated size are capped (zip-bomb guard). The caps count the sizes the central directory declares, so an
+ * entry that does not inflate to exactly its declared size is refused.
  */
 
 const zlib = require('node:zlib');
@@ -52,29 +53,38 @@ function entries(buffer) {
   return found;
 }
 
-/** The inflated bytes of one entry. */
+/** The inflated bytes of one entry: never more than its declared size, which is what a caller's budget counts. */
 function read(buffer, entry) {
+  const mismatch = () => new ZipError(`${entry.name} does not have the size the archive declares`);
   if (entry.size > MAX_ENTRY) throw new ZipError(`${entry.name} is too large`);
   const at = entry.localOffset;
   if (at + 30 > buffer.length || buffer.readUInt32LE(at) !== LOCAL)
     throw new ZipError('corrupt local header');
   const start = at + 30 + buffer.readUInt16LE(at + 26) + buffer.readUInt16LE(at + 28);
   const data = buffer.subarray(start, start + entry.compressedSize);
-  if (entry.method === 0) return data;
-  if (entry.method === 8) return zlib.inflateRawSync(data, { maxOutputLength: MAX_ENTRY });
-  throw new ZipError(`${entry.name} uses an unsupported compression method`);
+  let bytes;
+  if (entry.method === 0) bytes = data;
+  else if (entry.method === 8) {
+    try {
+      // zlib accepts no limit below 1, so the length check below refuses one byte in an "empty" entry.
+      bytes = zlib.inflateRawSync(data, { maxOutputLength: Math.max(1, entry.size) });
+    } catch (error) {
+      throw error.code === 'ERR_BUFFER_TOO_LARGE' ? mismatch() : error;
+    }
+  } else throw new ZipError(`${entry.name} uses an unsupported compression method`);
+  if (bytes.length !== entry.size) throw mismatch();
+  return bytes;
 }
 
-/** Text of every entry whose name matches `pattern`, in archive order, within a total budget. */
+/** Text of every entry whose name matches `pattern`, in archive order; nothing is inflated past the total budget. */
 function readMatching(buffer, pattern, { maxTotal = 64 * 1024 * 1024 } = {}) {
-  let total = 0;
-  return entries(buffer)
-    .filter(entry => pattern.test(entry.name))
-    .map(entry => {
-      total += entry.size;
-      if (total > maxTotal) throw new ZipError('the archive inflates beyond the size limit');
-      return { name: entry.name, text: read(buffer, entry).toString('utf8') };
-    });
+  const wanted = entries(buffer).filter(entry => pattern.test(entry.name));
+  if (wanted.reduce((total, entry) => total + entry.size, 0) > maxTotal)
+    throw new ZipError('the archive inflates beyond the size limit');
+  return wanted.map(entry => ({
+    name: entry.name,
+    text: read(buffer, entry).toString('utf8'),
+  }));
 }
 
 module.exports = { entries, read, readMatching, ZipError };

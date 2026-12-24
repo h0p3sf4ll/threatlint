@@ -28,6 +28,8 @@ const zip = require('./zip.cjs');
 const MAX_FILES = 20;
 const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 25 * 1024 * 1024;
+// All compressed pages of one draw.io file together, inflated: the total an Office document may have too.
+const MAX_PAGES_TOTAL = 64 * 1024 * 1024;
 const MAX_IMAGES = 8;
 const MAX_IMAGE = 5 * 1024 * 1024;
 const DOCUMENT_CHARS = 60_000;
@@ -88,23 +90,40 @@ const isBinary = buffer => buffer.subarray(0, 8192).includes(0);
 
 // ── Diagrams ────────────────────────────────────────────────────────────────
 
-/** draw.io stores each page either as plain XML or as base64(deflateRaw(encodeURIComponent(xml))). */
-function drawioPages(root) {
-  const pages = root.name === 'mxGraphModel' ? [{ name: 'Page 1', model: root }] : [];
+/** The XML of one compressed draw.io page, inflated to at most `limit` bytes. */
+function inflatePage(text, limit) {
+  try {
+    return zlib
+      .inflateRawSync(Buffer.from(text, 'base64'), { maxOutputLength: Math.max(1, limit) })
+      .toString('latin1');
+  } catch (error) {
+    if (error.code === 'ERR_BUFFER_TOO_LARGE')
+      fail('The compressed draw.io pages inflate beyond the size limit');
+    throw error;
+  }
+}
+
+/**
+ * draw.io stores each page either as plain XML or as base64(deflateRaw(encodeURIComponent(xml))). Pages are read one
+ * at a time, so only one inflated page and its XML tree are in memory.
+ */
+function* drawioPages(root) {
+  let count = 0,
+    left = MAX_PAGES_TOTAL;
+  if (root.name === 'mxGraphModel') yield { name: `Page ${++count}`, model: root };
   for (const diagram of root.children.filter(node => node.name === 'diagram')) {
     const inline = diagram.children.find(node => node.name === 'mxGraphModel');
     let model = inline;
     if (!model && diagram.text.trim()) {
-      const xml = decodeURIComponent(
-        zlib
-          .inflateRawSync(Buffer.from(diagram.text.trim(), 'base64'), { maxOutputLength: MAX_FILE })
-          .toString('latin1'),
-      );
-      model = parseXml(xml);
+      const encoded = inflatePage(diagram.text.trim(), Math.min(MAX_FILE, left));
+      left -= encoded.length;
+      model = parseXml(decodeURIComponent(encoded));
     }
-    if (model) pages.push({ name: diagram.attrs.name || `Page ${pages.length + 1}`, model });
+    if (model) {
+      count += 1;
+      yield { name: diagram.attrs.name || `Page ${count}`, model };
+    }
   }
-  return pages;
 }
 
 /** Components, containers (trust boundaries / groups), and flows of one draw.io page. */
@@ -323,10 +342,11 @@ async function extract(name, buffer) {
   const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
   const trimmed = text.trimStart();
   if (ext === '.drawio' || trimmed.startsWith('<mxfile') || trimmed.startsWith('<mxGraphModel')) {
-    const pages = drawioPages(parseXml(text));
+    const pages = [];
+    for (const page of drawioPages(parseXml(text))) pages.push(drawioPage(page));
     return {
       kind: 'draw.io diagram',
-      text: pages.map(drawioPage).join('\n\n') || 'The diagram has no labelled shapes.',
+      text: pages.join('\n\n') || 'The diagram has no labelled shapes.',
     };
   }
   if (ext === '.svg' || trimmed.startsWith('<svg'))

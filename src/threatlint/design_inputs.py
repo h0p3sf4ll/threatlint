@@ -21,9 +21,11 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
+from threatlint.kernel.zip_parts import read_part
 
 MAX_FILES = 20
 MAX_FILE = 10 * 1024 * 1024
@@ -122,20 +124,26 @@ def _xml(text: str, name: str) -> ET.Element:
 # ── Diagrams ─────────────────────────────────────────────────────────────────
 
 
-def _drawio_pages(root: ET.Element, name: str) -> list[tuple[str, ET.Element]]:
-    """draw.io pages are plain XML or base64(deflateRaw(encodeURIComponent(xml)))."""
+def _drawio_pages(root: ET.Element, name: str) -> Iterator[tuple[str, ET.Element]]:
+    """draw.io pages are plain XML or base64(deflateRaw(encodeURIComponent(xml))). They are read one at a time,
+    and all compressed pages together have the inflated size an Office document may have."""
     if _local(root.tag) == "mxGraphModel":
-        return [("Page 1", root)]
-    pages = []
+        yield "Page 1", root
+        return
+    left = MAX_ARCHIVE
     for index, diagram in enumerate(root.iter("diagram"), start=1):
         model = diagram.find("mxGraphModel")
         if model is None and (diagram.text or "").strip():
             packed = base64.b64decode(diagram.text.strip())
-            inflated = zlib.decompressobj(-15).decompress(packed, MAX_FILE)
+            inflated = zlib.decompressobj(-15).decompress(packed, min(MAX_FILE, left))
+            left -= len(inflated)
+            if left <= 0:
+                raise DesignInputError(
+                    f"{name}: the compressed draw.io pages inflate beyond the size limit"
+                )
             model = _xml(urllib.parse.unquote(inflated.decode("latin-1")), name)
         if model is not None:
-            pages.append((diagram.get("name") or f"Page {index}", model))
-    return pages
+            yield diagram.get("name") or f"Page {index}", model
 
 
 def _drawio_page(title: str, model: ET.Element) -> str:
@@ -331,7 +339,11 @@ def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]
             raise DesignInputError(f"{path.name}: the archive inflates beyond the size limit")
         texts = []
         for info in parts:
-            root = _xml(archive.read(info).decode("utf-8", "replace"), path.name)
+            try:
+                part = read_part(archive, info, MAX_ARCHIVE)
+            except zipfile.BadZipFile as exc:
+                raise DesignInputError(f"{path.name}: not a valid Office file") from exc
+            root = _xml(part.decode("utf-8", "replace"), path.name)
             paragraphs = [
                 "".join(
                     node.text or "" for node in block.iter() if _local(node.tag) in text_tags

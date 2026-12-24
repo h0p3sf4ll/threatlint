@@ -165,6 +165,24 @@ describe('design inputs: extraction', () => {
     assert.equal((await extract('handler.py', 'def handler(): pass')).kind, 'Source or text (.py)');
   });
 
+  it('refuses an Office part whose inflated size is not the size the archive declares', async () => {
+    const parts = { 'word/document.xml': '<w:p xmlns:w="w"><w:t>Hidden</w:t></w:p>' };
+    for (const declared of [() => 0, () => 1, length => length - 1, length => length + 1])
+      await assert.rejects(
+        () => extract('design.docx', makeZip(parts, { declared })),
+        /word\/document\.xml does not have the size the archive declares/,
+      );
+  });
+
+  it('refuses compressed draw.io pages that together inflate beyond the size limit', async () => {
+    const padded = `<mxGraphModel>${' '.repeat(design.MAX_FILE - 100)}</mxGraphModel>`;
+    const page = `<diagram>${zlib.deflateRawSync(padded).toString('base64')}</diagram>`;
+    await assert.rejects(
+      () => extract('bomb.drawio', `<mxfile>${page.repeat(7)}</mxfile>`),
+      /draw\.io pages inflate beyond the size limit/,
+    );
+  });
+
   it('keeps images as images and refuses binaries and unsafe XML', async () => {
     const png = await extract('whiteboard.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]));
     assert.equal(png.image.mediaType, 'image/png');

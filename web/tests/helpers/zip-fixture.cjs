@@ -1,6 +1,9 @@
 'use strict';
 
-/** Builds a small deflate ZIP (enough for synthetic .docx/.pptx/.vsdx fixtures). entries: { 'path/in/zip': 'text' }. */
+/**
+ * Builds a small deflate ZIP (enough for synthetic .docx/.pptx/.vsdx fixtures). entries: { 'path/in/zip': 'text' }.
+ * declared(length) is the inflated size the archive states for an entry; a hostile archive states a wrong one.
+ */
 
 const zlib = require('node:zlib');
 
@@ -15,7 +18,7 @@ const crc32 = buffer => {
   return (crc ^ 0xffffffff) >>> 0;
 };
 
-function makeZip(entries) {
+function makeZip(entries, { declared = length => length } = {}) {
   const locals = [],
     centrals = [];
   let offset = 0;
@@ -29,7 +32,7 @@ function makeZip(entries) {
     local.writeUInt16LE(8, 8);
     local.writeUInt32LE(crc32(data), 14);
     local.writeUInt32LE(packed.length, 18);
-    local.writeUInt32LE(data.length, 22);
+    local.writeUInt32LE(declared(data.length), 22);
     local.writeUInt16LE(file.length, 26);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
@@ -38,7 +41,7 @@ function makeZip(entries) {
     central.writeUInt16LE(8, 10);
     central.writeUInt32LE(crc32(data), 16);
     central.writeUInt32LE(packed.length, 20);
-    central.writeUInt32LE(data.length, 24);
+    central.writeUInt32LE(declared(data.length), 24);
     central.writeUInt16LE(file.length, 28);
     central.writeUInt32LE(offset, 42);
     locals.push(local, file, packed);

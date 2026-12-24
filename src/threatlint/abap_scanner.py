@@ -42,6 +42,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
+from threatlint.kernel.zip_parts import column_index, read_part
 
 TOOL = "OWASP ABAP Code Scanner"
 TOOL_URI = "https://owasp.org/abap-code-scanner/"
@@ -253,16 +254,9 @@ _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _MAX_XLSX_PART = 64 * 1024 * 1024
 
 
-def _column(ref: str) -> int:
-    letters = re.match(r"[A-Z]+", ref or "A").group(0)
-    index = 0
-    for letter in letters:
-        index = index * 26 + ord(letter) - 64
-    return index - 1
-
-
 def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
-    """Rows of the first worksheet as strings. Refuses oversized parts (zip bombs) and external entities."""
+    """Rows of the first worksheet as strings. Refuses oversized parts (zip bombs) and external entities, and keeps
+    only the report's own columns, so a cell reference far to the right pads nothing."""
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
@@ -271,7 +265,7 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                     raise AbapError(f"{info.filename} in the XLSX is too large")
 
             def xml(name: str):
-                data = archive.read(name)
+                data = read_part(archive, name, _MAX_XLSX_PART)
                 if b"<!DOCTYPE" in data[:2048] or b"<!ENTITY" in data:
                     raise AbapError("The XLSX contains a DTD; refusing to parse it")
                 return ET.fromstring(data)
@@ -290,6 +284,9 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
             for row in xml(sheet).iter(f"{{{_NS['m']}}}row"):
                 values: list[str] = []
                 for cell in row.findall("m:c", _NS):
+                    position = column_index(cell.get("r"))
+                    if max(position, len(values)) >= len(HEADERS):
+                        continue
                     kind, value = cell.get("t"), cell.find("m:v", _NS)
                     if kind == "s" and value is not None:
                         text = (
@@ -301,7 +298,6 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                         text = "".join(t.text or "" for t in cell.iter(f"{{{_NS['m']}}}t"))
                     else:
                         text = value.text if value is not None and value.text is not None else ""
-                    position = _column(cell.get("r", ""))
                     while len(values) < position:
                         values.append("")
                     values.append(text)
