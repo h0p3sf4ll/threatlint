@@ -64,6 +64,20 @@ def test_given_a_workflow_file_when_read_as_bytes_then_it_is_strict_utf8_with_lf
     assert b"\r" not in data
 
 
+def test_given_the_dependabot_file_when_read_then_every_folder_that_installs_packages_is_covered():
+    text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    entries = re.findall(r'- package-ecosystem: "(.*)"\n    directory: "(.*)"\n', text)
+    installs = [
+        ("npm", f"/{path.parent.relative_to(ROOT).as_posix()}")
+        for path in ROOT.glob("*/package.json")
+        if json.loads(path.read_text(encoding="utf-8")).get("dependencies")
+    ]
+
+    assert len(installs) >= 3
+    assert sorted(entries) == sorted([*installs, ("pip", "/"), ("github-actions", "/")])
+    assert text.count("package-ecosystem:") == text.count("default-days: 7") == len(entries)
+
+
 SCANNER = "security-scanner.yml"
 FIXER = "appsec-auto-fix.yml"
 
