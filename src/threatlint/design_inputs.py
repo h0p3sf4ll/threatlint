@@ -21,9 +21,11 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
+from threatlint.kernel.zip_parts import PartTooLarge, elements, read_part
 
 MAX_FILES = 20
 MAX_FILE = 10 * 1024 * 1024
@@ -114,7 +116,12 @@ def _xml(text: str, name: str) -> ET.Element:
     if re.search(r"<!(DOCTYPE|ENTITY)", text, re.I):
         raise DesignInputError(f"{name}: XML with a DOCTYPE or entity declarations is not accepted")
     try:
-        return ET.fromstring(text)
+        [root] = elements(text)
+        return root
+    except PartTooLarge as exc:
+        raise DesignInputError(
+            f"{name}: too large to read ({exc}); split the document or export it as text"
+        ) from exc
     except ET.ParseError as exc:
         raise DesignInputError(f"{name}: the XML could not be parsed ({exc})") from exc
 
@@ -122,20 +129,26 @@ def _xml(text: str, name: str) -> ET.Element:
 # ── Diagrams ─────────────────────────────────────────────────────────────────
 
 
-def _drawio_pages(root: ET.Element, name: str) -> list[tuple[str, ET.Element]]:
-    """draw.io pages are plain XML or base64(deflateRaw(encodeURIComponent(xml)))."""
+def _drawio_pages(root: ET.Element, name: str) -> Iterator[tuple[str, ET.Element]]:
+    """draw.io pages are plain XML or base64(deflateRaw(encodeURIComponent(xml))). They are read one at a time,
+    and all compressed pages together have the inflated size an Office document may have."""
     if _local(root.tag) == "mxGraphModel":
-        return [("Page 1", root)]
-    pages = []
+        yield "Page 1", root
+        return
+    left = MAX_ARCHIVE
     for index, diagram in enumerate(root.iter("diagram"), start=1):
         model = diagram.find("mxGraphModel")
         if model is None and (diagram.text or "").strip():
             packed = base64.b64decode(diagram.text.strip())
-            inflated = zlib.decompressobj(-15).decompress(packed, MAX_FILE)
+            inflated = zlib.decompressobj(-15).decompress(packed, min(MAX_FILE, left))
+            left -= len(inflated)
+            if left <= 0:
+                raise DesignInputError(
+                    f"{name}: the compressed draw.io pages inflate beyond the size limit"
+                )
             model = _xml(urllib.parse.unquote(inflated.decode("latin-1")), name)
         if model is not None:
-            pages.append((diagram.get("name") or f"Page {index}", model))
-    return pages
+            yield diagram.get("name") or f"Page {index}", model
 
 
 def _drawio_page(title: str, model: ET.Element) -> str:
@@ -314,6 +327,22 @@ def _labels(root: ET.Element, tags: tuple[str, ...]) -> list[str]:
 # ── Office and PDF ───────────────────────────────────────────────────────────
 
 
+def _paragraph_texts(
+    node: ET.Element, paragraph: str, text_tags: tuple[str, ...], texts: list[list[str]], at: int
+) -> list[list[str]]:
+    """The text of each paragraph, without that of the ones inside it, such as a text box's: they follow as their
+    own, so each text is read once however deep they nest. at is the paragraph that holds node, or -1."""
+    name = _local(node.tag)
+    if name == paragraph:
+        at = len(texts)
+        texts.append([])
+    if at >= 0 and name in text_tags:
+        texts[at].append(node.text or "")
+    for child in node:
+        _paragraph_texts(child, paragraph, text_tags, texts, at)
+    return texts
+
+
 def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]) -> list[str]:
     """Text of each matching part (slides, pages, the document body), paragraph by paragraph."""
     try:
@@ -327,19 +356,23 @@ def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]
                 int(part) if part.isdigit() else part for part in re.split(r"(\d+)", info.filename)
             ],
         )
-        if sum(info.file_size for info in parts) > MAX_ARCHIVE:
+        # Parts that share their compressed data would have the same bytes inflated again for each of them.
+        if (
+            sum(info.file_size for info in parts) > MAX_ARCHIVE
+            or sum(info.compress_size for info in parts) > path.stat().st_size
+        ):
             raise DesignInputError(f"{path.name}: the archive inflates beyond the size limit")
         texts = []
         for info in parts:
-            root = _xml(archive.read(info).decode("utf-8", "replace"), path.name)
-            paragraphs = [
-                "".join(
-                    node.text or "" for node in block.iter() if _local(node.tag) in text_tags
-                ).strip()
-                for block in root.iter()
-                if _local(block.tag) == paragraph
-            ]
-            texts.append("\n".join(text for text in paragraphs if text))
+            try:
+                part = read_part(archive, info, MAX_ARCHIVE)
+            except zipfile.BadZipFile as exc:
+                raise DesignInputError(f"{path.name}: not a valid Office file") from exc
+            root = _xml(part.decode("utf-8", "replace"), path.name)
+            paragraphs = _paragraph_texts(root, paragraph, text_tags, [], -1)
+            texts.append(
+                "\n".join(text for parts in paragraphs if (text := "".join(parts).strip()))
+            )
         return texts
 
 

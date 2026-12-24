@@ -1,6 +1,8 @@
 'use strict';
 
 const { mapBounded, environmentLimit } = require('./concurrency.cjs');
+const { LOOPBACK_HOSTS } = require('./http.cjs');
+const { pinnedFetch, privateHostsAllowed } = require('./pinned-https.cjs');
 
 const TOOL_SCHEMAS = [
   {
@@ -118,9 +120,26 @@ function validateBaseUrl(value) {
     url.hash
   )
     throw new Error('Use an HTTP(S) model-server URL without credentials or query parameters');
-  if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname))
     throw new Error('Remote model servers must use HTTPS');
   return url.toString().replace(/\/$/, '');
+}
+
+/**
+ * fetch for the model server a user typed (validateBaseUrl). Where private networks are refused (a hosted
+ * profile worker, pinned-https.cjs), a server that is not on loopback is reached through the DNS pin, so
+ * nobody reaches the host's internal network with it.
+ */
+async function modelServerFetch(url, init, { env = process.env, fetchImpl = fetch, lookup } = {}) {
+  if (privateHostsAllowed({ env }) || LOOPBACK_HOSTS.has(new URL(url).hostname))
+    return fetchImpl(url, init);
+  try {
+    return await pinnedFetch(url, init, { lookup });
+  } catch (error) {
+    if (error?.code === 'SCM_PROVIDER_FAILED')
+      throw new Error('The model server cannot be reached at this address');
+    throw error;
+  }
 }
 
 async function openAiTurn({
@@ -132,9 +151,10 @@ async function openAiTurn({
   signal,
   onEvent,
   headers = {},
+  send = fetch,
 }) {
   checkAbort(signal);
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const response = await send(`${baseUrl}/chat/completions`, {
     method: 'POST',
     signal,
     redirect: 'error',
@@ -260,6 +280,7 @@ async function runOpenAi({
   execute,
   maxIterations = DEFAULT_ITERATIONS,
   headers,
+  provider,
 }) {
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -278,6 +299,8 @@ async function runOpenAi({
       signal,
       onEvent,
       headers,
+      // Only LM Studio's whole address is typed by a user; Threatlint names the host of every other route.
+      ...(provider === 'lmstudio' ? { send: modelServerFetch } : {}),
     });
     messages.push({
       role: 'assistant',
@@ -687,6 +710,7 @@ module.exports = {
   runOpenAi,
   runResponses,
   validateBaseUrl,
+  modelServerFetch,
   openAiTurn,
   responsesTurn,
   TOOL_SCHEMAS,

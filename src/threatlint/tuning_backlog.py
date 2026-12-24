@@ -51,13 +51,14 @@ def record(
 ) -> bool:
     """Append one follow-up. Never raises: a logging problem must not change the AVIT's outcome."""
     context = context or {}
+    # Redact, then cut: a quoted value that the cut leaves open is only partly recognized.
     entry = {
         "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "avit": avit,
         "disposition": disposition,
         "stage": stage if stage in STAGES else "semgrep",
-        "reason": redact_credentials(str(reason or "")[:_MAX_TEXT]),
-        "triage_reason": redact_credentials(str(triage_reason or "")[:_MAX_TEXT]),
+        "reason": redact_credentials(str(reason or ""))[:_MAX_TEXT],
+        "triage_reason": redact_credentials(str(triage_reason or ""))[:_MAX_TEXT],
         **{
             key: str(context.get(key) or "")
             for key in (

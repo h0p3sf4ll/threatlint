@@ -16,7 +16,7 @@ module.exports = {
     blog: false, theme: { customCss: './src/css/custom.css' },
   }]],
   markdown: { format: 'md',
-    preprocessor: ({ filePath, fileContent }) => fileContent.replace(/^#\s+(.+)$/gm, (_match, title) => `# ${title.replace(/<[^>]*>/g, '').trim()}`).replace(/(\]\()([^\s)#]+)(#[^\s)]*)?(\))/g, (match, before, target, anchor = '', after) => {
+    preprocessor: ({ filePath, fileContent }) => fileContent.replace(/(\]\()([^\s)#]+)(#[^\s)]*)?(\))/g, (match, before, target, anchor = '', after) => {
       if (/^(?:[a-z]+:|\/|#)/i.test(target)) return match;
       const absolute = path.resolve(path.dirname(filePath), target);
       if (!target.endsWith('/') && absolute.startsWith(docsRoot + path.sep) && !retiredFiles.has(absolute)) return match;
@@ -25,7 +25,7 @@ module.exports = {
     parseFrontMatter: async params => {
       const result = await params.defaultParseFrontMatter(params);
       const heading = /^#\s+(.+)$/m.exec(result.content);
-      if (!result.frontMatter.title && heading) result.frontMatter.title = heading[1].replace(/<[^>]*>/g, '').trim();
+      if (!result.frontMatter.title && heading) result.frontMatter.title = heading[1].trim();
       if (params.filePath.replaceAll(path.sep, '/').endsWith('/integrations/README.md')) result.frontMatter.slug = '/integrations/overview';
       return result;
     },

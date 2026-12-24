@@ -377,7 +377,7 @@ example target and authorization reason with the environment you are authorized 
 | `config` field | Contract |
 | --- | --- |
 | `target` | HTTP(S) URL without embedded credentials, query string, or fragment |
-| `authorization` | Required `confirmed: true` and nonempty `reason` of at most 300 characters; `allowPrivate: true` explicitly permits approved private-network/loopback targets |
+| `authorization` | Required `confirmed: true` and nonempty `reason` of at most 300 characters; `allowPrivate: true` explicitly permits approved private-network/loopback targets. The hosted web app ignores it unless its administrator allows private hosts, and never scans loopback or link-local addresses |
 | `paths` | 1–100 normalized origin-relative paths, such as `/api/status`; no query strings, fragments, whitespace, dot segments, or encoded separators |
 | `auth` | Primary identity, default `{ "type": "none" }`; authentication fields below |
 | `roles` | Up to four additional `{ "label": "role name", "auth": { ... } }` identities; labels are nonempty and at most 60 characters |

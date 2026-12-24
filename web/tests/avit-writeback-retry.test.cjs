@@ -787,7 +787,7 @@ describe('Feature: retrying the ServiceNow update of a kept review', () => {
       assert.equal(result.updated, true);
       assert.equal(result.kept, false);
       assert.equal(result.stage, 'error');
-      assert.match(result.detail, new RegExp(reason.replace(/[()?]/g, '\\$&')));
+      assert.ok(result.detail.includes(reason), result.detail);
       assert.doesNotMatch(result.detail, /The finished review was kept/);
       assert.deepEqual(f.batch.keptReviews(), []);
       assert.equal(fs.existsSync(folder), false);

@@ -15,7 +15,14 @@ const { unavailableRecords, NOT_CONFIGURED } = require('../lib/organization-reco
 
 async function fixture(
   t,
-  { configured = true, realWorkers = false, beforeUserInfo, mailer = true, records } = {},
+  {
+    configured = true,
+    realWorkers = false,
+    beforeUserInfo,
+    mailer = true,
+    records,
+    trustProxy,
+  } = {},
 ) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-web-organizations-'));
   const provider = createAuth0Fixture(),
@@ -45,6 +52,7 @@ async function fixture(
     await new Promise(resolve => reserved.close(resolve));
     origin = `http://127.0.0.1:${gatewayPort}`;
     web = createWebApp({
+      trustProxy,
       directory,
       origin,
       mode: 'process',
@@ -605,16 +613,15 @@ it('rate-limits management by actor and operation without consuming the shared-p
   assert.equal((await app.login('github|fresh-personal')).status, 200);
 });
 
-it('keeps the 100-attempt sign-in socket-IP limit and ignores forwarded addresses', async t => {
-  const app = await fixture(t);
-  for (let index = 0; index < 100; index++)
-    assert.equal((await app.call('/auth/session', { method: 'POST' })).status, 401);
-  const result = await app.call('/auth/session', {
-    method: 'POST',
-    headers: { 'X-Forwarded-For': '203.0.113.52' },
+for (const trustProxy of [undefined, true])
+  it(`keeps the 100-attempt sign-in limit per ${trustProxy ? 'visitor the trusted proxy names' : 'socket IP and ignores forwarded addresses'}`, async t => {
+    const app = await fixture(t, { trustProxy });
+    const signIn = headers => app.call('/auth/session', { method: 'POST', headers });
+    const first = { 'X-Real-IP': '203.0.113.51' };
+    for (let index = 0; index < 100; index++) assert.equal((await signIn(first)).status, 401);
+    assert.equal((await signIn({ ...first, 'X-Forwarded-For': '203.0.113.52' })).status, 429);
+    assert.equal((await signIn({ 'X-Real-IP': '203.0.113.52' })).status, trustProxy ? 401 : 429);
   });
-  assert.equal(result.status, 429);
-});
 
 it('keeps four concurrent sign-in attempts and releases their capacity after completion', async t => {
   let entered = 0,

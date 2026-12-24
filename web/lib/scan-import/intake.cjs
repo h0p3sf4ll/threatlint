@@ -55,13 +55,18 @@ const isXlsx = buffer =>
     }
   })();
 const ABAP_HEADERS = ['Severity', 'Title', 'File Path', 'Line Number', 'Message'];
+// Characters of all kept cells together: a shared string counts once for every cell that names it.
+const MAX_SHEET_TEXT = 64 * 1024 * 1024;
 const cellText = node =>
   node
     ? descendants(node, 't')
         .map(item => item.text)
         .join('') || node.text
     : '';
-/** First worksheet's rows as strings (shared and inline strings), using the bounded ZIP reader and DTD-refusing XML parser. */
+/**
+ * First worksheet's rows as strings (shared and inline strings), using the bounded ZIP reader and DTD-refusing XML
+ * parser. Only the report's own columns are kept, so a cell reference far to the right pads nothing.
+ */
 function xlsxRows(buffer) {
   const names = new Set(zip.entries(buffer).map(entry => entry.name));
   const part = name =>
@@ -85,9 +90,12 @@ function xlsxRows(buffer) {
       (total, letter) => total * 26 + letter.charCodeAt(0) - 64,
       0,
     ) - 1;
+  let characters = 0;
   return descendants(part(sheet), 'row').map(row => {
     const values = [];
     for (const cell of row.children.filter(item => localName(item.name) === 'c')) {
+      const at = column(cell.attrs.r);
+      if (Math.max(at, values.length) >= ABAP_HEADERS.length) continue;
       const value = child(cell, 'v');
       const text =
         cell.attrs.t === 's'
@@ -95,9 +103,10 @@ function xlsxRows(buffer) {
           : cell.attrs.t === 'inlineStr'
             ? cellText(child(cell, 'is'))
             : textOf(value);
-      const at = column(cell.attrs.r);
       while (values.length < at) values.push('');
       values.push(String(text ?? ''));
+      characters += values.at(-1).length;
+      if (characters > MAX_SHEET_TEXT) fail('The worksheet holds too much text');
     }
     return values;
   });

@@ -455,7 +455,7 @@ describe('False-positive action routes', () => {
         semgrepVersion: async () => '1.99.0',
         semgrepToken: async () => 'sg-token',
         fetchImpl: (url, options) =>
-          (url.startsWith('https://semgrep.dev') ? sg : snow)(url, options),
+          (new URL(url).origin === 'https://semgrep.dev' ? sg : snow)(url, options),
       },
     });
     await new Promise(resolve => instance.server.listen(0, '127.0.0.1', resolve));

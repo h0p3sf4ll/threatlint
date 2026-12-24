@@ -27,7 +27,7 @@ Saving settings does not start a model request. Starting a review or chat sends 
 
 | Workbench provider | Connection |
 | --- | --- |
-| LM Studio / compatible | A loaded model supporting streamed tool calls; default server `http://localhost:1234/v1`. HTTP is accepted only for loopback; remote servers require HTTPS. |
+| LM Studio / compatible | A loaded model supporting streamed tool calls; default server `http://localhost:1234/v1`. HTTP is accepted only for loopback; remote servers require HTTPS. The web version refuses a server on a private network unless its administrator sets `THREATLINT_SCM_ALLOW_PRIVATE_HOSTS=1`. |
 | Anthropic | An Anthropic API key, such as `ANTHROPIC_API_KEY`. |
 | Claude Code | Install [Claude Code](https://claude.com/claude-code) and run `claude` once to sign in. No API key is required. You can instead paste the token that `claude setup-token` prints into the **Claude Code token** field; in the web version, which has no terminal for `claude` to sign in from, that token is how you sign Claude Code in. |
 | OpenAI | An OpenAI API key. A ChatGPT-account sign-in does not provide this API key. |

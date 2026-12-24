@@ -139,7 +139,7 @@ describe('Feature: an administrator changes the organization’s connections', (
     const shown = facts(page.card('jira'));
     assert.match(shown['API token'], /^Saved by @octocat on /);
     assert.match(shown['Last changed'], /^by @octocat on /);
-    assert.ok(Object.values(shown).includes('https://acme.atlassian.net'));
+    assert.equal(shown['Jira site URL'], 'https://acme.atlassian.net');
     assert.equal(page.document.body.textContent.includes(MARKER), false);
     assert.deepEqual(page.toasts, ['Jira saved.']);
   });

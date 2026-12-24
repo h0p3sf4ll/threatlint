@@ -192,7 +192,7 @@ TWO_SHELL_ROWS = {
     "CVE-2026-126187 RSC Flight": ("react-rsc-typed-array-rce", "next-rsc-typed-array-rce"),
 }
 # A fixed version as one token: 15.6.0-canary.58 never matches 15.6.0-canary.5, 2.3.1 never 2.3.10.
-FIXED_TOKEN = re.compile(r"(?<![\w.-])\d+(?:\.\d+)+(?:-[A-Za-z]+(?:\.?\d+)*)?(?![\w-])")
+FIXED_TOKEN = re.compile(r"(?<![\w.-])\d+(?:\.\d+)+(?:-[A-Za-z]+\d*(?:\.\d+)*)?(?![\w-])")
 # Today's differences between a row's "First fixed" cell and its advisories' fixed lines. Each is
 # a known difference, not an approval; closing one means deleting its entry.
 DETECTOR_ONLY = {
