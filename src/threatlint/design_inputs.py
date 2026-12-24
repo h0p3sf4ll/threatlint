@@ -25,7 +25,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
-from threatlint.kernel.zip_parts import read_part
+from threatlint.kernel.zip_parts import PartTooLarge, elements, read_part
 
 MAX_FILES = 20
 MAX_FILE = 10 * 1024 * 1024
@@ -116,8 +116,9 @@ def _xml(text: str, name: str) -> ET.Element:
     if re.search(r"<!(DOCTYPE|ENTITY)", text, re.I):
         raise DesignInputError(f"{name}: XML with a DOCTYPE or entity declarations is not accepted")
     try:
-        return ET.fromstring(text)
-    except ET.ParseError as exc:
+        [root] = elements(text)
+        return root
+    except (ET.ParseError, PartTooLarge) as exc:
         raise DesignInputError(f"{name}: the XML could not be parsed ({exc})") from exc
 
 
@@ -335,7 +336,11 @@ def _office(path: Path, pattern: str, paragraph: str, text_tags: tuple[str, ...]
                 int(part) if part.isdigit() else part for part in re.split(r"(\d+)", info.filename)
             ],
         )
-        if sum(info.file_size for info in parts) > MAX_ARCHIVE:
+        # Parts that share their compressed data would have the same bytes inflated again for each of them.
+        if (
+            sum(info.file_size for info in parts) > MAX_ARCHIVE
+            or sum(info.compress_size for info in parts) > path.stat().st_size
+        ):
             raise DesignInputError(f"{path.name}: the archive inflates beyond the size limit")
         texts = []
         for info in parts:

@@ -4,7 +4,8 @@
  * Minimal, read-only ZIP reader for Office documents (.docx, .pptx, .vsdx): lists entries and inflates the ones asked
  * for. Untrusted input, so: stored and deflate entries only, no paths are written anywhere, and every entry and the
  * total inflated size are capped (zip-bomb guard). The caps count the sizes the central directory declares, so an
- * entry that does not inflate to exactly its declared size is refused.
+ * entry that does not inflate to exactly its declared size is refused. Entries that share their compressed data are
+ * refused too: each of them would have the same bytes inflated again, whatever size it declares.
  */
 
 const zlib = require('node:zlib');
@@ -81,6 +82,8 @@ function readMatching(buffer, pattern, { maxTotal = 64 * 1024 * 1024 } = {}) {
   const wanted = entries(buffer).filter(entry => pattern.test(entry.name));
   if (wanted.reduce((total, entry) => total + entry.size, 0) > maxTotal)
     throw new ZipError('the archive inflates beyond the size limit');
+  if (wanted.reduce((total, entry) => total + entry.compressedSize, 0) > buffer.length)
+    throw new ZipError('the entries of the archive overlap');
   return wanted.map(entry => ({
     name: entry.name,
     text: read(buffer, entry).toString('utf8'),

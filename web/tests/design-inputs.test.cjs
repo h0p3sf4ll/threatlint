@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { describe, it } = require('node:test');
 const design = require('../lib/design-inputs.cjs');
@@ -172,6 +173,19 @@ describe('design inputs: extraction', () => {
         () => extract('design.docx', makeZip(parts, { declared })),
         /word\/document\.xml does not have the size the archive declares/,
       );
+  });
+
+  it('refuses an Office file whose parts share their compressed data', async () => {
+    const slide = `<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:t>${crypto.randomBytes(2000).toString('hex')}</a:t></a:p></p:sld>`;
+    const slides = count =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, n) => [`ppt/slides/slide${n + 1}.xml`, slide]),
+      );
+    assert.match((await extract('deck.pptx', makeZip(slides(3)))).text, /Slide 3:/);
+    await assert.rejects(
+      () => extract('deck.pptx', makeZip(slides(3), { shared: true })),
+      /the entries of the archive overlap/,
+    );
   });
 
   it('refuses compressed draw.io pages that together inflate beyond the size limit', async () => {

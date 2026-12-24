@@ -42,7 +42,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from threatlint.kernel.program_search import find_program
-from threatlint.kernel.zip_parts import column_index, read_part
+from threatlint.kernel.zip_parts import PartTooLarge, column_index, elements, read_part
 
 TOOL = "OWASP ABAP Code Scanner"
 TOOL_URI = "https://owasp.org/abap-code-scanner/"
@@ -264,15 +264,15 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                 if info.file_size > _MAX_XLSX_PART:
                     raise AbapError(f"{info.filename} in the XLSX is too large")
 
-            def xml(name: str):
+            def xml(name: str, tag: str):
                 data = read_part(archive, name, _MAX_XLSX_PART)
                 if b"<!DOCTYPE" in data[:2048] or b"<!ENTITY" in data:
                     raise AbapError("The XLSX contains a DTD; refusing to parse it")
-                return ET.fromstring(data)
+                return elements(data, f"{{{_NS['m']}}}{tag}")
 
             shared = []
             if "xl/sharedStrings.xml" in names:
-                for item in xml("xl/sharedStrings.xml").findall("m:si", _NS):
+                for item in xml("xl/sharedStrings.xml", "si"):
                     shared.append(
                         "".join(text.text or "" for text in item.iter(f"{{{_NS['m']}}}t"))
                     )
@@ -281,7 +281,7 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                 raise AbapError("The XLSX has no worksheet")
             sheet = "xl/worksheets/sheet1.xml" if "xl/worksheets/sheet1.xml" in names else sheets[0]
             rows = []
-            for row in xml(sheet).iter(f"{{{_NS['m']}}}row"):
+            for row in xml(sheet, "row"):
                 values: list[str] = []
                 for cell in row.findall("m:c", _NS):
                     position = column_index(cell.get("r"))
@@ -303,7 +303,7 @@ def read_xlsx_rows(path: str | os.PathLike) -> list[list[str]]:
                     values.append(text)
                 rows.append(values)
             return rows
-    except (zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, PartTooLarge) as exc:
         raise AbapError(f"Not a readable XLSX report: {exc}") from exc
 
 

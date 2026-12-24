@@ -11,7 +11,7 @@ import re
 import zipfile
 from xml.sax.saxutils import escape
 
-from threatlint.kernel.zip_parts import column_index, read_part
+from threatlint.kernel.zip_parts import column_index, elements, read_part
 
 # An Excel sheet ends at column XFD. A row is padded to its last cell, so the padded cells are counted too.
 _MAX_COLUMNS = 16_384
@@ -166,25 +166,23 @@ def write_xlsx(
 def read_xlsx(path: str) -> list[list]:
     """Rows of the first sheet as Python values (numbers, strings, None). Handles shared and inline strings.
     The workbook is untrusted: ValueError when a part or the sheet is too large."""
-    import xml.etree.ElementTree as ET  # noqa: PLC0415  (parsing a user-supplied workbook; ElementTree resolves no external entities)
-
     ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path) as book:
         names = book.namelist()
         shared = []
         if "xl/sharedStrings.xml" in names:
-            root = ET.fromstring(read_part(book, "xl/sharedStrings.xml"))
+            strings = read_part(book, "xl/sharedStrings.xml")
             shared = [
                 "".join(t.text or "" for t in si.iter(f"{{{ns['m']}}}t"))
-                for si in root.findall("m:si", ns)
+                for si in elements(strings, f"{{{ns['m']}}}si")
             ]
         sheet = (
             next((n for n in ("xl/worksheets/sheet1.xml",) if n in names), None)
             or sorted(n for n in names if n.startswith("xl/worksheets/sheet"))[0]
         )
-        root = ET.fromstring(read_part(book, sheet))
+        data = read_part(book, sheet)
     rows, cells = [], 0
-    for row in root.iter(f"{{{ns['m']}}}row"):
+    for row in elements(data, f"{{{ns['m']}}}row"):
         values = {}
         for c in row.findall("m:c", ns):
             kind, v = c.get("t"), c.find("m:v", ns)

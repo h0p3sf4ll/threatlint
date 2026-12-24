@@ -3,22 +3,26 @@
 import io
 import struct
 import tracemalloc
+import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import contextmanager
 
 import pytest
 
 from threatlint import abap_scanner, design_inputs
-from threatlint.kernel.zip_parts import PartTooLarge, column_index, read_part
+from threatlint.kernel.zip_parts import PartTooLarge, column_index, elements, read_part
 from threatlint.sidekick import xlsx
 
 SHEET = "xl/worksheets/sheet1.xml"
 FAR_COLUMNS = ["XFE", "Z" * 400]
 
 
-def _zip(name: str, content: bytes, declared: int | None = None) -> io.BytesIO:
+def _zip(
+    name: str, content: bytes, declared: int | None = None, method: int = zipfile.ZIP_DEFLATED
+) -> io.BytesIO:
     """A ZIP file with one part; declared is a false inflated size for its directory entry."""
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(buffer, "w", method) as archive:
         archive.writestr(name, content)
     if declared is not None:
         data = bytearray(buffer.getvalue())
@@ -40,6 +44,17 @@ def _sheet(tmp_path, *rows: str):
     return path
 
 
+@contextmanager
+def _peak_below(size: int):
+    tracemalloc.start()
+    try:
+        yield
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < size
+
+
 def _cell(column: str, text: str) -> str:
     return f'<c r="{column}1" t="inlineStr"><is><t>{text}</t></is></c>'
 
@@ -53,16 +68,35 @@ def test_given_a_part_when_read_then_its_bytes_are_returned_up_to_the_limit():
         assert read_part(archive, "empty.xml") == b""
 
 
-def test_given_a_part_that_understates_its_size_when_read_then_it_is_refused_before_it_inflates():
-    with zipfile.ZipFile(_zip("a.xml", b" " * 32 * 1024 * 1024, declared=4)) as archive:
-        tracemalloc.start()
-        try:
-            with pytest.raises(zipfile.BadZipFile):
-                read_part(archive, "a.xml")
-            peak = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-    assert peak < 1024 * 1024
+@pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_given_a_part_that_understates_its_size_when_read_then_it_is_refused_before_it_inflates(
+    method,
+):
+    book = _zip("a.xml", b" " * 32 * 1024 * 1024, declared=4, method=method)
+    with zipfile.ZipFile(book) as archive, _peak_below(1024 * 1024):
+        with pytest.raises(zipfile.BadZipFile):
+            read_part(archive, "a.xml")
+
+
+def test_given_xml_when_its_elements_are_read_then_each_outermost_one_is_complete():
+    xml = "<a><b>1<b>2</b></b>" + " " * 70_000 + "<c><b x='3'/></c>4</a>"
+    assert [ET.tostring(b, "unicode").strip() for b in elements(xml, "b")] == [
+        "<b>1<b>2</b></b>",
+        '<b x="3" />',
+    ]
+    [root] = elements(xml.encode())
+    assert [node.tag for node in root.iter()] == ["a", "b", "b", "c", "b"]
+    for broken in ("", "<a>", "<a/><b/>"):
+        with pytest.raises(ET.ParseError):
+            list(elements(broken))
+
+
+def test_given_many_elements_when_read_then_memory_and_each_yielded_element_are_bounded():
+    with _peak_below(4 * 1024 * 1024):
+        assert not list(elements(b"<a>" + b"<c/>" * 200_000 + b"</a>", "row"))
+    assert len(list(elements("<a><b><c/></b><b><c/></b></a>", "b", limit=2))) == 2
+    with pytest.raises(PartTooLarge, match="too many elements"):
+        list(elements("<a><b><c/><c/></b></a>", "b", limit=2))
 
 
 @pytest.mark.parametrize(
@@ -79,6 +113,18 @@ def test_given_an_office_part_with_a_false_size_when_extracted_then_the_file_is_
     with pytest.raises(
         design_inputs.DesignInputError, match="design.docx: not a valid Office file"
     ):
+        design_inputs.extract(path)
+
+
+def test_given_slides_that_share_their_data_when_extracted_then_the_file_is_refused(tmp_path):
+    text = "".join(chr(0x4E00 + number * 37 % 20_000) for number in range(3000))
+    data = _zip("ppt/slides/slide1.xml", f"<s><p><t>{text}</t></p></s>".encode()).getvalue()
+    start, end = data.rfind(b"PK\x01\x02"), data.rfind(b"PK\x05\x06")
+    tail = bytearray(data[end:])
+    struct.pack_into("<HHI", tail, 8, 3, 3, 3 * (end - start))
+    path = tmp_path / "deck.pptx"
+    path.write_bytes(data[:start] + 3 * data[start:end] + tail)
+    with pytest.raises(design_inputs.DesignInputError, match="inflates beyond the size limit"):
         design_inputs.extract(path)
 
 

@@ -3,6 +3,7 @@
 /**
  * Builds a small deflate ZIP (enough for synthetic .docx/.pptx/.vsdx fixtures). entries: { 'path/in/zip': 'text' }.
  * declared(length) is the inflated size the archive states for an entry; a hostile archive states a wrong one.
+ * With shared, every entry points at the data of the first one, so all of them need the same content.
  */
 
 const zlib = require('node:zlib');
@@ -18,7 +19,7 @@ const crc32 = buffer => {
   return (crc ^ 0xffffffff) >>> 0;
 };
 
-function makeZip(entries, { declared = length => length } = {}) {
+function makeZip(entries, { declared = length => length, shared = false } = {}) {
   const locals = [],
     centrals = [];
   let offset = 0;
@@ -43,9 +44,10 @@ function makeZip(entries, { declared = length => length } = {}) {
     central.writeUInt32LE(packed.length, 20);
     central.writeUInt32LE(declared(data.length), 24);
     central.writeUInt16LE(file.length, 28);
-    central.writeUInt32LE(offset, 42);
-    locals.push(local, file, packed);
+    central.writeUInt32LE(shared ? 0 : offset, 42);
     centrals.push(central, file);
+    if (shared && locals.length) continue;
+    locals.push(local, file, packed);
     offset += local.length + file.length + packed.length;
   }
   const directory = Buffer.concat(centrals),
