@@ -24,6 +24,8 @@ const {
 const onePager = require('../lib/one-pager.cjs');
 const { connectionsNotUsed } = require('../lib/routes/organization-integrations.cjs');
 const { ACCESS_ENDED } = require('../lib/work-scope.cjs');
+const { SCOPE_UNKNOWN } = require('../lib/desktop-access.cjs');
+const { viewerText } = require('../lib/permissions.cjs');
 
 const REVIEWER = 'appsec-findings-reviewer';
 const FALSE_POSITIVE =
@@ -41,16 +43,23 @@ const REPOSITORY = {
   webUrl: 'https://github.com/octo/shop',
 };
 
-/** Calls one MCP tool over HTTP; answers its result, or the text it was refused with. */
-const mcp = c => async (name, args) => {
+/** Sends one MCP request over HTTP; answers its result or its error. */
+const protocol = c => async (method, params) => {
   const { status, body } = await c.harness.request(
     'POST',
     '/api/mcp',
-    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    { jsonrpc: '2.0', id: 1, method, params },
     { Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
   );
   assert.equal(status, 200, JSON.stringify(body));
-  const { isError, content, structuredContent } = body.result;
+  return body.result ?? body.error;
+};
+/** Calls one MCP tool; answers its result, or the text it was refused with. */
+const mcp = c => async (name, args) => {
+  const { isError, content, structuredContent } = await protocol(c)('tools/call', {
+    name,
+    arguments: args,
+  });
   return isError ? { refused: content[0].text } : { result: structuredContent.result };
 };
 
@@ -146,6 +155,44 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
     await c.open(c.beta);
     for (const [name, args] of asks)
       assert.match((await call(name, args)).refused, /^(?:Workspace|Session) not found/, name);
+    for (const elsewhere of [c.beta, null]) {
+      await (elsewhere ? c.open(elsewhere) : c.closeOrganization());
+      assert.deepEqual((await call('list_workspaces', {})).result, []);
+    }
+  });
+
+  it('Scenario: Given an MCP client, when it opens a folder, starts an import and saves a report with Acme open, then all of it is Acme’s, and what it does without an organization is the person’s own', async t => {
+    const c = await inAcme(t);
+    const call = mcp(c);
+    const work = async () => {
+      const { sessionId } = (
+        await call('open_workspace', { repoPath: c.harness.root, confirm: true })
+      ).result;
+      const args = { filename: 'invicti.json', content: INVICTI, confirm: true };
+      const { id } = (await call('import_scan_report', args)).result;
+      await until(
+        async () => (await call('get_import', { importId: id })).result.status === 'done',
+        'the import',
+      );
+      const saved = await call('save_report', {
+        ...{ sessionId, agentId: 'appsec-code-reviewer', markdown: '# Review\n', confirm: true },
+      });
+      assert.ok(saved.result, saved.refused);
+      return sessionId;
+    };
+    const acme = await work();
+    await c.closeOrganization();
+    assert.deepEqual((await call('list_imports', {})).result.items, []);
+    const own = await work();
+    const sessions = c.harness.workbench.store.sessions;
+    for (const [id, org] of [
+      [acme, c.acme.id],
+      [own, undefined],
+    ]) {
+      assert.equal(sessions.get(id).organization?.org, org);
+      assert.equal(sessions.get(id).reports[0].organization?.org, org);
+    }
+    assert.equal((await call('list_imports', {})).result.total, 1);
   });
 
   it('Scenario: Given a report made as own work, when Metrics is opened in an organization, then it counts nothing of it', async t => {
@@ -359,6 +406,86 @@ describe('Feature: what is asked of Acme’s work while Beta is open finds nothi
       /^Workspace not found/,
       'workspaceId',
     );
+  });
+});
+
+describe('Feature: an MCP client may do what the person may do in the open organization', () => {
+  it('Scenario: Given a person who becomes a viewer of Acme, when their MCP client reads, then it may; when it starts, changes or asks a service, then it is refused in the words of the Workbench and nothing happens', async t => {
+    let calls = 0;
+    const c = await inAcme(t, {
+      runProvider: async () => {
+        calls += 1;
+        return FALSE_POSITIVE;
+      },
+    });
+    const call = mcp(c);
+    const { id: reportId } = await reviewed(c);
+    const { sessionId } = c;
+    c.project.member(c.acme, OCTOCAT, 'viewer');
+    await c.refresh();
+    calls = 0;
+    const listed = await protocol(c)('tools/list', {});
+    assert.ok(listed.tools.length > 60, 'a client can connect');
+    for (const [name, args] of [
+      ['list_workspaces', {}],
+      ['read_file', { sessionId, path: 'README.md' }],
+      ['list_findings', { sessionId }],
+      ['list_reports', { sessionId }],
+      ['get_report', { sessionId, reportId }],
+      ['list_reviews', { sessionId }],
+      ['list_scans', { sessionId }],
+      ['list_imports', {}],
+      ['list_avit_reviews', {}],
+    ])
+      assert.ok((await call(name, args)).result, name);
+    const confirm = true;
+    for (const [name, args] of [
+      ['open_workspace', { repoPath: c.harness.root, confirm }],
+      ['start_review', { sessionId, agentIds: [REVIEWER], ...MODEL, confirm }],
+      ['start_scan', { sessionId, confirm }],
+      ['delete_report', { sessionId, reportId, confirm }],
+      ['sync_reports', { sessionId, confirm }],
+      ['list_sources', {}],
+    ])
+      assert.equal((await call(name, args)).refused, viewerText('Acme'), name);
+    assert.equal(calls, 0);
+    assert.equal(c.harness.workbench.store.sessions.size, 1);
+    assert.equal((await call('list_reports', { sessionId })).result.length, 1);
+    await c.closeOrganization();
+    const own = await call('open_workspace', { repoPath: c.harness.root, confirm });
+    assert.ok(own.result, 'their own work is theirs');
+  });
+
+  it('Scenario: Given Acme is suspended, when an MCP client saves a report there, then it is refused with the reason, and what is there can be read', async t => {
+    const c = await inAcme(t);
+    const { sessionId } = c;
+    c.project.suspend(c.acme);
+    await c.refresh();
+    const saved = await mcp(c)('save_report', {
+      ...{ sessionId, agentId: 'appsec-code-reviewer', markdown: '# Review\n', confirm: true },
+    });
+    assert.match(saved.refused, /^Acme is suspended by the library owner\./);
+    assert.deepEqual((await mcp(c)('list_reports', { sessionId })).result, []);
+  });
+
+  it('Scenario: Given a sign-in whose project has not said yet whether it has organizations, when an MCP client asks, then it is refused, and does not get the person’s own work', async t => {
+    const c = await computer(t);
+    const { sessionId } = await c.harness.createWorkspace('own');
+    assert.equal((await mcp(c)('list_workspaces', {})).result.length, 1);
+    c.project.stub.syncMe = 'down';
+    await c.signIn(OCTOCAT);
+    for (const [name, args] of [
+      ['list_workspaces', {}],
+      ['save_report', { sessionId, agentId: REVIEWER, markdown: '# Review\n', confirm: true }],
+    ])
+      assert.equal((await mcp(c)(name, args)).refused, SCOPE_UNKNOWN, name);
+    const resource = await protocol(c)('resources/read', { uri: 'threatlint://workspaces' });
+    assert.ok(resource.message.includes(SCOPE_UNKNOWN), JSON.stringify(resource));
+    const prompt = await protocol(c)('prompts/get', {
+      name: 'security_review',
+      arguments: { agentId: REVIEWER, sessionId },
+    });
+    assert.ok(prompt.message.includes(SCOPE_UNKNOWN), JSON.stringify(prompt));
   });
 });
 

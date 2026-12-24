@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { startWorkbench } = require('./helpers/workbench.cjs');
+const { createMcpServer } = require('../lib/mcp.cjs');
 const permissions = require('../lib/permissions.cjs');
 const rbac = require('../lib/rbac.cjs');
 const {
@@ -231,6 +232,86 @@ const ORGANIZATION_ROUTES = {
     POST /api/management/connections/settings
   `,
 };
+/**
+ * Every MCP tool by the route of the Workbench that does the same, whose permission it takes. One without
+ * such a route (the page does it over the socket, or not at all) names the permission.
+ */
+const TOOLS = `
+  list_agents GET /api/agents
+  get_agent GET /api/agents
+  list_skills GET /api/skills
+  list_workspaces GET /api/sessions
+  open_workspace POST /api/session/local
+  clone_repository POST /api/session/clone
+  get_workspace GET /api/session/:id
+  read_file read
+  find_files read
+  search_files read
+  inspect_git read
+  list_findings GET /api/intelligence/overview
+  get_finding GET /api/intelligence/findings/:id
+  list_reports GET /api/session/:id/reports
+  get_report GET /api/report/:sessionId/:agentId/:ts/:fmt
+  save_report review
+  delete_report DELETE /api/session/:id/reports/:reportId
+  export_report GET /api/report/:sessionId/:agentId/:ts/:fmt
+  get_model_providers GET /api/config
+  list_models POST /api/models
+  get_setup_status GET /api/setup/status
+  sync_reports POST /api/intelligence/sync
+  ingest_findings POST /api/intelligence/ingestions
+  review_finding POST /api/intelligence/findings/:id/reviews
+  resolve_findings POST /api/intelligence/findings/resolve
+  correlate_findings POST /api/intelligence/composites
+  get_composite GET /api/intelligence/composites/:id
+  preview_composite_servicenow POST /api/intelligence/composites/:id/servicenow-preview
+  preview_developer_risk POST /api/intelligence/developer-risk-preview
+  list_source_providers GET /api/scm/providers
+  list_sources GET /api/scm/connections
+  connect_source POST /api/scm/connections
+  reconnect_source POST /api/scm/reconnect
+  disconnect_source DELETE /api/scm/connections/:id
+  list_repositories GET /api/scm/connections/:id/repositories
+  list_branches GET /api/scm/connections/:id/branches
+  checkout_repository POST /api/scm/checkout
+  start_xshell_scan POST /api/detect-xshell/scans
+  list_xshell_scans GET /api/detect-xshell/scans
+  get_xshell_scan GET /api/detect-xshell/scans/:id
+  cancel_xshell_scan POST /api/detect-xshell/scans/:id/cancel
+  start_avit_review review
+  list_avit_reviews read
+  get_avit_review read
+  cancel_avit_review review
+  start_scan POST /api/security-scanner/scans
+  list_scans GET /api/security-scanner/scans
+  get_scan GET /api/security-scanner/scans/:id
+  cancel_scan POST /api/security-scanner/scans/:id/cancel
+  propose_fix POST /api/security-scanner/scans/:id/fixes
+  apply_fix POST /api/security-scanner/fixes/:id/apply
+  start_review review
+  list_reviews read
+  get_review read
+  cancel_review review
+  start_scanner_review review
+  ask_question review
+  list_conversations GET /api/conversations
+  get_conversation GET /api/conversations/:id
+  post_scanner_review POST /api/scanners/:tool/resolve
+  upload_design_inputs POST /api/design-inputs
+  remove_design_inputs DELETE /api/design-inputs/:id
+  import_scan_report POST /api/scan-import
+  list_imports GET /api/scan-import
+  get_import GET /api/scan-import/:id
+  post_import_review POST /api/scan-import/:id/scanner
+  triage_tickets POST /api/issue-trackers/:id/triage
+  start_runtime_scan POST /api/runtime/scans
+  list_runtime_scans GET /api/runtime/scans
+  get_runtime_scan GET /api/runtime/scans/:id
+  cancel_runtime_scan POST /api/runtime/scans/:id/cancel
+  export_runtime_scan GET /api/runtime/scans/:id/export
+  start_browser_signin POST /api/runtime/auth/browser/start
+  finish_browser_signin POST /api/runtime/auth/browser/:id/finish
+`;
 const listed = routes =>
   Object.entries(routes).flatMap(([permission, text]) =>
     text
@@ -334,6 +415,44 @@ describe('Feature: one permission table for the desktop and the web', () => {
     // The same connection is used by a route that says so.
     await api('/api/trackers/servicenow-avit/context-values?field=repository&q=api');
     assert.notEqual(calls.length, 0);
+  });
+
+  it('Scenario: Given every MCP tool, when it is called, then it first asks for the permission of the route that does the same, and does nothing when that is refused', async () => {
+    const asked = [];
+    const refused = { error: 'Refused here.' };
+    const server = createMcpServer({
+      access: { toolRefusal: permission => asked.push(permission) && refused },
+      store: { sessions: new Map() },
+      ...Object.fromEntries(
+        'intelligence reports workspaces reviews sources securityScanner scanImports designInputs runtime history conversations scannerBatch avitRuns twoShellFleet'
+          .split(' ')
+          .map(name => [name, Object.freeze({})]),
+      ),
+    });
+    const tools = server._registeredTools;
+    const needs = Object.fromEntries(
+      TOOLS.trim()
+        .split('\n')
+        .map(line => {
+          const [name, method, route] = line.trim().split(' ');
+          if (route)
+            assert.ok(
+              LISTED.some(entry => key(entry) === `${method} ${route}`),
+              line,
+            );
+          return [name, route ? permissions.requiredPermission(method, route) : method];
+        }),
+    );
+    assert.deepEqual(
+      Object.keys(tools).toSorted(),
+      Object.keys(needs).toSorted(),
+      'a new tool needs a line in TOOLS',
+    );
+    for (const [name, permission] of Object.entries(needs)) {
+      const { isError, content } = await tools[name].handler({}, {});
+      assert.deepEqual([isError, content[0].text], [true, refused.error], name);
+      assert.deepEqual(asked.splice(0), [permission], name);
+    }
   });
 
   it('Scenario: Given the gateway and the desktop, when they decide, then both take the table from permissions.cjs', () => {

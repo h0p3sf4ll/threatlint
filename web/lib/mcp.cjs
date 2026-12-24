@@ -20,7 +20,15 @@ function loadMcpSdk() {
   return { McpServer, StreamableHTTPServerTransport, z };
 }
 
-/** Protocol instances are transport-local; jobs and authorization scope live in profile services. */
+/**
+ * Protocol instances are transport-local; jobs and authorization scope live in profile services.
+ *
+ * The tools work in the organization that is open in the Workbench when each is called (work-scope.cjs):
+ * what one starts belongs to it, and what one lists or reads is its. The person's role there decides as
+ * on the page (desktop-access.cjs toolRefusal()): a tool takes the permission of the route that does the
+ * same, `read` for one that only reads and `review` for one that changes something or asks a service.
+ * tests/permission-routes.test.cjs lists every tool with its route.
+ */
 function createMcpServer(dependencies) {
   const { McpServer, z } = loadMcpSdk();
   const { findingInWorkspace } = require('./finding-intelligence-scope.cjs');
@@ -37,11 +45,23 @@ function createMcpServer(dependencies) {
     },
   );
   const id = z.string().min(1).max(200);
+  /** Throws what the person is told when their role, or an organization that is not known, refuses. */
+  const allow = permission => {
+    const refused = dependencies.access?.toolRefusal(permission);
+    if (refused) throw new Error(refused.error);
+  };
+  /** The workspaces of the open scope, for the resources and prompts too, which are no tools. */
+  const sessions = () => {
+    allow('read');
+    return store.sessions;
+  };
   const workspace = sessionId => {
-    const session = store.sessions.get(sessionId);
+    const session = sessions().get(sessionId);
     if (!session) throw new Error('Workspace not found in this profile');
     return session;
   };
+  const permissionOf = ({ permission, readOnly, openWorld }) =>
+    permission || (readOnly === false || openWorld ? 'review' : 'read');
   const tool = (name, description, inputSchema, action, options = {}) =>
     server.registerTool(
       name,
@@ -59,6 +79,7 @@ function createMcpServer(dependencies) {
       async (input, extra) => {
         let admitted = false;
         try {
+          allow(permissionOf(options));
           if (activity.active >= 8)
             throw new Error('Too many active MCP operations; wait for work to finish');
           activity.active++;
@@ -304,9 +325,7 @@ function createMcpServer(dependencies) {
     workspace,
     reportFor,
     reports,
-    store,
-    page,
-    paging,
+    sessions,
   });
   require('./mcp-provider-tools.cjs').registerProviderTools({
     tool,
@@ -325,8 +344,12 @@ function createMcpServer(dependencies) {
   if (sources) require('./mcp-sources.cjs').registerSourceTools({ tool, z, id, sources });
   // Compatibility for embedders supplying the original minimal dependency object.
   else if (dependencies.scm) {
-    tool('list_sources', 'List active source sessions. Credentials are never returned.', {}, () =>
-      dependencies.scm.list(),
+    tool(
+      'list_sources',
+      'List active source sessions. Credentials are never returned.',
+      {},
+      () => dependencies.scm.list(),
+      { permission: 'review' },
     );
     tool(
       'list_repositories',

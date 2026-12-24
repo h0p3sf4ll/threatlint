@@ -954,9 +954,11 @@ describe('Feature: Continue stores the sign-in and asks the project which librar
     assert.equal(status.notice, 'Checking your account…');
     assert.equal(status.membership, undefined);
     assert.equal(saved(context.file).githubSession.schema, null);
+    assert.equal(context.session.knowsPerson(), false, 'it may have organizations');
     context.stub.syncMe = '0004';
     assert.equal(await context.session.checkMembership(), null);
     assert.equal(context.session.status().schema, '0004');
+    assert.equal(context.session.knowsPerson(), true);
     assert.equal(context.session.status().membership, 'none');
     context.stub.syncMe = 'missing';
     const restarted = context.make();
@@ -1282,7 +1284,19 @@ describe('Feature: the v2 file keeps tokens sealed and nothing of the attempt', 
     const plain = context.make({ secretBox: null });
     assert.equal(plain.status().state, 'signed_out');
     assert.equal(plain.status().notice, NOTICES.unreadable);
+    assert.equal(plain.knowsPerson(), false, 'an organization may be open there');
     assert.deepEqual(saved(context.file).githubSession, stored);
+  });
+
+  it('Scenario: Given a sign-in file that is damaged, when it is read, then who is signed in is not known until the file is written again; without a file nobody is', async t => {
+    const context = await setup(t);
+    assert.equal(context.session.knowsPerson(), true);
+    fs.writeFileSync(context.file, '{ "version": 2,');
+    const session = context.make();
+    assert.equal(session.status().state, 'signed_out');
+    assert.equal(session.knowsPerson(), false);
+    session.dismissBanner();
+    assert.equal(session.knowsPerson(), true);
   });
 
   it('Scenario: Given a whole sign-in, when every file in the store and every log line is read, then none holds the verifier, the nonce, the start id, the code or GitHub’s own tokens', async t => {

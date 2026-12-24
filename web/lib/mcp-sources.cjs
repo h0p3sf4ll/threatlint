@@ -15,6 +15,7 @@ function registerSourceTools({ tool, z, id, sources }) {
     'Activate saved GitHub App, Azure DevOps, Bitbucket and GitLab credentials and list connected source accounts. Credentials are never returned.',
     {},
     () => sources.list(),
+    { permission: 'review' },
   );
   tool(
     'connect_source',

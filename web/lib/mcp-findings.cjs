@@ -79,6 +79,8 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
     );
   };
   const write = { readOnly: false };
+  // They write nothing, but prepare a ticket or a talk with a person, as on the page.
+  const preview = { permission: 'review' };
   // Mutations may touch records with long evidence histories. Return stable handles rather
   // than failing the response-size limit after the decision has already been committed.
   const reviewSummary = finding => ({
@@ -269,6 +271,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
         selectedComposite(sessionId, compositeId),
         intelligence.snapshot().findings,
       ),
+    preview,
   );
 
   tool(
@@ -297,6 +300,7 @@ function registerFindingTools({ tool, z, id, workspace, intelligence }) {
         selectedFinding(sessionId, observation.findingId);
       return developerRiskPreview(workspaceFindings(intelligence, selected.repoPath), input);
     },
+    preview,
   );
 }
 

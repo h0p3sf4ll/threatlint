@@ -397,6 +397,8 @@ function createSharedSession({
   let notice = '';
   /** True when the stored session cannot be read here; it stays stored until replaced. */
   let unreadable = false;
+  /** True while the file is there but could not be read: who is signed in is not known. */
+  let fileUnread = false;
   let refreshing = null;
   let loading = null;
   let closed = false;
@@ -473,8 +475,10 @@ function createSharedSession({
     try {
       raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch (error) {
-      if (error?.code !== 'ENOENT')
+      if (error?.code !== 'ENOENT') {
+        fileUnread = true;
         log('Shared library: the saved sign-in file could not be read; starting signed out.');
+      }
       return;
     }
     const value = objectOf(raw) || {};
@@ -651,6 +655,7 @@ function createSharedSession({
       // After close() a late write (a refresh that outlived it) never creates the folder again.
       if (!closed) fs.mkdirSync(storageDir, { recursive: true, mode: 0o700 });
       writeFileAtomic(file, `${JSON.stringify(content, null, 2)}\n`);
+      fileUnread = false;
     } catch (error) {
       log(`Shared library: the sign-in file could not be saved (${error?.code || 'error'}).`);
       throw refusal(TEXTS.not_saved(), 500, 'not_saved');
@@ -1407,6 +1412,18 @@ function createSharedSession({
   /** Which library the project runs, as the stored sign-in knows it: '0001', '0004' or null. */
   function schema() {
     return pin() ? active().schema : null;
+  }
+
+  /**
+   * Whether this computer knows who is signed in and which library the project runs. It does not in
+   * GitHub mode while the file or the stored sign-in cannot be read here, nor before the project has
+   * said which library it runs: an organization may be open then that nothing here can name.
+   */
+  function knowsPerson() {
+    if (method !== 'github') return true;
+    if (fileUnread) return false;
+    const session = active();
+    return !session || session.schema === '0001' || (session.schema === '0004' && !unreadable);
   }
 
   /** The session of a verify, PKCE or refresh answer, or a SupabaseError when it is not one. */
@@ -2322,6 +2339,7 @@ function createSharedSession({
     isCurrent,
     exclusive,
     schema,
+    knowsPerson,
     organizationRecord,
     updateOrganizationRecord,
     onSynced,

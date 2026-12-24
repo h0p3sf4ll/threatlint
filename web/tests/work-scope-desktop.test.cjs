@@ -319,7 +319,6 @@ describe('Feature: the role in the open organization decides on the desktop', ()
       ['POST', '/api/detect-xshell/scans', { connections: [] }],
       ['POST', '/api/issue-trackers/jira/triage', { references: 'SEC-7' }],
       ['POST', '/api/sidekick/jobs', { kind: 'find', names: 'app' }],
-      ['POST', '/api/mcp', {}],
       ['POST', '/api/management/findings/x/issue', {}],
       ['POST', '/api/management/connections', {}],
       ['POST', '/api/servicenow/settings', {}],

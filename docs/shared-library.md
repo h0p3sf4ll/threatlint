@@ -158,7 +158,7 @@ A report belongs to the organization that was open when its work **started** (a 
 - **Analysts** start work, decide findings, and see and delete every report. They can read the configuration, but not change it.
 - **Viewers** see and download everything, and start, change and delete nothing. They can still switch organizations, leave, sign out and change their own preferences. Cards and forms for starting work are not shown to them, and one line at the top of the page says why.
 
-The role applies in Threatlint Desktop as in the browser, while the organization is open. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
+The role applies in Threatlint Desktop as in the browser, while the organization is open. It also applies to an AI tool that connects to the running Workbench over [`POST /api/mcp`](mcp.md#the-open-organization): a viewer's tool can read, and starts and changes nothing. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
 
 ### Connections and settings of an organization
 
@@ -216,6 +216,7 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 ### Limits of organizations
 
 - A report that someone has downloaded cannot be recalled.
+- An AI tool that starts Threatlint itself, over [stdio](mcp.md#install-and-connect-over-stdio), does not know which organization is open. What it does is your own work.
 - A changed role, or a suspension, shows within about a minute while a Threatlint window is visible. Otherwise it shows at the next sync, at most 10 minutes later, or when the library refuses something.
 - Workspaces, conversations, scans, imports, review sets and findings on this computer show only to the person, and in the organization, they were made for. Anyone who uses the same operating-system account can still read the files on its disk: use separate accounts for people who share a computer.
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
