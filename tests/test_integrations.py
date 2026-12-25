@@ -654,9 +654,11 @@ def sonar_routes(extra=None):
             "components": [{"key": "web:src/app/search.py", "path": "src/app/search.py"}],
             "paging": {"total": 1},
         },
-        ("GET", "/api/hotspots/show"): lambda call: HOTSPOT
-        if call["query"]["hotspot"] == HOTSPOT["key"]
-        else (_ for _ in ()).throw(http_error(404)),
+        ("GET", "/api/hotspots/show"): lambda call: (
+            HOTSPOT
+            if call["query"]["hotspot"] == HOTSPOT["key"]
+            else (_ for _ in ()).throw(http_error(404))
+        ),
         ("GET", "/api/project_links/search"): {
             "links": [{"type": "scm", "url": "https://dev.azure.com/contoso/Platform/_git/web"}]
         },

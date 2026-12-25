@@ -333,9 +333,9 @@ def test_ado_check_does_not_use_an_unrelated_saved_organization(monkeypatch):
     monkeypatch.setattr(
         ado_login,
         "load",
-        lambda organization="": ("synthetic-pat", "store")
-        if organization != "second"
-        else ("", ""),
+        lambda organization="": (
+            ("synthetic-pat", "store") if organization != "second" else ("", "")
+        ),
     )
     assert (
         next(

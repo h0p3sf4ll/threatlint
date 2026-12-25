@@ -507,7 +507,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-api-security.yml",
         "claude_args",
-    ): "4699cbe2f3af9b078a15551cfce65576b1cdf19289e091f68d15fa7b1288062f",
+    ): "27443a87ecd05e24e77c0a205e4b8e576ab8b0b33342c8c5baf3bcc62f0f511d",
     (
         "appsec-attack-tree.yml",
         "prompt",
@@ -515,7 +515,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-attack-tree.yml",
         "claude_args",
-    ): "90f9eb0f2715bcc6c04cb4fc1c81728b3003af27e999244569efbf54a6288a1e",
+    ): "41a974f849d2a581a4fcf9676917a60be122be1e1171a895fc9b1401b4b7b99f",
     (
         "appsec-auth-review.yml",
         "prompt",
@@ -523,7 +523,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-auth-review.yml",
         "claude_args",
-    ): "ea9245e1eedcce085ba665e75c7de3f3a74a657a56fe088443a9f30a64d3f175",
+    ): "883df77f38a3964f3da824d82657612dbb0a96a196040eaedcbbe1a2bf787a86",
     (
         "appsec-chain-findings.yml",
         "prompt",
@@ -547,7 +547,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-compliance-check.yml",
         "claude_args",
-    ): "38969dec6a833bfdb5912c34e73ea43a9d0456cfdfd920f1a7ab276cda149110",
+    ): "22400e2db26b616a295f00c864b996283cba447826bbb1ba0c56453c183fe0e8",
     (
         "appsec-dependency-audit.yml",
         "prompt",
@@ -555,7 +555,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-dependency-audit.yml",
         "claude_args",
-    ): "9a5e5f39de6969cd7875c577b4e335d6bdda3461c02b053f7874dfc35839efe6",
+    ): "15361b62261047424ff0f0e7698d9b5d797d01a11702492cf729f353ef1e1540",
     (
         "appsec-detect-xshell.yml",
         "prompt",
@@ -579,7 +579,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-pr-review.yml",
         "claude_args",
-    ): "47e26222e469c157efcdd419b295768d5041ace1e8521de3abab72f81fa76fc0",
+    ): "8e56ef0fe16d1b32fca8276e1faf662c7386fe0c389ac75145efbc90c5cc37cf",
     (
         "appsec-red-team.yml",
         "prompt",
@@ -587,7 +587,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-red-team.yml",
         "claude_args",
-    ): "3d331c2e22c871e6ca26775928449cc100f43dad5c984dc96e77cc3ba38782bc",
+    ): "a7289f7955c38f75b8169afa50a5a5aa829f52904bf0b0f2a1ec4c0d15380f70",
     (
         "appsec-scheduled.yml",
         "prompt",
@@ -595,7 +595,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-scheduled.yml",
         "claude_args",
-    ): "98beb5b8ca6e64a53354b8a6328f4a706e2cef5b9247a3557faa7595660068ae",
+    ): "57b3e1a30d670872ddcf7b98b84ecafbefbd8e2954901116e9f20e1d3439041d",
     (
         "appsec-secrets-scan.yml",
         "prompt",
@@ -611,7 +611,7 @@ PROMPT_GOLDENS = {
     (
         "appsec-threat-model.yml",
         "claude_args",
-    ): "98beb5b8ca6e64a53354b8a6328f4a706e2cef5b9247a3557faa7595660068ae",
+    ): "57b3e1a30d670872ddcf7b98b84ecafbefbd8e2954901116e9f20e1d3439041d",
 }
 
 

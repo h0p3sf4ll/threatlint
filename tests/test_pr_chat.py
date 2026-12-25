@@ -264,10 +264,8 @@ def test_github_issue_comment_flow_posts_marked_reply(tmp_path, monkeypatch):
         },
     }
     fake = FakeHttp(_github_routes())
-    diff_route = (
-        lambda request, timeout=None: FakeResponse(
-            b"diff --git a/app.py b/app.py\n+cursor.execute(q % user)"
-        )
+    diff_route = lambda request, timeout=None: (
+        FakeResponse(b"diff --git a/app.py b/app.py\n+cursor.execute(q % user)")
         if "vnd.github.diff" in request.get_header("Accept", "")
         else fake(request, timeout)
     )
@@ -311,8 +309,8 @@ def test_github_review_comment_replies_in_thread(tmp_path):
         },
     }
     fake = FakeHttp(_github_routes())
-    opener = (
-        lambda request, timeout=None: FakeResponse(b"diff")
+    opener = lambda request, timeout=None: (
+        FakeResponse(b"diff")
         if "vnd.github.diff" in request.get_header("Accept", "")
         else fake(request, timeout)
     )
@@ -364,8 +362,8 @@ def test_model_failure_still_replies_without_leaking(tmp_path):
         "https://api.anthropic.com/v1/messages", 401, "unauthorized", {}, None
     )
     fake = FakeHttp(_github_routes({("POST", "api.anthropic.com"): error}))
-    opener = (
-        lambda request, timeout=None: FakeResponse(b"diff")
+    opener = lambda request, timeout=None: (
+        FakeResponse(b"diff")
         if "vnd.github.diff" in request.get_header("Accept", "")
         else fake(request, timeout)
     )

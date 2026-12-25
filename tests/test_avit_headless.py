@@ -270,10 +270,9 @@ def test_no_resolve_when_word_report_fails_but_later_avit_continues(monkeypatch)
     monkeypatch.setattr(
         codex_cli,
         "run_agent",
-        lambda _system,
-        prompt,
-        *_args,
-        **_kwargs: f"# Review\n\n#### [FR-001] — Finding\n**Original finding**: {AVIT_FP if AVIT_FP in prompt else AVIT_TP}; rule; scanner; src/flagged.js:2\n**Disposition**: TRUE POSITIVE\n",
+        lambda _system, prompt, *_args, **_kwargs: (
+            f"# Review\n\n#### [FR-001] — Finding\n**Original finding**: {AVIT_FP if AVIT_FP in prompt else AVIT_TP}; rule; scanner; src/flagged.js:2\n**Disposition**: TRUE POSITIVE\n"
+        ),
     )
     converted = []
 
@@ -734,8 +733,9 @@ def test_deleted_avit_branch_cannot_auto_close_false_positive(monkeypatch):
     monkeypatch.setattr(
         codex_cli,
         "run_agent",
-        lambda *_args,
-        **_kwargs: f"#### [FR-001] — Finding\n**Original finding**: {AVIT_FP}; rule; scanner; src/flagged.js:2\n**Disposition**: FALSE POSITIVE\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n",
+        lambda *_args, **_kwargs: (
+            f"#### [FR-001] — Finding\n**Original finding**: {AVIT_FP}; rule; scanner; src/flagged.js:2\n**Disposition**: FALSE POSITIVE\n**Evidence**: `src/flagged.js:2` uses a literal.\n**Verified Safe Behavior**: The literal cannot be influenced by a caller.\n"
+        ),
     )
     monkeypatch.setattr(
         avit_resolve, "cmd_resolve", lambda *_args: pytest.fail("deleted-branch FP must stay open")

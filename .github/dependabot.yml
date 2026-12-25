@@ -46,3 +46,7 @@ updates:
       interval: daily
     cooldown:
       default-days: 7
+    # Dockerfile.web, the workflows and the tests all use Node 22: a new major is a change of its own.
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']

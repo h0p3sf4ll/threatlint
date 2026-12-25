@@ -7,7 +7,7 @@ restructuring of the workflows cannot quietly change who may start a model, what
 do, or what the downstream steps consume.
 
 The scenarios that run step shell are skipped on Windows (the steps target Linux runners), so a
-local Windows run covers only the text scenarios; the Ubuntu and macOS CI jobs run all of them.
+local Windows run covers only the text scenarios; the Ubuntu CI job runs all of them.
 """
 
 import importlib.util
@@ -255,12 +255,30 @@ def test_given_an_appsec_claude_step_when_read_then_tools_are_read_only_and_edit
     assert NO_MODIFY in prompt
     # No other input or flag (allowed_tools, settings, --permission-mode, ...) widens the tools.
     assert sorted(mapping(value(step, "with", 8))) == ["anthropic_api_key", "claude_args", "prompt"]
-    assert set(re.findall(r"--[\w-]+", arguments)) == {
-        "--agent",
-        "--allowedTools",
-        "--max-turns",
-        "--model",
-    }
+    flags = {"--agent", "--allowedTools", "--max-turns", "--model"}
+    if "uses: anthropics/claude-code-action@" in step:
+        # Without a mode, the full action starts in auto mode and may run tools outside the list.
+        flags.add("--permission-mode")
+        assert re.findall(r"--permission-mode (\S+)", arguments) == ["default"]
+    assert set(re.findall(r"--[\w-]+", arguments)) == flags
+
+
+def test_given_the_claude_actions_when_their_pins_are_read_then_all_name_one_commit_of_one_release():
+    files = [*(ROOT / ".github").rglob("*.yml")]
+    pins = [
+        pin
+        for path in files
+        for pin in re.findall(
+            r"uses: anthropics/claude-code-action(?:/base-action)?@(\S+ # v\S+)",
+            path.read_text(encoding="utf-8"),
+        )
+    ]
+    composite = (ROOT / ".github/actions/threatlint/action.yml").read_text(encoding="utf-8")
+
+    # Dependabot once updated only the base action, and the full one missed a security fix.
+    assert len(pins) == 16
+    assert len(set(pins)) == 1
+    assert "--permission-mode default\n" in composite
 
 
 @pytest.mark.parametrize("name,job_name,index", CLAUDE_STEPS)

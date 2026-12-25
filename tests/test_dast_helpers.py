@@ -224,9 +224,11 @@ def test_existing_unmounted_volume_directory_falls_back_without_writing(tmp_path
     monkeypatch.setattr(
         builtins,
         "open",
-        lambda filename, *args, **kwargs: io.StringIO("")
-        if filename == "/proc/self/mountinfo"
-        else ordinary_open(filename, *args, **kwargs),
+        lambda filename, *args, **kwargs: (
+            io.StringIO("")
+            if filename == "/proc/self/mountinfo"
+            else ordinary_open(filename, *args, **kwargs)
+        ),
     )
     mounted = rt._mounted_store_directory
     assert mounted("/mnt/external/repos", platform="posix") is False
@@ -250,9 +252,11 @@ def test_known_volume_roots_require_a_mount_but_custom_folders_remain_allowed(mo
     monkeypatch.setattr(
         builtins,
         "open",
-        lambda filename, *args, **kwargs: io.StringIO(table)
-        if filename == "/proc/self/mountinfo"
-        else ordinary_open(filename, *args, **kwargs),
+        lambda filename, *args, **kwargs: (
+            io.StringIO(table)
+            if filename == "/proc/self/mountinfo"
+            else ordinary_open(filename, *args, **kwargs)
+        ),
     )
     assert rt._mounted_store_directory("/Volumes/External/repos", platform="posix") is True
     assert rt._mounted_store_directory("/mnt/External Drive/repos", platform="posix") is True
@@ -270,9 +274,11 @@ def test_conventional_volume_parent_itself_requires_a_proven_mount(monkeypatch):
     monkeypatch.setattr(
         builtins,
         "open",
-        lambda filename, *args, **kwargs: io.StringIO(table)
-        if filename == "/proc/self/mountinfo"
-        else ordinary_open(filename, *args, **kwargs),
+        lambda filename, *args, **kwargs: (
+            io.StringIO(table)
+            if filename == "/proc/self/mountinfo"
+            else ordinary_open(filename, *args, **kwargs)
+        ),
     )
     monkeypatch.setattr(rt.os.path, "ismount", lambda _path: False)
     assert rt._mounted_store_directory("/mnt", platform="posix") is False

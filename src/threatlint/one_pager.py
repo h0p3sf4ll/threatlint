@@ -120,9 +120,9 @@ def _prose(text: str, limit: int = 420) -> str:
     text = re.sub(rf"^\s*[\u2014\u2013-]*[ \t]*\(?{marker}\)?[,.:;]?[ \t]*", "", text)
     text = re.sub(
         marker,
-        lambda match: "proposed, not applied"
-        if match.group(1).startswith("PROPOSED")
-        else "not run",
+        lambda match: (
+            "proposed, not applied" if match.group(1).startswith("PROPOSED") else "not run"
+        ),
         text,
     )
     # Remove emphasis and code marks only where they wrap text; identifiers keep their own underscores and asterisks.

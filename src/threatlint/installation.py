@@ -438,9 +438,9 @@ def cmd_install(args: argparse.Namespace) -> int:
         agents_dst,
         ".claude/agents",
         verbose=not args.quiet,
-        render=lambda source: source.read_text(encoding="utf-8")
-        + contract_context(source.stem)
-        + "\n",
+        render=lambda source: (
+            source.read_text(encoding="utf-8") + contract_context(source.stem) + "\n"
+        ),
     )
     _remove_retired_agents(agents_dst, "{}.md", args.quiet)
     total += _copy_tree(_COMMANDS_SRC, commands_dst, ".claude/commands", verbose=not args.quiet)

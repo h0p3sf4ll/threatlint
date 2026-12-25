@@ -170,9 +170,11 @@ def test_tuned_rule_replaces_the_original_in_monitor_mode_only(monkeypatch, tmp_
     monkeypatch.setattr(
         sp,
         "_matches",
-        lambda config, target, line, exact=False: [2, 4]
-        if target.endswith("tuned.js")
-        else ([] if config.endswith("tuned.yaml") else [10]),
+        lambda config, target, line, exact=False: (
+            [2, 4]
+            if target.endswith("tuned.js")
+            else ([] if config.endswith("tuned.yaml") else [10])
+        ),
     )
     monkeypatch.setattr(sp, "publish", lambda path, token: "org.js.rule.tuned")
     puts = []

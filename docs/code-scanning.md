@@ -71,7 +71,7 @@ Upload the SARIF with its own category, next to the SARIF your other tools produ
 - run: threatlint code-scan --provider claude --sarif threatlint-ai.sarif --output threatlint-ai.json
   env:
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-- uses: github/codeql-action/upload-sarif@d2aacf54c2fbc910db8d7ec338fdb54ea48c692d # v3.39.4
+- uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
   with:
     sarif_file: threatlint-ai.sarif
     category: threatlint-ai-code-scan

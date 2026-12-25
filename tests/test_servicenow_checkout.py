@@ -94,10 +94,10 @@ def test_windows_worktree_failure_retries_the_selected_source_without_reauth(
     monkeypatch.setattr(
         sn,
         "_sparse_clone",
-        lambda git, target, directory, file_path, env: fallbacks.append(
-            (target["branch"], file_path, "sparse")
-        )
-        or SimpleNamespace(returncode=0),
+        lambda git, target, directory, file_path, env: (
+            fallbacks.append((target["branch"], file_path, "sparse"))
+            or SimpleNamespace(returncode=0)
+        ),
     )
     directory = str(tmp_path / "copy")
     target = {**TARGET, "scm": scm, "branch": "tasks/27838532-example"}

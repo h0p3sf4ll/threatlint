@@ -423,8 +423,10 @@ def recording_git(monkeypatch, returncode=0):
     monkeypatch.setattr(
         sn.subprocess,
         "run",
-        lambda command, **kw: seen.append((command, kw["env"]))
-        or types.SimpleNamespace(returncode=returncode, stderr=""),
+        lambda command, **kw: (
+            seen.append((command, kw["env"]))
+            or types.SimpleNamespace(returncode=returncode, stderr="")
+        ),
     )
     return seen
 
@@ -993,8 +995,9 @@ def test_given_a_checkout_of_each_provider_when_a_fix_pr_is_requested_then_its_o
         monkeypatch.setattr(
             importlib.import_module(module),
             "publish",
-            lambda *args, _module=module: calls.append((_module, args[3]))
-            or {"status": "recorded"},
+            lambda *args, _module=module: (
+                calls.append((_module, args[3])) or {"status": "recorded"}
+            ),
         )
 
     def ado_path(organization, profile=None):
@@ -1072,8 +1075,10 @@ def test_given_a_recorded_commit_when_it_is_fetched_then_the_fetch_carries_the_s
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda argv, **kw: runs.append((argv, kw["env"]))
-        or types.SimpleNamespace(returncode=1 if "checkout" in argv and len(runs) == 1 else 0),
+        lambda argv, **kw: (
+            runs.append((argv, kw["env"]))
+            or types.SimpleNamespace(returncode=1 if "checkout" in argv and len(runs) == 1 else 0)
+        ),
     )
     assert verbs._checkout_commit(target, str(tmp_path), "abcdef1") is True
     assert asked == [(target["scm"], target["organization"])]
