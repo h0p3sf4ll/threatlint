@@ -1,0 +1,72 @@
+name: macOS tests, if a Mac is free
+# Looks twice, 30 seconds apart, whether a machine took the run of tests-macos.yml for the same commit.
+# If none did, it cancels that run and deletes it: GitHub counts a cancelled check as a failed one.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  skip:
+    name: macOS tests run or are skipped
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only this job may change a run, and it runs no code of the repository.
+    permissions:
+      actions: write
+    steps:
+      - name: Skip the macOS tests when no Mac takes them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/runs
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          # The pull request's own run: another one can have the same commit.
+          OURS: >-
+            [.workflow_runs[] | select((.path | startswith(".github/workflows/tests-macos.yml"))
+            and (env.PR == "" or any(.pull_requests[]; .number == (env.PR | tonumber))))][0]
+            | select(.) | "\(.id) \(.run_attempt)"
+        run: |
+          for look in 1 2; do
+            sleep 30
+            status=failed
+            if run="$(gh api "$RUNS?head_sha=$SHA&event=$EVENT&per_page=100" --jq "$OURS")"; then
+              id="${run% *}"
+              if [ -z "$run" ]; then
+                status=missing
+              else
+                status="$(gh api "$RUNS/$id/jobs" --jq '.jobs[0].status // "queued"')" || status=failed
+              fi
+            fi
+            echo "Look $look: the macOS tests are $status."
+            case "$status" in
+              in_progress | completed) exit 0 ;;
+            esac
+          done
+          # Without an answer a Mac may be at work, so the run stays.
+          case "$status" in
+            failed)
+              echo "::warning::GitHub did not say whether a Mac took the macOS tests, so they were left alone."
+              exit 0
+              ;;
+            missing) exit 0 ;;
+          esac
+          echo "::notice title=macOS tests skipped::No Mac was free within a minute. The tests on Windows and Linux decide."
+          gh api --method POST "$RUNS/$id/cancel" || echo "GitHub refused to cancel the run."
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            sleep 5
+            state="$(gh api "$RUNS/$id" --jq '"\(.status) \(.conclusion)"')" || state=unknown
+            case "$state" in
+              "completed cancelled")
+                # A repeated run holds the results of its earlier attempts.
+                [ "${run#* }" = 1 ] || exit 0
+                if gh api --method DELETE "$RUNS/$id"; then
+                  exit 0
+                fi
+                ;;
+              completed*) exit 0 ;;
+            esac
+          done
+          echo "::warning::The skipped macOS run could not be removed."

@@ -6,7 +6,7 @@ code runs, who can start it, what is published and in which order. These scenari
 text (the test job installs pytest only, so there is no YAML parser) and run the real shell of
 selected steps against fakes.
 The shell scenarios are skipped on Windows (the steps target Linux runners), so a local Windows
-run covers only the text scenarios; the Ubuntu and macOS CI jobs run all of them.
+run covers only the text scenarios; the Ubuntu CI job runs all of them.
 """
 
 import json
@@ -89,6 +89,20 @@ def test_given_dependabot_when_read_then_it_covers_every_dependency_file_after_a
     }
     assert listed["npm"] == npm
     assert listed["github-actions"] == {"/", *actions}
+    # Dockerfile.web accepts Node 22 only, so an image of another major can never build.
+    assert re.search(
+        r"(?m)^    ignore:\n      - dependency-name: node\n"
+        r"        update-types: \['version-update:semver-major'\]$",
+        entries["docker"],
+    )
+
+
+def test_given_the_style_job_when_it_installs_ruff_then_the_version_is_the_one_dependabot_updates():
+    ruff = step_named(read("tests.yml"), "style", "Python format and lint (Ruff)")
+    pins = re.findall(r"ruff==[0-9.]+", (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+    assert len(pins) == 1
+    assert "\"$(grep -oE 'ruff==[0-9.]+' pyproject.toml)\"" in ruff
 
 
 SCANNER = "security-scanner.yml"
@@ -934,11 +948,18 @@ def test_given_the_marketing_deploy_when_read_then_production_is_opt_in_and_on_m
         assert value(checkout, "persist-credentials", 10) == "false"
 
 
+SUITE = "./.github/workflows/test-suite.yml"
+
+
+def _code(text):
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
 @pytest.mark.parametrize(
     "name,job_name",
     [("tests.yml", "test"), ("desktop-build.yml", "build"), (RELEASE, "build")],
 )
-def test_given_a_cross_platform_job_when_read_then_all_three_systems_run_without_fail_fast(
+def test_given_a_cross_platform_job_when_read_then_its_systems_run_without_fail_fast(
     name, job_name
 ):
     job = jobs(read(name))[job_name]
@@ -946,12 +967,146 @@ def test_given_a_cross_platform_job_when_read_then_all_three_systems_run_without
 
     assert mapping(strategy)["fail-fast"] == "false"
     systems = re.findall(r"(ubuntu|macos|windows)-latest", strategy)
-    assert sorted(systems) == ["macos", "ubuntu", "windows"]
-    assert value(job, "runs-on", 4) == "${{ matrix.os }}"
+    # Only a Mac builds the Mac app. The suites on macOS are optional: see tests-macos.yml.
+    builds_the_app = [] if name == "tests.yml" else ["macos"]
+    assert sorted(systems) == [*builds_the_app, "ubuntu", "windows"]
+    if name == "tests.yml":
+        assert value(job, "uses", 4) == SUITE
+        assert value(jobs(read("test-suite.yml"))["suite"], "runs-on", 4) == "${{ inputs.os }}"
+        job = value(job, "with", 4)
+        assert mapping(job) == {"os": "${{ matrix.os }}"}
+    else:
+        assert value(job, "runs-on", 4) == "${{ matrix.os }}"
 
 
-def test_given_the_test_matrix_when_suites_run_then_each_reports_even_after_an_earlier_failure():
-    job = jobs(read("tests.yml"))["test"]
+OPTIONAL_MAC = "tests-macos.yml"
+MAC_SKIP = "tests-macos-skip.yml"
+
+
+def test_given_the_macos_tests_when_read_then_they_are_the_same_suites_and_one_job_can_skip_them():
+    tests, skipper = read(OPTIONAL_MAC), read(MAC_SKIP)
+    (test,), (skip,) = jobs(tests).values(), jobs(skipper).values()
+    ours = (
+        "github.event_name != 'pull_request' || "
+        "github.event.pull_request.head.repo.full_name == github.repository"
+    )
+
+    assert value(test, "uses", 4) == SUITE
+    assert mapping(value(test, "with", 4)) == {"os": "macos-latest"}
+    # Each run of the tests has a run that can skip it.
+    assert value(tests, "on", 0) == value(skipper, "on", 0)
+    assert triggers(tests) == {"pull_request", "push"}
+    # A fork's token cannot remove a run, so without this its tests would wait for a machine.
+    assert [value(job, "if", 4) for job in (test, skip)] == [ours, ours]
+    # The one job that may write runs no code of the repository.
+    assert mapping(value(tests, "permissions", 0)) == {"contents": "read"}
+    assert value(test, "permissions", 4) is None
+    assert mapping(value(skip, "permissions", 4)) == {"actions": "write"}
+    assert "uses:" not in skip
+    # Nothing else waits for these tests.
+    assert [name for name in ALL_WORKFLOWS if OPTIONAL_MAC in _code(read(name))] == [MAC_SKIP]
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or not BASH or not shutil.which("jq"),
+    reason="Runs real workflow shell with jq, as the Linux runners have them",
+)
+@pytest.mark.parametrize(
+    "answers,looks,end,changes",
+    [
+        (["in_progress"], 1, "", []),
+        (["completed"], 1, "", []),
+        (["queued", "in_progress"], 2, "", []),
+        (["queued", "queued"], 2, "cancelled", ["POST 7/cancel", "DELETE 7"]),
+        # A Mac took the tests at the last moment and finished: the result stays.
+        (["queued", "queued"], 2, "success", ["POST 7/cancel"]),
+        # Without an answer a Mac may be at work. An answer to the second look is enough.
+        (["queued", "fail"], 2, "", []),
+        (["fail", "queued"], 2, "cancelled", ["POST 7/cancel", "DELETE 7"]),
+        (["no run", "no run"], 2, "", []),
+        # A repeated run keeps the results of its earlier attempts.
+        (["queued", "queued", "attempt 2"], 2, "cancelled", ["POST 7/cancel"]),
+        # GitHub refuses the cancel and the first delete: no failure, and the run still goes.
+        (
+            ["queued", "queued", "refuse 2"],
+            2,
+            "cancelled",
+            ["POST 7/cancel", "DELETE 7", "DELETE 7"],
+        ),
+    ],
+)
+@pytest.mark.parametrize("pull_request", ["", "22"])
+def test_given_the_macos_tests_when_no_mac_takes_them_in_two_looks_then_their_run_is_removed(
+    tmp_path, answers, looks, end, changes, pull_request
+):
+    step = step_named(read(MAC_SKIP), "skip", "Skip the macOS tests")
+    options = dict(item.split() for item in answers[2:])
+    (tmp_path / "answers").write_text("\n".join(answers[:2]) + "\n", encoding="utf-8")
+    ours, other = ".github/workflows/tests-macos.yml", ".github/workflows/tests-macos-skip.yml"
+    runs = [
+        {"id": 9, "path": other, "run_attempt": 1, "pull_requests": [{"number": 22}]},
+        # Another pull request with the same commit.
+        {"id": 8, "path": ours, "run_attempt": 1, "pull_requests": [{"number": 21}]},
+        {
+            "id": 7,
+            "path": f"{ours}@main",
+            "run_attempt": int(options.get("attempt", 1)),
+            "pull_requests": [{"number": 22}],
+        },
+    ]
+    if not pull_request:
+        del runs[1]
+    if "no run" in answers:
+        runs = runs[:-1]
+    (tmp_path / "runs").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    (tmp_path / "refusals").write_text("x\n" * int(options.get("refuse", 0)), encoding="utf-8")
+    fake_bin(tmp_path, "sleep", 'echo "sleep $*" >> "$CALLS"\n')
+    fakes = fake_bin(
+        tmp_path,
+        "gh",
+        """echo "$*" >> "$CALLS"
+take() { head -n 1 "$1"; sed 1d "$1" > "$1.rest"; mv "$1.rest" "$1"; }
+case "$2" in
+  --method) [ -z "$(take "$DATA/refusals")" ]; exit ;;
+  *head_sha=abc*event=push*) json="$(cat "$DATA/runs")" ;;
+  */7/jobs)
+    answer="$(take "$DATA/answers")"
+    [ "$answer" != fail ] || exit 1
+    json='{"jobs": [{"status": "'"$answer"'"}]}' ;;
+  */7) json='{"status": "completed", "conclusion": "'"$END"'"}' ;;
+  *) exit 1 ;;
+esac
+printf '%s' "$json" | jq -r "$4"
+""",
+    )
+    calls = tmp_path / "calls"
+    env = shell_env(
+        tmp_path,
+        fakes,
+        RUNS="repos/o/r/actions/runs",
+        SHA="abc",
+        EVENT="push",
+        PR=pull_request,
+        OURS=flat(value(step, "env", 8).split("OURS: >-")[1]),
+        CALLS=calls.as_posix(),
+        DATA=tmp_path.as_posix(),
+        END=end,
+    )
+
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    made = calls.read_text(encoding="utf-8")
+    assert result.returncode == 0, result.stderr
+    assert made.count("sleep 30\n") == looks
+    assert [
+        " ".join(change)
+        for change in re.findall(r"--method (\w+) repos/o/r/actions/runs/(\S+)", made)
+    ] == changes
+    assert ("macOS tests skipped" in result.stdout) == bool(changes)
+
+
+def test_given_the_test_suite_when_its_steps_run_then_each_reports_even_after_an_earlier_failure():
+    job = jobs(read("test-suite.yml"))["suite"]
     later = [step for step in steps(job) if value(step, "name", 8) != "Python tests"]
     named = [step for step in later if value(step, "name", 8)]
 
@@ -966,8 +1121,8 @@ def test_given_the_test_matrix_when_suites_run_then_each_reports_even_after_an_e
         assert value(step, "if", 8) == "${{ !cancelled() }}"
 
 
-def test_given_the_test_matrix_when_the_mirror_step_runs_then_it_only_checks_and_writes_nothing():
-    job = jobs(read("tests.yml"))["test"]
+def test_given_the_test_suite_when_the_mirror_step_runs_then_it_only_checks_and_writes_nothing():
+    job = jobs(read("test-suite.yml"))["suite"]
     mirror = next(step for step in steps(job) if value(step, "name", 8) == "Check agent mirrors")
 
     assert value(mirror, "run", 8) == "python scripts/agent_mirrors.py --check"

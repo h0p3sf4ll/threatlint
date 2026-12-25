@@ -42,10 +42,10 @@ def test_pat_is_validated_against_the_organization():
     ado_login.validate(
         "contoso",
         PAT,
-        opener=lambda request, timeout: seen.update(
-            url=request.full_url, auth=request.headers["Authorization"]
-        )
-        or Response(b'{"count":1}'),
+        opener=lambda request, timeout: (
+            seen.update(url=request.full_url, auth=request.headers["Authorization"])
+            or Response(b'{"count":1}')
+        ),
     )
     assert seen["url"].startswith("https://dev.azure.com/contoso/_apis/projects")
     with pytest.raises(ado_login.AdoLoginError, match="did not accept"):

@@ -13,10 +13,8 @@ import os
 MAX_SCAN_FILES = 4000
 
 # Each signal: (type, platform, reason, matcher(relpath, lower_name) -> bool). Mobile signals win over web.
-_IOS = (
-    lambda rel, name: name.endswith((".xcodeproj", ".xcworkspace"))
-    or name == "podfile"
-    or name == "podfile.lock"
+_IOS = lambda rel, name: (
+    name.endswith((".xcodeproj", ".xcworkspace")) or name == "podfile" or name == "podfile.lock"
 )
 _ANDROID = lambda rel, name: name == "androidmanifest.xml"
 

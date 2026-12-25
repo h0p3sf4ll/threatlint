@@ -487,8 +487,9 @@ def test_post_comment_passes_the_app_token_to_gh_only_by_env(
     monkeypatch.setattr(
         module.subprocess,
         "run",
-        lambda command, **k: calls.append((command, k.get("env")))
-        or types.SimpleNamespace(returncode=0, stderr=""),
+        lambda command, **k: (
+            calls.append((command, k.get("env"))) or types.SimpleNamespace(returncode=0, stderr="")
+        ),
     )
     module.post_comment(7, "body")
     command, env = calls[0]

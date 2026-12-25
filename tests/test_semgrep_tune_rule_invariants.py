@@ -1263,9 +1263,11 @@ def _proved_by_the_engine(monkeypatch, tmp_path):
     monkeypatch.setattr(
         sp,
         "_matches",
-        lambda config, target, line, exact=False: [2, 4]
-        if target.endswith("tuned.js")
-        else ([] if config.endswith("tuned.yaml") else [10]),
+        lambda config, target, line, exact=False: (
+            [2, 4]
+            if target.endswith("tuned.js")
+            else ([] if config.endswith("tuned.yaml") else [10])
+        ),
     )
     seen = []
     publish = sp.publish

@@ -190,8 +190,9 @@ def test_creates_published_pr_without_modifying_checkout(checkout, api, monkeypa
     monkeypatch.setattr(
         ado_login,
         "service_account_pat",
-        lambda organization, profile=None: credentials.append((organization, profile))
-        or (PAT, "service account"),
+        lambda organization, profile=None: (
+            credentials.append((organization, profile)) or (PAT, "service account")
+        ),
     )
     result = pr.create_fix_pr(
         AVIT,

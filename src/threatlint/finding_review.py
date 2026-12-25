@@ -261,9 +261,9 @@ def normalize_report(markdown: str) -> str:
         allowed = {match.start() for match in _DECLARATION.finditer(_structure(section))}
         converted.append(
             _DECLARATION.sub(
-                lambda match: declaration(match, section)
-                if match.start() in allowed
-                else match.group(0),
+                lambda match: (
+                    declaration(match, section) if match.start() in allowed else match.group(0)
+                ),
                 section,
             )
         )

@@ -46,10 +46,8 @@ def parse_services(config: dict, checkout: str, compose: str, cache: dict) -> li
             for p in spec.get("ports") or []
         ]
         ports += [int(str(p).split("/")[0]) for p in spec.get("expose") or []]
-        listify = (
-            lambda value: value
-            if isinstance(value, list)
-            else (value.split() if isinstance(value, str) else [])
+        listify = lambda value: (
+            value if isinstance(value, list) else (value.split() if isinstance(value, str) else [])
         )
         dropped = [
             key

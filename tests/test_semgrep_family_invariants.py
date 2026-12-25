@@ -724,10 +724,9 @@ def test_given_a_live_rule_check_when_scanned_then_cleanup_errors_are_ignored(
     monkeypatch.setattr(
         sp,
         "_matches",
-        lambda config, target, line, exact=False: scans.append(
-            (Path(config).read_text(encoding="utf-8"), line, exact)
-        )
-        or [],
+        lambda config, target, line, exact=False: (
+            scans.append((Path(config).read_text(encoding="utf-8"), line, exact)) or []
+        ),
     )
 
     assert sp.live_rule_matches(LIVE_YAML, str(flagged), 10) == []

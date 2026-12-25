@@ -42,7 +42,7 @@
  * Processes: the child-process guard is loaded first, and allows git only when the baseline or the
  * head is a commit (reading one runs git rev-parse, ls-tree and cat-file, never fetch or a
  * remote); then the guard is restricted to the browser executable before Playwright starts, and
- * the summary lists every process the run started. Playwright 1.65.1, given an explicit
+ * the summary lists every process the run started. Playwright 1.66.1, given an explicit
  * executablePath, starts nothing else on Windows, macOS or Linux (its host check, winldd or ldd
  * and ldconfig, runs only
  * for a browser it locates itself). The guard refuses a tree kill always, so Playwright's own
@@ -188,7 +188,7 @@ function browserExecutable(env = process.env) {
 }
 
 /**
- * What the browser stage may start. Launched with an explicit executablePath, Playwright 1.65.1
+ * What the browser stage may start. Launched with an explicit executablePath, Playwright 1.66.1
  * skips its host check (winldd, ldd, ldconfig), so it starts the browser alone, on every platform.
  */
 function browserAllowance(executablePath) {

@@ -74,8 +74,9 @@ def assess(finding: dict, requests: list[dict], responses: list[dict], marker: s
         )
 
         def differential(true_key: str, false_key: str) -> bool:
-            same = lambda a, b: status(a) == status(b) and abs(len(body(a)) - len(body(b))) <= max(
-                8, len(body(b)) // 20
+            same = lambda a, b: (
+                status(a) == status(b)
+                and abs(len(body(a)) - len(body(b))) <= max(8, len(body(b)) // 20)
             )
             return (
                 bool(status(true_key))
