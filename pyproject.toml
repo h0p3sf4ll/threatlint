@@ -33,7 +33,7 @@ classifiers = [
 dependencies = ["cryptography>=50"]
 
 [project.optional-dependencies]
-dev = ["build", "twine", "pytest>=8", "ruff==0.14.10"]
+dev = ["build", "twine", "pytest>=8", "ruff==0.17.8"]
 
 [project.scripts]
 threatlint = "threatlint.cli:main"
