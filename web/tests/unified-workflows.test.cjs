@@ -411,11 +411,11 @@ test('scanner tuning rejects unproven verdicts and targets SonarQube or Trivy wi
   const report = await app.generateReport('appsec-findings-reviewer', evidenced, session);
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const tune = async (findingId, confirm) => {
+  const tune = async (findingId, confirm, confirmed = {}) => {
     const response = await fetch(base + '/api/triage/scanner-tuning', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reportId: report.id, findingId, confirm }),
+      body: JSON.stringify({ reportId: report.id, findingId, confirm, ...confirmed }),
     });
     return { status: response.status, body: await response.json() };
   };
@@ -423,7 +423,11 @@ test('scanner tuning rejects unproven verdicts and targets SonarQube or Trivy wi
     assert.equal((await tune('FR-001', false)).status, 400);
     assert.equal((await tune('FR-003', true)).status, 400);
     assert.equal(calls.length, 0);
-    const sonar = await tune('FR-001', true);
+    const asked = await fetch(
+      `${base}/api/triage/scanner-tuning?reportId=${report.id}&findingId=FR-001`,
+    );
+    const { issue, server } = await asked.json();
+    const sonar = await tune('FR-001', true, { issue, server });
     assert.equal(sonar.status, 200);
     assert.equal(sonar.body.scanner, 'sonarqube');
     assert.equal(calls.length, 2);

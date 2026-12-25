@@ -12,8 +12,16 @@
 
 /** Times are whole microseconds, as in supabase-orgs-fake.cjs. */
 const DAY = 24 * 3_600_000_000;
-/** The setting 0006 adds, with its default. */
-const DECISION_SETTINGS = Object.freeze({ decisions_per_org_per_day: 5000 });
+const MIB = 1024 * 1024;
+/** The settings 0006 adds, with their defaults. */
+const DECISION_SETTINGS = Object.freeze({
+  decisions_per_org_per_day: 5000,
+  decision_bytes_per_org: 200 * MIB,
+  decision_bytes_per_person: 100 * MIB,
+  decision_bytes_per_report: 16 * MIB,
+});
+/** What each decision counts beside its bytes: its rows and its place in an answer. */
+const ROW_BYTES = 1024;
 /** The desktop functions of 0006: their named arguments and types; '?' marks one with a default. */
 const DECISION_FUNCTIONS = Object.freeze({
   threatlint_decisions: { p_org: 'text', p_after: 'text?' },
@@ -31,6 +39,12 @@ const SAID = [
   ...['rule', 'cwe', 'scanner', 'location', 'evidence', 'body'],
 ];
 
+const bytesOf = value => Buffer.byteLength(JSON.stringify(value));
+/** size_text, for the sizes used here */
+const sizeText = bytes => {
+  const [unit, name] = bytes >= MIB ? [MIB, 'MiB'] : bytes >= 1024 ? [1024, 'KiB'] : [1, 'bytes'];
+  return `${Math.round((bytes / unit) * 10) / 10} ${name}`;
+};
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const missing = value => value === undefined || value === null;
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -49,8 +63,7 @@ const isTextOf = (value, min, max) =>
 /** decision_problem */
 function decisionProblem(decision) {
   if (!isObject(decision)) return 'the decision is missing';
-  if (Buffer.byteLength(JSON.stringify(decision)) > MOST_BYTES)
-    return 'a decision with its evidence is at most 512 KiB';
+  if (bytesOf(decision) > MOST_BYTES) return 'a decision with its evidence is at most 512 KiB';
   if (!DISPOSITIONS.includes(decision.disposition))
     return 'a decision is TRUE POSITIVE, FALSE POSITIVE or REMEDIATED';
   if (!isTextOf(decision.reason, 1, 8000)) return 'a decision has a reason of 1 to 8000 characters';
@@ -336,6 +349,32 @@ function organizationDecisions(project, tools) {
       );
     if (changeOf(orgId) >= most)
       refuse('limit', `this organization reached ${most} decisions, the most it may record`);
+    const bytes = bytesOf(decision) + bytesOf(findings) + ROW_BYTES;
+    /** Whether this decision fits beside those that count toward the same limit. */
+    const fits = (setting, counts) =>
+      decisions.filter(counts).reduce((sum, each) => sum + each.bytes, bytes) <=
+      project.settings[setting];
+    if (!fits('decision_bytes_per_org', each => each.org_id === orgId))
+      refuse(
+        'limit',
+        `the decisions of this organization reached ${sizeText(project.settings.decision_bytes_per_org)}, the most they may take`,
+      );
+    if (!fits('decision_bytes_per_person', each => each.decided_by === actor))
+      refuse(
+        'limit',
+        `your decisions reached ${sizeText(project.settings.decision_bytes_per_person)}, the most that those of one person may take`,
+      );
+    for (const id of new Set(findings.map(item => item.report)))
+      if (
+        !fits(
+          'decision_bytes_per_report',
+          each => each.org_id === orgId && each.findings.some(({ report }) => report === id),
+        )
+      )
+        refuse(
+          'limit',
+          `the decisions about this report reached ${sizeText(project.settings.decision_bytes_per_report)}, the most they may take`,
+        );
 
     const inOrder = [...findings].sort(
       (a, b) => compare(a.report, b.report) || a.position - b.position,
@@ -368,6 +407,7 @@ function organizationDecisions(project, tools) {
       safeBehavior: decision.safeBehavior,
       decided_by: actor,
       decided_at: now,
+      bytes,
       findings: findings.map(({ report, version, position }) => ({ report, version, position })),
       evidence: decision.evidence.map(item => ({
         path: item.path,

@@ -227,6 +227,17 @@ export function createCredentialService({
     return body;
   }
 
+  /** What the database says of the organization to one of its administrators; anyone else is refused. */
+  async function askAsAdministrator(request, organization) {
+    const state = await ask(request, 'threatlint_organization_state', { p_org: organization });
+    if (state?.role !== 'administrator')
+      throw new Refusal(403, {
+        code: '42501',
+        message: 'forbidden: only an administrator of this organization can do this',
+      });
+    return state;
+  }
+
   async function sealAll(request, { organization, integration, provider, fields, secrets }) {
     if (!Object.hasOwn(BINDINGS, String(provider))) throw invalid('this provider is not known');
     if (!isObject(fields) || Object.values(fields).some(value => typeof value !== 'string'))
@@ -239,12 +250,7 @@ export function createCredentialService({
         throw invalid('a secret is a text of 1 byte to 32 KiB');
     }
     const read = await requireKeys();
-    const state = await ask(request, 'threatlint_organization_state', { p_org: organization });
-    if (state?.role !== 'administrator')
-      throw new Refusal(403, {
-        code: '42501',
-        message: 'forbidden: only an administrator of this organization can do this',
-      });
+    const state = await askAsAdministrator(request, organization);
     if (state.suspended !== false) throw refuse('suspended', 'this organization is suspended');
     const sealed = {};
     for (const [name, text] of Object.entries(secrets))
@@ -260,6 +266,8 @@ export function createCredentialService({
     if (typeof purpose !== 'string' || !PURPOSE.test(purpose))
       throw invalid('say what the connection is used for');
     const read = await requireKeys();
+    // The database opens a connection that is turned off for a test, and testing is an administrator's.
+    if (purpose === 'test') await askAsAdministrator(request, organization);
     const used = await ask(request, 'threatlint_use_integration', {
       p_org: organization,
       p_integration: integration,

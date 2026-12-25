@@ -350,19 +350,60 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
     });
   });
 
+  describe('Rule: decisions take only the room that the limits give them', () => {
+    it('Scenario: Given room for one more decision when several are recorded at the same moment about different reports then exactly one is, and the counted bytes are those that were sent', async t => {
+      const { db, acme, version } = await project(t);
+      const reports = [{ id: 'r-1', version }];
+      for (const id of ['r-2', 'r-3', 'r-4'])
+        reports.push({ id, version: await publish(db, BOB, acme, id) });
+      for (const [column, people] of [
+        ['decision_bytes_per_org', [ALICE, BOB]],
+        ['decision_bytes_per_person', [ALICE, ALICE]],
+      ]) {
+        const [{ used }] = await all(
+          db,
+          'SELECT coalesce(sum(bytes), 0)::int AS used FROM threatlint_private.finding_decisions',
+        );
+        await db.query(`UPDATE threatlint_private.settings SET ${column} = $1`, [used + 2000]);
+        const outcomes = await Promise.allSettled(
+          people.map((who, n) => {
+            const at = reports[n + (column.endsWith('person') ? 2 : 0)];
+            const sent = recording(acme, at.version);
+            for (const finding of sent.p_findings) finding.report = at.id;
+            return desk(db, who, 'record_decision', sent);
+          }),
+        );
+        assert.deepEqual(outcomes.map(({ status }) => status).sort(), ['fulfilled', 'rejected']);
+        assert.match(
+          outcomes.find(({ status }) => status === 'rejected').reason.message,
+          /^limit: .* reached .*, the most /,
+        );
+        await db.query(`UPDATE threatlint_private.settings SET ${column} = 100000000`);
+      }
+      const rows = await all(db, 'SELECT bytes FROM threatlint_private.finding_decisions');
+      const [sent] = await all(db, 'SELECT octet_length($1::jsonb::text) AS bytes', [
+        JSON.stringify(recording(acme, version).p_decision),
+      ]);
+      assert.equal(rows.length, 2);
+      assert.ok(rows.every(({ bytes }) => bytes > sent.bytes + 1024 && bytes < 2000));
+    });
+  });
+
   describe('Rule: 0006 builds on 0005 and can be applied again', () => {
     it('Scenario: Given a project with decisions and an owner’s limit when 0006 and 0005 are applied again then nothing changes, and 0004 refuses', async t => {
       const { db, acme, version } = await project(t);
       await desk(db, ALICE, 'record_decision', recording(acme, version));
-      await db.query('UPDATE threatlint_private.settings SET decisions_per_org_per_day = 7');
+      await db.query(
+        'UPDATE threatlint_private.settings SET decisions_per_org_per_day = 7, decision_bytes_per_org = 8000',
+      );
       const before = await contents(db);
       for (const migration of ['0006', '0005', '0006']) await db.migrate(migration);
       assert.deepEqual(await contents(db), before);
       const [limits] = await all(
         db,
-        'SELECT decisions_per_org_per_day AS n FROM threatlint_private.settings',
+        'SELECT decisions_per_org_per_day AS n, decision_bytes_per_org::int AS bytes FROM threatlint_private.settings',
       );
-      assert.equal(limits.n, 7);
+      assert.deepEqual([limits.n, limits.bytes], [7, 8000]);
       await assert.rejects(db.migrate('0004'), /which builds on 0004/);
       assert.equal((await desk(db, CAROL, 'decisions', { p_org: acme })).reports.length, 1);
     });

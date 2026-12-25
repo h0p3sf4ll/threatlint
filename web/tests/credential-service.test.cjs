@@ -129,6 +129,18 @@ describe('Feature: the credential service', () => {
     );
   });
 
+  it('Scenario: Given a connection that is turned off, when it is opened to test it, then only an administrator gets it, and an analyst leaves no receipt', async t => {
+    const { seal, save, open, fake } = await project(t);
+    const sealed = (await seal(ALICE_GITHUB)).body.secrets.token;
+    await save(sealed, { p_connection: { ...JIRA, enabled: false, isDefault: false } });
+    for (const purpose of ['test', 'review'])
+      assert.notEqual((await open(BOB_GITHUB, { purpose })).status, 200, purpose);
+    assert.deepEqual(codeOf(await open(BOB_GITHUB, { purpose: 'test' })), [403, 'forbidden']);
+    assert.deepEqual([...fake.integrations.get(ID).secrets[0].received_by.keys()], []);
+    const tested = await open(ALICE_GITHUB, { purpose: 'test' });
+    assert.deepEqual([tested.status, tested.body.secrets], [200, { token: SECRET }]);
+  });
+
   it('Scenario: Given anyone but an administrator, or a suspended organization, when a secret is to be sealed, then it is refused', async t => {
     const { seal, fake, acme } = await project(t);
     for (const [person, code] of [

@@ -26,8 +26,8 @@
 -- members' apps read them directly. They may hold source code.
 --
 -- What it creates, all in threatlint_private: finding_decisions, finding_decision_findings,
--- finding_decision_basis, finding_decision_evidence, finding_decision_citations. It adds one column
--- to settings (a limit).
+-- finding_decision_basis, finding_decision_evidence, finding_decision_citations. It adds four columns
+-- to settings (limits).
 
 -- ── Preconditions ────────────────────────────────────────────────────────────
 
@@ -52,11 +52,20 @@ $$;
 
 -- ── Tables ───────────────────────────────────────────────────────────────────
 
--- The limit of this migration, beside those of 0004 and 0005: the decisions of an organization in a
--- day. One decision may be about up to 100 findings. 0005's changes_per_group bounds all of them.
+-- The limits of this migration, beside those of 0004 and 0005: the decisions of an organization in a
+-- day (one decision may be about up to 100 findings; 0005's changes_per_group bounds all of them), and
+-- the bytes that decisions take, as no decision is ever deleted. An organization has 200 MiB, and one
+-- person half of that in all organizations together, so nobody can use up an organization's room
+-- alone. The decisions about one report have 16 MiB: op_report_decisions answers all of them at once.
 alter table threatlint_private.settings
   add column if not exists decisions_per_org_per_day integer not null default 5000
-    check (decisions_per_org_per_day >= 0);
+    check (decisions_per_org_per_day >= 0),
+  add column if not exists decision_bytes_per_org bigint not null default 209715200
+    check (decision_bytes_per_org >= 0),
+  add column if not exists decision_bytes_per_person bigint not null default 104857600
+    check (decision_bytes_per_person >= 0),
+  add column if not exists decision_bytes_per_report bigint not null default 16777216
+    check (decision_bytes_per_report >= 0);
 
 -- One decision: what was decided, why, by whom and when. The ids of the decisions of one finding go up
 -- in the order they were made: each is given while the finding's report is locked.
@@ -75,8 +84,14 @@ create table if not exists threatlint_private.finding_decisions (
   ),
   constraint finding_decisions_org_key unique (org_id, id)
 );
+-- What it counts toward the limits: the bytes of the decision and of its list of findings as they were
+-- sent, which no other column keeps, and 1 KiB for its rows and its place in an answer.
+alter table threatlint_private.finding_decisions
+  add column if not exists bytes integer not null default 1024 check (bytes >= 1024);
 create index if not exists finding_decisions_org_at_idx
   on threatlint_private.finding_decisions (org_id, decided_at);
+create index if not exists finding_decisions_person_idx
+  on threatlint_private.finding_decisions (decided_by);
 
 -- The findings a decision is about, each as the version that was current then says it. The decision
 -- alone gives org_id, and with the report version, so both depend on a part of the key. They are here
@@ -749,6 +764,8 @@ as $$
 declare
   c_findings constant integer := 100;
   c_id constant bigint := 999999999999999;
+  c_row_bytes constant integer := 1024;
+  v_bytes integer;
   v_settings threatlint_private.settings;
   v_problem text;
   v_item record;
@@ -794,6 +811,10 @@ begin
     perform threatlint_private.refuse('invalid', v_problem);
   end if;
 
+  -- One decision at a time for each person and each organization, always in this order, so that the
+  -- limits hold exactly.
+  perform pg_advisory_xact_lock(hashtext('threatlint_decide'), hashtext(p_actor::text));
+  perform pg_advisory_xact_lock(hashtext('threatlint_decisions'), hashtext(p_org));
   v_settings := threatlint_private.settings_row();
   if (select count(*) from threatlint_private.finding_decisions d
       where d.org_id = p_org and d.decided_at > now() - interval '1 day')
@@ -809,6 +830,19 @@ begin
       'this organization reached ' || v_settings.changes_per_group
         || ' decisions, the most it may record');
   end if;
+  v_bytes := octet_length(p_decision::text) + octet_length(p_findings::text) + c_row_bytes;
+  if v_bytes + (select coalesce(sum(d.bytes), 0) from threatlint_private.finding_decisions d
+      where d.org_id = p_org) > v_settings.decision_bytes_per_org then
+    perform threatlint_private.refuse('limit', 'the decisions of this organization reached '
+      || threatlint_private.size_text(v_settings.decision_bytes_per_org)
+      || ', the most they may take');
+  end if;
+  if v_bytes + (select coalesce(sum(d.bytes), 0) from threatlint_private.finding_decisions d
+      where d.decided_by = p_actor) > v_settings.decision_bytes_per_person then
+    perform threatlint_private.refuse('limit', 'your decisions reached '
+      || threatlint_private.size_text(v_settings.decision_bytes_per_person)
+      || ', the most that those of one person may take');
+  end if;
 
   -- One decision at a time for each report, always in the order of the ids, so two never wait for each
   -- other; and no new version meanwhile. A wait ends after 3 s (member_role set it), as 55P03.
@@ -817,6 +851,21 @@ begin
       and r.id in (select f.item ->> 'report' from jsonb_array_elements(p_findings) f(item))
     order by r.id collate "C"
     for update;
+  if exists (
+    select 1
+    from (select distinct f.item ->> 'report' as id from jsonb_array_elements(p_findings) f(item)) r
+    where v_bytes + (
+      select coalesce(sum(d.bytes), 0) from threatlint_private.finding_decisions d
+      where d.org_id = p_org and d.id in (
+        select n.decision_id from threatlint_private.finding_decision_findings n
+        where n.org_id = p_org and n.report_id = r.id
+      )
+    ) > v_settings.decision_bytes_per_report
+  ) then
+    perform threatlint_private.refuse('limit', 'the decisions about this report reached '
+      || threatlint_private.size_text(v_settings.decision_bytes_per_report)
+      || ', the most they may take');
+  end if;
 
   for v_item in
     select f.item ->> 'report' as report_id, f.item ->> 'version' as version,
@@ -860,11 +909,11 @@ begin
   end loop;
 
   insert into threatlint_private.finding_decisions (
-    org_id, disposition, reason, safe_behavior, decided_by
+    org_id, disposition, reason, safe_behavior, decided_by, bytes
   )
   values (
     p_org, p_decision ->> 'disposition', p_decision ->> 'reason', p_decision ->> 'safeBehavior',
-    p_actor
+    p_actor, v_bytes
   )
   returning id into v_id;
   insert into threatlint_private.finding_decision_findings (

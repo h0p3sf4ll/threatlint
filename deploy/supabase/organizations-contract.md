@@ -336,12 +336,12 @@ Reasons, claims and quotes may hold source code. They are stored as they are, li
 
 All have row level security, no grants, and triggers that refuse `DELETE`, `TRUNCATE` and `UPDATE`.
 
-- **`finding_decisions`**: `id bigint pk`, `org_id`, `disposition`, `reason`, `safe_behavior` (never empty for a FALSE POSITIVE), `decided_by` (a GitHub number), `decided_at` (the database's clock). The ids of one finding's decisions go up in the order they were made.
+- **`finding_decisions`**: `id bigint pk`, `org_id`, `disposition`, `reason`, `safe_behavior` (never empty for a FALSE POSITIVE), `decided_by` (a GitHub number), `decided_at` (the database's clock), `bytes` (what it counts toward the limits: the decision and its list of findings as sent, and 1 KiB). The ids of one finding's decisions go up in the order they were made.
 - **`finding_decision_findings(decision_id, org_id, report_id, version, position)`**: the findings it is about, as the version that was current then says them.
 - **`finding_decision_basis(decision_id, position, claim)`**: the claims it rests on.
 - **`finding_decision_evidence`**: the evidence it added: `path`, `line`, `reference`, `quote`, `kind`, `verified`, `verification_method`, and the earlier claim it refutes (`refutes_decision_id`, `refutes_position`).
 - **`finding_decision_citations`**: which evidence, of this decision or an earlier one, each claim rests on.
-- **`settings`** gains one limit: `decisions_per_org_per_day` (5,000). `changes_per_group` (§11) bounds the `decisions` number too.
+- **`settings`** gains four limits: `decisions_per_org_per_day` (5,000), `decision_bytes_per_org` (200 MiB), `decision_bytes_per_person` (100 MiB, in all organizations together) and `decision_bytes_per_report` (16 MiB). They hold exactly: a person and an organization record one decision at a time. `changes_per_group` (§11) bounds the `decisions` number too.
 
 A decision writes no event: its own row, which never changes, says who and when.
 

@@ -465,9 +465,14 @@ describe('Feature: the scanner origin an import renders routes false-positive tu
     assert.match(asked.issue, /^SONAR-/);
     assert.equal(asked.server, 'https://sonar.example.test');
   });
-  for (const confirmed of [{ issue: 'SONAR-another1' }, { server: 'https://another.example.test' }])
-    it(`Scenario: Given a SonarQube false positive, when another ${Object.keys(confirmed)} was confirmed than it names now, then nothing is changed`, async t => {
-      const { res, hosts } = await tune(t, 'sonarqube:json', { confirmed });
+  for (const [name, value] of [
+    ['issue', 'SONAR-another1'],
+    ['server', 'https://another.example.test'],
+    ['issue', undefined],
+    ['server', undefined],
+  ])
+    it(`Scenario: Given a SonarQube false positive, when ${value ? 'another' : 'no'} ${name} was confirmed than it names now, then nothing is changed`, async t => {
+      const { res, hosts } = await tune(t, 'sonarqube:json', { confirmed: { [name]: value } });
       assert.equal(res.statusCode, 409, JSON.stringify(res.body));
       assert.match(res.body.error, /Nothing was changed\. Try again\.$/);
       assert.deepEqual(hosts, []);

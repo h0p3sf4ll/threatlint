@@ -2414,6 +2414,10 @@ given(
     for (const [limit, value, most] of [
       ['decisions_per_org_per_day', 1, 5000],
       ['changes_per_group', 1, 100_000],
+      // Room for one of these decisions, and not for a second.
+      ['decision_bytes_per_org', 2000, 209_715_200],
+      ['decision_bytes_per_person', 2000, 104_857_600],
+      ['decision_bytes_per_report', 2000, 16_777_216],
     ]) {
       await side.settings({ [limit]: value });
       refused(await record(decision(), [about(published, 1)]), 'limit');

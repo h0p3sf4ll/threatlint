@@ -131,7 +131,7 @@ function registerTriageRoutes(
       const origin = originOf({ report, finding });
       if (/sonarqube/.test(origin)) {
         const { issue: ref, connection } = sonarIssue({ report, finding });
-        const { issue = ref, server = connection.url } = req.body;
+        const { issue, server } = req.body;
         if (issue !== ref || server !== connection.url)
           throw new HttpError(
             'This is not the SonarQube issue or server you confirmed any more. Nothing was changed. Try again.',
