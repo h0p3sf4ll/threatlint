@@ -53,7 +53,9 @@ const textOf = answer => answer.result.content[0].text;
 const modeOf = file => fs.statSync(file).mode & 0o777;
 
 function folder(t) {
-  const made = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-mcp-app-')));
+  const made = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-mcp-app-')),
+  );
   t.after(() => fs.rmSync(made, { recursive: true, force: true }));
   return made;
 }
