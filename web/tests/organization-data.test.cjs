@@ -582,6 +582,21 @@ describe('Feature: the decisions of an organization are its newest, or its last 
     assert.equal(decisions.history('a').decisions.at(-1).id, 5);
   });
 
+  it('Scenario: Given a project with the first form of 0006, when a history is read, then the page is told that it cannot be read, and none is kept', async () => {
+    const acme = decidedAcme();
+    const decisions = decisionsOf(acme);
+    await decisions.latest();
+    acme.during = async (name, _args, answer) => {
+      if (name !== 'report_decisions') return;
+      for (const row of answer.findings) {
+        [row.position] = row.positions;
+        delete row.positions;
+      }
+    };
+    await assert.rejects(decisions.load(['a']), { code: 'needs_connection' });
+    assert.equal(decisions.history('a'), null);
+  });
+
   it('Scenario: Given a history that is being read, when a newer decision becomes known meanwhile, then the older history is not kept', async () => {
     const acme = decidedAcme();
     const decisions = decisionsOf(acme);
@@ -654,7 +669,24 @@ describe('Feature: the decisions of an organization are its newest, or its last 
       ['not_found', 'this report is no longer there', 404, 'not_found', /no longer in the library/],
       ['forbidden', 'a viewer', 403, 'role_forbidden', /^Only administrators and analysts of Acme/],
       ['suspended', 'suspended', 409, 'suspended', /^Acme is suspended by the library owner/],
-      ['limit', 'this organization recorded', 409, 'limit', /Try again tomorrow/],
+      ...[
+        [
+          'this organization recorded 5000 decisions in the last day; try again tomorrow',
+          /^Acme has recorded the most decisions that its library takes in a day\. Nothing was recorded\. Try again tomorrow, or ask /,
+        ],
+        [
+          'you recorded 1667 decisions in the last day, the most that one person may; try again tomorrow',
+          /^You have recorded the most decisions that one person may in a day\. .* Try again tomorrow, or ask /,
+        ],
+        [
+          'the decisions about this report reached 48 MiB, the most they may take',
+          /^Acme has .* its library takes about this report\. Nothing was recorded\. Ask the library owner /,
+        ],
+        [
+          'your decisions reached 100 MiB, the most that those of one person may take',
+          /^You have recorded the most decisions that one person may\. Nothing was recorded\. Ask the library owner /,
+        ],
+      ].map(([text, message]) => ['limit', text, 409, 'limit', message]),
       ['invalid', 'a claim', 400, 'invalid', /did not accept this decision/],
     ]) {
       acme.fail = Object.assign(new Error(text), { kind: 'refused', code });

@@ -8,7 +8,7 @@
  *                                             position, findingId, fingerprint, decision, disposition,
  *                                             by, at }] }
  *   GET /api/organization/decisions/:report   all of a report's, oldest first: { ..., version, findings:
- *                                             [{ position, findingId, fingerprint, decisions: [id] }],
+ *                                             [{ positions, findingId, fingerprint, decisions: [id] }],
  *                                             decisions: [{ id, disposition, reason, safeBehavior, by,
  *                                             at, evidence, basis }] }
  *

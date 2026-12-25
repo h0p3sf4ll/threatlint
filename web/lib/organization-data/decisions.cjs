@@ -20,9 +20,10 @@
  *                             every decision that this person recorded here before they asked
  *     known()                 the same from memory, or null
  *     load(ids)               reads the histories of those reports that are not known as they are now
- *     history(id)             a report's, from memory: { version, findings: [{ position, findingId,
+ *     history(id)             a report's, from memory: { version, findings: [{ positions, findingId,
  *                             title, fingerprint, alike, decisions }], decisions: [entry] } as the
- *                             project tells it, or null when nothing in it is decided
+ *                             project tells it (one row for all findings that are the same), or null
+ *                             when nothing in it is decided
  *     published(id)           the findings of the report's current version: { version, findings:
  *                             [{ position, findingId, title, fingerprint }] }, or null without it
  *     record({ findings, decision })   records one decision (op_record_decision) and answers it
@@ -74,6 +75,25 @@ const publishedMeanwhile = () =>
     'changed_meanwhile',
   );
 
+/** A limit was reached: a person's share of it or all of it, of a day, a report or everything. */
+function fullFor(name, said) {
+  const who = /^your? /.test(said)
+    ? 'You have recorded the most decisions that one person may'
+    : `${name} has recorded the most decisions that its library takes`;
+  const isForToday = /try again tomorrow/.test(said);
+  const what = isForToday
+    ? ' in a day'
+    : /about this report/.test(said)
+      ? ' about this report'
+      : '';
+  const next = isForToday ? 'Try again tomorrow, or ask' : 'Ask';
+  return refusal(
+    `${who}${what}. Nothing was recorded. ${next} the library owner to raise the limit.`,
+    409,
+    'limit',
+  );
+}
+
 /** The HttpError for a refusal that says something of its own about a decision, or error. */
 function toldAs(error, { name }) {
   if (NO_FUNCTION.has(error?.code)) return outdated(name);
@@ -101,11 +121,7 @@ function toldAs(error, { name }) {
         'suspended',
       );
     case 'limit':
-      return refusal(
-        `${name} has reached the most decisions its library takes for now. Nothing was recorded. Try again tomorrow, or ask the library owner.`,
-        409,
-        'limit',
-      );
+      return fullFor(name, said);
     case 'invalid':
       return refusal(
         'The team library did not accept this decision. Nothing was recorded. Check the evidence and try again.',
@@ -116,6 +132,12 @@ function toldAs(error, { name }) {
       return error;
   }
 }
+
+/** Whether answer is one of report_decisions. A project with the first form of 0006 gives another. */
+const isHistory = answer =>
+  Array.isArray(answer?.decisions) &&
+  Array.isArray(answer.findings) &&
+  answer.findings.every(row => Array.isArray(row?.positions) && Array.isArray(row.decisions));
 
 /** Whether the project may have done what was asked although no answer says so. */
 const isUnclear = error => error?.kind === 'unavailable' && error.code !== 'signed_out';
@@ -234,7 +256,7 @@ function createOrganizationDecisions({
       const signature = signatureOf(report);
       const answer = await call('report_decisions', { p_org: org, p_report: id });
       if (answer === null) return;
-      if (!Array.isArray(answer?.findings) || !Array.isArray(answer.decisions)) throw badAnswer();
+      if (!isHistory(answer)) throw badAnswer();
       const known = entry.known.reports.get(id);
       if (known && signatureOf(known) === signature) entry.histories.set(id, { signature, answer });
     }
