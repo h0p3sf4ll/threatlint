@@ -175,9 +175,9 @@ def test_latest_repeated_avit_report_is_copied_even_when_task_has_older_report(m
     monkeypatch.setattr(
         sctask,
         "_download",
-        lambda _instance, _token, attachment_id: b"new report"
-        if attachment_id == "c" * 32
-        else b"old report",
+        lambda _instance, _token, attachment_id: (
+            b"new report" if attachment_id == "c" * 32 else b"old report"
+        ),
     )
     outcome = sctask.avit_outcome(INSTANCE, "t", avit)
     assert outcome["report"] == "c" * 32 and outcome["report_name"] == versioned

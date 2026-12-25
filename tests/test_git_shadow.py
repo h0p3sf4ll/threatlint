@@ -1604,10 +1604,8 @@ SHAPES = {
         git(root, "update-ref", "refs/heads/side", "HEAD~1"),
         git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/main"),
     ),
-    "shallow": lambda git, root: (
-        root.joinpath(".git", "shallow").write_text(
-            git(root, "rev-parse", "HEAD~1").strip() + "\n", encoding="utf-8"
-        )
+    "shallow": lambda git, root: root.joinpath(".git", "shallow").write_text(
+        git(root, "rev-parse", "HEAD~1").strip() + "\n", encoding="utf-8"
     ),
     # The tool's git reads no multi-pack-index (core.multiPackIndex=false): an honest repository's
     # packs answer through their own indexes.

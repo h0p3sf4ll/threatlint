@@ -482,9 +482,9 @@ def field_labels(instance: str, token: str) -> dict[str, str]:
         return {}
     rows = sorted(
         (row for row in rows if isinstance(row, dict)),
-        key=lambda row: _LABEL_TABLES.index(row.get("name"))
-        if row.get("name") in _LABEL_TABLES
-        else 99,
+        key=lambda row: (
+            _LABEL_TABLES.index(row.get("name")) if row.get("name") in _LABEL_TABLES else 99
+        ),
     )
     found: dict[str, str] = {}
     for row in rows:

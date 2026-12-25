@@ -715,9 +715,9 @@ def _ci_capture(case: str, *, blocked: bool) -> tuple[dict, dict[str, str]]:
             "gather_repo_context": lambda max_file_bytes=0: (
                 f"[fake repository context; max_file_bytes={max_file_bytes}]"
             ),
-            "get_diff": lambda base,
-            head,
-            max_chars=0: f"[fake diff {base}..{head}; max_chars={max_chars}]",
+            "get_diff": lambda base, head, max_chars=0: (
+                f"[fake diff {base}..{head}; max_chars={max_chars}]"
+            ),
             "get_changed_files": lambda base, head: ["src/app.py", "src/auth.py"],
             "secrets": SimpleNamespace(token_hex=lambda size: CI_NONCE[: size * 2]),
         }

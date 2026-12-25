@@ -65,8 +65,10 @@ def test_explicit_region_overrides_saved_and_environment_regions(monkeypatch):
     monkeypatch.setattr(
         parameter_store.subprocess,
         "run",
-        lambda command, **_: calls.append(command)
-        or types.SimpleNamespace(returncode=0, stdout='{"Parameter":{"Value":"value"}}'),
+        lambda command, **_: (
+            calls.append(command)
+            or types.SimpleNamespace(returncode=0, stdout='{"Parameter":{"Value":"value"}}')
+        ),
     )
     parameter_store.read_parameter("/example/config", region="ap-south-1")
     assert calls[0][calls[0].index("--region") + 1] == "ap-south-1"

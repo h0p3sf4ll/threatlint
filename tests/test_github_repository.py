@@ -172,8 +172,10 @@ def test_cli_lookup_is_host_scoped_and_cannot_inherit_token_environment(monkeypa
     monkeypatch.setattr(
         gh.subprocess,
         "run",
-        lambda command, **kw: seen.update(command=command, env=kw["env"])
-        or types.SimpleNamespace(returncode=0, stdout="stored-token\n"),
+        lambda command, **kw: (
+            seen.update(command=command, env=kw["env"])
+            or types.SimpleNamespace(returncode=0, stdout="stored-token\n")
+        ),
     )
     assert _REAL_GH_CLI_TOKEN("acme.ghe.com") == "stored-token"
     assert seen["command"] == ["/synthetic/gh", "auth", "token", "--hostname", "acme.ghe.com"]
@@ -218,8 +220,10 @@ def test_checkout_headers_scope_enterprise_credential_to_configured_host(monkeyp
     monkeypatch.setattr(
         sn.subprocess,
         "run",
-        lambda command, **kw: seen.update(command=command, env=kw["env"])
-        or types.SimpleNamespace(returncode=0, stderr=""),
+        lambda command, **kw: (
+            seen.update(command=command, env=kw["env"])
+            or types.SimpleNamespace(returncode=0, stderr="")
+        ),
     )
     target = sn.repository_target(
         {"scm_tool": "GHES", "organization": "acme", "repository": "app", "branch": "main"}

@@ -85,7 +85,7 @@ def test_legacy_discovery_without_the_plugin_group_keeps_builtins(plugins, monke
 
 @pytest.mark.parametrize(
     "loader",
-    [lambda: AcmeFindings, lambda: AcmeFindings(), lambda: (lambda: AcmeFindings())],
+    [lambda: AcmeFindings, lambda: AcmeFindings(), lambda: lambda: AcmeFindings()],
     ids=["class", "instance", "factory"],
 )
 def test_plugin_entry_point_forms_register_with_their_distribution(plugins, loader):

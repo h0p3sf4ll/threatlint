@@ -102,9 +102,10 @@ def test_given_a_malformed_base_url_when_login_runs_then_the_invalid_base_error_
 
 def test_validate_save_load_and_logout_per_workspace_and_server(tmp_path):
     seen = []
-    opener = lambda request, timeout: seen.append(
-        (request.full_url, request.get_header("Authorization"))
-    ) or Response(b'{"values":[]}')
+    opener = lambda request, timeout: (
+        seen.append((request.full_url, request.get_header("Authorization")))
+        or Response(b'{"values":[]}')
+    )
     bl.validate(
         "bitbucket", "cloud-token-1234", workspace="acme", email="dev@example.test", opener=opener
     )

@@ -374,8 +374,9 @@ def test_semgrep_selects_verified_pro_and_does_not_retry_a_failed_pro_scan(monke
     monkeypatch.setattr(
         engines,
         "_run",
-        lambda args, root, env: captured.append((args, env))
-        or SimpleNamespace(returncode=0, stdout='{"results":[]}'),
+        lambda args, root, env: (
+            captured.append((args, env)) or SimpleNamespace(returncode=0, stdout='{"results":[]}')
+        ),
     )
     result = engines.run_engine("semgrep", "/synthetic")
     assert "--pro" in captured[0][0] and "--oss-only" not in captured[0][0]
@@ -388,8 +389,9 @@ def test_semgrep_selects_verified_pro_and_does_not_retry_a_failed_pro_scan(monke
     monkeypatch.setattr(
         engines,
         "_run",
-        lambda args, root, env: captured.append((args, env))
-        or SimpleNamespace(returncode=2, stdout="{}"),
+        lambda args, root, env: (
+            captured.append((args, env)) or SimpleNamespace(returncode=2, stdout="{}")
+        ),
     )
     findings, statuses = engines.external_scans(
         {}, ["semgrep"], which=lambda name: "/synthetic/" + name

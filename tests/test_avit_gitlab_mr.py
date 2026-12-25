@@ -302,11 +302,11 @@ def test_self_managed_retries_without_a_rejected_reviewer(tmp_path, monkeypatch,
             ),
             f"{base}/merge_requests?": [],
             f"{api}/user": gm._HttpFailure(403, "insufficient scope"),
-            f"{base}/users?": lambda url, _b: [
-                {"id": 8, "username": "dana", "name": "Dana Dev", "state": "active"}
-            ]
-            if _search(url) == "dana@example.test"
-            else [],
+            f"{base}/users?": lambda url, _b: (
+                [{"id": 8, "username": "dana", "name": "Dana Dev", "state": "active"}]
+                if _search(url) == "dana@example.test"
+                else []
+            ),
             f"{base}/merge_requests": create,
         },
     )
@@ -441,8 +441,10 @@ def test_fix_prs_dispatch_gitlab_targets_to_merge_requests(tmp_path, monkeypatch
     monkeypatch.setattr(
         gm,
         "publish",
-        lambda avit, verdict, repo_, canonical, *rest: seen.update(avit=avit, canonical=canonical)
-        or {"status": "created", "url": f"{SELF}/pay/billing/-/merge_requests/1"},
+        lambda avit, verdict, repo_, canonical, *rest: (
+            seen.update(avit=avit, canonical=canonical)
+            or {"status": "created", "url": f"{SELF}/pay/billing/-/merge_requests/1"}
+        ),
     )
     target = {key: MANAGED[key] for key in ("scm", "organization", "project", "name", "branch")}
     result = avit_pr.create_fix_pr(REVIEWED, confirmed_report(), str(repo), target)

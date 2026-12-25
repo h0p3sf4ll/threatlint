@@ -146,8 +146,10 @@ def test_checkout_clones_only_the_avit_branch_with_credentials_out_of_argv(monke
     monkeypatch.setattr(
         sn.subprocess,
         "run",
-        lambda command, **kw: seen.update(command=command, env=kw["env"])
-        or types.SimpleNamespace(returncode=0, stderr=""),
+        lambda command, **kw: (
+            seen.update(command=command, env=kw["env"])
+            or types.SimpleNamespace(returncode=0, stderr="")
+        ),
     )
     target = sn.repository_target(
         {
@@ -183,8 +185,10 @@ def test_gitlab_checkout_scopes_the_token_to_its_instance(monkeypatch, tmp_path)
     monkeypatch.setattr(
         sn.subprocess,
         "run",
-        lambda command, **kw: seen.update(command=command, env=kw["env"])
-        or types.SimpleNamespace(returncode=0, stderr=""),
+        lambda command, **kw: (
+            seen.update(command=command, env=kw["env"])
+            or types.SimpleNamespace(returncode=0, stderr="")
+        ),
     )
     target = sn.repository_target(
         {
@@ -980,9 +984,9 @@ def test_sca_false_positive_ignores_the_supply_chain_finding(monkeypatch, tmp_pa
     monkeypatch.setattr(
         sn,
         "_request_json",
-        lambda url, **kw: {"result": [row]}
-        if "sysparm_query=number%3D" in url
-        else original(url, **kw),
+        lambda url, **kw: (
+            {"result": [row]} if "sysparm_query=number%3D" in url else original(url, **kw)
+        ),
     )
     monkeypatch.setattr(sn, "resolve_credentials", lambda _p: ("id", "secret"))
     monkeypatch.setattr(ar, "semgrep_token", lambda _p: "sg")
@@ -1474,9 +1478,11 @@ def test_a_renamed_ado_repository_is_followed_through_its_guid(monkeypatch):
 
     monkeypatch.setattr(
         "threatlint.avit_repositories._open",
-        lambda request, **_k: Response(b'{"name": "workflow-pro-api"}')
-        if "b13a53cc" in request.full_url
-        else pytest.fail(request.full_url),
+        lambda request, **_k: (
+            Response(b'{"name": "workflow-pro-api"}')
+            if "b13a53cc" in request.full_url
+            else pytest.fail(request.full_url)
+        ),
     )
     assert (
         ar.renamed_ado_repository(

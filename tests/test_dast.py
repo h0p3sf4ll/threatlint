@@ -705,8 +705,9 @@ def test_resolve_uses_the_sast_path_without_semgrep(
         ar, "semgrep_token", lambda *a: pytest.fail("Semgrep is never involved for an Invicti AVIT")
     )
     dast.set_invicti_hook(
-        lambda item, verdict: hook.append((item["issue_id"], verdict["disposition"]))
-        or "Invicti hook called"
+        lambda item, verdict: (
+            hook.append((item["issue_id"], verdict["disposition"])) or "Invicti hook called"
+        )
     )
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)

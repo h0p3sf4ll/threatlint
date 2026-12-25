@@ -231,9 +231,9 @@ def generate(
                     clients[target["organization"]],
                     snow,
                     stale_days,
-                    lambda message: progress({"type": "log", "message": message})
-                    if attempt == 1
-                    else None,
+                    lambda message: (
+                        progress({"type": "log", "message": message}) if attempt == 1 else None
+                    ),
                 )
                 break
             except SidekickError as exc:
