@@ -972,7 +972,7 @@
         const row = answer.findings.find(
           each =>
             !other &&
-            each.position === position &&
+            each.positions.includes(position) &&
             each.findingId === finding.id &&
             each.fingerprint === finding.fingerprint,
         );

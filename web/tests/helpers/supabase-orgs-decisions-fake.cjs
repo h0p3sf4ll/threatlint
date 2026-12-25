@@ -16,12 +16,12 @@ const MIB = 1024 * 1024;
 /** The settings 0006 adds, with their defaults. */
 const DECISION_SETTINGS = Object.freeze({
   decisions_per_org_per_day: 5000,
-  decision_bytes_per_org: 200 * MIB,
+  decision_bytes_per_org: 500 * MIB,
   decision_bytes_per_person: 100 * MIB,
-  decision_bytes_per_report: 16 * MIB,
+  decision_bytes_per_report: 48 * MIB,
 });
-/** What each decision counts beside its bytes: its rows and its place in an answer. */
-const ROW_BYTES = 1024;
+/** What each row that a decision adds counts toward the limits, beside the bytes that were sent. */
+const ROW_BYTES = 512;
 /** The desktop functions of 0006: their named arguments and types; '?' marks one with a default. */
 const DECISION_FUNCTIONS = Object.freeze({
   threatlint_decisions: { p_org: 'text', p_after: 'text?' },
@@ -33,13 +33,20 @@ const PAGE = 5000;
 const DISPOSITIONS = ['TRUE POSITIVE', 'FALSE POSITIVE', 'REMEDIATED'];
 const LARGEST_ID = 999_999_999_999_999;
 const MOST_BYTES = 512 * 1024;
-/** What same_finding() compares; where a finding stands in the report is not part of it. */
+/** What finding_words() holds; where a finding stands in the report is not part of it. */
 const SAID = [
   ...['finding_id', 'fingerprint', 'title', 'severity', 'confidence', 'disposition', 'unverified'],
   ...['rule', 'cwe', 'scanner', 'location', 'evidence', 'body'],
 ];
 
-const bytesOf = value => Buffer.byteLength(JSON.stringify(value));
+/** octet_length of a JSON value as jsonb writes it: with a space after each colon and comma. */
+const bytesOf = value => {
+  if (!value || typeof value !== 'object') return Buffer.byteLength(JSON.stringify(value));
+  const parts = Array.isArray(value)
+    ? value.map(bytesOf)
+    : Object.entries(value).map(([key, item]) => bytesOf(key) + 2 + bytesOf(item));
+  return parts.reduce((sum, part) => sum + part, 2 + 2 * Math.max(parts.length - 1, 0));
+};
 /** size_text, for the sizes used here */
 const sizeText = bytes => {
   const [unit, name] = bytes >= MIB ? [MIB, 'MiB'] : bytes >= 1024 ? [1024, 'KiB'] : [1, 'bytes'];
@@ -215,7 +222,7 @@ function organizationDecisions(project, tools) {
     return row && row.deleted_at === null ? row : null;
   };
   const findingsOf = (row, version = row.version) => row.versions.get(version).findings;
-  /** same_finding, for two findings of one report. */
+  /** Whether two findings of one report have the same finding_words. */
   const sameFinding = (one, other) =>
     SAID.every(field => JSON.stringify(one[field]) === JSON.stringify(other[field]));
 
@@ -296,10 +303,14 @@ function organizationDecisions(project, tools) {
       change: changeOf(orgId),
       report: row.id,
       version: row.version,
-      findings: [...decided].map(([position, history]) => {
+      findings: [...decided].flatMap(([position, history]) => {
         const { finding_id: findingId, title, fingerprint } = findings[position];
+        const positions = [...decided.keys()].filter(each =>
+          sameFinding(findings[each], findings[position]),
+        );
+        if (positions[0] !== position) return [];
         return {
-          position,
+          positions,
           findingId,
           title,
           fingerprint,
@@ -330,7 +341,8 @@ function organizationDecisions(project, tools) {
           isTextOf(item.report, 1, 128) &&
           isTextOf(item.version, 1, 24) &&
           isWhole(item.position, 4999) &&
-          (missing(item.from) || isWhole(item.from, LARGEST_ID)),
+          (missing(item.from) || isWhole(item.from, LARGEST_ID)) &&
+          Object.keys(item).every(key => ['report', 'version', 'position', 'from'].includes(key)),
       )
     )
       refuse('invalid', 'a finding is {report, version, position, from}');
@@ -338,43 +350,31 @@ function organizationDecisions(project, tools) {
       refuse('invalid', 'name each finding once');
     const problem = decisionProblem(decision);
     if (problem) refuse('invalid', problem);
-    const { decisions_per_org_per_day: daily, changes_per_group: most } = project.settings;
-    const today = decisions.filter(
-      each => each.org_id === orgId && each.decided_at > now - DAY,
-    ).length;
-    if (today >= daily)
-      refuse(
-        'limit',
-        `this organization recorded ${daily} decisions in the last day; try again tomorrow`,
-      );
-    if (changeOf(orgId) >= most)
-      refuse('limit', `this organization reached ${most} decisions, the most it may record`);
-    const bytes = bytesOf(decision) + bytesOf(findings) + ROW_BYTES;
+    const rows =
+      1 +
+      findings.length +
+      decision.evidence.length +
+      decision.basis.reduce((sum, { evidence }) => sum + 1 + evidence.length, 0);
+    const bytes = bytesOf(decision) + ROW_BYTES * rows;
     /** Whether this decision fits beside those that count toward the same limit. */
-    const fits = (setting, counts) =>
+    const fits = (setting, counts, share = 1) =>
       decisions.filter(counts).reduce((sum, each) => sum + each.bytes, bytes) <=
-      project.settings[setting];
-    if (!fits('decision_bytes_per_org', each => each.org_id === orgId))
-      refuse(
-        'limit',
-        `the decisions of this organization reached ${sizeText(project.settings.decision_bytes_per_org)}, the most they may take`,
-      );
-    if (!fits('decision_bytes_per_person', each => each.decided_by === actor))
-      refuse(
-        'limit',
-        `your decisions reached ${sizeText(project.settings.decision_bytes_per_person)}, the most that those of one person may take`,
-      );
-    for (const id of new Set(findings.map(item => item.report)))
-      if (
-        !fits(
-          'decision_bytes_per_report',
-          each => each.org_id === orgId && each.findings.some(({ report }) => report === id),
-        )
-      )
+      Math.floor(project.settings[setting] / share);
+    for (const id of new Set(findings.map(item => item.report))) {
+      const isAbout = each =>
+        each.org_id === orgId && each.findings.some(({ report }) => report === id);
+      const room = project.settings.decision_bytes_per_report;
+      if (!fits('decision_bytes_per_report', isAbout))
         refuse(
           'limit',
-          `the decisions about this report reached ${sizeText(project.settings.decision_bytes_per_report)}, the most they may take`,
+          `the decisions about this report reached ${sizeText(room)}, the most they may take`,
         );
+      if (!fits('decision_bytes_per_report', each => isAbout(each) && each.decided_by === actor, 3))
+        refuse(
+          'limit',
+          `your decisions about this report reached ${sizeText(Math.floor(room / 3))}, the most that those of one person may take`,
+        );
+    }
 
     const inOrder = [...findings].sort(
       (a, b) => compare(a.report, b.report) || a.position - b.position,
@@ -397,6 +397,38 @@ function organizationDecisions(project, tools) {
       const lacking = evidenceProblem(decision, history);
       if (lacking) refuse('invalid', lacking);
     }
+
+    const { decisions_per_org_per_day: daily, changes_per_group: most } = project.settings;
+    const all = decisions.filter(each => each.org_id === orgId);
+    const today = all.filter(each => each.decided_at > now - DAY);
+    const mine = list => list.filter(each => each.decided_by === actor).length;
+    if (today.length >= daily)
+      refuse(
+        'limit',
+        `this organization recorded ${daily} decisions in the last day; try again tomorrow`,
+      );
+    if (mine(today) * 3 >= daily)
+      refuse(
+        'limit',
+        `you recorded ${mine(today)} decisions in the last day, the most that one person may; try again tomorrow`,
+      );
+    if (all.length >= most)
+      refuse('limit', `this organization reached ${most} decisions, the most it may record`);
+    if (mine(all) * 3 >= most)
+      refuse(
+        'limit',
+        `you recorded ${mine(all)} decisions in this organization, the most that one person may`,
+      );
+    if (!fits('decision_bytes_per_org', each => each.org_id === orgId))
+      refuse(
+        'limit',
+        `the decisions of this organization reached ${sizeText(project.settings.decision_bytes_per_org)}, the most they may take`,
+      );
+    if (!fits('decision_bytes_per_person', each => each.decided_by === actor))
+      refuse(
+        'limit',
+        `your decisions reached ${sizeText(project.settings.decision_bytes_per_person)}, the most that those of one person may take`,
+      );
 
     const id = decisions.length + 1;
     const recorded = {

@@ -108,7 +108,7 @@ async function inAcme(t, prepare = () => {}, markdown = REPORT) {
     const ask = async (name, args) =>
       (await c.project.call(ALICE_GITHUB, name, { p_org: c.acme.id, ...args })).body;
     const { version, findings } = await ask('threatlint_report_decisions', { p_report: report.id });
-    const from = findings.find(each => each.position === position)?.decisions.at(-1) ?? null;
+    const from = findings.find(each => each.positions.includes(position))?.decisions.at(-1) ?? null;
     const current = version ?? c.project.report(c.acme, report.id).version;
     return ask('threatlint_record_decision', {
       p_findings: [{ report: report.id, version: current, position, from }],

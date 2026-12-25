@@ -19,7 +19,7 @@
 --
 -- A decision is about findings as a published version of a report says them, and it is never changed:
 -- a new one is added, and the newest of a finding is the current one, computed when it is read. Which
--- finding of the report's current version is the same one is decided by same_finding() alone. When it
+-- finding of the report's current version is the same one is decided by finding_words() alone. When it
 -- is not sure, two findings are kept apart: a decision on the wrong one would hide a vulnerability.
 --
 -- The reasons and the evidence are stored as they are, like the findings they are about, because the
@@ -54,17 +54,18 @@ $$;
 
 -- The limits of this migration, beside those of 0004 and 0005: the decisions of an organization in a
 -- day (one decision may be about up to 100 findings; 0005's changes_per_group bounds all of them), and
--- the bytes that decisions take, as no decision is ever deleted. An organization has 200 MiB, and one
--- person half of that in all organizations together, so nobody can use up an organization's room
--- alone. The decisions about one report have 16 MiB: op_report_decisions answers all of them at once.
+-- the room that decisions take, as no decision is ever deleted. An organization has 500 MiB, as for its
+-- reports, and one person a fifth of that in all organizations together. The decisions about one report
+-- have 48 MiB, as op_report_decisions answers all of them at once, and one person a third of that. So
+-- nobody can use up the room of the others alone.
 alter table threatlint_private.settings
   add column if not exists decisions_per_org_per_day integer not null default 5000
     check (decisions_per_org_per_day >= 0),
-  add column if not exists decision_bytes_per_org bigint not null default 209715200
+  add column if not exists decision_bytes_per_org bigint not null default 524288000
     check (decision_bytes_per_org >= 0),
   add column if not exists decision_bytes_per_person bigint not null default 104857600
     check (decision_bytes_per_person >= 0),
-  add column if not exists decision_bytes_per_report bigint not null default 16777216
+  add column if not exists decision_bytes_per_report bigint not null default 50331648
     check (decision_bytes_per_report >= 0);
 
 -- One decision: what was decided, why, by whom and when. The ids of the decisions of one finding go up
@@ -84,10 +85,11 @@ create table if not exists threatlint_private.finding_decisions (
   ),
   constraint finding_decisions_org_key unique (org_id, id)
 );
--- What it counts toward the limits: the bytes of the decision and of its list of findings as they were
--- sent, which no other column keeps, and 1 KiB for its rows and its place in an answer.
+-- What it counts toward the limits, given when it is made: the bytes of the decision as it was sent,
+-- which no other column keeps, and 512 for each row it adds to these tables. So it is more than the
+-- decision takes, stored or in an answer, and the limits bound the rows too. 0: made before the limits.
 alter table threatlint_private.finding_decisions
-  add column if not exists bytes integer not null default 1024 check (bytes >= 1024);
+  add column if not exists bytes integer not null default 0 check (bytes >= 0);
 create index if not exists finding_decisions_org_at_idx
   on threatlint_private.finding_decisions (org_id, decided_at);
 create index if not exists finding_decisions_person_idx
@@ -208,65 +210,90 @@ $$;
 
 -- ── Which finding is the same ────────────────────────────────────────────────
 
--- Whether two findings of versions of ONE report are the same finding: every word of them is the same.
--- Only its place in the report may differ. The caller compares only findings of one report: what a
--- report publishes says neither which repository nor which revision it was made from, so nothing
--- shows that a finding of another report is the same one, however much it looks like it.
-create or replace function threatlint_private.same_finding(
-  p_one public.threatlint_findings,
-  p_other public.threatlint_findings
-)
-returns boolean
-language sql
-immutable
-security definer
-set search_path = pg_catalog, pg_temp
-as $$
-  select p_one.org_id = p_other.org_id and p_one.report_id = p_other.report_id
-    and p_one.finding_id = p_other.finding_id
-    and p_one.fingerprint = p_other.fingerprint
-    and p_one.title = p_other.title
-    and p_one.severity = p_other.severity
-    and p_one.confidence = p_other.confidence
-    and p_one.disposition = p_other.disposition
-    and p_one.unverified = p_other.unverified
-    and p_one.rule = p_other.rule
-    and p_one.cwe = p_other.cwe
-    and p_one.scanner = p_other.scanner
-    and p_one.location is not distinct from p_other.location
-    and p_one.evidence::text = p_other.evidence::text
-    and p_one.body = p_other.body
-$$;
-
--- The findings of the current versions of p_org's live reports that have decisions, one row for each
--- decision of each: all of them, those of report p_report, or the one at p_position of it. The newest
--- decision of a finding is the one with the largest id. same_finding() alone says what is the same; it
--- reads whole texts, so the joins leave it only the pairs with the same id and fingerprint.
-create or replace function threatlint_private.decided_findings(
-  p_org text,
-  p_report text default null,
-  p_position integer default null
-)
-returns table (report_id text, version text, "position" integer, decision_id bigint)
+-- What a finding says: a digest of every word of it. Only its place in the report is left out, so two
+-- findings of versions of ONE report are the same finding exactly when this is equal. It holds the
+-- organization and the report too: what a report publishes says neither which repository nor which
+-- revision it was made from, so nothing shows that a finding of another report is the same one,
+-- however much it looks like it. A column that is added later counts until it is left out here.
+create or replace function threatlint_private.finding_words(p_finding public.threatlint_findings)
+returns bytea
 language sql
 stable
 security definer
 set search_path = pg_catalog, pg_temp
 as $$
-  select distinct r.id, r.version, c.position, n.decision_id
-  from threatlint_private.finding_decision_findings n
-    join public.threatlint_reports r
-      on r.org_id = n.org_id and r.id = n.report_id and r.deleted_at is null
-    join public.threatlint_findings d
-      on d.org_id = n.org_id and d.report_id = n.report_id and d.version = n.version
-        and d.position = n.position
-    join public.threatlint_findings c
-      on c.org_id = r.org_id and c.report_id = r.id and c.version = r.version
-        and c.finding_id = d.finding_id and c.fingerprint = d.fingerprint
-  where n.org_id = p_org and (p_report is null or n.report_id = p_report)
-    and (p_position is null or c.position = p_position)
-    and threatlint_private.same_finding(c, d)
+  select sha256(convert_to(
+    (to_jsonb(p_finding) - array['version', 'position', 'located'])::text, 'UTF8'
+  ))
 $$;
+
+-- The findings that decisions are about, in live report p_report: each finding that a decision names
+-- (current false), and each finding of the current version that may be the same as one of those
+-- (current true). finding_words() alone says what is the same. Each finding is read once, however many
+-- decisions there are and however many findings look alike.
+create or replace function threatlint_private.known_findings(p_org text, p_report text)
+returns table (version text, "position" integer, current boolean, words bytea)
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  with places as materialized (
+    select n.version, n.position
+    from threatlint_private.finding_decision_findings n
+    where n.org_id = p_org and n.report_id = p_report
+    group by n.version, n.position
+  ), named as materialized (
+    select f.version, f.position, f.finding_id, f.fingerprint,
+      threatlint_private.finding_words(f) as words
+    from places p
+      join public.threatlint_findings f
+        on f.org_id = p_org and f.report_id = p_report and f.version = p.version
+          and f.position = p.position
+  )
+  select n.version, n.position, false, n.words from named n
+  union all
+  select f.version, f.position, true, threatlint_private.finding_words(f)
+  from public.threatlint_reports r
+    join public.threatlint_findings f
+      on f.org_id = p_org and f.report_id = p_report and f.version = r.version
+  where r.org_id = p_org and r.id = p_report and r.deleted_at is null
+    and (f.finding_id, f.fingerprint) in (select n.finding_id, n.fingerprint from named n)
+$$;
+
+-- The findings of the current version of live report p_report that have decisions: one row for all that
+-- are the same, with their positions, and their decisions from the oldest to the newest. So findings
+-- that look alike do not multiply the decisions.
+create or replace function threatlint_private.decided_findings(p_org text, p_report text)
+returns table (positions integer[], decisions bigint[])
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  with known as materialized (
+    select k.version, k.position, k.current, k.words
+    from threatlint_private.known_findings(p_org, p_report) k
+  ), said as materialized (
+    select k.words, array_agg(distinct n.decision_id order by n.decision_id) as decisions
+    from known k
+      join threatlint_private.finding_decision_findings n
+        on n.org_id = p_org and n.report_id = p_report and n.version = k.version
+          and n.position = k.position
+    where not k.current
+    group by k.words
+  )
+  select array_agg(k.position order by k.position), s.decisions
+  from known k join said s on s.words = k.words
+  where k.current
+  group by k.words, s.decisions
+$$;
+
+-- What earlier forms of this migration had in their place.
+drop function if exists threatlint_private.decided_findings(text, text, integer);
+drop function if exists threatlint_private.same_finding(
+  public.threatlint_findings, public.threatlint_findings
+);
 
 -- ── Reading what was sent ────────────────────────────────────────────────────
 
@@ -609,8 +636,8 @@ $$;
 
 -- The current decision of every finding of p_org that has one, for every member: {change, reports:
 -- [{id, version, findings: [{position, findingId, fingerprint, decision, disposition, by, at}]}], next},
--- by report id. Whole reports, until the next one would take the page past 5000 findings; next is the id
--- to pass as p_after for the next page, null on the last one. change is the organization's 'decisions'
+-- by report id. Whole reports, until the next one would take the page past 5000 findings or 5 s have
+-- passed; next is the id to pass as p_after for the next page, null on the last one. change is the organization's 'decisions'
 -- number: a client that reads several pages starts again when it differs between them.
 create or replace function threatlint_private.op_decisions(
   p_actor bigint,
@@ -624,57 +651,73 @@ security definer
 set search_path = pg_catalog, pg_temp
 as $$
 declare
-  c_page constant bigint := 5000;
+  c_page constant integer := 5000;
+  v_report record;
+  v_findings jsonb;
+  v_reports jsonb[] := array[]::jsonb[];
+  v_total integer := 0;
+  v_last text;
+  v_seen text;
+  v_next text;
 begin
   perform threatlint_private.check_actor(p_actor);
   perform threatlint_private.member_role(p_actor, p_org);
-  return (
-    with newest as (
-      select f.report_id, f.version, f.position, max(f.decision_id) as decision_id
-      from threatlint_private.decided_findings(p_org) f
-      where p_after is null or f.report_id collate "C" > p_after collate "C"
-      group by f.report_id, f.version, f.position
-    ), reports as (
-      select n.report_id, n.version,
-        sum(count(*)) over (order by n.report_id collate "C") as total,
-        row_number() over (order by n.report_id collate "C") as place
-      from newest n
-      group by n.report_id, n.version
-    ), page as (
-      select r.report_id, r.version, r.place from reports r where r.total <= c_page or r.place = 1
-    )
-    select jsonb_build_object(
-      'change', coalesce((
-        select c.number from threatlint_private.organization_changes c
-        where c.org_id = p_org and c.change_group = 'decisions'
-      ), 0),
-      'reports', (
-        select coalesce(jsonb_agg(jsonb_build_object(
-          'id', g.report_id,
-          'version', g.version,
-          'findings', (
-            select jsonb_agg(jsonb_build_object(
-              'position', n.position,
-              'findingId', f.finding_id,
-              'fingerprint', f.fingerprint,
-              'decision', d.id,
-              'disposition', d.disposition,
-              'by', threatlint_private.person_ref(d.decided_by),
-              'at', d.decided_at
-            ) order by n.position)
-            from newest n
-              join threatlint_private.finding_decisions d on d.id = n.decision_id
-              join public.threatlint_findings f
-                on f.org_id = p_org and f.report_id = n.report_id and f.version = n.version
-                  and f.position = n.position
-            where n.report_id = g.report_id
-          )
-        ) order by g.place), '[]'::jsonb)
-        from page g
-      ),
-      'next', case when (select count(*) from reports) > (select count(*) from page)
-        then (select g.report_id from page g order by g.place desc limit 1) end
-    )
+  -- One report at a time, so a page costs what its own reports do. A page also ends after 5 s, with
+  -- what it has: reports with long texts, or whose decisions no longer apply, take time all the same.
+  for v_report in
+    select r.id, r.version from public.threatlint_reports r
+    where r.org_id = p_org and r.deleted_at is null
+      and (p_after is null or r.id collate "C" > p_after collate "C")
+      and exists (
+        select 1 from threatlint_private.finding_decision_findings n
+        where n.org_id = p_org and n.report_id = r.id
+      )
+    order by r.id collate "C"
+  loop
+    if v_seen is not null and clock_timestamp() > statement_timestamp() + interval '5 seconds' then
+      v_next := v_seen;
+      exit;
+    end if;
+    select jsonb_agg(jsonb_build_object(
+        'position', n.position,
+        'findingId', f.finding_id,
+        'fingerprint', f.fingerprint,
+        'decision', d.id,
+        'disposition', d.disposition,
+        'by', threatlint_private.person_ref(d.decided_by),
+        'at', d.decided_at
+      ) order by n.position)
+      into v_findings
+      from (
+          select unnest(g.positions) as position, g.decisions[cardinality(g.decisions)] as decision_id
+          from threatlint_private.decided_findings(p_org, v_report.id) g
+        ) n
+        join threatlint_private.finding_decisions d on d.id = n.decision_id
+        join public.threatlint_findings f
+          on f.org_id = p_org and f.report_id = v_report.id and f.version = v_report.version
+            and f.position = n.position;
+    if v_findings is null then
+      v_seen := v_report.id;
+      continue;
+    end if;
+    v_total := v_total + jsonb_array_length(v_findings);
+    if v_total > c_page and v_last is not null then
+      v_next := v_last;
+      exit;
+    end if;
+    v_last := v_report.id;
+    v_seen := v_report.id;
+    v_reports := v_reports || jsonb_build_object(
+      'id', v_report.id, 'version', v_report.version, 'findings', v_findings
+    );
+  end loop;
+  return jsonb_build_object(
+    'change', coalesce((
+      select c.number from threatlint_private.organization_changes c
+      where c.org_id = p_org and c.change_group = 'decisions'
+    ), 0),
+    'reports', to_jsonb(v_reports),
+    'next', v_next
   );
 end
 $$;
@@ -699,8 +742,8 @@ begin
   perform threatlint_private.check_actor(p_actor);
   perform threatlint_private.member_role(p_actor, p_org);
   return (
-    with decided as (
-      select f.position, f.decision_id
+    with decided as materialized (
+      select f.positions, f.decisions
       from threatlint_private.decided_findings(p_org, p_report) f
     )
     select jsonb_build_object(
@@ -712,29 +755,26 @@ begin
       'version', r.version,
       'findings', (
         select coalesce(jsonb_agg(jsonb_build_object(
-          'position', f.position,
+          'positions', to_jsonb(d.positions),
           'findingId', f.finding_id,
           'title', f.title,
           'fingerprint', f.fingerprint,
           'alike', (
             select count(*) from public.threatlint_findings a
-            where a.org_id = f.org_id and a.report_id = f.report_id and a.version = f.version
+            where a.org_id = p_org and a.report_id = p_report and a.version = r.version
               and a.finding_id = f.finding_id and a.fingerprint = f.fingerprint
           ),
-          'decisions', g.ids
+          'decisions', to_jsonb(d.decisions)
         ) order by f.position), '[]'::jsonb)
-        from (
-          select d.position, jsonb_agg(d.decision_id order by d.decision_id) as ids
-          from decided d group by d.position
-        ) g
+        from decided d
           join public.threatlint_findings f
-            on f.org_id = r.org_id and f.report_id = r.id and f.version = r.version
-              and f.position = g.position
+            on f.org_id = p_org and f.report_id = p_report and f.version = r.version
+              and f.position = d.positions[1]
       ),
       'decisions', (
         select coalesce(
           jsonb_agg(threatlint_private.decision_entry(i.id) order by i.id), '[]'::jsonb)
-        from (select distinct d.decision_id as id from decided d) i
+        from (select distinct unnest(d.decisions) as id from decided d) i
       )
     )
     from public.threatlint_reports r
@@ -764,13 +804,13 @@ as $$
 declare
   c_findings constant integer := 100;
   c_id constant bigint := 999999999999999;
-  c_row_bytes constant integer := 1024;
+  c_row_bytes constant integer := 512;
   v_bytes integer;
   v_settings threatlint_private.settings;
   v_problem text;
   v_item record;
+  v_checked bigint[];
   v_version text;
-  v_history bigint[];
   v_newest bigint;
   v_id bigint;
 begin
@@ -795,6 +835,7 @@ begin
       and threatlint_private.whole_number(f.item -> 'position', 4999) is not null
       and (coalesce(jsonb_typeof(f.item -> 'from'), 'null') = 'null'
         or threatlint_private.whole_number(f.item -> 'from', c_id) is not null)
+      and f.item - array['report', 'version', 'position', 'from'] = '{}'::jsonb
     )
   ) then
     perform threatlint_private.refuse('invalid', 'a finding is {report, version, position, from}');
@@ -811,38 +852,12 @@ begin
     perform threatlint_private.refuse('invalid', v_problem);
   end if;
 
-  -- One decision at a time for each person and each organization, always in this order, so that the
-  -- limits hold exactly.
-  perform pg_advisory_xact_lock(hashtext('threatlint_decide'), hashtext(p_actor::text));
-  perform pg_advisory_xact_lock(hashtext('threatlint_decisions'), hashtext(p_org));
   v_settings := threatlint_private.settings_row();
-  if (select count(*) from threatlint_private.finding_decisions d
-      where d.org_id = p_org and d.decided_at > now() - interval '1 day')
-      >= v_settings.decisions_per_org_per_day then
-    perform threatlint_private.refuse('limit',
-      'this organization recorded ' || v_settings.decisions_per_org_per_day
-        || ' decisions in the last day; try again tomorrow');
-  end if;
-  if coalesce((select c.number from threatlint_private.organization_changes c
-      where c.org_id = p_org and c.change_group = 'decisions'), 0)
-      >= v_settings.changes_per_group then
-    perform threatlint_private.refuse('limit',
-      'this organization reached ' || v_settings.changes_per_group
-        || ' decisions, the most it may record');
-  end if;
-  v_bytes := octet_length(p_decision::text) + octet_length(p_findings::text) + c_row_bytes;
-  if v_bytes + (select coalesce(sum(d.bytes), 0) from threatlint_private.finding_decisions d
-      where d.org_id = p_org) > v_settings.decision_bytes_per_org then
-    perform threatlint_private.refuse('limit', 'the decisions of this organization reached '
-      || threatlint_private.size_text(v_settings.decision_bytes_per_org)
-      || ', the most they may take');
-  end if;
-  if v_bytes + (select coalesce(sum(d.bytes), 0) from threatlint_private.finding_decisions d
-      where d.decided_by = p_actor) > v_settings.decision_bytes_per_person then
-    perform threatlint_private.refuse('limit', 'your decisions reached '
-      || threatlint_private.size_text(v_settings.decision_bytes_per_person)
-      || ', the most that those of one person may take');
-  end if;
+  v_bytes := octet_length(p_decision::text) + c_row_bytes * (
+    1 + jsonb_array_length(p_findings) + jsonb_array_length(p_decision -> 'basis')
+      + jsonb_array_length(p_decision -> 'evidence')
+      + (select count(*) from threatlint_private.sent_citations(p_decision))
+  );
 
   -- One decision at a time for each report, always in the order of the ids, so two never wait for each
   -- other; and no new version meanwhile. A wait ends after 3 s (member_role set it), as 55P03.
@@ -851,27 +866,46 @@ begin
       and r.id in (select f.item ->> 'report' from jsonb_array_elements(p_findings) f(item))
     order by r.id collate "C"
     for update;
-  if exists (
-    select 1
-    from (select distinct f.item ->> 'report' as id from jsonb_array_elements(p_findings) f(item)) r
-    where v_bytes + (
-      select coalesce(sum(d.bytes), 0) from threatlint_private.finding_decisions d
-      where d.org_id = p_org and d.id in (
-        select n.decision_id from threatlint_private.finding_decision_findings n
-        where n.org_id = p_org and n.report_id = r.id
-      )
-    ) > v_settings.decision_bytes_per_report
-  ) then
-    perform threatlint_private.refuse('limit', 'the decisions about this report reached '
-      || threatlint_private.size_text(v_settings.decision_bytes_per_report)
-      || ', the most they may take');
-  end if;
+  for v_item in
+    with named as materialized (
+      select distinct f.item ->> 'report' as id from jsonb_array_elements(p_findings) f(item)
+    ), about as materialized (
+      select distinct n.report_id, n.decision_id
+      from threatlint_private.finding_decision_findings n
+      where n.org_id = p_org and n.report_id in (select r.id from named r)
+    )
+    select coalesce(sum(d.bytes), 0) as taken,
+      coalesce(sum(d.bytes) filter (where d.decided_by = p_actor), 0) as by_actor
+    from named r
+      left join about a on a.report_id = r.id
+      left join threatlint_private.finding_decisions d on d.id = a.decision_id
+    group by r.id
+  loop
+    if v_bytes + v_item.taken > v_settings.decision_bytes_per_report then
+      perform threatlint_private.refuse('limit', 'the decisions about this report reached '
+        || threatlint_private.size_text(v_settings.decision_bytes_per_report)
+        || ', the most they may take');
+    end if;
+    if v_bytes + v_item.by_actor > v_settings.decision_bytes_per_report / 3 then
+      perform threatlint_private.refuse('limit', 'your decisions about this report reached '
+        || threatlint_private.size_text(v_settings.decision_bytes_per_report / 3)
+        || ', the most that those of one person may take');
+    end if;
+  end loop;
 
   for v_item in
-    select f.item ->> 'report' as report_id, f.item ->> 'version' as version,
-      (f.item ->> 'position')::integer as place, (f.item ->> 'from')::bigint as seen
-    from jsonb_array_elements(p_findings) f(item)
-    order by 1, 3
+    with items as materialized (
+      select f.item ->> 'report' as report_id, f.item ->> 'version' as version,
+        (f.item ->> 'position')::integer as place, (f.item ->> 'from')::bigint as seen
+      from jsonb_array_elements(p_findings) f(item)
+    ), histories as materialized (
+      select r.report_id, d.positions, d.decisions
+      from (select distinct i.report_id from items i) r
+        cross join lateral threatlint_private.decided_findings(p_org, r.report_id) d
+    )
+    select i.*, coalesce(h.decisions, array[]::bigint[]) as history
+    from items i left join histories h on h.report_id = i.report_id and i.place = any (h.positions)
+    order by i.report_id, i.place
   loop
     select r.version into v_version from public.threatlint_reports r
       where r.org_id = p_org and r.id = v_item.report_id and r.deleted_at is null;
@@ -890,10 +924,7 @@ begin
     ) then
       perform threatlint_private.refuse('not_found', 'this finding is not in the report');
     end if;
-    select coalesce(array_agg(d.decision_id order by d.decision_id), array[]::bigint[])
-      into v_history
-      from threatlint_private.decided_findings(p_org, v_item.report_id, v_item.place) d;
-    v_newest := v_history[cardinality(v_history)];
+    v_newest := v_item.history[cardinality(v_item.history)];
     if v_newest is distinct from v_item.seen then
       perform threatlint_private.refuse('conflict', coalesce('@' || (
           select p.login
@@ -902,11 +933,57 @@ begin
           where d.id = v_newest
         ), 'another member') || ' decided this after you opened it');
     end if;
-    v_problem := threatlint_private.decision_evidence_problem(p_decision, v_history);
-    if v_problem is not null then
-      perform threatlint_private.refuse('invalid', v_problem);
+    -- Findings that are the same, one after the other, have one history to check.
+    if v_checked is distinct from v_item.history then
+      v_problem := threatlint_private.decision_evidence_problem(p_decision, v_item.history);
+      if v_problem is not null then
+        perform threatlint_private.refuse('invalid', v_problem);
+      end if;
+      v_checked := v_item.history;
     end if;
   end loop;
+
+  -- What all of a person's and of an organization's decisions share is counted last, for one decision
+  -- at a time, always in this order: so the limits hold exactly, and nobody waits for the work above.
+  perform pg_advisory_xact_lock(hashtext('threatlint_decide'), hashtext(p_actor::text));
+  perform pg_advisory_xact_lock(hashtext('threatlint_decisions'), hashtext(p_org));
+  select count(*) as total, count(*) filter (where d.decided_by = p_actor) as by_actor,
+      count(*) filter (where d.decided_at > now() - interval '1 day') as today,
+      count(*) filter (where d.decided_by = p_actor and d.decided_at > now() - interval '1 day')
+        as today_by_actor,
+      coalesce(sum(d.bytes), 0) as taken
+    into v_item
+    from threatlint_private.finding_decisions d
+    where d.org_id = p_org;
+  if v_item.today >= v_settings.decisions_per_org_per_day then
+    perform threatlint_private.refuse('limit',
+      'this organization recorded ' || v_settings.decisions_per_org_per_day
+        || ' decisions in the last day; try again tomorrow');
+  end if;
+  if v_item.today_by_actor * 3 >= v_settings.decisions_per_org_per_day then
+    perform threatlint_private.refuse('limit', 'you recorded ' || v_item.today_by_actor
+      || ' decisions in the last day, the most that one person may; try again tomorrow');
+  end if;
+  if v_item.total >= v_settings.changes_per_group then
+    perform threatlint_private.refuse('limit',
+      'this organization reached ' || v_settings.changes_per_group
+        || ' decisions, the most it may record');
+  end if;
+  if v_item.by_actor * 3 >= v_settings.changes_per_group then
+    perform threatlint_private.refuse('limit', 'you recorded ' || v_item.by_actor
+      || ' decisions in this organization, the most that one person may');
+  end if;
+  if v_bytes + v_item.taken > v_settings.decision_bytes_per_org then
+    perform threatlint_private.refuse('limit', 'the decisions of this organization reached '
+      || threatlint_private.size_text(v_settings.decision_bytes_per_org)
+      || ', the most they may take');
+  end if;
+  if v_bytes + (select coalesce(sum(d.bytes), 0) from threatlint_private.finding_decisions d
+      where d.decided_by = p_actor) > v_settings.decision_bytes_per_person then
+    perform threatlint_private.refuse('limit', 'your decisions reached '
+      || threatlint_private.size_text(v_settings.decision_bytes_per_person)
+      || ', the most that those of one person may take');
+  end if;
 
   insert into threatlint_private.finding_decisions (
     org_id, disposition, reason, safe_behavior, decided_by, bytes
@@ -1047,9 +1124,9 @@ begin
   for v_name in
     select p.oid::regprocedure::text from pg_proc p
     where (p.pronamespace = 'threatlint_private'::regnamespace and p.proname in (
-        'same_finding', 'decided_findings', 'whole_number', 'is_text_of', 'sent_evidence',
-        'sent_citations', 'decision_problem', 'decision_evidence_problem', 'decision_entry',
-        'op_decisions', 'op_report_decisions', 'op_record_decision'
+        'finding_words', 'known_findings', 'decided_findings', 'whole_number', 'is_text_of',
+        'sent_evidence', 'sent_citations', 'decision_problem', 'decision_evidence_problem',
+        'decision_entry', 'op_decisions', 'op_report_decisions', 'op_record_decision'
       ))
       or (p.pronamespace = 'public'::regnamespace
         and p.proname ~ '^threatlint_(gw_)?(decisions|report_decisions|record_decision)$')

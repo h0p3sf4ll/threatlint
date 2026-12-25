@@ -267,7 +267,7 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
       for (const { name, type } of columns) {
         const [row] = await all(
           db,
-          `SELECT threatlint_private.same_finding(f, jsonb_populate_record(f, jsonb_build_object(
+          `SELECT threatlint_private.finding_words(f) = threatlint_private.finding_words(jsonb_populate_record(f, jsonb_build_object(
              $4::text, CASE WHEN $5 THEN to_jsonb(NOT (to_jsonb(f) ->> $4)::boolean) ELSE $6::jsonb END
            ))) AS same
            FROM public.threatlint_findings f
@@ -285,24 +285,30 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
   });
 
   describe('Rule: the decisions of one place are those of its report there', () => {
-    it('Scenario: Given a decided finding when the decisions of the organization, a report or one place are asked for then each says the same of it', async t => {
+    it('Scenario: Given a decided finding when the decisions of the organization or of a report are asked for then each says the same of it', async t => {
       const { db, acme, version } = await project(t);
       const { id } = await desk(db, ALICE, 'record_decision', recording(acme, version));
-      for (const [args, isFound] of [
-        [[acme, null, null], true],
-        [[acme, 'r-1', null], true],
-        [[acme, 'r-1', 0], true],
-        [[acme, 'r-1', 1], false],
+      const { reports } = await desk(db, CAROL, 'decisions', { p_org: acme });
+      assert.deepEqual(
+        reports.map(({ id: report, findings }) => [
+          report,
+          findings.map(({ position, decision: newest }) => [position, newest]),
+        ]),
+        [['r-1', [[0, id]]]],
+      );
+      for (const [report, isFound] of [
+        ['r-1', true],
+        ['r-2', false],
       ])
         assert.deepEqual(
           await all(
             db,
-            `SELECT report_id, version, "position", decision_id::integer AS decision
-             FROM threatlint_private.decided_findings($1, $2, $3)`,
-            args,
+            `SELECT positions, decisions::integer[] AS decisions
+             FROM threatlint_private.decided_findings($1, $2)`,
+            [acme, report],
           ),
-          isFound ? [{ report_id: 'r-1', version, position: 0, decision: id }] : [],
-          String(args),
+          isFound ? [{ positions: [0], decisions: [id] }] : [],
+          report,
         );
     });
   });
@@ -351,41 +357,109 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
   });
 
   describe('Rule: decisions take only the room that the limits give them', () => {
-    it('Scenario: Given room for one more decision when several are recorded at the same moment about different reports then exactly one is, and the counted bytes are those that were sent', async t => {
-      const { db, acme, version } = await project(t);
-      const reports = [{ id: 'r-1', version }];
-      for (const id of ['r-2', 'r-3', 'r-4'])
-        reports.push({ id, version: await publish(db, BOB, acme, id) });
-      for (const [column, people] of [
-        ['decision_bytes_per_org', [ALICE, BOB]],
-        ['decision_bytes_per_person', [ALICE, ALICE]],
-      ]) {
-        const [{ used }] = await all(
-          db,
-          'SELECT coalesce(sum(bytes), 0)::int AS used FROM threatlint_private.finding_decisions',
-        );
-        await db.query(`UPDATE threatlint_private.settings SET ${column} = $1`, [used + 2000]);
-        const outcomes = await Promise.allSettled(
-          people.map((who, n) => {
-            const at = reports[n + (column.endsWith('person') ? 2 : 0)];
-            const sent = recording(acme, at.version);
-            for (const finding of sent.p_findings) finding.report = at.id;
-            return desk(db, who, 'record_decision', sent);
-          }),
-        );
+    const about = (org, id, version, from = null) => ({
+      ...recording(org, version, from),
+      p_findings: [{ report: id, version, position: 0, from }],
+    });
+    const limit = (db, column, bytes) =>
+      db.query(`UPDATE threatlint_private.settings SET ${column} = $1`, [bytes]);
+
+    for (const [of, column, lock] of [
+      ['an organization', 'decision_bytes_per_org', 'threatlint_decisions'],
+      ['a person in two organizations', 'decision_bytes_per_person', 'threatlint_decide'],
+    ])
+      it(`Scenario: Given room for one decision of ${of} when two are recorded at the same moment then they wait for each other and exactly one is kept`, async t => {
+        const { db, acme, version } = await project(t);
+        const second = { who: BOB, org: acme, id: 'r-2' };
+        if (column.endsWith('person')) {
+          const { id: org } = await desk(db, ALICE, 'create_organization', {
+            ...{ p_name: 'Gamma', p_request: crypto.randomUUID() },
+          });
+          Object.assign(second, { who: ALICE, org });
+        }
+        second.version = await publish(db, second.who, second.org, second.id);
+        await limit(db, column, 4000);
+        const holder = await db.pool.connect();
+        let outcomes;
+        try {
+          await holder.query('BEGIN');
+          await holder.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
+            ...[lock, column.endsWith('person') ? String(ALICE.githubId) : acme],
+          ]);
+          const both = Promise.allSettled([
+            desk(db, ALICE, 'record_decision', about(acme, 'r-1', version)),
+            desk(db, second.who, 'record_decision', about(second.org, second.id, second.version)),
+          ]);
+          for (let waiting = 0, tries = 0; waiting < 2; tries += 1) {
+            assert.ok(tries < 100, `${waiting} of 2 decisions wait for the lock`);
+            [{ waiting }] = await all(
+              db,
+              `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+            );
+          }
+          await holder.query('COMMIT');
+          outcomes = await both;
+        } finally {
+          holder.release();
+        }
         assert.deepEqual(outcomes.map(({ status }) => status).sort(), ['fulfilled', 'rejected']);
         assert.match(
           outcomes.find(({ status }) => status === 'rejected').reason.message,
-          /^limit: .* reached .*, the most /,
+          /^limit: .* reached 3\.9 KiB, the most /,
         );
-        await db.query(`UPDATE threatlint_private.settings SET ${column} = 100000000`);
-      }
-      const rows = await all(db, 'SELECT bytes FROM threatlint_private.finding_decisions');
-      const [sent] = await all(db, 'SELECT octet_length($1::jsonb::text) AS bytes', [
-        JSON.stringify(recording(acme, version).p_decision),
-      ]);
-      assert.equal(rows.length, 2);
-      assert.ok(rows.every(({ bytes }) => bytes > sent.bytes + 1024 && bytes < 2000));
+        assert.equal((await contents(db)).finding_decisions.length, 1);
+      });
+
+    it('Scenario: Given one person who used up their share of a report when they decide again then they are refused, and the others go on until the report is full', async t => {
+      const { db, acme, version } = await project(t);
+      await limit(db, 'decision_bytes_per_report', 1000);
+      await assert.rejects(
+        desk(db, BOB, 'record_decision', about(acme, 'r-1', version)),
+        /^error: limit: the decisions about this report reached 1000 bytes, /,
+        'also the first decision',
+      );
+      await limit(db, 'decision_bytes_per_report', 12_000);
+      const { id } = await desk(db, BOB, 'record_decision', about(acme, 'r-1', version));
+      await assert.rejects(
+        desk(db, BOB, 'record_decision', about(acme, 'r-1', version, id)),
+        /^error: limit: your decisions about this report reached 3\.9 KiB, /,
+      );
+      const { id: next } = await desk(
+        db,
+        ALICE,
+        'record_decision',
+        about(acme, 'r-1', version, id),
+      );
+      await limit(db, 'decision_bytes_per_report', 8000);
+      await assert.rejects(
+        desk(db, ALICE, 'record_decision', about(acme, 'r-1', version, next)),
+        /^error: limit: the decisions about this report reached 7\.8 KiB, /,
+      );
+    });
+
+    it('Scenario: Given a decision with many claims and citations when it is recorded then it counts at least what it takes, stored and in an answer', async t => {
+      const { db, acme, version } = await project(t);
+      const cited = Array.from({ length: 100 }, (_, position) => ({ position }));
+      const { id } = await desk(db, ALICE, 'record_decision', {
+        ...recording(acme, version),
+        p_decision: {
+          ...decision,
+          evidence: cited.map(({ position }) => ({ ...evidence, line: position + 1 })),
+          basis: Array(30).fill({ claim: 'So it is.', evidence: cited }),
+        },
+      });
+      const [{ bytes, answer, stored }] = await all(
+        db,
+        `SELECT d.bytes, octet_length(threatlint_private.decision_entry(d.id)::text) AS answer,
+           (${TABLES.map(
+             table =>
+               `(SELECT coalesce(sum(pg_column_size(x)), 0) FROM threatlint_private.${table} x WHERE x.${table === 'finding_decisions' ? 'id' : 'decision_id'} = d.id)`,
+           ).join(' + ')})::int AS stored
+         FROM threatlint_private.finding_decisions d WHERE d.id = $1`,
+        [id],
+      );
+      assert.ok(bytes >= answer && bytes >= 2 * stored, JSON.stringify({ bytes, answer, stored }));
     });
   });
 

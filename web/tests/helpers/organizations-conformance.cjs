@@ -2269,7 +2269,7 @@ given(
     const history = await read(carol);
     assert.deepEqual(history.findings, [
       {
-        ...{ position: 0, findingId: 'AR-001', title: history.findings[0].title },
+        ...{ positions: [0], findingId: 'AR-001', title: history.findings[0].title },
         ...{ fingerprint: history.findings[0].fingerprint, alike: 1 },
         decisions: [one.body.id, newest, three.body.id],
       },
@@ -2280,7 +2280,11 @@ given(
     );
     assert.deepEqual(await read(octocat), history);
 
-    const { position, findingId, fingerprint } = history.findings[0];
+    const {
+      positions: [position],
+      findingId,
+      fingerprint,
+    } = history.findings[0];
     const { id: decidedLast, disposition, by, at } = three.body;
     assert.deepEqual((await carol.ask('decisions', place)).reports[0].findings, [
       { position, findingId, fingerprint, decision: decidedLast, disposition, by, at },
@@ -2337,12 +2341,9 @@ given(
     });
     const histories = async () =>
       (await octocat.ask('report_decisions', { ...place, p_report: 'r-1' })).findings.map(
-        ({ position, alike, decisions }) => [position, alike, decisions],
+        ({ positions, alike, decisions }) => [positions, alike, decisions],
       );
-    assert.deepEqual(await histories(), [
-      [2, 3, [1]],
-      [3, 3, [1]],
-    ]);
+    assert.deepEqual(await histories(), [[[2, 3], 3, [1]]]);
     const late = await record(old, 1, 2);
     refused(late, 'conflict');
     assert.match(late.body.message, /this report was published again after you opened it$/);
@@ -2353,9 +2354,8 @@ given(
     const { id: other } = (await record(next, 5)).body;
     const { id: newest } = (await record(next, 2, 1)).body;
     assert.deepEqual(await histories(), [
-      [2, 3, [1, newest]],
-      [3, 3, [1, newest]],
-      [5, 3, [other]],
+      [[2, 3], 3, [1, newest]],
+      [[5], 3, [other]],
     ]);
     await octocat.ask('delete_report', { ...place, p_id: 'r-1' });
     assert.deepEqual((await octocat.ask('decisions', place)).reports, []);
@@ -2399,6 +2399,7 @@ given(
     refused(await record(null), 'invalid');
     for (const findings of [
       ...[null, {}, [], [null], [about(published), about(published)]],
+      [{ ...about(published), more: 1 }],
       ...[[about(published, -1)], [about(published, 0, 'x')], Array(101).fill(about(published))],
     ])
       refused(await record(decision(), findings), 'invalid');
@@ -2415,9 +2416,13 @@ given(
       ['decisions_per_org_per_day', 1, 5000],
       ['changes_per_group', 1, 100_000],
       // Room for one of these decisions, and not for a second.
-      ['decision_bytes_per_org', 2000, 209_715_200],
-      ['decision_bytes_per_person', 2000, 104_857_600],
-      ['decision_bytes_per_report', 2000, 16_777_216],
+      ['decision_bytes_per_org', 4000, 524_288_000],
+      ['decision_bytes_per_person', 4000, 104_857_600],
+      ['decision_bytes_per_report', 4000, 50_331_648],
+      // One person's share of these is a third.
+      ['decision_bytes_per_report', 12_000, 50_331_648],
+      ['decisions_per_org_per_day', 3, 5000],
+      ['changes_per_group', 3, 100_000],
     ]) {
       await side.settings({ [limit]: value });
       refused(await record(decision(), [about(published, 1)]), 'limit');

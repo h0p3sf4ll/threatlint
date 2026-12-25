@@ -126,6 +126,9 @@ const withEntries = (finding, entries) => ({
   ],
 });
 
+/** How many findings of the report these rows of a history stand for. */
+const placesIn = rows => rows.reduce((sum, { positions }) => sum + positions.length, 0);
+
 /**
  * The histories that finding has in the library: [{ places, entries }]. The ledger holds findings that
  * look the same as one, and the project tells them apart, so there may be several: a decision about one
@@ -140,9 +143,9 @@ function historiesOf(finding, history, copied) {
     const same = rows.filter(({ decisions }) => String(decisions) === ids);
     const about = new Set(same[0].decisions);
     const entries = history.decisions.filter(({ id }) => about.has(id));
-    return { places: same.length, entries: entries.sort((a, b) => a.id - b.id) };
+    return { places: placesIn(same), entries: entries.sort((a, b) => a.id - b.id) };
   });
-  const undecided = rows[0].alike - rows.length;
+  const undecided = rows[0].alike - placesIn(rows);
   return undecided > 0 ? [...histories, { places: undecided, entries: [] }] : histories;
 }
 
@@ -276,7 +279,11 @@ function createSharedDecisions({ organizationFor = () => null, copyOf = () => nu
     if (finding.lookAlikes) {
       const history = decisions.history(report);
       if (history?.version !== version) throw publishedMeanwhile();
-      const newest = new Map(history.findings.map(row => [row.position, row.decisions.at(-1)]));
+      const newest = new Map(
+        history.findings.flatMap(({ positions, decisions: ids }) =>
+          positions.map(position => [position, ids.at(-1)]),
+        ),
+      );
       places = alike.filter(({ position }) => (newest.get(position) ?? null) === from);
     }
     return places.map(({ position }) => ({ report, version, position, from }));

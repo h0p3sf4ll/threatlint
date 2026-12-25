@@ -249,7 +249,9 @@ function createOrganizationDecisions({
   /** The decision that is there although its answer was lost, or null. */
   async function recordedAnyway({ org, reader, call }, { findings: [about], decision }) {
     const answer = await call('report_decisions', { p_org: org, p_report: about.report });
-    const ids = answer?.findings?.find(({ position }) => position === about.position)?.decisions;
+    const ids = answer?.findings?.find(({ positions }) =>
+      positions.includes(about.position),
+    )?.decisions;
     const newest = answer?.decisions?.find(({ id }) => id === ids?.at(-1));
     const isIt =
       newest &&

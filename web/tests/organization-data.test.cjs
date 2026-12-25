@@ -80,7 +80,7 @@ function project({ pageSize = 2, factsLimit = 5 } = {}) {
       return {
         ...{ change: decided.length, report: id, version: reports.get(id).version },
         findings: [...newestOf(id).keys()].map(position => ({
-          position,
+          positions: [position],
           decisions: own.filter(each => each.position === position).map(each => each.id),
         })),
         decisions: own,

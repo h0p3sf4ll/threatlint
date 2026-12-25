@@ -49,7 +49,7 @@ const decision = (id, more = {}) => ({
 /** The Findings page with Acme open, over what `live.decisions` says about THEIRS' only finding. */
 async function acmePage({ decisions = [decision(4)], ...options } = {}) {
   const live = { decisions, change: 1, fingerprint: 'f1', more: {}, down: null };
-  const row = { position: 0, findingId: 'CR-1', fingerprint: 'f1' };
+  const row = { findingId: 'CR-1', fingerprint: 'f1' };
   const reader = {
     ...THEIRS,
     markdown: '# Review\n',
@@ -71,13 +71,13 @@ async function acmePage({ decisions = [decision(4)], ...options } = {}) {
       const { by, at } = newest ?? {};
       return {
         ...about(),
-        findings: newest ? [{ ...row, report: THEIRS.id, ...said, by, at }] : [],
+        findings: newest ? [{ ...row, position: 0, report: THEIRS.id, ...said, by, at }] : [],
       };
     },
     [`/api/organization/decisions/${THEIRS.id}`]: () => ({
       ...{ ...about(), report: THEIRS.id, version: 'v1', decisions: live.decisions },
       findings: live.decisions.length
-        ? [{ ...row, decisions: live.decisions.map(({ id }) => id) }]
+        ? [{ ...row, positions: [0], decisions: live.decisions.map(({ id }) => id) }]
         : [],
     }),
     [`/api/library/reports/${THEIRS.id}`]: () => reader,
