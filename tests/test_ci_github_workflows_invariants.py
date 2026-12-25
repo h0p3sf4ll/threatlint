@@ -6,7 +6,7 @@ code runs, who can start it, what is published and in which order. These scenari
 text (the test job installs pytest only, so there is no YAML parser) and run the real shell of
 selected steps against fakes.
 The shell scenarios are skipped on Windows (the steps target Linux runners), so a local Windows
-run covers only the text scenarios; the Ubuntu and macOS CI jobs run all of them.
+run covers only the text scenarios; the Ubuntu CI job runs all of them.
 """
 
 import json
@@ -89,6 +89,20 @@ def test_given_dependabot_when_read_then_it_covers_every_dependency_file_after_a
     }
     assert listed["npm"] == npm
     assert listed["github-actions"] == {"/", *actions}
+    # Dockerfile.web accepts Node 22 only, so an image of another major can never build.
+    assert re.search(
+        r"(?m)^    ignore:\n      - dependency-name: node\n"
+        r"        update-types: \['version-update:semver-major'\]$",
+        entries["docker"],
+    )
+
+
+def test_given_the_style_job_when_it_installs_ruff_then_the_version_is_the_one_dependabot_updates():
+    ruff = step_named(read("tests.yml"), "style", "Python format and lint (Ruff)")
+    pins = re.findall(r"ruff==[0-9.]+", (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+    assert len(pins) == 1
+    assert "\"$(grep -oE 'ruff==[0-9.]+' pyproject.toml)\"" in ruff
 
 
 SCANNER = "security-scanner.yml"
@@ -938,7 +952,7 @@ def test_given_the_marketing_deploy_when_read_then_production_is_opt_in_and_on_m
     "name,job_name",
     [("tests.yml", "test"), ("desktop-build.yml", "build"), (RELEASE, "build")],
 )
-def test_given_a_cross_platform_job_when_read_then_all_three_systems_run_without_fail_fast(
+def test_given_a_cross_platform_job_when_read_then_its_systems_run_without_fail_fast(
     name, job_name
 ):
     job = jobs(read(name))[job_name]
@@ -946,7 +960,9 @@ def test_given_a_cross_platform_job_when_read_then_all_three_systems_run_without
 
     assert mapping(strategy)["fail-fast"] == "false"
     systems = re.findall(r"(ubuntu|macos|windows)-latest", strategy)
-    assert sorted(systems) == ["macos", "ubuntu", "windows"]
+    # Only a Mac builds the Mac app. The test suites need none: free macOS runners are scarce.
+    builds_the_app = [] if name == "tests.yml" else ["macos"]
+    assert sorted(systems) == [*builds_the_app, "ubuntu", "windows"]
     assert value(job, "runs-on", 4) == "${{ matrix.os }}"
 
 

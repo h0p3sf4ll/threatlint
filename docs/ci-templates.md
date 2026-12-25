@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<full-commit-sha>
         with:
@@ -154,7 +154,12 @@ to the same reviewed commit SHA as the `uses:` line.
 | `OPENAI_API_KEY` | `provider: openai` |
 
 The reusable workflow skips fork PR analysis. For the composite, add the
-same-repository guard shown in the quick start; it is not built into the action.
+same-repository guard shown in the quick start; it is not built into the action. With
+`provider: claude`, the Claude action itself also skips a fork's pull request: there is no
+review, and the job stays green in warn mode. In a private repository that gives forks its
+secrets, the step fails instead when the author has no write access.
+
+A self-hosted runner must be version 2.327.1 or later: most of the pinned actions run on Node 24.
 
 Do not select `github-models` for a new caller. [GitHub Models is retired](https://github.blog/changelog/2026-07-30-github-models-is-now-retired/), including its inference API; a job token does not provide a working model endpoint. Existing automatic model workflows reject that selection explicitly.
 

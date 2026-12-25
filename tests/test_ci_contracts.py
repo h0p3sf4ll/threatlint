@@ -1540,6 +1540,12 @@ def test_given_a_report_over_the_threshold_when_the_gate_runs_then_only_a_named_
 
 # --- The checkers bite: real variants broken in memory -------------------------------------------
 
+# Read, not written here: Dependabot updates the pin in the workflows only.
+CHECKOUT_PIN = re.search(
+    r"actions/checkout@[0-9a-f]{40}",
+    (ROOT / ".github" / "workflows" / "threatlint-reusable.yml").read_text(encoding="utf-8"),
+).group()
+
 # variant, contract, text to replace, replacement, what the checker must then report.
 MUTATIONS = [
     (
@@ -1632,7 +1638,7 @@ MUTATIONS = [
     (
         "github-reusable",
         "actions",
-        "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        CHECKOUT_PIN,
         "actions/checkout@v6",
         ["actions/checkout@v6"],
     ),
@@ -1907,7 +1913,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check out Threatlint
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: SomeOrg/threatlint/.github/actions/threatlint@main
@@ -1991,7 +1997,7 @@ case "$TL_GATE_MODE" in warn|fail) ;; *) exit 1;; esac
 """
 
 SOUND_REFS = """\
-- uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 - uses: ./.threatlint/.github/actions/threatlint
 #   uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<full-commit-sha>
 #     threatlint-ref: <reviewed-commit-sha>
@@ -2473,10 +2479,10 @@ SOUND = {
     "a set-or-die test, an unset, a comment and a look-alike name": lambda: secret_exposures(
         [SOUND_SHELL]
     ),
-    "an Azure step that maps secrets and parameters through env": lambda: secret_exposures(
-        script_bodies(SOUND_AZURE, "azure")
-    )
-    + interpolations(script_bodies(SOUND_AZURE, "azure"), SOUND_AZURE, "azure"),
+    "an Azure step that maps secrets and parameters through env": lambda: (
+        secret_exposures(script_bodies(SOUND_AZURE, "azure"))
+        + interpolations(script_bodies(SOUND_AZURE, "azure"), SOUND_AZURE, "azure")
+    ),
     "a Groovy sh step with a single-quoted script, double-quoted label": lambda: interpolations(
         [],
         """sh(label: "Threatlint: ${agent}", script: 'bash "$TL_ROOT/ci/threatlint-run.sh"')""",
@@ -2489,11 +2495,9 @@ SOUND = {
             f"python3 - << 'PYEOF'\n  {CHECKOUT_GUARD}\n  import anthropic\n  PYEOF\n"
         )
     ),
-    "guards followed on their line by import statements only": lambda: (
-        checkout_program_problems(
-            f'python3 -c "{CHECKOUT_GUARD}; import json, os.path as p; from re import fullmatch"\n'
-            f"python3 - <<'PY'\n{CHECKOUT_GUARD};\nimport json\nPY\n"
-        )
+    "guards followed on their line by import statements only": lambda: checkout_program_problems(
+        f'python3 -c "{CHECKOUT_GUARD}; import json, os.path as p; from re import fullmatch"\n'
+        f"python3 - <<'PY'\n{CHECKOUT_GUARD};\nimport json\nPY\n"
     ),
     # A documented limit, not a guarantee: the checker trusts the repository's authors about the
     # lines after the guard (see _guarded), so a later line that puts the checkout back is not
