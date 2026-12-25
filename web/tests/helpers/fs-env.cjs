@@ -30,4 +30,12 @@ function withEnvironment(t, values) {
   t.after(() => apply(previous));
 }
 
-module.exports = { temporaryDirectory, withEnvironment };
+/** The variables that make folder the user's profile (os.homedir(), and lib/private-folder.cjs). */
+const profileEnvironment = folder => ({
+  HOME: folder,
+  USERPROFILE: folder,
+  APPDATA: undefined,
+  LOCALAPPDATA: undefined,
+});
+
+module.exports = { profileEnvironment, temporaryDirectory, withEnvironment };

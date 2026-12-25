@@ -66,6 +66,156 @@ current PR head. **Commit suggestion** changes the PR branch; the resulting
 `synchronize` event runs the scan again. Fork scans retain artifacts without an
 elevated comment-publishing step. See [Scanner coverage and remediation](security-scanner.md).
 
+### The security gate of the Threatlint repository
+
+[Security gate](../.github/workflows/security-gate.yml) runs only in `h0p3sf4ll/threatlint`:
+for pull requests into `main`, for every push to `main`, and before a
+[desktop release](../.github/workflows/desktop-release.yml), which builds and publishes nothing
+until the gate has passed for its commit. A copy of the repository skips it. The per-agent
+reviews keep [their own gate settings](#warn-vs-fail).
+
+A failed check stops a merge only when a branch rule for `main` requires it. Require
+**Security gate** and **Semgrep source scan** there. Before that, open an ordinary pull request and
+check that its gate gets past CodeQL: without an analysis, no pull request passes.
+
+**What blocks.** An open code scanning or Dependabot alert that is critical, high or medium, and an
+advisory of that severity that GitHub lists for a package of the commit. A code scanning rule
+without a security severity counts by its own severity: error is high, warning is medium, note is
+low, and anything else is medium. The gate first waits, for up to 45 minutes, until CodeQL has
+analyzed the commit in every category that the last three analyzed commits of `main` have.
+
+**Vulnerable packages.** GitHub can list an advisory for a package and still have no Dependabot alert
+for it, so an empty list of alerts is not enough. On `main`, before a release and on a pull request,
+the gate also reads GitHub's comparison of the dependencies of the repository's first commit, which
+had no lockfile, with the commit under test. That comparison leaves out files without saying so: of
+all workflows, it lists one. The gate therefore fails when a lockfile is missing from it, and looks up
+these exact versions in GitHub's advisory database itself:
+
+- actions in `.github/workflows` and in `action.yml` files;
+- Python packages with `==` in `pyproject.toml` and in requirements files.
+
+Write the exact version of an action next to its commit, as in `# v4.3.0`. With `# v4` or no version,
+every advisory that the action ever had counts.
+
+The spelling of a name does not matter: `jinja2` also finds the advisories of `Jinja2`, and `python_jose`
+those of `python-jose`. For an action, only upper and lower case do not matter. To know the spellings, the
+gate reads the names in all advisories for actions and for Python, which takes about a minute.
+
+Every critical, high or medium advisory blocks, unless a person dismissed the Dependabot alert for the
+same package, file and advisory. A dismissal covers only the versions in the range that the alert
+names: another vulnerable version of the package in that file still blocks. An alert that a rule or an
+app dismissed does not count. An advisory with an open alert counts once. An advisory without an alert
+cannot be dismissed: update the package. To see these advisories, run `npm audit` in `web` and in
+`docs-site`, and look up actions and Python packages in the
+[advisory database](https://github.com/advisories).
+
+On a pull request, the gate judges the packages that `main` would have after the merge. A pull request
+passes when it fixes every vulnerable package, and is blocked while one is left, also one that it did
+not add. So fix all of them in one pull request. A lockfile can hold several versions of one package:
+update all of them.
+
+**What the run shows.** The repository is public, and so are the logs, summaries, annotations and
+artifacts of its runs. GitHub shows open code scanning and Dependabot alerts only to people with
+write access. The gate therefore publishes how many alerts are open by severity and tool, and their
+numbers with links. The links open only for people with write access. It never publishes the rule,
+file, line, message or package of an alert. An advisory without an alert has no number, so the gate
+gives only the count.
+
+Two other checks do show places. GitHub marks a new code scanning alert on the changed lines of the
+pull request that adds it, for everyone who can read the pull request. **Semgrep source scan** keeps
+its results as a public artifact.
+
+**Not evaluated is not a pass.** The gate also fails in these cases:
+
+- GitHub refuses or garbles an answer, a CodeQL analysis ended with an error, or CodeQL did not
+  finish in time. After a language is removed from the CodeQL setup, this lasts until three later
+  commits were analyzed: the gate cannot tell a removed language from one that failed.
+- GitHub marks its comparison of the dependencies as incomplete, three times within a minute, lists no
+  package at all, or leaves out a lockfile. Run the gate again in a few minutes.
+- A newer commit of the branch was analyzed first. The alerts then describe that commit, so use its
+  run. For a desktop release, start **Desktop release** on `main`: a newer commit that changes only
+  the docs starts none.
+- The pull request comes from a fork. GitHub runs no CodeQL analysis for it: a maintainer who has read
+  the change can push it to a branch of the repository.
+- Dependabot opened the pull request. GitHub's default CodeQL setup did not analyze any of its pull
+  requests here, so the gate ends at once. A maintainer who has read the change can push it to a new
+  branch, open a pull request from there and close Dependabot's:
+
+  ```bash
+  git fetch origin
+  git push origin origin/DEPENDABOT_BRANCH:refs/heads/NEW_BRANCH
+  ```
+- Somebody started the gate by hand on a branch other than `main`. Open a pull request instead.
+
+**What is not covered.**
+
+- Secret scanning alerts: the workflow's token cannot read them. Push protection stops new secrets.
+- On a pull request, CodeQL may report only on the lines that changed. The gate on `main` reads
+  every open alert.
+- Alerts of other code scanning tools, such as the model reviews of this repository, count when they
+  are there, but the gate does not wait for them. Run it again when such a review ends after the gate.
+  An alert that such a review found on an earlier commit still blocks, on a pull request and on
+  `main`. The summary counts these alerts, and no fix is proposed for them.
+- GitHub's comparison lists no advisories for a package that a file names with a range of versions, as
+  `pyproject.toml` does, and it can leave out a file that is no lockfile. The gate looks up only the
+  exact versions above. For any other package only an open Dependabot alert blocks. The gate therefore
+  passes a pull request that adds a vulnerable one, and the gate on `main` blocks after the merge only
+  when GitHub has made an alert. For the same reason, an open alert for such a package also blocks the
+  pull request that fixes it: the owner decides about that merge.
+
+**Fixing with Claude Code.** It is off until the Actions secret `ANTHROPIC_API_KEY` exists. With it,
+a gate that found something starts Claude Code once per commit, on the 10 most severe findings that
+a change to the source can fix. Vulnerable packages and alerts from an earlier commit are left out.
+It then opens a **draft** pull request against the branch that was tested, from a branch named
+`security-fix/<commit>-<run>`. Nothing is merged. `THREATLINT_SCAN_MODEL` sets the model. While
+alerts stay open, every new commit starts another paid run, also when an earlier proposal still
+waits for its review. The same secret also turns on the [automatic model
+reviews](#included-workflows), which cost money on every run.
+
+- **The proposal is public.** The branch and the draft pull request show the code that is wrong and
+  how to fix it, before the fix is merged. The patch is also a public artifact for one day.
+- The job with the model reads the alerts itself, for the commit that the gate judged, and prints
+  none of them. The model gets the findings as a file. It can read the repository and edit its own
+  copy, and has no shell and no GitHub token. All the job leaves is a patch.
+- The log of the model's step hides what the model reads and writes, also when debug logging is on. An
+  error that Claude Code reports is shown.
+- When Claude Code stops at its turn or time limit, the pull request holds what it had changed and
+  says so.
+- A script refuses the patch when it is empty or too large, deletes a file, removes or skips a test,
+  silences a scanner, or touches `.github/`, `.claude/`, an instruction file, an agent, skill or
+  command, a package manifest, a lockfile, `conftest.py` or another test configuration, the settings
+  of ESLint or Ruff, a git file or a link. It knows the usual ways to skip a test, not all of them, so
+  read what the patch changes in tests.
+- The script runs before the patch becomes an artifact, so a refused patch is not published, and the
+  reason names no file. A second job, without model or key, checks the patch again and opens the pull
+  request.
+- To let it do that, turn on **Settings → Actions → General → Allow GitHub Actions to create and
+  approve pull requests**. While that is off, the run's summary links to the branch instead.
+- Checks of a pull request that a workflow opened wait for a person: read the change, then select
+  **Approve workflows to run**. The gate then judges the fix like any other change.
+
+**Fix a sensitive finding privately.** Use this when nobody should see the problem before the fix is
+out:
+
+1. Leave the `ANTHROPIC_API_KEY` secret out, or delete it before the next commit reaches the gate.
+   Every commit with an open alert starts a public proposal while the secret exists.
+2. On GitHub, open **Security → Advisories** and create a draft security advisory. Only its
+   collaborators and the repository's administrators can read it.
+3. In the advisory, start a temporary private fork and fix the problem there. GitHub runs no
+   workflows in that fork, so run the tests on your own computer.
+4. Merge the fix from the advisory. The change is public from then on, and the gate judges it on
+   `main`.
+
+To let other people report a problem without a public issue, turn on **Private vulnerability
+reporting** in the repository's security settings.
+
+**AI Scan alerts.** A push starts no AI Scan, and GitHub closes such an alert by itself only when
+the line it names changes. After the fix, start an AI Scan on `main`. If the alert stays open
+although the code is fixed, close it on GitHub with the owner's yes. Then run the gate again.
+
+**False positives.** Dismiss the alert on GitHub, with the reason, only after the repository's
+owner has agreed. Do not silence it with a comment in the code. Then run the gate again.
+
 ## Supported Providers
 
 | Provider | How it authenticates | Capability |
@@ -227,7 +377,7 @@ The included workflows use these safeguards:
   `issues: write` for filing, and `security-events: write` for SARIF.
 - `id-token: write`, required by the Claude Code Action's GitHub App authentication flow,
   only in workflows that run the full `anthropics/claude-code-action`; the workflows that run
-  its `base-action` (CI/CD audit, IaC review, secrets scan, chain findings, *-Shell detection)
+  its `base-action` (CI/CD audit, IaC review, secrets scan, chain findings, *-Shell detection, security gate)
   do not grant it.
 - `persist-credentials: false` on every checkout in a job that runs a model, so the job token
   is not left in `.git/config` where the model's Bash tool could read it.

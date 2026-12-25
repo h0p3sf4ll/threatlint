@@ -123,13 +123,13 @@ function trackUpload(
   // Each failure's reason without a "Could not upload the report to <record>" lead, for the summary
   // line; any other lead (such as "The report was attached to X, but …") stays, since it says what happened.
   const reasons = new Map();
-  const commit = (patch, extra = {}) => {
+  const commit = (patch, extra = {}, options = {}) => {
     upload = { ...upload, ...patch };
-    update(job, { ...extra, upload });
+    update(job, { ...extra, upload }, options);
   };
   const replace = (number, record) =>
     upload.records.map(item => (item.number === number ? { number, ...record } : item));
-  commit({}, changes);
+  commit({}, changes, { claim: true });
 
   // A failed step's outcome for `number`. When the report was already attached (only its one-page
   // summary or an AVIT's verdict failed), the record succeeded, keeps its link, and warns.

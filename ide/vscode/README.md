@@ -59,10 +59,12 @@ machine settings: set them in your user settings, because a workspace's
 `.vscode/settings.json` cannot change them. The Workbench command opens only `http://` or
 `https://` URLs. A Workbench started with `npm --prefix web start` opens only from a one-time
 launch link: for a local `http://` URL the command reads the launch secret `npm start` saved
-(`launch-secret` in `$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`) and the port it saved
-beside it (`launch-port`). When the URL names that port, the command asks that Workbench on
-`127.0.0.1` for a new link and opens it; it never sends the secret to another port. If the command
-cannot get a link (for example, `npm start` uses another data folder or another port), it opens the
+(`launch-secret` in `$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`; on Windows, for a folder
+outside your user profile or reached by a link, in `%USERPROFILE%\.threatlint\launch`) and the port
+it saved beside it (`launch-port`). When the URL names that port, the command asks that Workbench on
+`127.0.0.1` for a new link and opens it. It never sends the secret, only a proof that it has it,
+which no other Workbench or port accepts. If the command cannot get a link (for example, `npm start`
+uses another data folder or another port, or is an older version than the extension), it opens the
 URL as given and the page says how to get a link.
 In Restricted Mode (an untrusted workspace) the extension runs no programs: scans, model
 selection, explanations and instruction installs wait until you trust the workspace, and

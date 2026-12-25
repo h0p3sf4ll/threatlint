@@ -231,13 +231,13 @@ Use **Metrics** for summaries and history. Missing or partial observations do no
 
 Every secret Threatlint saves (tokens, the Azure DevOps password, GitHub App private keys and the ServiceNow client secret) is encrypted with AES-256-GCM before it is written. Each encrypted value is bound to the record and field it belongs to, so a value copied into another connection or file cannot be read. Names, URLs, usernames and email addresses stay readable, and the browser never receives a saved secret.
 
-The key is a file named `secrets.key` in the same folder as the data it protects. It is created the first time a secret is saved and is readable only by you:
+The key is a file named `secrets.key` in the same folder as the data it protects. It is created the first time a secret is saved and is readable only by you (on Windows, see [A data folder outside your Windows profile](#a-data-folder-outside-your-windows-profile)):
 
 | What | Folder holding `secrets.key` |
 | --- | --- |
 | CLI settings and logins (ServiceNow, Semgrep, DefectDojo, SonarQube, Azure DevOps, GitLab, Bitbucket) | `THREATLINT_HOME`, by default `~/.threatlint` (`%USERPROFILE%\.threatlint` on Windows) |
 | Desktop app connections in **Settings → Integrations** | The app's `workbench` data folder |
-| Workbench started with `npm start` | `~/.threatlint/workbench` |
+| Workbench started with `npm start` | `THREATLINT_STATE_DIR`, by default `~/.threatlint/workbench` |
 | Hosted web app | Each organization's or personal scope's folder on the server; see [VPS deployment](web-vps-deployment.md#back-up-the-secrets-keys) |
 
 **Back up `secrets.key` with the files beside it.** The key is never stored in the database or sent anywhere, so a backup of the data alone cannot be decrypted, and a lost key means signing in again to every integration. Keep the backup as private as the secrets themselves. The key protects copies, backups and database dumps; it does not protect against malware running as your user, which can read both files.
@@ -251,6 +251,28 @@ threatlint setup --seal-secrets          # add --json for a list of the files it
 ```
 
 `threatlint setup` runs the same step first, and the Workbench runs it once in the background when it starts. The Workbench's saved connections move to the new key on first load; the old `integration-management.key` is kept as `integration-management.key.retired`. An earlier Threatlint version cannot read migrated files, so to roll back, restore the files and the old key together.
+
+### A data folder outside your Windows profile
+
+On Windows a file is as private as the folder it is in. Other accounts cannot open your user profile, where Threatlint keeps its data by default. When `THREATLINT_STATE_DIR` or `THREATLINT_HOME` names a folder elsewhere, such as `D:\threatlint`, every account on the computer can usually open it, and often change what is in it: your reports, sessions, and saved connections with their `secrets.key`.
+
+- **Threatlint does not check or change the permissions of a data folder.** A folder that it makes gets those of the folder it is made in. To keep other accounts out, use a folder in your profile, or close the folder yourself.
+- **`npm start` names each data folder outside your profile every time it starts**, also after you have closed it. The desktop app and the CLI do not. A data folder that is reached by a link counts as outside, also when the link is in your profile and wherever it leads, and when `%USERPROFILE%\.threatlint` itself is a link, `npm start` writes no launch secret file.
+- **The launch secret of `npm start`** is never written there. It is in `%USERPROFILE%\.threatlint\launch`, in a folder that `npm start` names.
+
+To close a folder that only Threatlint uses, stop Threatlint and run this in PowerShell with your folder's path. Make the folder first if it is not there yet. Never run the command on a whole drive or on a folder with other data in it:
+
+```powershell
+icacls "D:\threatlint" /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+```
+
+Then only you, SYSTEM and Administrators can open it, except in these cases:
+
+- **Somebody was given access to it by name.** Remove them under **Properties → Security**.
+- **Another account owns it**, as **Properties → Security → Advanced** shows. That account can open it again at any time, so use a new folder that you make.
+- **It lies in another folder outside your profile**, such as `D:\tools\threatlint`: other accounts may be able to rename `D:\tools` and put another folder there. Use a folder directly on the drive, or one in your profile.
+- **The disk has no permissions**, such as a USB drive with FAT or exFAT. Use a folder in your profile.
+- **It is on a network drive.** The server may know you by another account, so ask whoever manages the server to close it, or use a folder in your profile.
 
 ## Get help
 

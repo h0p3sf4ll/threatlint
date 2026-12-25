@@ -28,14 +28,21 @@
  * secret, once and within TOKEN_LIFETIME_MS of its link being made, and answers 403
  * launch_token_used for any other token.
  *
+ * And POST /api/launch/link, for a new launch link, takes X-Threatlint-Launch-Proof instead of the
+ * secret while those tokens are enabled: "<challenge>.<launchProof()>", which only somebody who holds
+ * the secret can make, and which counts only on the port it was made for. The VS Code extension's
+ * Open Workbench asks this way, so a program that listens on the port the extension was told to use,
+ * perhaps another user's, never gets the secret, nor anything that this Workbench would accept.
+ *
  * Without a secret everything passes, as before: tests and the web gateway's profile workers, which
  * keep their own worker token (http.cjs).
  *
  * The secret never enters process.env: every tool the Workbench starts inherits that, so scripts read
  * the 0600 file <store>/launch-secret instead, written after listen and removed at close. Beside it,
- * <store>/launch-port names the port that launch listens on, so a program that hands the secret to a
- * Workbench (the VS Code extension's Open Workbench) sends it only to the port that holds it, never
- * to whatever else, perhaps another user's program, listens on the port it was told to use.
+ * <store>/launch-port names the port that launch listens on, so a program that asks a Workbench for
+ * something asks the one that holds the secret, not whatever else listens on the port it was told to use.
+ * On Windows both are in a folder of the user's profile when the store is outside it (private-folder.cjs
+ * secretFolder), because the mode 0600 does nothing there.
  */
 
 const crypto = require('node:crypto');
@@ -45,6 +52,7 @@ const { writeFileAtomic } = require('./atomic-file.cjs');
 
 const LAUNCH_HEADER = 'x-threatlint-launch';
 const LAUNCH_TOKEN_HEADER = 'x-threatlint-launch-token';
+const LAUNCH_PROOF_HEADER = 'x-threatlint-launch-proof';
 const LAUNCH_COOKIE = 'threatlint_launch';
 const LAUNCH_QUERY = 'launch';
 const LAUNCH_FILE = 'launch-secret';
@@ -85,6 +93,17 @@ function sameValue(presented, expected) {
   if (typeof expected !== 'string' || !expected) return false;
   const digest = value => crypto.createHash('sha256').update(value, 'utf8').digest();
   return crypto.timingSafeEqual(digest(presented), digest(expected));
+}
+
+/**
+ * What proves to the Workbench on `port` that its sender holds the secret, without saying the secret.
+ * `challenge` is 32 random bytes in base64url. ide/vscode/extension.js makes the same.
+ */
+function launchProof({ secret, port }, challenge) {
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`threatlint-launch-link:${port}:${challenge}`)
+    .digest('base64url');
 }
 
 function safeDecode(value) {
@@ -175,9 +194,18 @@ function createLaunchGuard({ secret = null, now = () => performance.now() } = {}
     return values.filter(Boolean);
   }
 
+  /** Whether the request proves, for the port it came in on, that its sender holds the secret. */
+  function proves(req) {
+    const [challenge, proof, ...rest] = header(req, LAUNCH_PROOF_HEADER).split('.');
+    if (rest.length || !LAUNCH_VALUE.test(challenge)) return false;
+    const access = { secret: current, port: req.socket?.localPort };
+    return sameValue(proof, launchProof(access, challenge));
+  }
+
   /**
    * 'pass' (no secret is set, none is needed, or the right one is presented), 'exempt' (POST
-   * /api/launch with a one-time token, for that route to redeem) or 'refuse'.
+   * /api/launch with a one-time token, for that route to redeem, or POST /api/launch/link with a
+   * proof) or 'refuse'.
    */
   function decide(req, { upgrade = false } = {}) {
     if (current === null) return 'pass';
@@ -186,15 +214,11 @@ function createLaunchGuard({ secret = null, now = () => performance.now() } = {}
     const needed = upgrade || (method !== 'GET' && method !== 'HEAD') || views.some(protectedPath);
     if (!needed) return 'pass';
     if (presented(req, { upgrade, method }).some(value => sameValue(value, current))) return 'pass';
+    if (tokens === null || upgrade || method !== 'POST') return 'refuse';
     // Exactly the route's own path: the router matches case, so no other spelling reaches it.
-    if (
-      tokens !== null &&
-      !upgrade &&
-      method === 'POST' &&
-      String(req.url || '').split('?')[0] === '/api/launch' &&
-      header(req, LAUNCH_TOKEN_HEADER)
-    )
-      return 'exempt';
+    const route = String(req.url || '').split('?')[0];
+    if (route === '/api/launch' && header(req, LAUNCH_TOKEN_HEADER)) return 'exempt';
+    if (route === '/api/launch/link' && proves(req)) return 'exempt';
     return 'refuse';
   }
 
@@ -329,9 +353,11 @@ module.exports = {
   stopOnSignals,
   newLaunchValue,
   sameValue,
+  launchProof,
   pathViews,
   LAUNCH_HEADER,
   LAUNCH_TOKEN_HEADER,
+  LAUNCH_PROOF_HEADER,
   LAUNCH_COOKIE,
   LAUNCH_QUERY,
   LAUNCH_FILE,

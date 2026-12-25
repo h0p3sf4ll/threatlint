@@ -29,7 +29,7 @@ const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('../report
 const { dispositionState } = require('../finding-disposition.cjs');
 const { runCli, errorOf } = require('../python-cli.cjs');
 const { resolveOutcome } = require('../avit-review-policy.cjs');
-const { fail } = require('./vocabulary.cjs');
+const { fail, ONLY_IN_REPORT, onlyInReport } = require('./vocabulary.cjs');
 const { trackUpload, isLiveUpload, uploadRecords, listOf } = require('./record-upload.cjs');
 const {
   createManualWrites,
@@ -357,7 +357,8 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
 /**
  * What a ServiceNow post of a finished import does, decided before anything is read or sent. It refuses,
  * in this order: an unconfirmed body (400), an unfinished job (409), a body with both a ticket number and
- * an AVIT mapping (400), and a post with neither a ticket nor a mapping (400). Otherwise number is the
+ * an AVIT mapping (400), a post with neither a ticket nor a mapping (400), and one to AVITs when the
+ * verdicts are only in the report (409: it would post none of them). Otherwise number is the
  * ticket (from the body, else the job's, null when the body maps AVITs), attachmentOnly says it is an
  * ISST or SCTASK ticket that only gets the report attached, and mapping is the body's AVIT mapping, the
  * AVIT number, or the job's mapping.
@@ -386,6 +387,7 @@ function planServiceNowPost(job, body) {
     fail(
       'Posting to ServiceNow is disabled: enter an AVIT, ISST, or SCTASK number (or finding-id=AVIT pairs) to post.',
     );
+  if (!attachmentOnly && onlyInReport(job)) fail(ONLY_IN_REPORT, 409);
   return { number, attachmentOnly, mapping };
 }
 
@@ -590,6 +592,7 @@ function createPosting({
         `Posting to ${spec.label} needs confirmation: send {"confirm": true} after the user confirms`,
       );
     if (job.status !== 'done') fail(`The import is ${job.status}; post once triage is done`, 409);
+    if (onlyInReport(job)) fail(ONLY_IN_REPORT, 409);
     let mapping =
       body.references != null && body.references !== ''
         ? parseReferenceMapping(spec.id, body.references)
