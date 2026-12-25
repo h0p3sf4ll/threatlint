@@ -382,7 +382,7 @@ describe('Feature: an import goes on while its state cannot be saved', () => {
 
   /**
    * Imports with ServiceNow connected, on a disk that refuses `disk.refusals` saves of the list from the
-   * first one whose last job `from` matches. saved() is that job as the file has it.
+   * first one whose last job `from` matches. saved() is that job as the file has it, in root.
    */
   function onFullDisk(t, { from, refusals = Infinity, index, attach, reports, ...options }) {
     withEnvironment(t, {
@@ -409,19 +409,20 @@ describe('Feature: an import goes on while its state cannot be saved', () => {
     const { imports: running } = imports(t, root, {}, { reports: found, ...options });
     const upload = (fields = FIELDS) =>
       running.create({ filename: 'invicti.json', content: INVICTI, fields });
-    return { running, upload, disk, sent, saved: () => lastJob(file) };
+    return { root, running, upload, disk, sent, saved: () => lastJob(file) };
   }
 
   const outcome = job => [job.status, job.error, job.reportId, job.counts, job.upload?.state];
 
-  for (const [stage, from] of [
+  // An upload that no other process could see is not begun.
+  for (const [stage, from, state = 'succeeded'] of [
     ['it starts', job => job.status === 'parsing'],
     ['its findings are listed', job => job.findings.length > 0],
     ['triage starts', job => job.status === 'triaging'],
     ['a batch starts', job => job.detail.startsWith('Triaging findings')],
     ['the model reads source', job => job.detail.startsWith('Reading source')],
     ['its report is saved', job => job.status === 'done'],
-    ['its upload starts', job => job.upload !== null],
+    ['its upload starts', job => job.upload !== null, 'failed'],
     ['ServiceNow took the report', job => job.upload?.records[0].state === 'succeeded'],
   ])
     for (const [times, refusals] of [
@@ -429,7 +430,7 @@ describe('Feature: an import goes on while its state cannot be saved', () => {
       ['several saves', 3],
       ['every save', Infinity],
     ])
-      it(`Scenario: Given a disk that refuses ${times} from when ${stage}, when the import goes on, then it ends done with its verdicts and its upload, and that is saved with the next change or a little later`, async t => {
+      it(`Scenario: Given a disk that refuses ${times} from when ${stage}, when the import goes on, then it ends done with its verdicts and ${state === 'failed' ? 'nothing is sent' : 'its upload'}, and that is saved with the next change or a little later`, async t => {
         const { running, upload, disk, sent, saved } = onFullDisk(t, {
           ...{ from, refusals, override: reviewed },
         });
@@ -439,8 +440,8 @@ describe('Feature: an import goes on while its state cannot be saved', () => {
         const { total } = ended.counts;
         assert.ok(total > 0);
         const counts = { total, tp: total, fp: 0, unverified: 0 };
-        assert.deepEqual(outcome(ended), ['done', undefined, 'report-1', counts, 'succeeded']);
-        assert.equal(sent.mock.callCount(), 1);
+        assert.deepEqual(outcome(ended), ['done', undefined, 'report-1', counts, state]);
+        assert.equal(sent.mock.callCount(), state === 'failed' ? 0 : 1);
         if (refusals === 1) assert.deepEqual(outcome(saved()), outcome(ended));
         disk.refusals = 0;
         t.mock.timers.tick(5000);
@@ -472,21 +473,26 @@ describe('Feature: an import goes on while its state cannot be saved', () => {
       assert.deepEqual(outcome(saved()), outcome(ended));
     });
 
-  it('Scenario: Given a disk that refuses every save, when a finished import is uploaded again and the runner closes meanwhile, then the upload runs, close() ends it as interrupted, and the file stays as it was', async t => {
+  it('Scenario: Given a finished import that is uploaded again, when the disk refuses every save from then on and the runner closes meanwhile, then close() ends the upload as interrupted, and so does the next runner that reads the file', async t => {
     const attach = (_to, _number, _report, { signal }) =>
       new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
     const finished = { id: 'job-1', status: 'done', number: NUMBER, reportId: 'report-1' };
     const index = JSON.stringify([{ ...finished, findings: [], createdAt: 1 }]);
-    const { running, sent, saved } = onFullDisk(t, { from: () => true, index, attach });
+    const { root, running, disk, sent, saved } = onFullDisk(t, {
+      ...{ from: () => true, refusals: 0, index, attach },
+    });
     const { upload } = await running.upload('job-1', { confirm: true });
     assert.equal(upload.state, 'pending');
     assert.equal(sent.mock.callCount(), 1);
+    disk.refusals = Infinity;
     await running.close();
-    const { state, message } = running.get('job-1').upload;
-    assert.deepEqual([state, /^Interrupted: /.test(message)], ['failed', true]);
-    assert.equal(saved().upload, undefined);
+    assert.equal(saved().upload.state, 'uploading');
+    for (const runner of [running, imports(t, root).imports]) {
+      const { state, message } = runner.get('job-1').upload;
+      assert.deepEqual([state, /^Interrupted: /.test(message)], ['failed', true]);
+    }
   });
 
   it('Scenario: Given a full list of imports, when a new one cannot be saved, then it is refused and the oldest stays', async t => {
@@ -624,7 +630,7 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     );
   });
 
-  it('Scenario: Given the ScanImportJob typedef in jobs.cjs, when its properties are read, then they are the recorded keys in order, with number after avit, an organization’s after updatedAt and error last', () => {
+  it('Scenario: Given the ScanImportJob typedef in jobs.cjs, when its properties are read, then they are the recorded keys in order, with number after avit, an organization’s and the owner of a live one after updatedAt, and error last', () => {
     const source = fs.readFileSync(
       path.join(__dirname, '..', 'lib', 'scan-import', 'jobs.cjs'),
       'utf8',
@@ -633,7 +639,7 @@ describe('Feature: the persisted job format in scan-imports.json', () => {
     const properties = [...typedef.matchAll(/@property \{[^\n]*\} \[?(\w+)\]?/g)].map(m => m[1]);
     const expected = [...JOB_KEYS, 'error'];
     expected.splice(expected.indexOf('avit') + 1, 0, 'number');
-    expected.splice(expected.indexOf('updatedAt') + 1, 0, 'organization');
+    expected.splice(expected.indexOf('updatedAt') + 1, 0, 'organization', 'owner');
     assert.deepEqual(properties, expected);
   });
 });

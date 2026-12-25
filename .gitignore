@@ -23,6 +23,8 @@ web/npm-debug.log*
 web/*.log
 web/release/
 web/build-assets/
+# What the Supabase tool remembers after a deploy
+deploy/supabase/.temp/
 docs-site/node_modules/
 docs-site/.docusaurus/
 marketing/docs/

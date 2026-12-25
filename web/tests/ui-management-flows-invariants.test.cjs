@@ -687,11 +687,19 @@ describe('Feature: organization members are listed, changed, removed and invited
     'Scenario: Given an active and a blocked member, when the list renders, then each shows ' +
       'its name, role choice and actions, and the blocked one offers Restore access with a note',
     async () => {
-      const f = page({ company: ACME, access: access() });
+      const nameless = [
+        { subject: 'auth0|dan', role: 'viewer' },
+        { userId: 'u-4', role: 'viewer' },
+      ];
+      const f = page({ company: ACME, access: access([bob, carol, ...nameless]) });
       await f.ready();
       assert.match(f.$('management-members-note').textContent, /^All organization members/);
-      assert.equal(f.$('management-members').children[0].textContent, 'Organization members (2)');
-      const [active, blocked] = rows(f);
+      assert.equal(f.$('management-members').children[0].textContent, 'Organization members (4)');
+      const [active, blocked, ...others] = rows(f);
+      assert.deepEqual(
+        others.map(row => row.querySelector('select').getAttribute('aria-label')),
+        ['Role for auth0|dan', 'Role for u-4'],
+      );
       assert.deepEqual(
         [...active.querySelectorAll('button')].map(item => item.textContent),
         ['Save role', 'Remove access'],

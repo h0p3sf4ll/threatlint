@@ -361,15 +361,14 @@
     );
     info.append(providerMark(item.provider), copy);
     row.append(info);
-    if (!item.unusable)
-      row.append(
-        button(
-          'Reconnect',
-          'text-button scm-reconnect',
-          () => reconnectSaved(item),
-          `Reconnect ${item.label || item.account || 'saved source'}`,
-        ),
-      );
+    row.append(
+      button(
+        'Reconnect',
+        'text-button scm-reconnect',
+        () => reconnectSaved(item),
+        `Reconnect ${item.label || item.account || 'saved source'}`,
+      ),
+    );
     return row;
   }
   async function reconnectSaved(item) {
@@ -423,21 +422,24 @@
     if (liveCount) state.textContent = `${liveCount} CONNECTED`;
     syncSourceControls();
   }
-  /** Why the connections of an open organization are not in use here. */
-  const notYet = organization =>
-    `Threatlint cannot use the connections of ${organization.name} yet. To connect for this session, enter a token.`;
-  /** The same while an organization is open in this page, else ''. */
+  /** What there is to connect while an organization is open in this page and none of its sources is, else ''. */
   function savedNotUsed() {
     const open = window.ThreatlintProfile?.organization;
-    return open ? notYet(open) : '';
+    return open
+      ? `No source of ${open.name} is connected. An administrator can add one or check its token in Settings → Integrations. To connect for this session, enter a token.`
+      : '';
   }
   async function namedSourceConnections() {
     const saved = await api('/api/management/connections');
     if (!Array.isArray(saved.connections)) throw new Error('Invalid saved connections.');
-    const sources = saved.connections.filter(item => item.kind === 'scm' && item.enabled !== false);
+    // While an organization is open these are its connections; one without a token cannot connect.
+    const sources = saved.connections.filter(
+      item =>
+        item.kind === 'scm' &&
+        item.enabled !== false &&
+        (!saved.organization || item.secrets.length > 0),
+    );
     sources.sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
-    // While an organization is open these are its connections, and the server uses none of them yet.
-    const unusable = Boolean(saved.organization);
     const results = [];
     for (const item of sources) {
       const metadata = {
@@ -452,15 +454,9 @@
         account: item.organization || '',
         label: item.name,
         connected: false,
-        unusable,
-        reason: unusable
-          ? notYet(saved.organization)
-          : 'Could not connect. Check this connection’s token and permissions in Settings, then retry.',
+        reason:
+          'Could not connect. Check this connection’s token and permissions in Settings, then retry.',
       };
-      if (unusable) {
-        results.push(notConnected);
-        continue;
-      }
       try {
         // The server resolves the encrypted token; browser code only supplies the saved record ID.
         const activated = await api(
@@ -523,7 +519,8 @@
       const unconnected = scm.connections.filter(item => item.connected === false).length;
       if (!selected || preferred) selectConnection(liveId);
       else status('scm-status', 'Session connections refreshed. Select a repository to continue.');
-      if (!scm.connections.length) status('scm-status', 'Connect a source to browse repositories.');
+      if (!scm.connections.length)
+        status('scm-status', savedNotUsed() || 'Connect a source to browse repositories.');
       // Without a live connection nothing else replaces the busy "Loading…" status, so always settle it here.
       else if (!liveId)
         status(
@@ -819,8 +816,10 @@
     document.addEventListener('threatlint:source-activated', event => {
       void refreshConnections(event.detail?.connectionId);
     });
-    // The desktop asked no source while nobody was signed in (shared-library.js).
+    // The desktop asked no source while nobody was signed in (shared-library.js), and an organization's
+    // sources were disconnected at the sign-out: what was listed before is listed again once it shows.
     document.addEventListener('threatlint:signed-in', () => {
+      scm.initialized = false;
       if (!$('view-sources').hidden) listOnce();
     });
     $('scm-add-connection').addEventListener('click', () => {
@@ -854,7 +853,7 @@
     $('scm-branch').addEventListener('change', syncSourceControls);
     $('scm-checkout').addEventListener('click', checkout);
   }
-  // operations.js lists the connections the first time Sources is shown.
+  // operations.js lists the connections the first time Sources is shown, and the first after a sign-in.
   function listOnce() {
     if (!scm.initialized && !scm.refreshing) void refreshConnections();
   }

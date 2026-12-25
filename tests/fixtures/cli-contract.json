@@ -7642,6 +7642,21 @@
       },
       {
        "choices": null,
+       "default": "",
+       "dest": "organization",
+       "flags": [
+        "--organization"
+       ],
+       "help": null,
+       "hidden": false,
+       "kind": "StoreAction",
+       "metavar": null,
+       "nargs": null,
+       "required": false,
+       "type": null
+      },
+      {
+       "choices": null,
        "default": null,
        "dest": "aws_profile",
        "flags": [

@@ -15,7 +15,8 @@ const { describe, it } = require('node:test');
 const { sealBinding } = require('../lib/organization-data/integration-providers.cjs');
 const { OCTOCAT } = require('./helpers/supabase-auth-stub.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
-const { BASE, MARKER, JIRA, ROW, codec, inAcme } = require('./helpers/organization-workbench.cjs');
+const { codec, credentialService, noService } = require('./helpers/credential-service.cjs');
+const { BASE, MARKER, JIRA, ROW, inAcme } = require('./helpers/organization-workbench.cjs');
 
 const SEALED = codec.seal('x', 'y');
 const SAVE = callName('threatlint_save_integration');
@@ -67,32 +68,48 @@ describe('Feature: the organization’s connections, as an administrator', () =>
     assert.equal(project.integrations.get(id).secrets[0].end_reason, 'replaced');
   });
 
-  it('Scenario: Given no way to encrypt yet, when a secret is saved, then one sentence says so and nothing is sent, and the rest can be saved', async t => {
-    const { save, asked, api } = await inAcme(t, 'administrator', { sealer: null });
-    assert.equal((await api(BASE)).body.organization.savesSecrets, false);
-    asked();
-    const refused = await save({ token: MARKER });
-    assert.deepEqual(refused, {
-      status: 409,
-      body: {
-        error:
-          'Tokens, passwords and keys cannot be saved for an organization yet. Leave them empty to save the rest.',
-        code: 'secrets_unavailable',
-      },
-    });
-    assert.deepEqual(asked(), []);
-    assert.equal((await save({})).body.connections[0].hasToken, false);
+  it('Scenario: Given a project without the credential service, or one without its key, when a secret is saved, then one sentence says so and nothing is saved, and the rest can be', async t => {
+    for (const service of [noService, stub => credentialService(stub, { key: '' })]) {
+      const { save, asked, api } = await inAcme(t, 'administrator', { service });
+      assert.equal((await api(BASE)).body.organization.savesSecrets, false);
+      asked();
+      const refused = await save({ token: MARKER });
+      assert.deepEqual(refused, {
+        status: 409,
+        body: {
+          error:
+            'Tokens, passwords and keys cannot be saved for an organization yet: this library has no credential service. Leave them empty to save the rest.',
+          code: 'secrets_unavailable',
+        },
+      });
+      assert.equal(asked().includes(SAVE), false);
+      assert.equal((await save({})).body.connections[0].hasToken, false);
+    }
   });
 
-  it('Scenario: Given a sealer that answers the secret itself, nothing, or fails, when a secret is saved, then nothing is sent to the project', async t => {
-    for (const seal of [
-      text => text,
-      () => null,
-      async () => {
-        throw new Error(`cannot seal ${MARKER}`);
-      },
+  it('Scenario: Given a credential service that refuses or limits the question whether it is there, when the page is read, then it lists the connections all the same', async t => {
+    for (const status of [401, 403, 429, 500]) {
+      const service = async () => async () => Response.json({ code: 'synthetic' }, { status });
+      const { save, api } = await inAcme(t, 'administrator', { service });
+      await save({});
+      const { body } = await api(BASE);
+      assert.deepEqual(
+        [body.connections.length, body.organization.savesSecrets],
+        [1, true],
+        status,
+      );
+    }
+  });
+
+  it('Scenario: Given a credential service that answers the secret itself, nothing, or fails, when a secret is saved, then nothing is sent to the project', async t => {
+    for (const answer of [
+      ({ secrets }) => Response.json({ secrets }),
+      () => Response.json({}),
+      () => Response.json(null),
+      () => new Response(`cannot seal ${MARKER}`, { status: 500 }),
     ]) {
-      const { save, asked } = await inAcme(t, 'administrator', { sealer: { seal } });
+      const service = async () => async request => answer(await request.json());
+      const { save, asked } = await inAcme(t, 'administrator', { service });
       assert.equal((await save({ token: MARKER })).status, 503);
       assert.equal(asked().includes(SAVE), false);
     }
@@ -265,11 +282,37 @@ describe('Feature: the words of a history', () => {
   });
 });
 
+describe('Feature: a project that took migration 0005 before it had the list of tokens to replace', () => {
+  const RECEIVED = callName('threatlint_received_secrets');
+
+  it('Scenario: Given an administrator there, when they read, save and remove, then all of it works, and only that list is said to be missing', async t => {
+    const { api, save, set, remove, stub } = await inAcme(t);
+    stub.failures[RECEIVED] = () => ({
+      ...{ status: 404, body: { code: 'PGRST202', message: 'Could not find the function' } },
+    });
+    const saved = await save({ token: MARKER });
+    const [{ id }] = saved.body.connections;
+    for (const answer of [saved, await api(BASE), await set('aws_region', 'us-east-1')]) {
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      assert.deepEqual(
+        [answer.body.connections.length, answer.body.organization.received],
+        [1, null],
+      );
+    }
+    assert.deepEqual((await remove(id)).body.connections, []);
+  });
+
+  it('Scenario: Given a project that has the list and fails to answer it, when an administrator reads, then the failure is told', async t => {
+    const { api, stub } = await inAcme(t);
+    stub.failures[RECEIVED] = () => ({ status: 503, body: {} });
+    assert.equal((await api(BASE)).status, 503);
+  });
+});
+
 describe('Feature: the organization’s connections, as an analyst or viewer', () => {
   for (const role of ['analyst', 'viewer'])
     it(`Scenario: Given a member who is ${role}, when they read and try to change, then they see what everyone sees, and no change or secret leaves this computer`, async t => {
-      const sealer = { seal: () => assert.fail('the secret of a member who may not save it') };
-      const here = await inAcme(t, role, { sealer });
+      const here = await inAcme(t, role);
       const { save, aliceSaves, api, asked, project } = here;
       const { id } = await aliceSaves({}, { token: SEALED });
       const { body } = await api(BASE);
@@ -287,7 +330,7 @@ describe('Feature: the organization’s connections, as an analyst or viewer', (
         await here.remove(id),
       ])
         assert.deepEqual([answer.status, answer.body.code], [403, 'role_forbidden']);
-      assert.deepEqual(asked(), []);
+      assert.deepEqual([asked(), here.served], [[], []]);
       assert.equal(project.integrations.size, 1);
     });
 
@@ -408,9 +451,9 @@ describe('Feature: this computer’s own connections while an organization is op
     const { body } = await api(BASE);
     assert.deepEqual([body.connections, body.organization.localConnections], [[], 1]);
     const id = own.body.connection.id;
+    for (const url of [`${BASE}/${id}/test`, `${BASE}/${id}/activate`])
+      assert.equal((await api(url, {})).status, 404, url);
     for (const [url, sent] of [
-      [`${BASE}/${id}/test`, {}],
-      [`${BASE}/${id}/activate`, {}],
       [`${BASE}/import/ado`, {}],
       ['/api/management/findings/pull', { sources: [{ connectionId: id }] }],
       ['/api/management/findings/create', { connectionId: id }],

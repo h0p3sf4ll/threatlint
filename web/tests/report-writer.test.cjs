@@ -97,7 +97,8 @@ describe('A history that cannot be saved', () => {
   ])
     it(name, async t => {
       const { writer, sessionId, store } = fixture(t, convertToPdf);
-      t.mock.method(store, 'save', () => {
+      t.mock.method(store, 'save', undo => {
+        if (!kept) undo(); // store.cjs save()
         throw error;
       });
       const markdown = '# Review\nNo material findings.\n';

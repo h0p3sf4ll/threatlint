@@ -14,6 +14,7 @@ const { runClaudeCode } = require('./claude-code.cjs');
 const { runCodex } = require('./codex.cjs');
 const { HttpError } = require('./http.cjs');
 const { OWN_WORK, sameScope } = require('./work-scope.cjs');
+const { requireRepository } = require('./working-copies.cjs');
 const servicenow = require('./servicenow.cjs');
 const tickets = require('./ticket-ingestion.cjs');
 const scanners = require('./scanners.cjs');
@@ -298,7 +299,7 @@ function validateAvitRequest(message) {
  * connection saved in Settings; null when no tickets were entered. One tracker and one target per review
  * (socket.cjs).
  */
-function validateTicketRequest(message, refuseOwnTrackers) {
+function validateTicketRequest(message, ownTrackers) {
   const request = message.tickets;
   if (request == null) return null;
   if (
@@ -328,7 +329,8 @@ function validateTicketRequest(message, refuseOwnTrackers) {
     throw new HttpError('Enter the ticket IDs to triage');
   const references = ticketReferences(tracker, value);
   const dojo = tracker === 'defectdojo';
-  if (!dojo) refuseOwnTrackers();
+  // Whether an open organization has the tracker is asked of it when the tickets are fetched.
+  if (!dojo && !ownTrackers()) return { tracker, label, references };
   const config = dojo ? scanners.publicConfig('dojo') : tickets.publicConfig(tracker);
   if (!config.hasToken || (dojo && !config.url))
     throw new HttpError(`Connect ${label} in Settings before triaging its tickets`, 412);
@@ -370,8 +372,9 @@ const imageNote = provider => (index, image) =>
 
 /**
  * options.designInputs: the store from design-inputs.cjs (bundles uploaded before a run, referenced by id).
- * options.refuseOwnTrackers(): throws while the issue trackers saved on this computer may not be used (DefectDojo
- * is a scanner's own settings and stays).
+ * options.ownTrackers(): whether the issue trackers saved on this computer are used: not while an organization is
+ * open, whose tickets are fetched with options.trackerConnections() instead (DefectDojo is a scanner's own settings
+ * and stays).
  */
 function createPipeline({
   sessions,
@@ -381,7 +384,8 @@ function createPipeline({
   designInputs = null,
   isSessionBusy: externalBusy = () => false,
   work = OWN_WORK,
-  refuseOwnTrackers = () => {},
+  ownTrackers = () => true,
+  trackerConnections,
 }) {
   const active = new Map();
   const pending = new Set();
@@ -436,6 +440,9 @@ function createPipeline({
       new Set(ids).size !== ids.length
     )
       throw new HttpError('Choose distinct known agents');
+    // Finding Review works on the text of the report; the other reviews read source code.
+    if (ids.some(id => id !== 'appsec-findings-reviewer'))
+      requireRepository(session, 'run this review');
     if (message.target && (typeof message.target !== 'string' || message.target.length > MAX_SCOPE))
       throw new HttpError('Review scope must be text shorter than 12,000 characters');
     if (
@@ -459,7 +466,7 @@ function createPipeline({
       session,
       attachment: validateAttachment(message.attachment),
       // Tickets first: tickets and AVITs together are refused as two trackers, not for the ServiceNow fields.
-      ticketRequest: validateTicketRequest(message, refuseOwnTrackers),
+      ticketRequest: validateTicketRequest(message, ownTrackers),
       avitRequest: validateAvitRequest(message),
       settings,
       design,
@@ -687,6 +694,7 @@ function createPipeline({
         const fetched = await fetchTickets(tracker, references, {
           fetchImpl: integrations.fetchImpl,
           signal: controller.signal,
+          ...(organization ? { connections: trackerConnections, work: organization } : {}),
         });
         checkAbort(controller.signal);
         // One finding per ticket: '#42' and '42' (or '123' and 'ADO-123') name the same ticket.

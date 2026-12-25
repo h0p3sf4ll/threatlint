@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { HttpError } = require('./http.cjs');
 
 /**
  * What a saved Integrations connection hands the source manager, everywhere it travels (management route, gateway
@@ -48,12 +49,14 @@ function connectInput(input) {
  * session is keyed by that row: the same input reuses the live session; a new minted token (tokenType
  * 'installation' or 'bearer') for the same destination refreshes it in place (same session, same repositories);
  * any other change disconnects it and connects again. Without one (the legacy saved-token path) the key is a
- * fingerprint of provider, organization and token, as before. Concurrent activations of one key share a promise,
- * and a failure is not kept.
+ * fingerprint of provider, organization and token, as before. Concurrent activations of one key with the same
+ * input share a promise, one with another input waits its turn, and a failure is not kept.
  *
  * activate.retain(ids) disconnects and forgets every keyed session whose connection id is not in ids (a Set of
  * the rows still live and enabled), so a deleted or disabled row stops serving at once; it returns how many it
- * dropped. activate.owns(sessionId) says whether a keyed session is that source-manager session.
+ * dropped. activate.forget(ids) does that for the connections that are in ids. An activation of such a row that is
+ * still under way ends disconnected, with a 409. activate.owns(sessionId) says whether a keyed session is that
+ * source-manager session.
  *
  * activate.renewDue({ now? }) renews, through the renew() the caller passed (which resolves to a fresh input),
  * every live keyed session whose token ends within five minutes. It is lazy: the caller decides when to ask, and
@@ -90,7 +93,7 @@ function createSavedSourceActivator(scm) {
     return operation;
   }
 
-  async function keyed(key, input, renew) {
+  async function keyed(key, input, renew, activation) {
     const wanted = connectInput(input);
     const { token, ...destination } = wanted;
     const destinationHash = sha256(JSON.stringify(destination));
@@ -98,6 +101,10 @@ function createSavedSourceActivator(scm) {
     const session = sessions.get(key);
     const live = session && scm.list().find(item => item.id === session.id);
     const remember = result => {
+      if (activation.dropped) {
+        if (scm.list().some(item => item.id === result.id)) scm.disconnect(result.id);
+        throw new HttpError('This connection was dropped while it was being connected.', 409);
+      }
       sessions.set(key, {
         id: result.id,
         destinationHash,
@@ -127,22 +134,37 @@ function createSavedSourceActivator(scm) {
     if (key === undefined) return legacy(input);
     if (typeof key !== 'string' || !CONNECTION_ID.test(key))
       return Promise.reject(new TypeError('Invalid connection id'));
-    if (pending.has(key)) return pending.get(key);
-    const operation = keyed(key, input, renew).finally(() => pending.delete(key));
-    pending.set(key, operation);
-    return operation;
+    const wanted = sha256(JSON.stringify(connectInput(input)));
+    const before = pending.get(key);
+    if (before?.wanted === wanted && !before.dropped) return before.operation;
+    const activation = { wanted, dropped: false };
+    activation.operation = Promise.resolve(before?.operation)
+      .catch(() => {})
+      .then(() => {
+        if (activation.dropped)
+          throw new HttpError('This connection was dropped before it was connected.', 409);
+        return keyed(key, input, renew, activation);
+      })
+      .finally(() => {
+        if (pending.get(key) === activation) pending.delete(key);
+      });
+    pending.set(key, activation);
+    return activation.operation;
   }
 
-  activate.retain = ids => {
+  const drop = which => {
     let dropped = 0;
+    for (const [key, activation] of pending) if (which(key)) activation.dropped = true;
     for (const [key, session] of [...sessions])
-      if (!ids.has(key)) {
+      if (which(key)) {
         sessions.delete(key);
         if (scm.list().some(item => item.id === session.id)) scm.disconnect(session.id);
         dropped++;
       }
     return dropped;
   };
+  activate.retain = ids => drop(key => !ids.has(key));
+  activate.forget = ids => drop(key => ids.has(key));
   activate.owns = sessionId => [...sessions.values()].some(session => session.id === sessionId);
 
   activate.renewDue = async ({ now = Date.now() } = {}) => {
@@ -157,6 +179,8 @@ function createSavedSourceActivator(scm) {
     const results = await Promise.allSettled(
       due.map(async ([key, session]) => {
         const input = await session.renew();
+        // Dropped or connected again meanwhile: the new token is for nobody.
+        if (sessions.get(key) !== session) throw new HttpError('This connection was dropped.', 409);
         return activate({ ...input, connectionId: key });
       }),
     );

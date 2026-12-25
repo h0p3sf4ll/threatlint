@@ -623,7 +623,6 @@ function createPosting({
     );
     update(job, {
       scanners: {
-        ...(job.scanners || {}),
         [spec.id]: {
           postedAt: Date.now(),
           ok,

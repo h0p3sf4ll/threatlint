@@ -27,7 +27,7 @@ The first two create:
 | schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
 | bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
 
-A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005).
+A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005). A sixth, [migrations/0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql), adds their triage decisions: see [Triage decisions](#triage-decisions-migration-0006).
 
 ## 0. Before you start
 
@@ -292,11 +292,11 @@ select version, applied_at from threatlint_private.schema_version;
 
 ### Connections and settings (migration 0005)
 
-Migration 0005 keeps what an organization has configured: its connections to GitHub, trackers, scanners and model providers, their saved secrets, and its settings. Administrators change them; analysts and viewers see them, and never a secret. Apply it after 0004, as the `postgres` role, the same way: paste [0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0005_threatlint_organization_data.sql`. Without 0004 it refuses and changes nothing. It ends with the same checks as 0004, and you can apply it again at any time. Once it is applied, 0004 refuses to run, and `schema_version` has a second row, `0005`.
+Migration 0005 keeps what an organization has configured: its connections to GitHub, trackers, scanners and model providers, their saved secrets, and its settings. Administrators change them; analysts and viewers see them, and no page shows a secret. When an administrator or analyst uses a connection, their computer receives its secrets ([Saved tokens](#saved-tokens-the-credential-service)). Apply it after 0004, as the `postgres` role, the same way: paste [0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0005_threatlint_organization_data.sql`. Without 0004 it refuses and changes nothing. It ends with the same checks as 0004, and you can apply it again at any time. A project that took an earlier version of this file is brought up to date by applying it again; do that, and then apply [0006](#triage-decisions-migration-0006), before the Threatlint release that needs them is out. Until then, administrators of such a project see no list of the tokens to replace after someone leaves. Once it is applied, 0004 refuses to run, and `schema_version` has a second row, `0005`.
 
 The database holds no key. It accepts a secret only already encrypted, and keeps nothing of one that was replaced or removed, or whose organization was deleted, but who set it and when. A database backup made before that still holds the encrypted secret, so revoke a leaked secret at the service it belongs to.
 
-To see whose computer received which saved secret, for example after you removed someone:
+After you remove someone, **Settings → Integrations** lists for administrators the secrets that person's computer received and that are still in use. Create a new one at the service and revoke the old one there, then save the new one in Threatlint. Removing a connection in Threatlint does not revoke its token. The list leaves out what was replaced or removed since; to see everything a person's computer received, also for an address that changed:
 
 ```sql
 select p.login, r.name as connection, s.name as secret, c.received_at, s.ended_at
@@ -309,6 +309,32 @@ from threatlint_private.integration_secret_receipts c
 where p.login = 'octocat'
 order by c.received_at;
 ```
+
+### Saved tokens: the credential service
+
+Until this is set up, an organization can save its connections but no tokens, passwords or keys. The credential service is one Edge Function, `threatlint-credentials`. It holds the key that encrypts them, and the database holds only the encrypted text, so neither is enough alone. You need the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), signed in (`supabase login`) as someone who may deploy to the project, and this repository.
+
+1. Apply migration 0005, as above.
+2. Make a key: 32 random bytes, in base64. Write it to a file outside the repository, so that it stays out of your shell history:
+
+   ```sh
+   node -e "require('node:fs').writeFileSync(process.argv[1], 'THREATLINT_CREDENTIALS_KEY=' + require('node:crypto').randomBytes(32).toString('base64') + '\n', { flag: 'wx', mode: 0o600 })" ../threatlint-credentials.env
+   ```
+
+3. Store it in the project, then deploy the function, both from the root of this repository, with your project's reference for `<ref>`:
+
+   ```sh
+   supabase secrets set --env-file ../threatlint-credentials.env --remote=<ref>
+   supabase functions deploy threatlint-credentials --remote=<ref> --workdir deploy --use-api
+   ```
+
+   `--use-api` bundles the function at Supabase, so you need no Docker. These are the options of CLI 3.8; an older CLI without `--remote` takes `--project-ref <ref>` instead.
+
+4. Keep the key in your password manager and delete the file. Without the key, every saved token has to be entered again.
+
+Leave the function's JWT verification on, which is the default. In Threatlint, load **Settings → Integrations** again: the token fields can be filled in now.
+
+**Change the key.** Put the new one in `THREATLINT_CREDENTIALS_KEY` and the old one in `THREATLINT_CREDENTIALS_PREVIOUS_KEYS` (several are separated by commas), and set both. New tokens use the new key; older ones stay readable while their key is listed. After a leak, revoke the tokens at their services too: a new key does not protect a copy that somebody already has.
 
 If someone put a token or password into a field that is no secret, such as the username, or into the connection's name, every member can read it, also after the field was corrected or the connection removed: **History** keeps what it was. Revoke it at the service it belongs to first; removing it here does not make it safe again. Then have an administrator correct the field, or remove the connection, and find the connection's id and the field:
 
@@ -344,6 +370,12 @@ commit;
 ```
 
 Database backups made before still hold the text for their retention period.
+
+### Triage decisions (migration 0006)
+
+Migration 0006 keeps what an organization decided about the findings of its reports: the decision, who made it and when, the reason and the evidence. Administrators and analysts decide; viewers read. Apply it after 0005, as the `postgres` role, the same way: paste [0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0006_threatlint_organization_decisions.sql`. Without 0005 it refuses and changes nothing. It ends with the same checks, and `schema_version` then has a row `0006`. You can apply it, and 0005, again at any time.
+
+Reasons and quotes of evidence may hold source code. They are stored as they are, like the reports ([why](organizations-contract.md#what-is-stored-as-it-is)), and a decision is never changed or deleted. Someone who writes a secret into one has to revoke it at the service it belongs to.
 
 ### Sign-in with GitHub only
 
@@ -434,7 +466,7 @@ The limits live in one row of `threatlint_private.settings`. The defaults: 200 r
 update threatlint_private.settings set members_per_org = 1000;
 ```
 
-Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings) and `changes_per_group` (100,000 such changes in all, as each keeps a row).
+Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings) and `changes_per_group` (100,000 such changes in all, as each keeps a row). Migration 0006 adds `decisions_per_org_per_day` (5,000 triage decisions), and `changes_per_group` bounds all decisions of an organization too; one person may record a third of either. It also limits the room that decisions take, as none is ever deleted: `decision_bytes_per_org` (500 MiB), `decision_bytes_per_person` (100 MiB in all organizations together) and `decision_bytes_per_report` (48 MiB, of which one person may use a third). A usual decision counts 3 to 5 KiB: its bytes, and 512 for each row it adds. Nothing frees this room, so raise a limit when somebody who triages a lot reaches it. A decision that the first form of 0006 recorded, before these limits, counts nothing.
 
 To stop people creating organizations, set `organizations_enabled = false`. Existing organizations keep working.
 
@@ -522,14 +554,14 @@ After repeated sign-ins with the same OAuth App during this run, GitHub showed "
 
 ### Move to the permanent project
 
-**The desktop releases use the project of these checks.** On 24 December 2026 the owner chose it for them: 0004 was applied again and 0005 for the first time, both as they were on `main`, and Email was turned off. So do not delete it, pause it or turn GitHub off there: nobody could sign in to the desktop app. It still holds the two users of the checks. On Supabase's free plan a project with little activity is paused, so move it to a paid plan before people depend on it.
+**The desktop releases use the project of these checks.** On 24 December 2026 the owner chose it for them: 0004 was applied again and 0005 for the first time, both as they were on `main`, and Email was turned off. On 25 December, before the release that uses them, 0005 was applied again (it had changed: the tokens to replace after someone leaves), then 0006 for the first time ([Connections and settings](#connections-and-settings-migration-0005), [Triage decisions](#triage-decisions-migration-0006)), and the [credential service](#saved-tokens-the-credential-service) was set up; 0006 and the service were brought up to date once more before the release, as the review of that release had changed them. Another project needs the same before you merge a commit under `web/` that ships them, as installed apps take the release at their next launch. Without 0006 nobody can record a decision on a finding while an organization is open, and without the service no token can be saved for an organization. So do not delete it, pause it or turn GitHub off there: nobody could sign in to the desktop app. It still holds the two users of the checks. On Supabase's free plan a project with little activity is paused, so move it to a paid plan before people depend on it.
 
 To move to another project later (such as the one that already holds your library and the web gateway's organizations and invitations), set that one up the same way. No data moves: members sign in again, and their organizations and shared reports stay in the project of the checks.
 
 1. Wait for the release that supports organizations, for the desktop app and for any web gateway that uses the project: 0004 replaces the library that earlier releases use (see [Organizations](#8-organizations-migration-0004)).
 2. Back up the permanent project's database.
 3. Follow [Turn it on](#turn-it-on), steps 1 to 3, on the permanent project, with a GitHub OAuth App of its own: an OAuth App has one callback URL, so the throwaway's cannot serve both.
-4. Apply 0004 there ([Apply it](#apply-it)). Check that `schema_version` says 0004, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
+4. Apply 0004 there ([Apply it](#apply-it)), then [0005](#connections-and-settings-migration-0005) and [0006](#triage-decisions-migration-0006), and set up the [credential service](#saved-tokens-the-credential-service) with a key of its own. Check that `schema_version` says 0004, 0005 and 0006, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
 5. Read `GET /auth/v1/settings` with the publishable key: `external.github` true, `external.email` false and `disable_signup` false.
 6. Sign in once from the desktop app against the permanent project before the switch (step 4 of [Turn it on](#turn-it-on)), then make the switch.
 7. Only once every install has taken that release, delete the throwaway project and its GitHub OAuth App, and any local file that holds the throwaway's URL or key.
@@ -540,7 +572,7 @@ Only after the release with GitHub sign-in is out, every Phase 0 check passed, e
 
 1. Create a GitHub OAuth App for this project: Authorization callback URL `https://<project>.supabase.co/auth/v1/callback`, Device Flow off. Keep its client secret in your team's password manager.
 2. **Authentication → Sign In / Providers:** GitHub on, with that app's client ID and secret; **Confirm email** on; anonymous sign-ins and manual linking off. For this library of members (0001), keep **Allow new users to sign up** off, so only existing members can sign in (Supabase links a GitHub account to the user whose email is its verified primary email), and keep Email on for members who keep the email code. With migration 0004, sign-ups on and Email off, and run the clean-up of [Sign-in with GitHub only](#sign-in-with-github-only) before you apply 0004.
-   **Authentication → Emails → SMTP Settings:** with migration 0004 (sign-ups on), set up your own mail server if anyone signs in with an account whose email GitHub reports as unverified, as it did for the company-managed account of check 7. Supabase then lets the person in only once they open the link of a confirmation email, and its built-in mail server [sends only to members of your Supabase organization, two messages an hour](https://supabase.com/docs/guides/auth/auth-smtp). Anyone else is refused (`email_address_not_authorized`). In the source of Supabase Auth v2.200.0, sending this email does not depend on the Email provider, so it should also go out with Email off; that was not tried. Try one such account before the switch. A mail server does not help in two cases, by the same source: with sign-ups off (0001), a GitHub account that has no user here yet is refused with `signup_disabled` and no email is sent; and when another user of the project already has the address, such as one made by the email code or by a web gateway, Supabase sends nothing and the person must verify the address at GitHub. (That refusal saves a second user, without an email, for the GitHub account, so removing only the first user does not bring the email.) Before the switch, look in **Authentication → Users** for such users.
+   **Authentication → Emails → SMTP Settings:** with migration 0004 (sign-ups on), set up your own mail server if anyone signs in with an account whose email GitHub reports as unverified, as it did for the company-managed account of check 7. Supabase then lets the person in only once they open the link of a confirmation email, and its built-in mail server [sends only to members of your Supabase organization, two messages an hour](https://supabase.com/docs/guides/auth/auth-smtp). Anyone else is refused (`email_address_not_authorized`). In the source of Supabase Auth v2.200.0, sending this email does not depend on the Email provider, so it also goes out with Email off, as a trial on 25 December 2026 showed. Try one such account before the switch. A mail server does not help in two cases, by the same source: with sign-ups off (0001), a GitHub account that has no user here yet is refused with `signup_disabled` and no email is sent; and when another user of the project already has the address, such as one made by the email code or by a web gateway, Supabase sends nothing and the person must verify the address at GitHub. (That refusal saves a second user, without an email, for the GitHub account, so removing only the first user does not bring the email.) Before the switch, look in **Authentication → Users** for such users.
 3. **Authentication → URL Configuration:** the Site URL your web app uses, and no Redirect URLs (Threatlint's loopback address needs none; remove any `localhost` or `**`).
    **Authentication → Sessions**, where your Supabase plan offers it: time-box user sessions and set an inactivity timeout. A sign-in that another program on a member's computer catches through the loopback address ([Limits](../../docs/shared-library.md#limits)) otherwise lasts until it is signed out or the member is removed.
 4. In the repository, **Settings → Secrets and variables → Actions:** the variable `THREATLINT_SUPABASE_URL` (the project URL) and the secret `THREATLINT_SUPABASE_PUBLISHABLE_KEY` (the publishable key: a secret only so it is masked in the public build logs). For this library of members (0001, sign-ups off), also the variable `THREATLINT_SUPABASE_MEMBERS_ONLY` set to `1`; with migration 0004, leave it out. Then, last, the variable `THREATLINT_SUPABASE_SIGN_IN` set to `github`. The release fails until the URL, the key and the method are set and the project takes sign-ins as step 2 says, so set them before you merge a commit under `web/`.

@@ -20,6 +20,7 @@
     "button.nav-item:1 click": ["<anonymous f51f6297>"],
     "document threatlint:scanimport-job": ["<anonymous 938158ce>"],
     "document threatlint:toast": ["<anonymous 81695cb4>"],
+    "document threatlint:decisions": ["redrawDecisions"],
     "document threatlint:design-inputs": ["updateRunControls"],
     "#pipeline-execution-mode change": ["updateRunControls"],
     "button.workflow-card:0 click": ["<anonymous 1b86cf57>"],

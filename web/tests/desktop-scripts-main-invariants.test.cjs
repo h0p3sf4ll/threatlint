@@ -314,6 +314,7 @@ async function startMain(
       },
       address: () => ({ port: PORT }),
     },
+    enableStdioMcp: () => state.events.push('enableStdioMcp'),
     close: async () => {
       state.events.push('workbench:close');
     },
@@ -696,8 +697,8 @@ describe('Feature: desktop Workbench boot order', () => {
       assert.deepEqual(state.listen, [[0, '127.0.0.1']]);
       // The start's sealing pass runs once, after listen.
       assert.deepEqual(
-        state.events.filter(event => event === 'listen' || event === 'sealSecrets'),
-        ['listen', 'sealSecrets'],
+        state.events.filter(event => ['listen', 'enableStdioMcp', 'sealSecrets'].includes(event)),
+        ['listen', 'enableStdioMcp', 'sealSecrets'],
       );
       assert.equal(state.loaded[0], `http://127.0.0.1:${PORT}`);
     },

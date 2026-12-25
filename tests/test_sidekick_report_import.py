@@ -102,7 +102,12 @@ def test_given_many_organizations_when_a_run_is_recorded_then_its_summary_is_cut
     assert (run["id"], run["rows"], len(run["organization"])) == (run_id, 5, 1000)
 
 
-def test_import_preserves_reader_and_normalizer_monkeypatch_seams(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "named, expected", [((), "synthetic"), (("contoso",), "contoso")], ids=["default", "named"]
+)
+def test_import_preserves_reader_and_normalizer_monkeypatch_seams(
+    monkeypatch, tmp_path, named, expected
+):
     monkeypatch.setenv("THREATLINT_HOME", str(tmp_path))
     monkeypatch.setattr(reports, "read_xlsx", lambda path: [["custom", "Project"], ["r", "p"]])
     normalize = reports._norm
@@ -112,9 +117,9 @@ def test_import_preserves_reader_and_normalizer_monkeypatch_seams(monkeypatch, t
     monkeypatch.setattr(store, "default_organization", lambda: "synthetic")
     source = tmp_path / "synthetic.xlsx"
     source.write_bytes(b"synthetic workbook; reader is mocked")
-    result = reports.import_report(str(source), "L", "2026-10-01")
+    result = reports.import_report(str(source), "L", "2026-10-01", *named)
     [row] = reports.run_rows(result["runId"])
-    assert row["repository"] == "r" and row["organization"] == "synthetic"
+    assert row["repository"] == "r" and row["organization"] == expected
     assert row["status"] == "complete"
 
 

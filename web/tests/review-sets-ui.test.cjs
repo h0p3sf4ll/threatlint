@@ -1512,6 +1512,50 @@ describe('Feature: report sets sit beside ServiceNow sets', () => {
   });
 });
 
+describe('Feature: an import that sends no updates here is read again', () => {
+  it('Scenario: Given two live imports, when only one sends updates, then the list is read again until both have ended, and the end is announced once', async () => {
+    let status = 'triaging';
+    const job = (id, now) => ({ id, status: now, filename: `${id}.pdf`, createdAt: T0 });
+    let fail = false;
+    const f = page({
+      reports: () => {
+        if (fail) throw new Error('offline');
+        return [job('here', 'triaging'), job('elsewhere', status)].map(item => ({
+          ...item,
+          updatedAt: Date.now(),
+        }));
+      },
+    });
+    /** The timer set last fires; answers how many times the list was read for it. */
+    const wait = async () => {
+      const [{ action }, before] = [f.timers.pop(), f.requests.length];
+      assert.equal(f.timers.length, 0, 'one timer at a time');
+      action();
+      await settle(3);
+      return f.requests.length - before;
+    };
+    const update = (id, now) => f.receive({ type: 'scan_import_update', id, status: now });
+    f.document.dispatchEvent(new DetailEvent('threatlint:view', { detail: { view: 'fpreview' } }));
+    await settle(3);
+    update('here', 'triaging');
+    assert.equal(await wait(), 1, 'one import had no update');
+    fail = true;
+    assert.equal(await wait(), 1);
+    fail = false;
+    for (const id of ['here', 'elsewhere']) update(id, 'triaging');
+    assert.equal(await wait(), 0, 'both had an update');
+    status = 'done';
+    assert.equal(await wait(), 1);
+    assert.deepEqual(f.titles('review-sets-running'), ['here.pdf']);
+    assert.deepEqual(f.toasts, [{ message: 'elsewhere.pdf triaged.', error: false }]);
+    update('elsewhere', 'done');
+    assert.equal(f.toasts.length, 1);
+    update('here', 'done');
+    assert.equal(await wait(), 0);
+    assert.equal(f.timers.length, 0, 'nothing is live any more');
+  });
+});
+
 describe('Feature: the shell routes the runner messages of review sets', () => {
   it('Scenario: Given the booted shell, when the socket opens and set and import messages arrive, then it follows every set, lists them and relays import updates', async () => {
     const f = await bootShell({

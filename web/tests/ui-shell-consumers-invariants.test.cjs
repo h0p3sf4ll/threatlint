@@ -47,7 +47,7 @@ const carrying = requests =>
   requests.filter(item => JSON.stringify(item.body ?? '').includes(SESSION_KEY));
 
 describe('Feature: ticket triage sends the session key only through the profile fetch', () => {
-  async function triagePage(noTickets = '') {
+  async function triagePage() {
     const document = createDocument({ ids: idsFromIndexHtml(), autoCreate: true });
     for (const tool of ['dojo', 'sonar']) {
       const panel = document.createElement('div');
@@ -59,7 +59,7 @@ describe('Feature: ticket triage sends the session key only through the profile 
       request.url === '/api/issue-trackers/jira/triage' ? response({ id: 'job-1' }) : undefined;
     const { requests, profile } = profileFetch(route);
     const window = Object.assign(new EventTarget(), {
-      ThreatlintProfile: Object.assign(profile, { noTickets: () => noTickets }),
+      ThreatlintProfile: profile,
     });
     loadPublicScript('unified-workflows.js', {
       document,
@@ -100,26 +100,6 @@ describe('Feature: ticket triage sends the session key only through the profile 
         references: 'SEC-1, SEC-2',
         organization: 'org_acme',
       });
-    },
-  );
-
-  it(
-    'Scenario: Given an open organization whose trackers cannot be used, when tickets are triaged, ' +
-      'then the form gives the reason instead of a way to Settings and nothing is posted',
-    async () => {
-      const page = await triagePage('No tracker of Acme can be used yet.');
-      const form = await page.triage({ ready: true, settings: SETTINGS, session: { id: 's1' } });
-      assert.deepEqual(
-        page.requests.filter(item => item.method === 'POST'),
-        [],
-      );
-      assert.match(form.textContent, /No tracker of Acme can be used yet\./);
-      const [connect, start] = form.querySelectorAll('button');
-      assert.equal(connect.hidden, true);
-      assert.deepEqual(
-        [start.disabled, start.title],
-        [true, 'No tracker of Acme can be used yet.'],
-      );
     },
   );
 

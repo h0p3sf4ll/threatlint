@@ -69,11 +69,12 @@ function isInProfile(folder) {
 }
 
 /**
- * Where the files go that open the running Workbench of `store` (launch-secret and launch-port): the
- * store itself, or on Windows, for a store outside the user's profile, a folder in the profile with a
+ * Where the files go that open the running Workbench of `store` (launch-secret and launch-port, and
+ * mcp-secret and mcp-port for a stdio MCP server): the store itself, or on Windows, for a store outside the user's profile, a folder in the profile with a
  * name made from the store's. So they are safe there on a disk without access lists too. null: without
  * a store, or when ~/.threatlint itself is a link. Whoever reads the files finds the folder the same
- * way: ide/vscode/launch-folder.js has a copy.
+ * way, from the store's path as it was given to the Workbench: mcp-app-client.cjs does, and
+ * ide/vscode/launch-folder.js has a copy.
  */
 function secretFolder(store, { platform = process.platform } = {}) {
   if (!store || platform !== 'win32' || isInProfile(store)) return store || null;

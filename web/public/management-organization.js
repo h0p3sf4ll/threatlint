@@ -179,7 +179,7 @@
         ? '1 connection saved on this computer is your own: it is not listed here.'
         : `${count} connections saved on this computer are your own: they are not listed here.`;
     return [
-      `These are the connections and settings of ${name}. Every member sees the same. Threatlint does not use them yet.`,
+      `These are the connections and settings of ${name}. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues for everyone who can start work here. It does not use the others, or the settings, yet.`,
       canChange
         ? 'Administrators change them. A connection is not tested when it is saved.'
         : `Only an administrator of ${name} can change them.`,
@@ -214,6 +214,80 @@
     $('organization-moved').hidden = true;
   });
 
+  // ── What the computers of people who left received ───────────────────────────────────────────
+
+  function secretsReceived(secrets) {
+    const list = node('ul');
+    for (const { name, label, receivedAt } of secrets)
+      list.append(node('li', '', `${name}: ${label}, received${dayOf(receivedAt)}`));
+    return list;
+  }
+  const CANNOT_LIST =
+    'This library cannot list the tokens that the computers of former members received. The library owner has to update it.';
+  /** The library's migration 0005 is older than this list: the server answers null then. */
+  const cannotList = () => current()?.received === null;
+  /** For administrators: each saved secret that somebody who is no longer a member received. */
+  function renderReceived() {
+    const people = current()?.received || [];
+    $('organization-received').hidden = !people.length && !cannotList();
+    $('organization-received-about').hidden = cannotList();
+    $('organization-received-unknown').hidden = !cannotList();
+    $('organization-received-unknown').textContent = cannotList() ? CANNOT_LIST : '';
+    $('organization-received-list').replaceChildren(
+      ...people.map(({ login, leftAt, secrets }) => {
+        const entry = node('li');
+        const who = login ? `@${login}` : 'A former member';
+        entry.append(node('strong', '', `${who} left${dayOf(leftAt)}`), secretsReceived(secrets));
+        return entry;
+      }),
+    );
+  }
+  /** The same for the person just removed under Roles & access (management-members.js), where that was done. */
+  let removals = 0;
+  async function showReceivedBy({ detail }) {
+    const { organization, member } = detail;
+    const place = $('organization-access-received');
+    const removal = ++removals;
+    const show = (...parts) => {
+      if (removal !== removals) return;
+      place.hidden = !parts.length;
+      place.replaceChildren(...parts);
+    };
+    show();
+    if (organization !== current()?.id || !member.login) return;
+    const who = `@${member.login}`;
+    let answer;
+    try {
+      answer = await api(CONNECTIONS);
+    } catch {
+      show(
+        node(
+          'p',
+          '',
+          `Which tokens the computer of ${who} received could not be read. Look under Tokens to replace in Settings → Integrations.`,
+        ),
+      );
+      return;
+    }
+    if (answer.organization?.id !== organization) return;
+    take(answer);
+    renderConnections();
+    if (cannotList()) {
+      show(node('p', '', CANNOT_LIST));
+      return;
+    }
+    const left = current().received?.find(({ login }) => login === member.login);
+    if (left)
+      show(
+        node(
+          'p',
+          '',
+          `The computer of ${who} received these tokens. Replace them at their services; Settings → Integrations lists them until you do.`,
+        ),
+        secretsReceived(left.secrets),
+      );
+  }
+
   /** Shows text about the open organization in place of what is said of this computer's connections. */
   function renderNote(text) {
     for (const own of ['integration-settings-about', 'management-scope'])
@@ -229,6 +303,7 @@
     renderNote(current() ? noteText(current()) : '');
     renderSettings(current() ? answer.settings : []);
     renderMoved();
+    renderReceived();
   }
 
   /** After a read that failed: what an earlier one answered stays, and nothing else takes its place. */
@@ -242,5 +317,5 @@
 
   const historyButton = connection => button('History', () => openHistory(connection));
 
-  return { take, readFailed, mayChange, placed, factsOf, historyButton };
+  return { take, readFailed, mayChange, placed, factsOf, historyButton, showReceivedBy };
 };

@@ -283,7 +283,7 @@
     }
   }
   /**
-   * Why no tracker can be used while an organization is open, in the words of the server's refusal
+   * Why there is no issue inbox while an organization is open, in the words of the server's refusal
    * (lib/routes/organization-integrations.cjs connectionsNotUsed), or ''.
    */
   profile.noTickets = () =>

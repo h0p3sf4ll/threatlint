@@ -2,6 +2,7 @@
 
 const { AGENTS, SKILLS, publicAgent, canonicalAgentId } = require('./agents.cjs');
 const { executeTool } = require('./tools.cjs');
+const { createDecisionsSeen, seenIn, clientOf } = require('./mcp-decisions-seen.cjs');
 
 const MAX_RESULT_BYTES = 2 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 36 * 1024 * 1024;
@@ -20,12 +21,23 @@ function loadMcpSdk() {
   return { McpServer, StreamableHTTPServerTransport, z };
 }
 
-/** Protocol instances are transport-local; jobs and authorization scope live in profile services. */
+/**
+ * Protocol instances are transport-local; jobs and authorization scope live in profile services.
+ *
+ * The tools work in the organization that is open in the Workbench when each is called (work-scope.cjs):
+ * what one starts belongs to it, and what one lists or reads is its. The person's role there decides as
+ * on the page (desktop-access.cjs toolRefusal()): a tool takes the permission of the route that does the
+ * same, `read` for one that only reads and `review` for one that changes something or asks a service.
+ * tests/permission-routes.test.cjs lists every tool with its route.
+ */
 function createMcpServer(dependencies) {
   const { McpServer, z } = loadMcpSdk();
   const { findingInWorkspace } = require('./finding-intelligence-scope.cjs');
   const { store, intelligence, reports, workspaces, reviews, sources } = dependencies;
   const activity = dependencies.mcpActivity || { active: 0 };
+  // A server without a client's memory of its own (stdio) has one client.
+  const seen =
+    dependencies.decisionsSeen || createDecisionsSeen({ scope: store.scope }).of('one client');
   const server = new McpServer(
     { name: 'threatlint', version: require('../package.json').version },
     {
@@ -37,11 +49,23 @@ function createMcpServer(dependencies) {
     },
   );
   const id = z.string().min(1).max(200);
+  /** Throws what the person is told when their role, or an organization that is not known, refuses. */
+  const allow = permission => {
+    const refused = dependencies.access?.toolRefusal(permission);
+    if (refused) throw new Error(refused.error);
+  };
+  /** The workspaces of the open scope, for the resources and prompts too, which are no tools. */
+  const sessions = () => {
+    allow('read');
+    return store.sessions;
+  };
   const workspace = sessionId => {
-    const session = store.sessions.get(sessionId);
+    const session = sessions().get(sessionId);
     if (!session) throw new Error('Workspace not found in this profile');
     return session;
   };
+  const permissionOf = ({ permission, readOnly, openWorld }) =>
+    permission || (readOnly === false || openWorld ? 'review' : 'read');
   const tool = (name, description, inputSchema, action, options = {}) =>
     server.registerTool(
       name,
@@ -59,6 +83,7 @@ function createMcpServer(dependencies) {
       async (input, extra) => {
         let admitted = false;
         try {
+          allow(permissionOf(options));
           if (activity.active >= 8)
             throw new Error('Too many active MCP operations; wait for work to finish');
           activity.active++;
@@ -68,6 +93,7 @@ function createMcpServer(dependencies) {
           const output = JSON.stringify(result);
           if (Buffer.byteLength(output) > MAX_RESULT_BYTES)
             throw new Error('Result is too large; use pagination or export_report chunks');
+          options.answered?.(result);
           return { content: [{ type: 'text', text: output }], structuredContent: { result } };
         } catch (error) {
           let message = String(error.message || 'Threatlint could not complete this tool');
@@ -107,6 +133,23 @@ function createMcpServer(dependencies) {
           if (admitted) activity.active--;
         }
       },
+    );
+  /**
+   * A tool that shows or changes findings: what an open organization decided about them is read first.
+   * told(result): the decisions the answer names, as mcp-decisions-seen.cjs note() takes them.
+   */
+  const findingTool = (name, description, inputSchema, action, { told, ...options } = {}) =>
+    tool(
+      name,
+      description,
+      inputSchema,
+      async (input, extra) => {
+        const repoId = store.sessions.get(input.sessionId)?.repoPath;
+        // A decision is made from what was last read, so that a newer one is told and not passed over.
+        if (repoId) await intelligence.refresh({ repoId, ifUnknown: options.readOnly === false });
+        return action(input, extra);
+      },
+      { ...options, answered: told && (result => seen.note(told(result))) },
     );
   const paging = {
     offset: z.number().int().min(0).optional(),
@@ -234,7 +277,7 @@ function createMcpServer(dependencies) {
         command: require('shell-quote').quote(['git', command, ...args]),
       }),
   );
-  tool(
+  findingTool(
     'list_findings',
     'Read revision-bound findings, composites and review status in a workspace.',
     {
@@ -257,8 +300,12 @@ function createMcpServer(dependencies) {
         };
       return overview;
     },
+    {
+      told: ({ items, findings = [], revisionFindings = [] }) =>
+        seenIn(items ?? [...revisionFindings, ...findings]),
+    },
   );
-  tool(
+  findingTool(
     'get_finding',
     'Read one finding or paginate its evidence, observations and review history.',
     {
@@ -274,6 +321,15 @@ function createMcpServer(dependencies) {
         () => workspace(sessionId).repoPath,
       );
       return section ? { findingId, section, ...page(finding[section] || [], input) } : finding;
+    },
+    {
+      // Of a page of the history, oldest first, the client has read up to its last decision.
+      told: ({ findingId, section, items, ...finding }) =>
+        section === 'reviewHistory'
+          ? items.slice(-1).map(({ id: decision }) => [findingId, decision])
+          : section
+            ? []
+            : seenIn([finding]),
     },
   );
   tool(
@@ -304,9 +360,7 @@ function createMcpServer(dependencies) {
     workspace,
     reportFor,
     reports,
-    store,
-    page,
-    paging,
+    sessions,
   });
   require('./mcp-provider-tools.cjs').registerProviderTools({
     tool,
@@ -316,6 +370,8 @@ function createMcpServer(dependencies) {
   });
   require('./mcp-findings.cjs').registerFindingTools({
     tool,
+    findingTool,
+    openedWith: seen.from,
     z,
     id,
     workspace,
@@ -325,8 +381,12 @@ function createMcpServer(dependencies) {
   if (sources) require('./mcp-sources.cjs').registerSourceTools({ tool, z, id, sources });
   // Compatibility for embedders supplying the original minimal dependency object.
   else if (dependencies.scm) {
-    tool('list_sources', 'List active source sessions. Credentials are never returned.', {}, () =>
-      dependencies.scm.list(),
+    tool(
+      'list_sources',
+      'List active source sessions. Credentials are never returned.',
+      {},
+      () => dependencies.scm.list(),
+      { permission: 'review' },
     );
     tool(
       'list_repositories',
@@ -353,6 +413,8 @@ function createMcpServer(dependencies) {
 
 function registerMcpRoutes(app, dependencies) {
   let active = 0;
+  const { scope } = dependencies.store;
+  const decisionsSeen = createDecisionsSeen({ scope });
   app.post('/api/mcp', async (req, res) => {
     if (active >= 8) return res.status(429).json({ error: 'Too many concurrent MCP requests' });
     if (Buffer.byteLength(JSON.stringify(req.body || {})) > MAX_REQUEST_BYTES)
@@ -365,7 +427,9 @@ function registerMcpRoutes(app, dependencies) {
       return res.status(500).json({ error: 'MCP request could not complete' });
     }
     active++;
-    const server = createMcpServer(dependencies);
+    const { client, given } = clientOf(req.headers, req.body);
+    if (given && scope) res.setHeader('Mcp-Session-Id', given);
+    const server = createMcpServer({ ...dependencies, decisionsSeen: decisionsSeen.of(client) });
     const transport = new sdk.StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

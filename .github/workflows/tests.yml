@@ -89,6 +89,7 @@ jobs:
             files: >-
               tests/organization-metrics-conformance.test.cjs
               tests/shared-library-org-data-rls.test.cjs
+              tests/shared-library-org-decisions-rls.test.cjs
     services:
       postgres:
         image: postgres:17.6

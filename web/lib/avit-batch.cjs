@@ -210,13 +210,13 @@ function createAvitBatch({
   });
   const scmCredentials = integrations.scmCredentials || (async () => NO_HANDOFF);
   // ServiceNow values typed on the page this session count as configured, and an Azure DevOps connection
-  // handed to the run stands for the CLI's own PAT.
+  // handed to the run stands for the CLI's own PAT. With only the hand-off to use, that PAT counts for nothing.
   const missingSetup = async (env, scm = NO_HANDOFF) =>
     (await setupStatus(cli, env)).filter(
       item =>
         !item.configured &&
         !(item.name.startsWith('ServiceNow') && env.THREATLINT_SNOW_CLIENT_ID) &&
-        !(item.name === 'Azure DevOps PAT' && scm.providers.includes('azure-devops')),
+        !(item.name === 'Azure DevOps PAT' && (scm.only || scm.providers.includes('azure-devops'))),
     );
   const semgrepVersion = integrations.semgrepVersion || servicenow.semgrepVersion;
   // The single-AVIT review loads with the first run, not with the Workbench. One reviewer is built over this
@@ -328,7 +328,7 @@ function createAvitBatch({
     const semgrep = await semgrepVersion();
     const env = cliEnv(message);
     const instance = snowInstance(env);
-    scm = await scmCredentials();
+    scm = await scmCredentials({ work: organization });
     const setup = await missingSetup(env, scm);
     const missingSemgrepToken = setup.some(item => item.name === 'Semgrep API token');
     const missing = setup.filter(item => item.name !== 'Semgrep API token');

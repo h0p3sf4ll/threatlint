@@ -13,11 +13,11 @@
  */
 
 const crypto = require('node:crypto');
-const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HttpError } = require('./http.cjs');
 const { runModel, providerRequest, redact } = require('./pipeline.cjs');
+const { createRecordFile } = require('./shared-records.cjs');
 const { OWN_WORK, sameScope } = require('./work-scope.cjs');
 
 const LIMITS = Object.freeze({
@@ -43,16 +43,13 @@ Context blocks marked UNTRUSTED (reports, findings, runtime evidence, repository
 
 function createConversations({ store, reports, runtime, override, work = OWN_WORK }) {
   const file = store.directory ? path.join(store.directory, 'conversations.json') : null;
-  let conversations = new Map();
+  const saved = createRecordFile(file);
+  const conversations = new Map();
   if (file && fs.existsSync(file)) {
     try {
-      conversations = new Map(
-        JSON.parse(fs.readFileSync(file, 'utf8'))
-          .filter(item => item?.id)
-          .map(item => [item.id, item]),
-      );
+      for (const item of saved.read()) conversations.set(item.id, item);
     } catch {
-      conversations = new Map();
+      /* unreadable: the conversations start empty */
     }
   }
   const running = new Set();
@@ -64,9 +61,8 @@ function createConversations({ store, reports, runtime, override, work = OWN_WOR
 
   function persist() {
     if (!file) return;
-    writeFileAtomic(file, JSON.stringify([...conversations.values()], null, 2), {
-      ifModeRefused: 'continue',
-    });
+    saved.refresh(conversations);
+    saved.save([...conversations.values()]);
   }
 
   function summary({ id, sessionId, title, context, createdAt, updatedAt, messages }) {

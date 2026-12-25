@@ -352,12 +352,25 @@
     if (!response.ok)
       throw Object.assign(new Error(result.error || `Request failed (${response.status})`), {
         status: response.status,
+        code: result.code,
       });
     return result;
   }
-  const { can, applyAccess, loadAccess } = parts.createAccessPanel({
+  const { can, applyAccess, loadAccess, reason } = parts.createAccessPanel({
     $,
     document,
+    profile,
+    state,
+    api,
+    node,
+    noTickets,
+    refreshPullControls,
+    showMembers: began => members.show(began),
+  });
+  const members = parts.createMembersPanel({
+    $,
+    document,
+    window,
     confirm,
     location,
     profile,
@@ -367,8 +380,11 @@
     button,
     option,
     toast,
-    noTickets,
-    refreshPullControls,
+    can,
+    focusLost,
+    loadAccess,
+    reason,
+    CustomEvent,
   });
   const issuePull = {
     sources: [],
@@ -1271,6 +1287,7 @@
   $('management-pull-snow-filters').addEventListener('click', () =>
     $('management-avits-title').scrollIntoView({ behavior: 'smooth', block: 'start' }),
   );
+  document.addEventListener('threatlint:member-removed', organization.showReceivedBy);
   document.addEventListener('threatlint:view', event => {
     if (event.detail.view === 'settings') {
       chooseCategory(state.category);
@@ -1284,6 +1301,11 @@
         },
       );
     }
+  });
+  // The desktop goes on with this page after its person has signed in again (shared-library.js). A
+  // step that was refused as the sign-in ended left a reason in place of the members.
+  document.addEventListener('threatlint:signed-in', () => {
+    if (!$('view-settings').hidden && state.category === 'access') void loadAccess();
   });
   document.addEventListener('threatlint:settings-section', event => {
     chooseCategory(settingsCategoryFor(event.detail.section));
@@ -1311,7 +1333,8 @@
     await loadAccess();
     if (!state.providers.length) state.providers = fallbackProviders;
     applyAccess();
-    chooseCategory(state.category);
+    // Opened while this page started, Roles & access has loaded already.
+    if (state.category !== 'access') chooseCategory(state.category);
     if (!$('view-management').hidden) {
       await Promise.all([loadConnections(), loadFindings(), loadIssueSources()]);
     } else if (profile?.organization) {
@@ -1362,6 +1385,7 @@
   };
   const missing = [
     'createAccessPanel',
+    'createMembersPanel',
     'createOrganizationPanel',
     'createConnections',
     'createIntegrations',

@@ -7,7 +7,7 @@ const { AGENTS, SKILLS, publicAgent, canonicalAgentId } = require('./agents.cjs'
 
 const RESOURCE_LIMIT = 2 * 1024 * 1024;
 const artifactCaches = new WeakMap();
-function registerContent({ server, tool, z, id, workspace, reportFor, reports, store }) {
+function registerContent({ server, tool, z, id, workspace, reportFor, reports, sessions }) {
   if (!artifactCaches.has(reports)) artifactCaches.set(reports, new Map());
   const artifacts = artifactCaches.get(reports);
   const agentFor = requested => {
@@ -35,7 +35,7 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
       resource(
         uri,
         JSON.stringify(
-          [...store.sessions.values()].map(session => ({
+          [...sessions().values()].map(session => ({
             id: session.id,
             repoPath: session.repoPath,
           })),
@@ -114,7 +114,7 @@ function registerContent({ server, tool, z, id, workspace, reportFor, reports, s
           Object.keys(AGENTS).filter(id => id.startsWith(value)),
         ),
         sessionId: completable(z.string().min(1).max(200), value =>
-          [...store.sessions.keys()].filter(id => id.startsWith(value)),
+          [...sessions().keys()].filter(id => id.startsWith(value)),
         ),
         target: z.string().max(12000).optional(),
       },

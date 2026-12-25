@@ -997,15 +997,15 @@ describe('Feature: a file Windows holds for a moment never decides the fold-back
     writeStore(A(userData, B_ID), 'second');
     writeMarker(userData, A_ID, NOW - 2 * DAY);
     const file = path.join(L(userData), 'shared-library.json');
-    const { readFileSync } = fs;
+    const { openSync } = fs;
     const refused = [];
     // session-file.cjs reads the sign-in synchronously: once for the check, once to clear it.
-    t.mock.method(fs, 'readFileSync', (target, ...rest) => {
+    t.mock.method(fs, 'openSync', (target, ...rest) => {
       if (target === file && refused.length < 2) {
         refused.push(target);
         throw Object.assign(new Error('busy'), { code: 'EBUSY' });
       }
-      return readFileSync.call(fs, target, ...rest);
+      return openSync.call(fs, target, ...rest);
     });
     const { answer, waits, logs } = await migrate(userData);
     t.mock.restoreAll();

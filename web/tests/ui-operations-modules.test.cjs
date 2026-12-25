@@ -141,7 +141,7 @@ describe('Feature: sources-page.js is the Sources page and wires nothing until a
     );
   });
 
-  it('Scenario: Given Sources shown while nobody was signed in, when somebody signs in, then the refused listing is asked again, once', async () => {
+  it('Scenario: Given Sources shown while nobody was signed in, when somebody signs in, then the refused listing is asked again, and so is one that was answered before a later sign-in', async () => {
     let signedIn = false;
     const page = modulePage(['operations-shared.js', 'sources-page.js'], url => {
       if (url !== '/api/scm/connections') return response({ connections: [] });
@@ -159,7 +159,14 @@ describe('Feature: sources-page.js is the Sources page and wires nothing until a
     await signIn();
     assert.equal(listings(), 2);
     await signIn();
-    assert.equal(listings(), 2);
+    assert.equal(listings(), 3);
+    // Not shown: nothing is asked, or connected, before the page shows again.
+    page.node('view-sources').hidden = true;
+    await signIn();
+    assert.equal(listings(), 3);
+    page.window.ThreatlintSourcesPage.listOnce();
+    await settle(8);
+    assert.equal(listings(), 4);
   });
 
   it('Scenario: Given a pending listing and a typed token, when pageHidden runs, then the token field is empty', () => {

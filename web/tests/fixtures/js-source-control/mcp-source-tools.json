@@ -9,7 +9,7 @@
     "name": "list_sources",
     "description": "Activate saved GitHub App, Azure DevOps, Bitbucket and GitLab credentials and list connected source accounts. Credentials are never returned.",
     "fields": {},
-    "options": {}
+    "options": { "permission": "review" }
   },
   {
     "name": "connect_source",

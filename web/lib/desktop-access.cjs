@@ -8,8 +8,11 @@
  * In a worker of the web gateway no organization is ever open here: the gateway has decided before a
  * request arrives (rbac.cjs), and this refuses nothing, so the two never answer differently.
  *
+ * An MCP client sends every request to one route, so that route lets each through and every tool asks
+ * toolRefusal() for the permission it takes (mcp.cjs): a viewer's tools read, and start nothing.
+ *
  * `organization()` is the open one, { name, role }, or null (lib/shared-library/index.cjs
- * openOrganization()).
+ * openOrganization()). `scopeKnown()` is false while that null may be wrong.
  *
  * `signedIn()`, when it is there, is a Workbench that requires a sign-in (the desktop app; never `npm
  * start`): while it answers false, nothing is started or changed and no saved credential is used, over
@@ -24,12 +27,16 @@ const {
   viewerText,
 } = require('./permissions.cjs');
 
+const MCP_ROUTE = /^\/api\/mcp\/?$/i;
+const SCOPE_UNKNOWN =
+  'Threatlint cannot tell which organization is open on this computer, so nothing was done. Open Threatlint, check your sign-in to the team library, and try again.';
+
 const SIGN_IN_FIRST = Object.freeze({
   error: 'Sign in to Threatlint first.',
   code: 'sign_in_required',
 });
 
-function createDesktopAccess({ organization, signedIn = null }) {
+function createDesktopAccess({ organization, scopeKnown = () => true, signedIn = null }) {
   const roleIn = open => (open ? open.role : 'administrator');
   const signedOut = () => signedIn !== null && signedIn() !== true;
 
@@ -48,10 +55,24 @@ function createDesktopAccess({ organization, signedIn = null }) {
     };
   }
 
-  /** The same for one request. Signed out, the route decides, not the permission. */
+  /**
+   * The same for a tool of an MCP client. The client sees no page that says whose work is shown, so
+   * while that is not known it gets nothing, instead of the person's own work.
+   */
+  function toolRefusal(permission) {
+    if (signedOut()) return SIGN_IN_FIRST;
+    return scopeKnown()
+      ? refusal(permission)
+      : { error: SCOPE_UNKNOWN, code: 'organization_unknown' };
+  }
+
+  /**
+   * The same for one request. Signed out, the route decides, not the permission. The MCP route is
+   * let through to whoever is signed in: its tools ask toolRefusal() one by one.
+   */
   function refusedRequest(req, permission) {
-    if (!signedOut()) return refusal(permission);
-    return allowedSignedOut(req.method, req.path) ? null : SIGN_IN_FIRST;
+    if (signedOut()) return allowedSignedOut(req.method, req.path) ? null : SIGN_IN_FIRST;
+    return MCP_ROUTE.test(req.path) ? null : refusal(permission);
   }
 
   function middleware(req, res, next) {
@@ -64,7 +85,8 @@ function createDesktopAccess({ organization, signedIn = null }) {
   }
 
   /**
-   * The answer to GET /api/access. Members are managed in the organization's own screens. explanation
+   * The answer to GET /api/access. Members are no part of it: who may change those of the open
+   * organization is answered with the list (routes/shared-members.cjs). explanation
    * is what the page tells a person who may only view, else null.
    */
   function answer(_req, res) {
@@ -79,7 +101,7 @@ function createDesktopAccess({ organization, signedIn = null }) {
     });
   }
 
-  return { refusal, middleware, answer };
+  return { refusal, toolRefusal, middleware, answer };
 }
 
-module.exports = { createDesktopAccess };
+module.exports = { createDesktopAccess, SCOPE_UNKNOWN, SIGN_IN_FIRST };

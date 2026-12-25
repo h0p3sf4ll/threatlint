@@ -8,128 +8,24 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { descendants, publicSource } = require('./helpers/dom.cjs');
-const { bootShell, buttonIn, reply } = require('./helpers/shell-fixture.cjs');
+const { buttonIn, reply } = require('./helpers/shell-fixture.cjs');
+const {
+  ACME,
+  BETA,
+  HERE,
+  THEIRS,
+  report,
+  finding,
+  open,
+  asked,
+  shown,
+  summary,
+  press,
+} = require('./helpers/organization-reports-page.cjs');
 const { parseCss } = require('./helpers/css-reader.cjs');
 
-const ACME = { id: 'org_acme', slug: 'acme', name: 'Acme', role: 'analyst' };
-const BETA = { id: 'org_beta', slug: 'beta', name: 'Beta', role: 'analyst' };
-const USER = { id: '583231', name: 'The Octocat', email: '' };
-const CREATED = Date.parse('2026-12-04T05:06:07.000Z');
-const HERE = organization => ({ id: organization.id, name: organization.name });
-
-/** A report of the library; the person's own unless overridden. */
-function report(overrides = {}) {
-  const id = overrides.id || 'r1';
-  return {
-    id,
-    title: 'Payments threat model',
-    label: 'Threat model',
-    agentId: 'appsec-threat-modeler',
-    sourceKind: 'agent-review',
-    sourceLabel: 'Threat model',
-    workspace: 'payments-api',
-    createdAt: CREATED,
-    findingCount: 1,
-    owner: { id: '583231', name: 'The Octocat' },
-    mine: true,
-    mdUrl: `/api/library/reports/${id}/md`,
-    pdfUrl: null,
-    docxUrl: null,
-    previewUrl: `/api/library/reports/${id}`,
-    sessionId: null,
-    upload: null,
-    quality: { status: 'pass', issueCount: 0 },
-    ...overrides,
-  };
-}
-const THEIRS = report({
-  id: 'r2',
-  title: 'Checkout code review',
-  owner: { id: '1', name: 'Alice' },
-  mine: false,
-});
-const finding = (from, overrides = {}) => ({
-  reportId: from.id,
-  id: 'TM-001',
-  title: 'Unauthenticated refund endpoint',
-  severity: 'HIGH',
-  disposition: 'TRUE POSITIVE',
-  location: 'src/refunds.js:41',
-  report: from,
-  ...overrides,
-});
-
-/**
- * The shell on the Findings page, loaded with `organization` open (null: none) and `active` as the
- * status says. `answer` is what a library answer adds (a function of the URL, or an object);
- * `status` what GET /api/shared-library answers; both can be replaced on the returned page.
- */
-async function open({
-  organization = ACME,
-  active = true,
-  web = false,
-  reports = [report(), THEIRS],
-  findings = [finding(report()), finding(THEIRS, { id: 'CR-1' })],
-  answer = { organization: HERE(ACME) },
-  status = { state: 'signed_in', organization: { active: ACME } },
-  route,
-  confirm = true,
-  sharedLibrary = {
-    configured: true,
-    method: 'github',
-    schema: '0004',
-    organization: organization && { active: organization },
-  },
-} = {}) {
-  const live = { answer, status, route };
-  const page = await bootShell({
-    sessions: [{ id: 's1', repoPath: '/repos/payments-api', reportCount: 0 }],
-    lastSession: 's1',
-    hash: '#reports',
-    preferences: { provider: 'lmstudio', models: { lmstudio: 'fixture-model' } },
-    confirm,
-    profile: { id: 'u1' },
-    beforeShell: window => {
-      Object.assign(window.ThreatlintProfile, {
-        web,
-        shared: active,
-        user: active ? USER : null,
-        organization,
-        sharedLibrary,
-        startsFor: () => ({ organization: organization?.id ?? 'none' }),
-      });
-    },
-    route: request => {
-      const own = live.route?.(request);
-      if (own) return own;
-      if (request.url === '/api/shared-library') return reply(live.status);
-      const url = new URL(request.url, 'http://workbench.test');
-      if (request.method !== 'GET' || !url.pathname.startsWith('/api/library/')) return undefined;
-      const more = typeof live.answer === 'function' ? live.answer(url) : live.answer;
-      if (url.pathname === '/api/library/facets')
-        return reply({ reports: reports.length, findings: findings.length, ...more });
-      const [key, rows] = url.pathname.endsWith('/findings')
-        ? ['findings', findings]
-        : ['reports', reports];
-      return reply({ [key]: rows, total: rows.length, unpublished: [], ...more });
-    },
-  });
-  let reloads = 0;
-  page.location.reload = () => {
-    reloads += 1;
-  };
-  return Object.assign(page, { live, reloads: () => reloads });
-}
-const asked = (page, path, since = 0) =>
-  page.after(since).filter(request => request.url.startsWith(path));
-const shown = (page, id) => page.node(id).hidden === false;
-const summary = page => page.node('reports-workspace').textContent;
 const deletes = page =>
   descendants(page.node('report-list'), item => item.textContent === 'Delete…').length;
-async function press(page, id) {
-  page.node(id).click();
-  await page.flush();
-}
 
 describe('Feature: the Findings page names the open organization', () => {
   it('Scenario: Given an analyst in Acme, when the page opens, then it says who sees the reports, shows owners, and any report can be deleted', async () => {
@@ -615,5 +511,85 @@ describe('Feature: a report that waits to be delivered is shown as that', () => 
     assert.match(said, /Not delivered yet: this report is on this computer only\./);
     assert.doesNotMatch(said, /Saved by|another computer/);
     assert.equal(shown(page, 'report-ask'), true);
+  });
+});
+
+describe('Feature: a member works on another member’s report', () => {
+  const HOSTILE = '<img src=x onerror=alert(1)>';
+  const findings = [{ id: 'CR-1', title: 'One', severity: 'HIGH', body: '' }];
+  const COPY = '/api/report/s7/appsec-threat-modeler/1/json';
+  /** The reader on Alice's report, whose library version is `live.version` by now. */
+  async function reader({ superseded = false, ...options } = {}) {
+    const library = { version: 'v1', status: 200 };
+    const copy = {
+      ...{ ...THEIRS, owner: undefined, mine: undefined, sessionId: 's7', previewUrl: COPY },
+      ...{ markdown: `# Review ${HOSTILE}`, findings },
+      copyOf: { report: 'r2', version: 'v1', title: HOSTILE, owner: HOSTILE, superseded },
+    };
+    const page = await open({
+      route: ({ method, url }) => {
+        const { pathname } = new URL(url, 'http://workbench.test');
+        if (pathname === '/api/library/reports/r2')
+          return reply({ ...THEIRS, markdown: '# Review', findings, organization: HERE(ACME) });
+        if (pathname === COPY) return reply(copy);
+        if (pathname !== '/api/working-copies/r2') return undefined;
+        const { version, status } = library;
+        return method === 'POST'
+          ? reply(status === 200 ? { previewUrl: COPY } : { error: 'Not now.' }, { status })
+          : reply({ organization: HERE(ACME), version });
+      },
+      ...options,
+    });
+    page.emit('threatlint:open-report', { reportId: 'r2' });
+    await page.flush();
+    page.said = () => page.node('report-quality').textContent;
+    page.work = async (label = 'Work on this report') => {
+      buttonIn(page.node('report-quality'), label).click();
+      await page.flush();
+    };
+    return Object.assign(page, { library });
+  }
+  const offers = page =>
+    descendants(page.node('report-quality'), item => /^Work on /.test(item.textContent)).length;
+
+  it('Scenario: Given Alice’s report, when the octocat works on it, then the request names Acme, and the copy has the actions, says whose it is as text, and that no source is here', async () => {
+    const page = await reader();
+    assert.match(page.said(), /Saved by Alice\. To ask about it, triage it or get a one pager/);
+    assert.equal(shown(page, 'report-ask'), false);
+    await page.work();
+    const [made] = asked(page, '/api/working-copies/').filter(({ method }) => method === 'POST');
+    assert.equal(made.url, '/api/working-copies/r2?organization=org_acme');
+    assert.ok(page.said().includes(`Your working copy of ${HOSTILE}'s report.`));
+    assert.match(page.said(), /The source code is not on this computer\./);
+    assert.equal(shown(page, 'report-ask'), true);
+    assert.match(page.node('report-findings').textContent, /Triage finding/);
+    assert.equal(offers(page), 0);
+  });
+
+  for (const [what, options, version, said, work] of [
+    ['was published again', {}, 'v2', /There is a newer version of this report\./, true],
+    ['was deleted', {}, null, /This report was deleted from the library\./, true],
+    ['has a newer copy here', { superseded: true }, 'v1', /There is a newer version/, false],
+  ])
+    it(`Scenario: Given a working copy, when the report ${what}, then the reader says so`, async () => {
+      const page = await reader(options);
+      page.library.version = version;
+      await page.work();
+      assert.match(page.said(), said);
+      assert.equal(offers(page), version === null ? 0 : 1);
+      assert.equal(shown(page, 'report-ask'), work);
+    });
+
+  it('Scenario: Given a viewer, or no organization open, when the reader shows another member’s report, then work on it is not offered; a refusal is shown and the button works again', async () => {
+    for (const options of [{ review: false }, { organization: null, answer: {} }]) {
+      const page = await reader(options);
+      assert.match(page.said(), /run in the owner's Workbench, so they are not offered here/);
+      assert.equal(offers(page), 0);
+    }
+    const page = await reader();
+    page.library.status = 503;
+    await page.work();
+    assert.match(page.node('toast').textContent, /Not now\./);
+    assert.equal(buttonIn(page.node('report-quality'), 'Work on this report').disabled, false);
   });
 });

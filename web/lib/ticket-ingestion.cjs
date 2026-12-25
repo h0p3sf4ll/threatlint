@@ -4,6 +4,8 @@
  * Ticket ingestion shared by Finding triage and Metrics. Its connection is an Integrations connection
  * of the matching provider in the encrypted management store (routes/management.cjs), passed in as
  * `connections`: the one triage names with ?connection=<id>, else the provider's default, else its first.
+ * While an organization is open these are its connections, without a token until open() is called
+ * (shared-library/organization-connections.cjs).
  * A tracker-<id>.json that an older build saved is still read; sealLegacyTrackers() seals its token once
  * at start, and nothing else writes one. Secrets never leave settings responses.
  */
@@ -165,7 +167,7 @@ const eligible = (row, provider) =>
   row.kind === 'tracker' &&
   row.enabled !== false &&
   row.deletedAt === undefined &&
-  !!row.token;
+  !!(row.token || row.open);
 /**
  * The connection triage and Metrics use for each tracker among management rows: the enabled, live tracker
  * connection with a token that `connectionId` names, else its provider's default, else its first.
@@ -267,15 +269,23 @@ async function prepareHandoff(rows, { connectionId } = {}) {
 }
 /**
  * The connection triage and Metrics use for a tracker, validated again before any token is sent: the
- * managedRows() row of its provider among `connections()` (the management store's rows, tokens
- * decrypted), else a legacy tracker-<id>.json. null when there is neither. A `connectionId` that names no
- * eligible row of the tracker's provider is a 404, never a silent fallback to another connection.
+ * managedRows() row of its provider among `connections({ provider, work })` (the management store's rows,
+ * tokens decrypted), else a legacy tracker-<id>.json. null when there is neither. A `connectionId` that
+ * names no eligible row of the tracker's provider is a 404, never a silent fallback to another connection.
+ * A connection of an organization is answered without its connection when `use` is false, so its token
+ * is not asked for only to say that there is one; `connections` throws when the organization has none.
  */
-async function savedConnection(id, connections, { connectionId } = {}) {
+async function savedConnection(id, connections, { connectionId, work, use = true } = {}) {
   spec(id);
-  const rows = (connections && (await connections())) || [];
-  const row = managedRows(rows, { connectionId })[MANAGED_PROVIDERS[id]];
+  const provider = MANAGED_PROVIDERS[id];
+  const rows = (connections && (await connections({ provider, work }))) || [];
+  const row = managedRows(rows, { connectionId })[provider];
   if (connectionId && row?.id !== connectionId) throw new HttpError('Connection not found', 404);
+  if (row?.open)
+    return {
+      source: 'integrations',
+      connection: use ? validate(id, fromManaged(id, await row.open())) : null,
+    };
   if (row) {
     const legacy = id === 'jira' ? readConfig(id) : {};
     const legacyQuery = typeof legacy.query === 'string' ? legacy.query.trim() : '';
@@ -288,7 +298,7 @@ async function savedConnection(id, connections, { connectionId } = {}) {
 /** Whether a usable connection is saved; an invalid one counts as none. */
 async function isConnected(id, connections) {
   try {
-    return (await savedConnection(id, connections)) !== null;
+    return (await savedConnection(id, connections, { use: false })) !== null;
   } catch {
     return false;
   }
@@ -444,7 +454,7 @@ function references(id, value) {
 }
 async function fetchItems(
   id,
-  { refs = '', connection, connections, connectionId, ...options } = {},
+  { refs = '', connection, connections, connectionId, work, ...options } = {},
 ) {
   // An unknown id never reaches request(), whose last arm is Azure. `connection` is a test-only seam:
   // no production caller injects one, so it is used as given without validate().
@@ -452,7 +462,7 @@ async function fetchItems(
   let conn = connection;
   if (!conn) {
     // A saved connection may have been edited since it was checked: savedConnection validates it again.
-    const saved = await savedConnection(id, connections, { connectionId });
+    const saved = await savedConnection(id, connections, { connectionId, work });
     if (!saved) throw new HttpError(`Connect ${spec(id)} in Settings → Integrations first`, 412);
     conn = saved.connection;
   }
@@ -567,7 +577,7 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, conne
       const legacy = publicConfig(id);
       let source = null;
       try {
-        source = (await savedConnection(id, connections))?.source || null;
+        source = (await savedConnection(id, connections, { use: false }))?.source || null;
       } catch {
         /* An invalid saved connection is reported as none. */
       }
@@ -614,6 +624,7 @@ function registerIssueTrackerRoutes(app, { scanImports, integrations = {}, conne
           refs: req.body.references,
           connections,
           connectionId,
+          work: context,
           fetchImpl: integrations.fetchImpl || fetch,
         });
         const { accepted } = await scanImports.create({

@@ -35,6 +35,7 @@
   const MAX_REPORTS = 10;
   const REPORT_WINDOW_MS = 12 * 60 * 60 * 1000;
   const START_TIMEOUT_MS = 15_000;
+  const REPORT_RECHECK_MS = 5000;
   const NOT_CONFIRMED =
     'The Workbench has not confirmed the new set. If it is not in Review sets, start it again.';
   const NOT_CONNECTED_DISMISS =
@@ -119,6 +120,9 @@
   const stoppingReports = new Set();
   /** One set per GET /api/scan-import in flight: the imports a live update named meanwhile. */
   const listings = new Set();
+  /** The timer that reads the imports again (null without a live one), and those updated since it was set. */
+  let recheck = null;
+  const renewed = new Set();
   /** list key ('set:<runId>' or 'report:<id>') -> the row's elements and its latest model */
   const rows = new Map();
   /** The families ('servicenow', 'scanner') the Workbench has listed to this page. */
@@ -784,6 +788,7 @@
     try {
       items = await request('/api/scan-import');
     } catch {
+      recheckReports();
       return; // the rows keep what the live updates said
     } finally {
       listings.delete(crossed);
@@ -796,9 +801,34 @@
     );
     for (const id of crossed)
       if (!listedReports.has(id) && reports.has(id)) listedReports.set(id, reports.get(id));
+    const before = [...reports.values()];
     reports.clear();
     for (const [id, job] of listedReports) reports.set(id, job);
+    recheckReports();
+    for (const job of before) if (reports.has(job.id)) reportEnded(job, reports.get(job.id));
     render();
+  }
+  /**
+   * Reads the imports again after a while when a live one had no update: another Threatlint program on
+   * this computer may run it, and that one sends its updates to nobody here.
+   */
+  function recheckReports() {
+    if (recheck !== null || ![...reports.values()].some(live)) return;
+    renewed.clear();
+    recheck = setTimeout(() => {
+      recheck = null;
+      if ([...reports.values()].some(job => live(job) && !renewed.has(job.id))) void loadReports();
+      else recheckReports();
+    }, REPORT_RECHECK_MS);
+  }
+  /** Says that an import ended, when it was live before. */
+  function reportEnded(before, job) {
+    if (live(job)) return;
+    stoppingReports.delete(job.id);
+    if (!before || !live(before)) return;
+    const outcome = { done: 'triaged', error: 'failed', cancelled: 'stopped' }[job.status];
+    const name = reportNames(visibleReports()).get(job.id) || reportName(job);
+    notify(`${name} ${outcome || 'finished'}.`, job.status === 'error');
   }
   function reportUpdated({ id, status, detail, scanImport }) {
     if (typeof id !== 'string' || !id) return;
@@ -812,12 +842,9 @@
     if (typeof status === 'string') job.status = status;
     if (detail !== undefined) job.detail = detail;
     reports.set(id, job);
-    if (!live(job)) stoppingReports.delete(id);
-    if (before && live(before) && !live(job)) {
-      const outcome = { done: 'triaged', error: 'failed', cancelled: 'stopped' }[job.status];
-      const name = reportNames(visibleReports()).get(id) || reportName(job);
-      notify(`${name} ${outcome || 'finished'}.`, job.status === 'error');
-    }
+    renewed.add(id);
+    recheckReports();
+    reportEnded(before, job);
     render();
   }
   function reportName(job) {

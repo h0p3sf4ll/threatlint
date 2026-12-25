@@ -10,7 +10,6 @@ require('./lib/program-search.cjs');
 
 const express = require('express');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 // Express 5 (send@1) applies dotfiles 'ignore' to the whole absolute path; these files are fixed paths
 // inside the install, which may itself sit under a dot directory (for example ~/.local).
@@ -64,12 +63,12 @@ const { registerScannerRoutes } = require('./lib/routes/scanners.cjs');
 const { registerManagementRoutes } = require('./lib/routes/management.cjs');
 const {
   registerOrganizationIntegrationRoutes,
-  connectionsNotUsed,
 } = require('./lib/routes/organization-integrations.cjs');
 const { createSavedSourceActivator, pickActivation } = require('./lib/saved-sources.cjs');
 const { activationInput, activationAuth } = require('./lib/connection-activation.cjs');
 const {
   scmHandoff,
+  azureOrganizations,
   handoffFor,
   heldRows,
   acceptHandoff,
@@ -95,6 +94,9 @@ const { pauseStoredGitHubSession } = require('./lib/shared-library/session-file.
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
 const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
 const { registerSharedMemberRoutes } = require('./lib/routes/shared-members.cjs');
+const { registerOrganizationDecisionRoutes } = require('./lib/routes/organization-decisions.cjs');
+const { registerWorkingCopyRoutes } = require('./lib/routes/working-copies.cjs');
+const { createWorkingCopies, copyIn } = require('./lib/working-copies.cjs');
 const { registerGitHubSignInRoutes } = require('./lib/routes/github-sign-in.cjs');
 const { sayOpenFolders, secretFolder } = require('./lib/private-folder.cjs');
 const { threatlintHome } = require('./lib/secret-box.cjs');
@@ -105,13 +107,14 @@ const {
   LAUNCH_TOKEN_HEADER,
   TOKEN_USED,
 } = require('./lib/launch-secret.cjs');
+const { createMcpAccess, workbenchFolder } = require('./lib/mcp-access.cjs');
 
 const BODY_LIMIT = '7mb';
 const DEFAULT_PORT = 3000;
 
 function defaultStorageDir() {
   if (process.env.NODE_TEST_CONTEXT) return null;
-  return process.env.THREATLINT_STATE_DIR || path.join(os.homedir(), '.threatlint', 'workbench');
+  return workbenchFolder();
 }
 
 function buildInfo() {
@@ -147,7 +150,8 @@ function createWorkbench(options = {}) {
   // mixed-case paths it answers now (ui-preferences.test.cjs sends PUT /API/UI-PREFERENCES/).
   if (process.env.THREATLINT_PROFILE_WORKER !== '1') app.set('case sensitive routing', true);
   const server = http.createServer(app);
-  const launch = createLaunchGuard({ secret: options.launchSecret });
+  const mcpAccess = createMcpAccess();
+  const launch = createLaunchGuard({ secret: options.launchSecret, mcp: mcpAccess });
   const store = createStore(options.storageDir ?? defaultStorageDir());
   // The open organization (lib/shared-library/index.cjs), asked only once all of this is made. A worker of
   // the web gateway has no team library, so all of its work is in one scope.
@@ -184,13 +188,15 @@ function createWorkbench(options = {}) {
   );
   const avitAggregate = createAvitAggregateStore(store.directory);
   const designInputs = createDesignInputs();
-  const intelligence = createScopedIntelligence({ directory: store.directory, work });
+  const intelligence = createScopedIntelligence({
+    directory: store.directory,
+    work,
+    organizationFor: () => shared?.organizationData() ?? null,
+    copyOf: (id, repoPath) => copyIn(shownStore, id, repoPath),
+  });
   let securityScanner;
-  // The person's own trackers do not stand in for those of an open organization, older files included.
-  const refuseOwnTrackers = () => {
-    const open = shared?.openOrganization();
-    if (open) throw connectionsNotUsed(open);
-  };
+  /** The open organization's connections (shared-library/organization-connections.cjs), or null. */
+  const organizationRows = async asked => (shared ? shared.connections.rows(asked) : null);
   const pipeline = createPipeline({
     sessions: store.sessions,
     reports,
@@ -199,7 +205,8 @@ function createWorkbench(options = {}) {
     designInputs,
     isSessionBusy: sessionId => securityScanner?.isBusy(sessionId) || false,
     work,
-    refuseOwnTrackers,
+    ownTrackers: () => !work.current(),
+    trackerConnections: asked => trackerConnections(asked),
   });
   securityScanner = createSecurityScanner({
     store,
@@ -297,21 +304,41 @@ function createWorkbench(options = {}) {
   // /internal/management/scm, below), held in memory only, replaced on every post and used only while
   // fresh (heldRows: no expired token, nothing older than HELD_MS).
   let hostedScm = { rows: [], at: 0 };
+  // What requests to a server someone typed go through: address-checked and pinned without a fetchImpl.
+  const network = {
+    fetchImpl: options.integrations?.fetchImpl,
+    lookup: options.integrations?.lookup,
+    allowPrivate: privateHostsAllowed(),
+  };
   const scmCredentials =
     options.integrations?.scmCredentials ||
-    (async () => {
+    (async ({ work: started } = {}) => {
       if (process.env.THREATLINT_PROFILE_WORKER === '1') return handoffFor(heldRows(hostedScm));
+      const auth = activationAuth(network);
+      const rows = await organizationRows({ kind: 'scm', purpose: 'checkout', work: started });
+      // One that cannot be opened refuses the run: this computer's own sign-ins never take its place.
+      if (rows) {
+        const opened = await Promise.all(
+          rows.map(async row => ({ isDefault: row.isDefault, ...(await row.open()) })),
+        );
+        return scmHandoff(opened, { resolve: row => activationInput(row, auth), only: true });
+      }
       if (!management) return NO_HANDOFF;
-      const network = {
-        fetchImpl: options.integrations?.fetchImpl,
-        lookup: options.integrations?.lookup,
-        allowPrivate: privateHostsAllowed(),
-      };
       return scmHandoff((await management.storeFor({})).liveConnections(), {
-        resolve: row => activationInput(row, activationAuth(network)),
+        resolve: row => activationInput(row, auth),
       });
     });
-  const runIntegrations = { ...options.integrations, scmCredentials };
+  /** The Azure DevOps organizations scmCredentials() would serve, by name: it opens no secret. */
+  const sourceOrganizations = async () => {
+    if (process.env.THREATLINT_PROFILE_WORKER === '1')
+      return azureOrganizations(heldRows(hostedScm).map(row => ({ ...row, kind: 'scm' })));
+    const rows = await organizationRows({ kind: 'scm' });
+    if (rows) return azureOrganizations(rows) ?? [];
+    return management
+      ? azureOrganizations((await management.storeFor({})).liveConnections())
+      : null;
+  };
+  const runIntegrations = { ...options.integrations, scmCredentials, sourceOrganizations };
   const scannerBatch = createScannerBatch({
     store,
     reports,
@@ -379,6 +406,16 @@ function createWorkbench(options = {}) {
   // The person's role in the open organization decides on every /api request and socket action.
   const access = createDesktopAccess({
     organization: () => shared?.openOrganization() ?? null,
+    // With settings that are not valid, a sign-in with an organization open may be saved here. A
+    // Workbench that does not listen (stdio) has none, and in a worker the gateway decides.
+    scopeKnown: () =>
+      shared
+        ? shared.scopeKnown()
+        : !(
+            sharedConfig?.error &&
+            server.listening &&
+            process.env.THREATLINT_PROFILE_WORKER !== '1'
+          ),
     signedIn: options.requireSignIn === true ? () => shared?.signedIn() ?? false : null,
   });
   app.use(access.middleware);
@@ -438,6 +475,9 @@ function createWorkbench(options = {}) {
     activateSavedSource,
     integrations: { managedSources, ...options.integrations },
     ownSources: () => !work.current(),
+    openOrganization: () => work.current()?.org ?? null,
+    organizationSources: async () =>
+      (await organizationRows({ kind: 'scm', purpose: 'source' })) ?? [],
   });
   registerRuntimeRoutes(app, { runtime, history });
   // Ticket triage and Metrics use the encrypted Integrations connections (routes/management.cjs,
@@ -447,9 +487,11 @@ function createWorkbench(options = {}) {
   // tracker-<id>.json is still read when there is no row.
   let hostedTrackers = [],
     hostedTrackerChoices = [];
-  const trackerConnections = async () => {
+  const trackerConnections = async ({ provider, work: started } = {}) => {
     if (process.env.THREATLINT_PROFILE_WORKER === '1') return hostedTrackers;
-    refuseOwnTrackers();
+    const asked = { kind: 'tracker', provider, purpose: 'tickets', work: started };
+    const rows = await organizationRows(asked);
+    if (rows) return rows;
     return management ? (await management.storeFor({})).state.connections : [];
   };
   registerInsightRoutes(app, { conversations });
@@ -497,12 +539,26 @@ function createWorkbench(options = {}) {
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store: shownStore });
+  registerWorkingCopyRoutes(app, {
+    copies:
+      shared &&
+      createWorkingCopies({
+        store: shownStore,
+        reports: shownReports,
+        library: shared.library,
+        work,
+      }),
+  });
+  registerOrganizationDecisionRoutes(app, {
+    organizationFor: () => shared?.organizationData() ?? null,
+  });
   registerLibraryRoutes(app, { library: shared?.library || library });
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   registerSharedOrganizationRoutes(app, { shared });
   registerSharedMemberRoutes(app, { shared });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
+    access,
     store: shownStore,
     intelligence,
     reports: shownReports,
@@ -523,6 +579,7 @@ function createWorkbench(options = {}) {
     integrations: options.integrations,
     trackerConnections,
   };
+  app.get('/api/mcp', mcpAccess.prove);
   require('./lib/mcp.cjs').registerMcpRoutes(app, mcpDependencies);
 
   // On the web the gateway answers this before a request reaches a profile worker.
@@ -531,6 +588,8 @@ function createWorkbench(options = {}) {
     registerOrganizationIntegrationRoutes(app, {
       configuration: shared.configuration,
       localConnections: async () => (await management.storeFor({})).listConnections().length,
+      activateSource: sources.activateShared,
+      network,
     });
   management = registerManagementRoutes(app, {
     directory: store.directory,
@@ -625,27 +684,27 @@ function createWorkbench(options = {}) {
     }),
   );
 
+  // What a person who may only view could not have started: the gateway stops it when a role ends
+  // (lib/gateway/live-sessions.cjs). Reading keeps a worker busy too, but is no such work.
+  const working = () =>
+    changingRequestCount() > 0 ||
+    codexLogin.active ||
+    mcpActivity.active > 0 ||
+    socketOperations > 0 ||
+    sets.active ||
+    avitRuns.retrying !== null ||
+    scanImports.active ||
+    twoShellFleet.active ||
+    [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
+    sidekick.active ||
+    runtime.active === true;
   // Only the gateway's private worker credential can reach this endpoint. Desktop does not expose it.
   app.get('/internal/activity', (_req, res) => {
     if (process.env.THREATLINT_PROFILE_WORKER !== '1')
       return res.status(404).json({ error: 'Not found' });
-    // What a person who may only view could not have started: the gateway stops it when a role ends
-    // (lib/gateway/live-sessions.cjs). Reading keeps a worker busy too, but is no such work.
-    const working =
-      changingRequestCount() > 0 ||
-      codexLogin.active ||
-      mcpActivity.active > 0 ||
-      socketOperations > 0 ||
-      sets.active ||
-      avitRuns.retrying !== null ||
-      scanImports.active ||
-      twoShellFleet.active ||
-      [...store.sessions.keys()].some(id => securityScanner.isBusy(id)) ||
-      sidekick.active ||
-      runtime.active === true;
     res.json({
-      busy: working || activeRequestCount() > 0 || wss.clients.size > 0,
-      working,
+      busy: working() || activeRequestCount() > 0 || wss.clients.size > 0,
+      working: working(),
     });
   });
 
@@ -746,8 +805,31 @@ function createWorkbench(options = {}) {
     return launchTokens;
   }
 
+  /**
+   * The desktop app and `npm start`, once they listen: a stdio MCP server of the same user passes its
+   * calls to this Workbench (lib/mcp-access.cjs). close() ends it, as does the answered function, for
+   * an exit that never reaches close(). A Workbench that keeps nothing on disk has no such server.
+   */
+  function enableStdioMcp() {
+    if (!store.directory) return () => {};
+    try {
+      mcpAccess.open({
+        directory: store.directory,
+        home: threatlintHome(),
+        port: server.address().port,
+        signIn: options.requireSignIn === true,
+      });
+    } catch {
+      console.error(
+        'Threatlint Workbench: its MCP files could not be written, so AI tools connected through stdio cannot reach it.',
+      );
+    }
+    return mcpAccess.close;
+  }
+
   async function close() {
     launchTokens?.removeSecretFile();
+    mcpAccess.close();
     awsLogin.close();
     codexLogin.close();
     pipeline.abortAll();
@@ -788,6 +870,9 @@ function createWorkbench(options = {}) {
     generateReport: reports.save,
     createMcpServer: () => require('./lib/mcp.cjs').createMcpServer(mcpDependencies),
     enableLaunchTokens,
+    enableStdioMcp,
+    // Whether anything it started goes on, for the stdio MCP server (lib/mcp-stdio.cjs).
+    working,
   };
 }
 
@@ -797,11 +882,16 @@ if (require.main === module) {
   // Before listen, so no request is ever served without the per-launch secret.
   const launchTokens = workbench.enableLaunchTokens();
   // A crash or process.exit still removes <store>/launch-secret (close() does it otherwise).
-  process.once('exit', () => launchTokens.removeSecretFile());
+  let stopStdioMcp = () => {};
+  process.once('exit', () => {
+    launchTokens.removeSecretFile();
+    stopStdioMcp();
+  });
   let stopLinks = () => {};
   workbench.server.listen(port, '127.0.0.1', () => {
     // The one-time launch link: it works once, so a copy in scrollback or history is no use later.
     stopLinks = announceLaunchLinks({ link: launchTokens.link });
+    stopStdioMcp = workbench.enableStdioMcp();
     console.log('Reports and saved integrations remain local. Model keys are session-only.');
     // The one sealing pass of a start (seal-at-start.cjs): secrets an older build saved in plaintext are
     // sealed, the CLI's own files by `threatlint setup --seal-secrets` in the background. The process that

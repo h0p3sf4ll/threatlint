@@ -1437,7 +1437,8 @@
       if (loginDue) focusLogin();
       return Promise.resolve();
     }
-    if (status?.welcome !== true) return Promise.resolve();
+    // After the library ended a sign-in with an organization open, this is the choice of own work.
+    if (status?.welcome !== true && status?.organizationEnded !== true) return Promise.resolve();
     return dialogStep(async () => {
       try {
         await apply(await api('/api/shared-library/welcome', {}));

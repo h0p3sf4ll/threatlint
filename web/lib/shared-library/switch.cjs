@@ -5,7 +5,8 @@
  * team's shared library while the member is active (signed in, a member, consent answered), the
  * local library otherwise. Each call decides again, so signing in or out needs no restart.
  *
- *   createLibrarySwitch({ local, shared, log }) -> { list, findings, facets, get, file, remove }
+ *   createLibrarySwitch({ local, shared, log }) -> { list, findings, facets, get, file, remove,
+ *                                                    edition, editionOf }
  *
  * Every method is async and takes what the local library's does (the raw query, an id, a format).
  * Shared answers have the gateway's shape (gateway/library-routes.cjs), list() with unpublished: the
@@ -69,6 +70,9 @@
  *   that was loaded with none open. When that is not so (any more), or nothing is named, it is 409
  *   organization_changed, and nothing is deleted. Only where no organization can be open (0001, the
  *   email code, signed out) may it be left out.
+ * - edition(id) is a report of the open organization with its version, to work on (working-copies.cjs):
+ *   { organization, version, report }; editionOf(id) only says which version there is now, null for none.
+ *   Neither is answered from this computer: with none open it is 409, and offline 503.
  */
 const model = require('../data/library-model.cjs');
 const { HttpError } = require('../http.cjs');
@@ -477,6 +481,32 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     });
   }
 
+  /** read(open) from the open organization's own library; nothing on this computer stands in for it. */
+  async function organizationOnly(read) {
+    const open = organization();
+    if (!open) throw organizationChanged();
+    const answer = await organizationRead(open, {
+      work: () => read(open),
+      offline: () => {
+        throw offlineElsewhere(open)();
+      },
+      ended: () => {
+        throw notFound();
+      },
+    });
+    return { ...answer, ...named(open) };
+  }
+  const edition = id =>
+    organizationOnly(async open => {
+      const found = await open.repository.edition(open.context, id);
+      if (!found) throw notFound();
+      return { ...found, report: detach(found.report, open) };
+    });
+  const editionOf = id =>
+    organizationOnly(async open => ({
+      version: await open.repository.versionOf(open.context, id),
+    }));
+
   async function organizationRemove(open, id) {
     let removed;
     try {
@@ -692,7 +722,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
     return { ok: true };
   }
 
-  return { list, findings, facets, get, file, remove };
+  return { list, findings, facets, get, file, remove, edition, editionOf };
 }
 
 module.exports = {

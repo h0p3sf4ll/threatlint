@@ -11,6 +11,7 @@ const os = require('node:os');
 const { HttpError } = require('./http.cjs');
 const { runCli } = require('./python-cli.cjs');
 const { OWN_WORK, sameScope } = require('./work-scope.cjs');
+const { requireRepository } = require('./working-copies.cjs');
 
 const LIMIT = 25;
 const FIX_RULES = new Set(['TL-DEBUG-ENABLED', 'TL-PY-YAML', 'TL-TLS-VERIFY-OFF']);
@@ -37,6 +38,7 @@ function createSecurityScanner({
     const session = store.sessions.get(id);
     if (!session || !sameScope(session.organization, organization))
       throw new HttpError('Session not found', 404);
+    requireRepository(session, 'scan it');
     return session;
   }
   const repoFor = session => fs.realpathSync(session.repoPath);

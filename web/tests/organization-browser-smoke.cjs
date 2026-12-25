@@ -10,8 +10,9 @@
  *      workspace of this computer; Integrations: a connection saved without a token, refused, looked
  *      up and removed, and a setting, each leaving the keyboard where it was; Metrics: the numbers, the
  *      file; then Beta, with its own numbers only.
- *   3. Analyst: Integrations to read only; the pages that would use a connection of Acme say that they
- *      cannot yet; signing out; a review whose results go to Acme, arrive there and are counted.
+ *   3. Analyst: Integrations to read only; the pages that would use a connection of Acme say why they
+ *      cannot, and tickets are triaged with its own; signing out; a review whose results go to Acme,
+ *      arrive there and are counted.
  *   4. Viewer: one line that says why, no control, card or form that starts, changes or deletes, nothing
  *      that loads for ever, and the server refuses a start.
  *   5. The project cannot be reached, or has no migration 0005: Metrics keeps its last numbers with
@@ -34,7 +35,8 @@ const {
   OCTOCAT,
   ALICE_GITHUB,
 } = require('./helpers/organizations-computer.cjs');
-const { ROW, codec } = require('./helpers/organization-workbench.cjs');
+const { codec } = require('./helpers/credential-service.cjs');
+const { ROW } = require('./helpers/organization-workbench.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
 
 const DAY = 86_400_000;
@@ -43,11 +45,11 @@ const OWN = 'own-private-repo';
 const VIEWER =
   'You are a viewer in Acme: you can look at everything, but not start or change anything. Ask an administrator of Acme if you need to.';
 const NOTE =
-  'These are the connections and settings of Acme. Every member sees the same. Threatlint does not use them yet.';
+  'These are the connections and settings of Acme. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues for everyone who can start work here. It does not use the others, or the settings, yet.';
 const NO_TICKETS =
   'Threatlint cannot use the connections of Acme for this yet, and does not use your own while it is open.';
 const NO_SOURCES =
-  'Threatlint cannot use the connections of Acme yet. To connect for this session, enter a token.';
+  'No source of Acme is connected. An administrator can add one or check its token in Settings → Integrations. To connect for this session, enter a token.';
 /** What starts, changes or deletes something, on the pages this test opens. */
 const CHANGES = [
   ...['#start-run', '#choose-repo', '#security-scan-start', '#scm-add-connection', '#scm-connect'],
@@ -55,6 +57,7 @@ const CHANGES = [
   ...['#dashboard-new', '#management-connections button:text-matches("^(Connect|Manage|Edit)")'],
   ...['#report-list button:text("Delete…")', '#organization-settings button'],
   ...['#view-agents button:text-matches("pipeline")', '#detail-footer button'],
+  '#report-dialog button:text-matches("^(Work on|Triage finding|Resolve|Push|Create tracker)")',
 ].join(', ');
 
 /** What computer() takes of a test's context: end() runs its after() hooks and puts its mocks back. */
@@ -88,7 +91,10 @@ const finding = (severity, title) => {
   };
 };
 
-/** Three reports in Acme, one of them the octocat's, one in Beta, and three connections of Acme. */
+/**
+ * Three reports in Acme, one of them the octocat's, one in Beta, and three connections of Acme: its
+ * source has no token, and the project has no credential service, so nothing of Acme connects here.
+ */
 async function fill({ project, acme, beta }) {
   const now = Date.now();
   const publish = (person, org, title, workspace, findings) =>
@@ -104,10 +110,11 @@ async function fill({ project, acme, beta }) {
     finding('HIGH', 'Missing authorization on export'),
   ]);
   publish(ALICE_GITHUB, beta, 'Mobile review', 'beta-mobile', [finding('LOW', 'Debug logging')]);
-  const save = async (row, id = crypto.randomUUID(), from = 0) => {
+  const token = codec.seal('x', 'y');
+  const save = async (row, { id = crypto.randomUUID(), from = 0, secrets = { token } } = {}) => {
     const { status, body } = await project.call(ALICE_GITHUB, 'threatlint_save_integration', {
       ...{ p_org: acme.id, p_integration: id, p_revision: from, p_connection: row },
-      p_secrets: { token: codec.seal('x', 'y') },
+      p_secrets: secrets,
     });
     assert.equal(status, 200, JSON.stringify(body));
     return id;
@@ -120,14 +127,13 @@ async function fill({ project, acme, beta }) {
     name: 'Sonar',
     fields: { baseUrl: 'https://sonar.example.test' },
   });
-  await save({
-    ...each,
-    provider: 'azure-devops',
-    name: 'Azure',
-    fields: { organization: 'acme', signIn: 'pat' },
-  });
+  const azure = { provider: 'azure-devops', name: 'Azure' };
+  await save(
+    { ...each, ...azure, fields: { organization: 'acme', signIn: 'pat' } },
+    { secrets: {} },
+  );
   const moved = { ...ROW.fields, baseUrl: 'https://acme-tickets.atlassian.net' };
-  await save({ ...ROW, fields: moved }, jira, 1);
+  await save({ ...ROW, fields: moved }, { id: jira, from: 1 });
 }
 
 /** A page of this Workbench in a browser of its own, with what a person would see go wrong in it. */
@@ -355,6 +361,9 @@ async function administrator(browser, { harness }) {
   await at.laidOut('Integrations');
   await at.settings('access');
   await says('#settings-access', 'You are an administrator in Acme.');
+  await says('#management-members', 'Organization members');
+  await page.locator('#management-members').getByRole('button', { name: 'Find' }).waitFor();
+  await at.laidOut('Roles & access');
 
   await at.go('metrics');
   await says('#view-metrics', 'These are the numbers of Acme');
@@ -405,7 +414,7 @@ async function analyst(browser, { harness, project, acme }) {
 
   await at.go('workbench');
   await page.locator('#view-workbench [data-go-view="sources"]:visible').last().click();
-  await says('#scm-connections', NO_SOURCES);
+  await says('#scm-connections', 'No connected accounts yet.');
   await says('#scm-status', NO_SOURCES);
   await at.laidOut('Connect source');
   await at.go('twoshell');
@@ -415,9 +424,9 @@ async function analyst(browser, { harness, project, acme }) {
   assert.equal(await page.locator('#management-sync').isDisabled(), true);
   await at.go('fpreview');
   await page.locator('#triage-source').selectOption('jira');
-  await says('#unified-triage form:has(#triage-ticket-refs)', NO_TICKETS);
-  assert.doesNotMatch(await at.text('#unified-triage'), /in Settings/);
-  assert.equal(await page.getByRole('button', { name: 'Triage tickets' }).isDisabled(), true);
+  // Triage reads the tickets of Acme's own Jira.
+  await says('#unified-triage form:has(#triage-ticket-refs)', 'Results go to Acme.');
+  assert.equal(await page.getByRole('button', { name: 'Triage tickets' }).isDisabled(), false);
   await at.settings('general');
   await page.locator('#shared-library-sign-out').click({ trial: true });
   await at.go('workbench');
@@ -487,6 +496,7 @@ async function viewer(browser, { harness, acme }) {
     .first()
     .click();
   await says('#report-dialog', 'SQL injection');
+  await nothingToChange('The report reader');
   await page.keyboard.press('Escape');
   await at.go('metrics');
   await at.numbers([41, 7, 100, 6]);
@@ -527,6 +537,8 @@ async function viewer(browser, { harness, acme }) {
   await at.laidOut('Integrations of a viewer');
   await at.settings('access');
   await says('#settings-access', 'You are a viewer in Acme.');
+  await says('#management-members', 'Organization members');
+  assert.equal(await page.locator('#management-members :is(button, select, input)').count(), 0);
   at.clean('as a viewer');
   const refused = await page.evaluate(async organization => {
     const response = await window.ThreatlintProfile.fetch('/api/sidekick/jobs', {
@@ -565,13 +577,17 @@ async function withoutProject(browser, { harness, project }) {
     /These numbers of Acme were complete .* the page tries again every minute/,
   );
   await at.numbers([41, 7, 100, 6]);
+  // Findings asks once, when it is opened, whether anything was decided since.
+  const changes = '/api/organization/changes';
+  const asked = at.page.waitForResponse(answered => new URL(answered.url()).pathname === changes);
   await at.go('reports');
+  assert.equal((await asked).status(), 503);
   await says('#view-reports', 'Acme cannot be reached.');
   await says('#report-list', 'The reports of Acme are shown when it can be reached again.');
   assert.doesNotMatch(await at.text('#view-reports'), /There are no reports/);
   assert.equal(await at.page.locator('#report-list .report-card').count(), 0);
   await at.laidOut('Findings while Acme cannot be reached');
-  at.clean('while Acme cannot be reached', ['503 /api/management/connections']);
+  at.clean('while Acme cannot be reached', ['503 /api/management/connections', `503 ${changes}`]);
   for (const name of all) delete failures[callName(`threatlint_${name}`)];
 
   answer(configuration, () => ({

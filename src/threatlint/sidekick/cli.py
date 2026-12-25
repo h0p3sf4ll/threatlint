@@ -54,6 +54,7 @@ def add_sidekick_parser(sub) -> None:
     imp.add_argument("path")
     imp.add_argument("--loadout", required=True)
     imp.add_argument("--date", default="")
+    imp.add_argument("--organization", default="")
     lst = a.add_parser("runs", help="List report runs")
     lst.add_argument("--loadout", default="")
     lst.add_argument("--limit", type=int, default=50)
@@ -215,7 +216,9 @@ def cmd_sidekick(args) -> int:
                 )
             )
         if c == "import":
-            return _out(reports.import_report(args.path, args.loadout, args.date))
+            return _out(
+                reports.import_report(args.path, args.loadout, args.date, args.organization)
+            )
         if c == "runs":
             return _out({"runs": reports.runs(args.loadout, args.limit, args.offset)})
         if c == "rows":

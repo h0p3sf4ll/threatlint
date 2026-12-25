@@ -202,7 +202,7 @@ record named by two running sets is reviewed (and, for ServiceNow, updated) once
 waiting set holds no review slot or lane place. A set that stops, or fails before any
 update began, hands the record to the next waiting set. Claims, slots, and the lane are
 process-local: CLI and CI runs and other Workbench processes, such as another hosted
-user's worker or a stdio MCP server, are not coordinated with them.
+user's worker or a stdio MCP server that runs without the app, are not coordinated with them.
 
 **Ordering and failures:** each task receives successful ancestor context in selected-agent
 order, not completion order. Parallel siblings do not read each other's partial reports.

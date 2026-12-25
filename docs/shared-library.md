@@ -123,7 +123,7 @@ Members who sign in with an email code see this too. Before it, a share-all answ
 
 - **Findings** and the **Report library** list every member's reports and findings. Each shows its owner, and yours are marked **Yours**. **Only mine** narrows either list to your own, and **On this computer** shows what is saved here instead.
 - Anyone can read and download every report as Markdown, PDF or Word.
-- Asking about a report, triage, tuning, tickets, ServiceNow attachments and one-page summaries work only on your own reports saved on this computer. A report you saved on another computer is marked **Saved from another computer**: you can read and download it here, and act on it in the Workbench that saved it.
+- Asking about a report, triage, tuning, tickets, ServiceNow attachments and one-page summaries work only on your own reports saved on this computer. A report you saved on another computer is marked **Saved from another computer**: you can read and download it here, and act on it in the Workbench that saved it. In an organization you can also [work on other people's reports](#work-on-another-members-report).
 - Reports of the ServiceNow AVIT review are never shared.
 - When the library did not take one of your reports (too large, over a limit), the Report library lists it with the reason.
 
@@ -166,7 +166,46 @@ A report belongs to the organization that was open when its work **started** (a 
 - **Analysts** start work, decide findings, and see and delete every report. They can read the configuration, but not change it.
 - **Viewers** see and download everything, and start, change and delete nothing. They can still switch organizations, leave, sign out and change their own preferences. Cards and forms for starting work are not shown to them, and one line at the top of the page says why.
 
-The role applies in Threatlint Desktop as in the browser, while the organization is open. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
+The role applies in Threatlint Desktop as in the browser, while the organization is open. It also applies to an AI tool that connects to the running Workbench over [`POST /api/mcp`](mcp.md#the-open-organization): a viewer's tool can read, and starts and changes nothing. With none open, everything you do is your own work, and you may do all of it. If you become a viewer or are removed while work runs for the organization, that work stops. An update of a ticket or scanner finding that has begun still finishes; the next one does not start.
+
+### See and change the members
+
+**Settings → Roles & access** lists the members of the open organization: each person's name, GitHub username and role, who added them and when, and who has not accepted yet. Every member sees it. Administrators also see the open invitations with the day they expire, and change who is in:
+
+1. Under **Add a member**, enter a GitHub username, choose the role, and choose **Find**. Threatlint asks GitHub who that is and shows the name and the account number.
+2. Check that it is the right person, then choose **Add @octocat**. Only that account can join, also if its username changes later.
+3. If GitHub does not show the account or does not answer, choose **Invite @octocat** instead. Whoever signs in with that username within 7 days can join. A company's managed account may only be possible this way.
+4. Tell the person to sign in to Threatlint with GitHub. Threatlint sends no email. They join when they accept.
+
+**Save role** changes a role, **Remove access** removes someone, and **Revoke** takes an invitation back. What a removed person made for the organization stays there. What an administrator had added or invited, and nobody has accepted, ends when they are removed or get another role; the page then says who that was. An organization keeps at least one administrator. To leave yourself, use **Leave** in the organization's menu.
+
+The web app has the same screen for its own organizations, with email invitations: see [Organization access controls](web-app.md#organization-access-controls).
+
+### Shared triage decisions
+
+When the library has migration 0006, a decision about a finding (**TRUE POSITIVE**, **FALSE POSITIVE** or **REMEDIATED**) is the organization's. **Findings**, the report reader and **Evidence & paths** show every member the latest one, who made it and when. Open **Decided** on a finding in the reader to see all of them, with their reasons and evidence.
+
+- **Administrators and analysts** decide, on the evidence page, as before. The same rules hold: a false positive needs verified safe behaviour, a closed finding is reopened only with new evidence against what closed it, and a remediation needs verified evidence.
+- **If somebody else decided after you opened the finding**, nothing is saved, and Threatlint says who it was. Look at their decision, then decide again.
+- **A decision is about one finding of one report.** The same weakness in another report, or in a new review, is decided on its own. If a report is published again and a finding in it says something else, that finding is undecided again.
+- **The pages follow** what others decide within about a minute while you see them.
+- **Only findings of the organization's reports** can be decided while it is open, once the report is delivered. A finding of a scan or an import that is on this computer only cannot.
+- **Offline**, the pages show the last decisions that Threatlint read, with their time, or say that the decisions could not be read. Nothing can be decided.
+- **Decisions you made on this computer** without an organization stay here. They are never uploaded, and do not show while an organization is open. The same is true of decisions that an earlier version kept on this computer under an organization: they are no longer shown.
+
+Reasons and quoted evidence are stored like the reports, so every member can read them. Do not put secrets in them.
+
+### Work on another member's report
+
+Administrators and analysts choose **Work on this report** in the report reader. Threatlint makes a working copy on this computer: you can then ask about the report, triage and decide its findings, tune a scanner, attach a Finding Review to ServiceNow, and download one-page summaries.
+
+- **The copy is not your report.** It is not in your lists, and is never published. A Finding Review you make from it is a new report of yours, whose source names the report it was made from.
+- **It is the version you opened.** If the report is published again, the reader says **There is a newer version of this report**, and **Work on the newest version** opens that one. What you made from the older one stays.
+- **The source code is not on this computer.** Reviews and scans that read code say so: open the repository here for them. A Finding Review works from what the report says.
+- **Tickets** still cannot be made or changed while an organization is open: Threatlint only reads its trackers, for triage and reviews.
+- **It shows only to you, in that organization.** If you lose access, it is no longer shown. Like all other work, its files stay on this computer's disk (see [Limits of organizations](#limits-of-organizations)).
+
+Reports of the ServiceNow AVIT review are never shared, so there is nothing to work on.
 
 ### Connections and settings of an organization
 
@@ -178,7 +217,11 @@ When the library has migration 0005, **Settings → Integrations** shows the con
 - **A tracker, source or model connection that somebody adds, or that goes to another address**, is announced to every other member the next time they open Threatlint, with the address and the name of the person who did it.
 - **Your own connections**, saved on this computer, stay for work without an organization. They are not listed while an organization is open.
 
-This version only keeps them: it cannot save tokens, passwords or keys for an organization yet, and does not test, import or use its connections or settings. A connection therefore shows **Saved** or **No token**, never **Connected**. See [Limits of organizations](#limits-of-organizations).
+Threatlint uses the saved connections for source control, Jira, Azure Boards and GitHub Issues for every administrator and analyst while the organization is open: in **Connect source**, in reviews that read repositories or tickets, and in **Triage tickets**. Nobody enters the token again. If the organization has no such connection, Threatlint says so and does not use your own. Administrators can **Test** a connection. A connection shows **Saved** or **No token**. What is not used yet is under [Limits of organizations](#limits-of-organizations).
+
+- **Tokens are encrypted by the library's credential service**, which the library owner sets up ([Saved tokens](../deploy/supabase/README.md#saved-tokens-the-credential-service)). Until then, a connection can be saved without its token.
+- **When you use a connection, your computer receives its token**, also when **Connect source** connects the organization's sources as it opens. Threatlint does not show it or write it to disk, and keeps it in memory for as long as the source is connected, but somebody who controls the computer could read it.
+- **When someone leaves**, administrators see **Tokens to replace** on the same page, and under **Roles & access** right after a removal: the tokens that person's computer received. Create a new one at the service and revoke the old one there, then save the new one here. An entry goes away when a new one is saved or the connection is removed, even if the old one still works at the service: removing a connection here does not revoke its token.
 
 **Company AWS sign-in**, under **On this computer**, is not part of the organization's configuration.
 
@@ -207,6 +250,7 @@ With an organization open, **Metrics** counts every report in its library, whoev
 - The page looks for changes every minute while you see it, and when you return to it. It reads the numbers again only when the library has changed.
 - When newer numbers cannot be read, the last complete ones stay, with their time. Without any, the page says why. It never shows a part of the numbers.
 - **Export CSV** downloads the findings of the organization, whose name is in the file name.
+- The numbers use the organization's latest decisions. Without migration 0006 they use what each report says.
 - Findings synced from defect trackers, runtime scans, repository risk over time and dashboards of your own are marked as not yet available. What you have of these stays on this computer, and is there with no organization open.
 
 The numbers are kept in memory only. Threatlint drops them when you open another organization, sign out, or lose access.
@@ -224,16 +268,21 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 ### Limits of organizations
 
 - A report that someone has downloaded cannot be recalled.
+- An AI tool connected over [stdio](mcp.md#with-the-threatlint-app-running) works in the open organization only while Threatlint runs. While it is closed with an organization open, the tool's calls are refused.
 - A changed role, or a suspension, shows within about a minute while a Threatlint window is visible. Otherwise it shows at the next sync, at most 10 minutes later, or when the library refuses something.
 - Workspaces, conversations, scans, imports, review sets and findings on this computer show only to the person, and in the organization, they were made for. Anyone who uses the same operating-system account can still read the files on its disk: use separate accounts for people who share a computer.
 - Sidekick results, dashboards, saved tracker lists and tuning notes on this computer are not yet kept apart by organization.
 - The last 25 runtime scans and the last 12 finished review sets are counted for the whole computer: newer ones of another organization push out older ones.
+- Attack paths and the evidence of scans stay on this computer: other members do not see them.
+- The disposition filter of **Findings** uses what the reports say, not the shared decisions.
+- If the library does not have migration 0006, the pages say that it cannot keep shared decisions yet, and nothing can be decided while an organization is open.
 - **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
 - The settings of an organization are not in force yet, for example its allowed models: Threatlint shows them to every member and does not apply them.
-- Scans, reviews and models still use the keys and sign-ins of this computer, also while an organization is open. So does **Connect source**, but not with saved connections: neither yours nor the organization's can be used there, so enter a token for the session.
+- Scanners and models still use the keys and sign-ins of this computer, also while an organization is open. Repositories do not: a review set reads them with the organization's connections only, and fails for a repository that none of them covers. The organization's saved connections for DefectDojo, SonarQube, Semgrep, ServiceNow and model providers are not used yet.
 - **History** is on the card of a connection, so the page does not show the history of one that was removed.
 - If the library does not have migration 0005, **Integrations** says so while an organization is open, and shows no connections.
-- **Findings** shows no tickets of an organization yet. **Issue management**, the ticket forms and **Triage tickets** (Jira, Azure Boards and GitHub Issues) say so: neither the organization's trackers nor your own can be used there.
+- **Findings** shows no tickets of an organization yet. **Issue management** and the ticket forms say so: neither the organization's trackers nor your own can be used there.
+- A source that is connected stays connected for up to 30 seconds after an administrator changes, turns off or removes its connection.
 - Two people or organizations on one computer that review the same DefectDojo or SonarQube finding at the same time each get their own review of it, one after the other.
 - Reports of an organization you created and then deleted keep counting toward your own limits. Only the library owner can make room for them.
 - Two Workbenches that use the same storage folder at the same time each remember the open organization. The one that saves last wins.
@@ -244,7 +293,7 @@ Choose **Sign out** at the top right or in **Settings → General → Team libra
 
 ## Limits
 
-- **Programs running as you can use the sign-in.** The Workbench's local server accepts requests from this computer only, and only with the secret made at each launch: the desktop app gives it only to its own window, and `npm start` to the tabs opened from its launch link and to the `launch-secret` file in its data folder, which only you can read (on Windows, for a data folder outside your user profile or reached by a link, the file is in [a folder of your profile](workbench.md#a-data-folder-outside-your-windows-profile)). A program running under your account can still read that file, or the saved sign-in, and so read or publish to the library as you while you are signed in. Sign out on a shared computer.
+- **Programs running as you can use the sign-in.** The Workbench's local server accepts requests from this computer only, and only with the secret made at each launch: the desktop app gives it only to its own window, and `npm start` to the tabs opened from its launch link and to the `launch-secret` file in its data folder, which only you can read (on Windows, for a data folder outside your user profile or reached by a link, the file is in [a folder of your profile](workbench.md#a-data-folder-outside-your-windows-profile)). Both also keep an `mcp-secret` file in the same place while they run, which lets an AI tool connected through stdio use [Threatlint's MCP tools](mcp.md#with-the-threatlint-app-running) and nothing else. A program running under your account can still read these files, or the saved sign-in, and so read or publish to the library as you while you are signed in. Sign out on a shared computer.
 - **A sign-in lasts until you sign out.** Supabase refresh tokens do not expire on their own. Threatlint Desktop stores yours with the operating system's protected storage where it is available and unlocked, and otherwise in a file readable only by you (`shared-library.json` in the app's data folder), encrypted with the `secrets.key` beside it (see [Secrets at rest](workbench.md#secrets-at-rest)). The library owner can cut access at once by removing your membership.
 - **Deleted reports can remain in backups.** Deleting removes a report from the library, but copies may stay in the Supabase project's backups for as long as the project keeps them.
 - **Everything shared goes to the named project.** Settings, the sign-in banner, the login page and the welcome dialog name the Supabase project your reports are stored in, and Settings and the banner say that deleted reports may remain in its backups. Check it before you sign in.

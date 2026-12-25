@@ -468,7 +468,7 @@ function createScannerBatch({
     // Only now does a search say how many findings there are; plan() budgeted explicit references alone.
     if (filter.length && !signal.aborted)
       execution = budgeted(execution, all.length, true, spec.label);
-    scm = await scmCredentials();
+    scm = await scmCredentials({ work: organization });
     send({ type: 'scanner_batch_start', tool: toolId, references: all, execution });
     const key = reference => scannerClaimKey(toolId, url, reference);
     const stopped = stoppedBy(signal);
@@ -527,7 +527,7 @@ function createScannerBatch({
         `Posting to ${spec.label} needs confirmation: send {"confirm": true} after the user confirms`,
       );
     const [reference] = scanners.parseReferences(spec.id, body.reference);
-    work.start();
+    const organization = work.start();
     const located =
       typeof body.reportId === 'string' ? work.reports(reports).find(body.reportId) : null;
     if (!located) throw new HttpError('Report not found', 404);
@@ -575,7 +575,7 @@ function createScannerBatch({
         ) {
           work = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-tuning-'));
           const repo = path.join(work, 'repo');
-          const scm = await scmCredentials();
+          const scm = await scmCredentials({ work: organization });
           const checkout = await cli(['dojo', 'checkout', reference, '--dir', repo], {
             env: scm.env,
           });

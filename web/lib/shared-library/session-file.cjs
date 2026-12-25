@@ -7,11 +7,13 @@
  * agents (through library-model.cjs), which read THREATLINT_DATA_DIR once, and desktop/main.cjs sets
  * that only when it starts the Workbench.
  */
-const fs = require('node:fs');
 const path = require('node:path');
 const { writeFileAtomic } = require('../atomic-file.cjs');
+const { NOT_REGULAR, readRegularFile } = require('../regular-file.cjs');
 
 const FILE = 'shared-library.json';
+/** The codes with which a file says that there is none to read: missing, or not a regular file. */
+const NONE = new Set(['ENOENT', 'ENOTDIR', NOT_REGULAR]);
 
 /**
  * The file's content when it is a regular file that holds a saved sign-in, else null. A missing or
@@ -29,15 +31,13 @@ function storedSignIn(file) {
  * or not a regular file: a link). Throws when the file cannot be looked at or read.
  */
 function storedFile(file) {
-  let stats;
+  let text;
   try {
-    stats = fs.lstatSync(file);
+    text = readRegularFile(file);
   } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
+    if (NONE.has(error?.code)) return null;
     throw error;
   }
-  if (!stats.isFile()) return null;
-  const text = fs.readFileSync(file, 'utf8');
   let value;
   try {
     value = JSON.parse(text);

@@ -6,6 +6,8 @@
   const state = {
     sources: [],
     unavailable: [],
+    // The keys of the sources that the person unticked: a list drawn again ticks only the others.
+    unticked: new Set(),
     chosen: new Map(),
     search: '',
     scanId: null,
@@ -65,6 +67,8 @@
     [
       ...document.querySelectorAll('#twoshell-sources input[type=checkbox]:checked:not(:disabled)'),
     ].map(input => input.value);
+  const setTicked = (source, ticked) =>
+    ticked ? state.unticked.delete(source.key) : state.unticked.add(source.key);
   const running = () => jobPoller.active;
 
   function controls() {
@@ -162,8 +166,9 @@
         const input = node('input');
         input.type = 'checkbox';
         input.value = source.id;
-        input.checked = true;
+        input.checked = !state.unticked.has(source.key);
         input.addEventListener('change', () => {
+          setTicked(source, input.checked);
           renderPickerSources();
           controls();
         });
@@ -216,14 +221,17 @@
       }
       const all = await request('/api/scm/connections');
       const scm = Object.keys(PROVIDER_NAMES);
-      const names = new Map(
-        saved.filter(item => item.connected !== false).map(item => [item.id, item.label]),
+      const live = new Map(
+        saved.filter(item => item.connected !== false).map(item => [item.id, item]),
       );
       state.sources = (Array.isArray(all) ? all : [])
         .filter(item => item.connected !== false && scm.includes(item.provider))
-        .map(item =>
-          names.has(item.id) ? { ...item, label: names.get(item.id) || item.label } : item,
-        );
+        .map(item => ({
+          ...item,
+          label: live.get(item.id)?.label || item.label,
+          // A saved source gets another id each time it is connected.
+          key: live.get(item.id)?.savedConnectionId || item.id,
+        }));
       state.unavailable = saved.filter(
         item => item.connected === false && scm.includes(item.provider),
       );
@@ -570,6 +578,7 @@
     $('twoshell-all-sources').addEventListener('change', event => {
       for (const input of document.querySelectorAll('#twoshell-sources input[type=checkbox]'))
         input.checked = event.target.checked;
+      for (const source of state.sources) setTicked(source, event.target.checked);
       renderPickerSources();
       controls();
     });
@@ -618,9 +627,10 @@
         void resume();
       }
     });
-    // The desktop asked no source while nobody was signed in (shared-library.js).
+    // The desktop asked no source while nobody was signed in (shared-library.js), and an organization's
+    // sources were disconnected at the sign-out.
     document.addEventListener('threatlint:signed-in', () => {
-      if (!$('view-twoshell').hidden && !state.loaded) void loadSources();
+      if (!$('view-twoshell').hidden) void loadSources();
     });
     if (location.hash === '#twoshell') {
       void loadSources();

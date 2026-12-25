@@ -4,6 +4,7 @@
   "checked": [
     "the set of event names equals the names dispatched and heard in web/public",
     "dispatchers and listeners: the exact, sorted file lists",
+    "awaitsListener: names what will hear an event that nothing hears yet; it goes once something does",
     "detail: null, the top-level keys sent at every dispatch site, or $passThrough for an object passed whole",
     "bubbles",
     "relays: helpers that dispatch their first argument as the name",
@@ -186,6 +187,17 @@
         "ui-shell-pages-invariants.test.cjs"
       ]
     },
+    "threatlint:decisions": {
+      "kind": "notice",
+      "summary": "The shared triage decisions of the open organization changed, or whether they can be read. The pages that show a finding draw them again.",
+      "dispatchers": ["organization-decisions.js"],
+      "listeners": ["finding-intelligence.js", "workbench-reports.js"],
+      "detail": {
+        "reports": "The ids of the reports whose decisions changed; null when what the pages say about all of them may have."
+      },
+      "bubbles": false,
+      "pinnedBy": ["organization-decisions-ui.test.cjs"]
+    },
     "threatlint:design-inputs": {
       "kind": "notice",
       "summary": "The design inputs changed (an upload started, finished or was removed). The shell re-evaluates its run controls and republishes context.",
@@ -253,6 +265,18 @@
       "bubbles": false,
       "note": "The dispatch side is not pinned.",
       "pinnedBy": ["finding-intelligence-ui.test.cjs"]
+    },
+    "threatlint:member-removed": {
+      "kind": "notice",
+      "summary": "An administrator removed someone from the open organization of the team library on Settings > Roles & access. Also sent when the removal was made and only the list could not be read again. Not sent by the web app, whose members have no GitHub account number.",
+      "dispatchers": ["management-members.js"],
+      "listeners": ["management.js"],
+      "detail": {
+        "member": "Who was removed: { githubId, login }. githubId is null for someone who had not accepted yet.",
+        "organization": "The organization's id."
+      },
+      "bubbles": false,
+      "pinnedBy": ["organization-members-ui.test.cjs"]
     },
     "threatlint:navigate": {
       "kind": "command",
@@ -637,9 +661,11 @@
     },
     "threatlint:signed-in": {
       "kind": "notice",
-      "summary": "On the desktop, the person whose sign-in ended while the app was open has signed in again, and the page goes on as it was. workbench-reports.js reads its lists again, and the source pickers list the accounts that were not asked while nobody was signed in.",
+      "summary": "On the desktop, the person whose sign-in ended while the app was open has signed in again, and the page goes on as it was. workbench-reports.js reads its lists again, organization-decisions.js the shared decisions and management.js the members, when they show. The source pages list their accounts again: none was asked while nobody was signed in, and those of an organization were disconnected at the sign-out.",
       "dispatchers": ["shared-library.js"],
       "listeners": [
+        "management.js",
+        "organization-decisions.js",
         "review-source.js",
         "sources-page.js",
         "two-shell.js",
@@ -751,6 +777,7 @@
         "finding-intelligence.js",
         "insights.js",
         "management.js",
+        "organization-decisions.js",
         "scan-import.js",
         "scanners.js",
         "security-platform.js",

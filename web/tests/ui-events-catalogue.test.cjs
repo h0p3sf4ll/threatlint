@@ -391,6 +391,21 @@ describe('Feature: the catalogue check names the entry and the file to edit', ()
     assert.match(problems[0], /"listeners" is \["b\.js"\].*set "listeners" to \["b\.js","c\.js"\]/);
   });
 
+  it('Scenario: Given an entry that awaits its listener, when checked, then nothing is wrong until something hears the event', () => {
+    const f = fixture();
+    const heard = f.scans;
+    f.catalogue.events['threatlint:x'].awaitsListener = 'What comes next.';
+    assert.deepEqual(check(f), [
+      'threatlint:x is heard now: remove "awaitsListener" from its entry',
+    ]);
+    f.catalogue.events['threatlint:x'].listeners = [];
+    f.scans = heard.map(scan => ({
+      ...scan,
+      sites: scan.sites.filter(site => site.role === 'dispatch'),
+    }));
+    assert.deepEqual(check(f), []);
+  });
+
   it(
     'Scenario: Given an entry that nothing dispatches or hears, when checked, then a ' +
       'problem says so',

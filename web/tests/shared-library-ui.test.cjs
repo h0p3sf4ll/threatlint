@@ -2919,26 +2919,34 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
       assert.equal(p.document.activeElement, p.node('github-sign-in-cancel'));
     });
 
-    it('Scenario: Given an error in a project never welcomed, when Continue without signing in is chosen, then the welcome is answered and the dialog closes', async () => {
-      const p = await page({
-        first: github({ welcome: true }),
-        table: {
-          'POST /api/shared-library/sign-in': response(
-            { error: OFF, code: 'github_off' },
-            { status: 409 },
-          ),
-          'POST /api/shared-library/welcome': response(github()),
-        },
+    for (const [what, first, start] of [
+      ['in a project never welcomed', { welcome: true }, 'welcome-sign-in'],
+      [
+        'after the library ended a sign-in with an organization open',
+        { organizationEnded: true },
+        'web-signin',
+      ],
+    ])
+      it(`Scenario: Given an error ${what}, when Continue without signing in is chosen, then the choice is saved and the dialog closes`, async () => {
+        const p = await page({
+          first: github(first),
+          table: {
+            'POST /api/shared-library/sign-in': response(
+              { error: OFF, code: 'github_off' },
+              { status: 409 },
+            ),
+            'POST /api/shared-library/welcome': response(github()),
+          },
+        });
+        await p.click(start);
+        await p.click('github-sign-in-continue');
+        assert.deepEqual(p.asked(), [
+          'POST /api/shared-library/sign-in',
+          'POST /api/shared-library/welcome',
+        ]);
+        assert.equal(open(p, 'github-sign-in-dialog'), false);
+        assert.equal(open(p, 'welcome-dialog'), false);
       });
-      await p.click('welcome-sign-in');
-      await p.click('github-sign-in-continue');
-      assert.deepEqual(p.asked(), [
-        'POST /api/shared-library/sign-in',
-        'POST /api/shared-library/welcome',
-      ]);
-      assert.equal(open(p, 'github-sign-in-dialog'), false);
-      assert.equal(open(p, 'welcome-dialog'), false);
-    });
 
     it('Scenario: Given an error in a project already welcomed, when Continue without signing in is chosen, then the dialog only closes', async () => {
       const p = await page({

@@ -372,6 +372,8 @@ async function startWorkbench(secretBox, storeDir, adoptedFrom = null) {
     workbench.server.once('error', reject);
     workbench.server.listen(0, '127.0.0.1', resolve);
   });
+  // An AI tool connected through stdio works in this app, in the organization that is open.
+  workbench.enableStdioMcp();
   // The start's sealing pass (seal-at-start.cjs), after listen; the CLI part runs in the background.
   void require('../lib/seal-at-start.cjs').sealSecretsAtStart().cli;
   origin = `http://127.0.0.1:${workbench.server.address().port}`;

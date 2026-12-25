@@ -77,6 +77,7 @@
     // The change number that the organization's numbers shown here were counted at, null while there
     // are none, and when they were confirmed last.
     shownChange: null,
+    shownDecisions: null,
     confirmedAt: null,
     checkedAt: 0,
     // Whether the sources to choose from have been read.
@@ -878,13 +879,20 @@
   }
   function renderAsOf(completeAt) {
     const node = $('metrics-as-of');
-    node.hidden = !completeAt;
-    node.textContent = completeAt
-      ? `These numbers of ${organization().name} were complete ${dateLabel(completeAt)}. Newer ones cannot be read right now; the page tries again every minute.`
-      : '';
+    const { name } = organization() ?? {};
+    const notes = [
+      completeAt &&
+        `These numbers of ${name} were complete ${dateLabel(completeAt)}. Newer ones cannot be read right now; the page tries again every minute.`,
+      state.decisionsUnread &&
+        `The decisions of ${name} could not be read, so these numbers show the findings as they were reported. The page tries again every minute.`,
+    ].filter(Boolean);
+    node.hidden = !notes.length;
+    node.textContent = notes.join(' ');
   }
   function forgetShown() {
     state.shownChange = null;
+    state.shownDecisions = null;
+    state.decisionsUnread = false;
     renderAsOf(null);
   }
   /** Notes what the widgets that are shown now were counted at. */
@@ -894,11 +902,15 @@
       .filter(Boolean)
       .sort((a, b) => a - b);
     state.shownChange = Math.min(...answers.map(answer => answer.change));
+    // A library that has no shared decisions yet answers none, and has no number to follow.
+    const decisions = answers.map(answer => answer.decisions ?? null);
+    state.shownDecisions = decisions.includes(null) ? null : Math.min(...decisions);
+    state.decisionsUnread = answers.some(answer => answer.decisionsUnread);
     state.confirmedAt = oldest ?? Date.now();
     renderAsOf(oldest);
   }
   /**
-   * Whether a colleague has changed the library since: the numbers are read again only then, or when
+   * Whether a colleague has changed the library or decided a finding since: the numbers are read again only then, or when
    * there are none. Asking changes nothing at the project.
    */
   async function checkOrganization() {
@@ -909,7 +921,10 @@
     if (!state.sourcesListed) await loadConnections();
     try {
       const { changes } = await api('/api/organization/changes');
-      if (state.shownChange !== changes.library) {
+      const isDecided =
+        state.decisionsUnread ||
+        (state.shownDecisions !== null && state.shownDecisions !== changes.decisions);
+      if (state.shownChange !== changes.library || isDecided) {
         await renderDashboard({ quietly: state.shownChange !== null });
         return;
       }

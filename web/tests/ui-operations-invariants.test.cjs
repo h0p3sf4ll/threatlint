@@ -595,30 +595,33 @@ describe('Feature: saved Settings sources are activated on every listing', () =>
   );
 
   it(
-    'Scenario: Given the connections of the open organization, when they are listed, then none is ' +
-      'activated, and each says that Threatlint cannot use it yet, without a Reconnect that cannot help',
+    'Scenario: Given the connections of the open organization, when they are listed, then each with a ' +
+      'token is activated, one without is left out, and with none connected the status says what to do',
     async () => {
-      const acme = response({ connections: SAVED, organization: { name: 'Acme' } });
+      const [first, second] = SAVED;
+      const connections = [
+        { ...first, secrets: [{ label: 'Token' }] },
+        { ...second, secrets: [] },
+      ];
+      const acme = response({ connections, organization: { name: 'Acme' } });
       const page = operationsPage({
         sourcesVisible: true,
         profile: { organization: { id: 'org_acme', name: 'Acme' } },
-        route: router([[table[0][0], acme], ...table.slice(1)]),
+        route: router([
+          [table[0][0], acme],
+          ['/activate', response({ error: 'synthetic' }, { status: 502 })],
+          ['/api/scm/connections', response([])],
+        ]),
       });
       await settle(10);
-      assert.deepEqual(activations(page), []);
+      assert.deepEqual(activations(page), [[first.id, 'POST', {}]]);
       const rows = page.node('scm-connections').children;
-      assert.deepEqual(
-        rows.map(row => row.querySelector('small').textContent),
-        Array(2).fill(
-          'Saved in Settings · not connected — Threatlint cannot use the connections of Acme ' +
-            'yet. To connect for this session, enter a token.',
-        ),
-      );
-      assert.ok(rows.every(row => !row.querySelector('button')));
+      assert.equal(rows.length, 1);
+      assert.ok(rows[0].querySelector('button'), 'Reconnect');
       const status = page.node('scm-status');
       assert.equal(
         status.textContent,
-        'Threatlint cannot use the connections of Acme yet. To connect for this session, enter a token.',
+        'No source of Acme is connected. An administrator can add one or check its token in Settings → Integrations. To connect for this session, enter a token.',
       );
       assert.equal(status.classList.contains('error'), false);
     },

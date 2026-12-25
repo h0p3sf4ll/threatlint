@@ -282,7 +282,10 @@ describe('Feature: every item shows only in the scope it was made for', () => {
   });
 });
 
-/** Every kind of work is refused with code and message over HTTP, the socket and MCP. */
+/**
+ * Every kind of work is refused with code and message over HTTP and the socket. MCP too while nobody
+ * is signed in: with a role, its tools are refused one by one (permission-routes.test.cjs).
+ */
 async function refusesWork({ harness }, { sessionId, ...named }, code, message) {
   for (const [method, route, body] of [
     ['POST', '/api/session/local', { repoPath: harness.root }],
@@ -292,7 +295,7 @@ async function refusesWork({ harness }, { sessionId, ...named }, code, message) 
     ['POST', '/api/detect-xshell/scans', { connections: [] }],
     ['POST', '/api/issue-trackers/jira/triage', { references: 'SEC-7' }],
     ['POST', '/api/sidekick/jobs', { kind: 'find', names: 'app' }],
-    ['POST', '/api/mcp', {}],
+    ...(code === 'sign_in_required' ? [['POST', '/api/mcp', {}]] : []),
     ['POST', '/api/management/findings/x/issue', {}],
     ['POST', '/api/management/connections', {}],
     ['POST', '/api/servicenow/settings', {}],
@@ -492,6 +495,32 @@ describe('Feature: the desktop starts nothing while nobody is signed in', () => 
     assert.notEqual(preferences.status, 403);
     await c.signIn(OCTOCAT);
     await c.harness.createWorkspace('own');
+  });
+
+  it('Scenario: Given a saved Azure DevOps token, when the Sidekick page loads signed out, then it gets the names, and the token is not handed to the CLI', async t => {
+    const handed = [];
+    const c = await computer(t, {
+      requireSignIn: true,
+      sourceManagers: { list: () => [], connect: async () => ({ id: 's-1' }), disconnect() {} },
+      integrations: {
+        fetchImpl: async () => Response.json({}),
+        sidekickCli: async (_args, _input, _onLine, { env }) => {
+          handed.push(env);
+          return { code: 0, json: { organizations: [], default: '' } };
+        },
+      },
+    });
+    await c.signIn(OCTOCAT);
+    const saved = await c.harness.api('/api/management/connections/connect', {
+      ...{ provider: 'azure-devops', kind: 'scm', name: 'Azure', organization: 'contoso' },
+      ...{ signIn: 'pat', token: 'fixture-pat' },
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    await c.signOut();
+    const { status, body } = await c.harness.api('/api/sidekick/orgs');
+    assert.deepEqual([status, body], [200, { organizations: ['contoso'], default: 'contoso' }]);
+    assert.equal(handed.length, 1);
+    assert.doesNotMatch(JSON.stringify(handed), /fixture-pat/);
   });
 
   it('Scenario: Given a review that runs, when its person signs out, then it goes on and can be stopped, and nothing new starts until they sign in again', async t => {

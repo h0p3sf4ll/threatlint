@@ -2,8 +2,9 @@
 
 /**
  * Feature: the facts of an organization (lib/organization-data), over a hand-made project that
- * answers threatlint_organization_state, _metric_reports and _metric_facts, and over the desktop's
- * own way to them (lib/shared-library/organization-reads.cjs) with the project in memory.
+ * answers threatlint_organization_state, _metric_reports and _metric_facts, and the functions of the
+ * triage decisions, and over the desktop's own way to them
+ * (lib/shared-library/organization-reads.cjs) with the project in memory.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -31,7 +32,17 @@ const offline = () => Object.assign(new Error('fetch failed'), { kind: 'unavaila
 function project({ pageSize = 2, factsLimit = 5 } = {}) {
   const reports = new Map();
   const calls = [];
-  const here = { reports, calls, change: 0, fail: null, during: async () => {} };
+  /** The decisions in order: { id, report, position, disposition, reason, by }. */
+  const decided = [];
+  const here = { reports, decided, calls, change: 0, fail: null, during: async () => {} };
+  here.decide = (report, position, disposition, more = {}) =>
+    decided.push({
+      ...{ id: decided.length + 1, report, position, disposition, reason: 'Read the source.' },
+      ...{ by: { githubId: '2', login: 'alice' }, at: '2026-12-01T12:00:00.000Z', ...more },
+    });
+  /** The newest decision of each decided finding of report id, by position. */
+  const newestOf = id =>
+    new Map(decided.filter(({ report }) => report === id).map(each => [each.position, each]));
   here.publish = (id, version, findings = 1) => {
     reports.set(id, { version, findings });
     here.change++;
@@ -41,7 +52,48 @@ function project({ pageSize = 2, factsLimit = 5 } = {}) {
     here.change++;
   };
   const answers = {
-    organization_state: () => ({ role: 'viewer', changes: { library: here.change, members: 7 } }),
+    organization_state: () => ({
+      role: 'viewer',
+      changes: { library: here.change, members: 7, decisions: decided.length },
+    }),
+    decisions: ({ p_after: after }) => {
+      const ids = [...reports.keys()].sort().filter(id => newestOf(id).size);
+      const left = ids.filter(id => after === null || id > after);
+      const page = left.slice(0, pageSize);
+      return {
+        change: decided.length,
+        reports: page.map(id => ({
+          id,
+          version: reports.get(id).version,
+          findings: [...newestOf(id).values()].map(
+            ({ position, disposition, by, at, ...each }) => ({
+              ...{ position, decision: each.id, disposition, by, at },
+            }),
+          ),
+        })),
+        next: left.length > pageSize ? page.at(-1) : null,
+      };
+    },
+    report_decisions: ({ p_report: id }) => {
+      if (!reports.has(id)) return null;
+      const own = decided.filter(({ report }) => report === id);
+      return {
+        ...{ change: decided.length, report: id, version: reports.get(id).version },
+        findings: [...newestOf(id).keys()].map(position => ({
+          positions: [position],
+          decisions: own.filter(each => each.position === position).map(each => each.id),
+        })),
+        decisions: own,
+      };
+    },
+    record_decision: ({
+      p_findings: [{ report, position }],
+      p_decision: { disposition, reason },
+    }) => {
+      const by = { githubId: '1', login: 'octocat' };
+      here.decide(report, position, disposition, { reason, by });
+      return decided.at(-1);
+    },
     metric_reports: ({ p_after: after }) => {
       const ids = [...reports.keys()].sort().filter(id => after === null || id > after);
       const page = ids.slice(0, pageSize);
@@ -108,6 +160,8 @@ function project({ pageSize = 2, factsLimit = 5 } = {}) {
 const placeOf = (acme, reader = '1', org = 'acme') => ({ org, reader, call: acme.call });
 const titles = ({ facts }) => facts.map(fact => fact.title);
 const quietly = () => {};
+const dataOf = (acme, { isOpen = () => true, call = acme.call } = {}) =>
+  createOrganizationData({ log: quietly }).of({ ...placeOf(acme), name: 'Acme', isOpen, call });
 
 describe('Feature: the facts of an organization are complete, or none', () => {
   it('Scenario: Given more reports than one page and more findings than one answer, when they are read, then every fact is there once', async () => {
@@ -377,17 +431,9 @@ describe('Feature: what was read is kept in memory, for whoever may read it', ()
 });
 
 describe('Feature: what an organization’s data answers to a page', () => {
-  const dataOf = (acme, { isOpen = () => true, call = acme.call } = {}) =>
-    createOrganizationData({ log: quietly }).of({
-      ...placeOf(acme),
-      name: 'Acme',
-      isOpen,
-      call,
-    });
-
   it('Scenario: Given the change numbers, when a page asks, then it gets them all', async () => {
     const acme = project();
-    assert.deepEqual(await dataOf(acme).changes(), { library: 0, members: 7 });
+    assert.deepEqual(await dataOf(acme).changes(), { library: 0, members: 7, decisions: 0 });
   });
 
   it('Scenario: Given nothing complete and no connection, when the numbers are asked for, then the answer says that they need one', async () => {
@@ -450,6 +496,260 @@ describe('Feature: what an organization’s data answers to a page', () => {
     });
     acme.fail = gone;
     await assert.rejects(dataOf(acme).metricFacts(), gone);
+  });
+});
+
+describe('Feature: the decisions of an organization are its newest, or its last known', () => {
+  const decisionsOf = (acme, more) => dataOf(acme, more).decisions;
+  /** Acme with three reports, one decision in each and a second one in a. */
+  function decidedAcme() {
+    const acme = project();
+    for (const id of ['a', 'b', 'c']) acme.publish(id, 'v1', 2);
+    for (const id of ['a', 'b', 'c']) acme.decide(id, 1, 'TRUE POSITIVE');
+    acme.decide('a', 1, 'REMEDIATED');
+    return acme;
+  }
+  const newest = ({ reports }) =>
+    [...reports].map(([id, { findings }]) => [id, findings.get(1)?.disposition]);
+  const CHOSEN = {
+    findings: [{ report: 'a', version: 'v1', position: 1, from: 4 }],
+    decision: { disposition: 'TRUE POSITIVE', reason: 'Still there.' },
+  };
+
+  it('Scenario: Given more decided reports than one page, when they are read again and again, then the newest of each finding is there, and nothing is read while nothing changed', async () => {
+    const acme = decidedAcme();
+    const decisions = decisionsOf(acme);
+    const read = await decisions.latest();
+    assert.deepEqual(newest(read), [
+      ['a', 'REMEDIATED'],
+      ['b', 'TRUE POSITIVE'],
+      ['c', 'TRUE POSITIVE'],
+    ]);
+    assert.deepEqual([read.available, read.change, read.current], [true, 4, true]);
+    assert.equal(acme.count('decisions'), 2);
+    await decisions.load(['a', 'nowhere']);
+    await decisions.latest();
+    await decisions.load(['a']);
+    assert.deepEqual(
+      decisions.history('a').decisions.map(({ id }) => id),
+      [1, 4],
+    );
+    assert.deepEqual([acme.count('decisions'), acme.count('report_decisions')], [2, 1]);
+    // Another report's decision keeps the history of a; one of a does not.
+    for (const [report, isKept] of [
+      ['b', true],
+      ['a', false],
+    ]) {
+      acme.decide(report, 0, 'TRUE POSITIVE');
+      await decisions.latest();
+      assert.equal(decisions.history('a') !== null, isKept, report);
+    }
+  });
+
+  it('Scenario: Given a colleague decides between two pages, when the number differs, then the reading starts again', async () => {
+    const acme = decidedAcme();
+    let isDecided = false;
+    acme.during = async name => {
+      if (name !== 'decisions' || isDecided) return;
+      isDecided = true;
+      acme.decide('a', 1, 'TRUE POSITIVE');
+    };
+    const read = await decisionsOf(acme).latest();
+    assert.deepEqual([read.change, newest(read)[0]], [5, ['a', 'TRUE POSITIVE']]);
+  });
+
+  it('Scenario: Given a reading that runs, when this person records a decision meanwhile, then what is read after it has that decision, and other requests share one reading', async () => {
+    const acme = decidedAcme();
+    const decisions = decisionsOf(acme);
+    let release;
+    const gate = new Promise(resolve => {
+      release = resolve;
+    });
+    acme.during = async name => {
+      // The last page: an earlier one would see the new number on the next.
+      if (name === 'decisions' && acme.count('decisions') === 2) await gate;
+    };
+    const older = decisions.latest();
+    await until(() => acme.count('decisions') === 2, 'the older reading');
+    await decisions.record(CHOSEN);
+    const [one, other] = [decisions.latest(), decisions.latest()];
+    assert.equal(acme.count('decisions'), 2, 'it waits for the older one');
+    release();
+    assert.equal((await older).change, 4);
+    assert.equal(await one, await other);
+    assert.deepEqual([(await one).change, newest(await one)[0]], [5, ['a', 'TRUE POSITIVE']]);
+    await decisions.load(['a']);
+    assert.equal(decisions.history('a').decisions.at(-1).id, 5);
+  });
+
+  it('Scenario: Given a project with the first form of 0006, when a history is read, then the page is told that it cannot be read, and none is kept', async () => {
+    const acme = decidedAcme();
+    const decisions = decisionsOf(acme);
+    await decisions.latest();
+    acme.during = async (name, _args, answer) => {
+      if (name !== 'report_decisions') return;
+      for (const row of answer.findings) {
+        [row.position] = row.positions;
+        delete row.positions;
+      }
+    };
+    await assert.rejects(decisions.load(['a']), { code: 'needs_connection' });
+    assert.equal(decisions.history('a'), null);
+  });
+
+  it('Scenario: Given a history that is being read, when a newer decision becomes known meanwhile, then the older history is not kept', async () => {
+    const acme = decidedAcme();
+    const decisions = decisionsOf(acme);
+    await decisions.latest();
+    acme.during = async (name, _args, answer) => {
+      if (name !== 'report_decisions' || answer.decisions.length > 2) return;
+      acme.decide('a', 1, 'FALSE POSITIVE');
+      await decisions.latest();
+    };
+    await decisions.load(['a']);
+    assert.deepEqual(
+      decisions.history('a').decisions.map(({ id }) => id),
+      [1, 4, 5],
+    );
+  });
+
+  it('Scenario: Given no connection, when they are asked for, then the last known ones say that they are, another reader has none, and a person who lost the access neither', async () => {
+    const acme = decidedAcme();
+    const data = createOrganizationData({ log: quietly });
+    const as = reader =>
+      data.of({ ...placeOf(acme, reader), name: 'Acme', isOpen: () => true }).decisions;
+    await as('1').latest();
+    acme.fail = offline();
+    const kept = await as('1').latest();
+    assert.deepEqual([kept.current, newest(kept)[0]], [false, ['a', 'REMEDIATED']]);
+    await assert.rejects(as('2').latest(), {
+      status: 503,
+      code: 'needs_connection',
+      message:
+        'Needs a connection: Acme cannot be reached, so its decisions cannot be shown. Try again when you are back online.',
+    });
+    acme.fail = refusal('not_member');
+    await assert.rejects(as('1').latest());
+    assert.equal(as('1').known(), null);
+  });
+
+  it('Scenario: Given a project without decisions, when they are read and one is recorded, then there are none, and recording says who has to update it', async () => {
+    const acme = decidedAcme();
+    for (const code of ['PGRST202', '42883']) {
+      acme.during = async name => {
+        if (/decision/.test(name)) throw Object.assign(new Error('no function'), { code });
+      };
+      const decisions = decisionsOf(acme);
+      const read = await decisions.latest();
+      assert.deepEqual([read.available, read.reports.size, read.change], [false, 0, null]);
+      await assert.rejects(decisions.record(CHOSEN), {
+        status: 409,
+        code: 'library_outdated',
+        message:
+          'The library of Acme cannot keep shared decisions yet. The library owner has to update it.',
+      });
+    }
+  });
+
+  it('Scenario: Given a refusal of the project, when a decision is recorded, then the page is told in plain words that nothing was', async () => {
+    const acme = decidedAcme();
+    for (const [code, text, status, told, message] of [
+      [
+        ...['conflict', '@alice decided this after you opened it', 409, 'changed_meanwhile'],
+        /^@alice decided this after you opened it\. Nothing was recorded\./,
+      ],
+      [
+        ...['conflict', 'another member decided this after you opened it', 409],
+        ...['changed_meanwhile', /^Another member decided this/],
+      ],
+      [
+        ...['conflict', 'this report was published again after you opened it', 409],
+        ...['changed_meanwhile', /^This report was published again after you opened it\./],
+      ],
+      ['not_found', 'this report is no longer there', 404, 'not_found', /no longer in the library/],
+      ['forbidden', 'a viewer', 403, 'role_forbidden', /^Only administrators and analysts of Acme/],
+      ['suspended', 'suspended', 409, 'suspended', /^Acme is suspended by the library owner/],
+      ...[
+        [
+          'this organization recorded 5000 decisions in the last day; try again tomorrow',
+          /^Acme has recorded the most decisions that its library takes in a day\. Nothing was recorded\. Try again tomorrow, or ask /,
+        ],
+        [
+          'you recorded 1667 decisions in the last day, the most that one person may; try again tomorrow',
+          /^You have recorded the most decisions that one person may in a day\. .* Try again tomorrow, or ask /,
+        ],
+        [
+          'the decisions about this report reached 48 MiB, the most they may take',
+          /^Acme has .* its library takes about this report\. Nothing was recorded\. Ask the library owner /,
+        ],
+        [
+          'your decisions reached 100 MiB, the most that those of one person may take',
+          /^You have recorded the most decisions that one person may\. Nothing was recorded\. Ask the library owner /,
+        ],
+      ].map(([text, message]) => ['limit', text, 409, 'limit', message]),
+      ['invalid', 'a claim', 400, 'invalid', /did not accept this decision/],
+    ]) {
+      acme.fail = Object.assign(new Error(text), { kind: 'refused', code });
+      await assert.rejects(decisionsOf(acme).record(CHOSEN), { status, code: told, message });
+    }
+  });
+
+  it('Scenario: Given an answer that is lost, when a decision was recorded or was not, then the page is told which, or that nobody knows', async () => {
+    for (const [arrives, readable] of [
+      [true, true],
+      [false, true],
+      [true, false],
+    ]) {
+      const acme = decidedAcme();
+      acme.during = async name => {
+        if (name === 'record_decision') {
+          if (!arrives) acme.decided.pop();
+          throw offline();
+        }
+        if (name === 'report_decisions' && !readable) throw offline();
+      };
+      const recording = decisionsOf(acme).record(CHOSEN);
+      if (arrives && readable) assert.equal((await recording).id, 5);
+      else await assert.rejects(recording, { status: 503, code: 'not_confirmed' });
+    }
+  });
+
+  it('Scenario: Given decisions, when Metrics counts, then a finding has its newest one, a finding of another version its own, and the answer says which number that was', async () => {
+    const acme = decidedAcme();
+    const data = dataOf(acme);
+    const states = ({ facts }) => facts.map(({ disposition }) => disposition);
+    const read = await data.metricFacts();
+    assert.deepEqual(
+      [read.decisions, states(read)],
+      [4, ['OPEN', 'REMEDIATED', 'OPEN', 'TRUE POSITIVE', 'OPEN', 'TRUE POSITIVE']],
+    );
+    acme.decide('b', 0, 'FALSE POSITIVE');
+    const later = await data.metricFacts();
+    assert.deepEqual([later.change, later.decisions, states(later)[2]], [3, 5, 'FALSE POSITIVE']);
+    assert.equal(acme.count('metric_facts'), 2, 'a decision changes no report');
+    // The library cannot be read any more, and the decisions are of a newer version.
+    acme.publish('b', 'v2', 2);
+    acme.during = async name => {
+      if (name === 'metric_reports') throw offline();
+    };
+    const old = await data.metricFacts();
+    assert.deepEqual([old.current, states(old)[2]], [false, 'OPEN']);
+  });
+
+  it('Scenario: Given decisions that cannot be read, when Metrics counts, then it counts without them and says so, but not for a person who lost the access', async () => {
+    const acme = decidedAcme();
+    const failing = error => async name => {
+      if (name === 'decisions') throw error;
+    };
+    acme.during = failing(offline());
+    const read = await dataOf(acme).metricFacts();
+    assert.deepEqual(
+      [read.decisions, read.decisionsUnread, read.current, read.facts.length],
+      [null, true, true, 6],
+    );
+    assert.ok(read.facts.every(({ disposition }) => disposition === 'OPEN'));
+    acme.during = failing(refusal('not_member'));
+    await assert.rejects(dataOf(acme).metricFacts(), { status: 503 });
   });
 });
 

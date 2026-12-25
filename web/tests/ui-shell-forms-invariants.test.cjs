@@ -384,19 +384,49 @@ describe('Feature: the false-positive dialog pre-fills, searches and reports in 
         ['FR-C', `**Scanner origin**: codesonar\n${target}`],
         ['FR-M', `**Scanner origin**: mobsf\n${target}`],
       ]);
-      const f = await openFpReport(report);
+      const answers = {
+        '/api/triage/scanner-tuning?reportId=r2&findingId=FR-S': {
+          ...{ scanner: 'sonarqube', issue: 'SONAR-AYabc123', server: 'https://sonar.acme.test' },
+        },
+      };
+      const f = await openFpReport(report, { answers });
       for (const button of buttonsIn(f.node('report-findings'), 'Tune source scanner…')) {
         button.click();
         await f.flush();
       }
       assert.deepEqual(f.confirmations, [
-        'Mark the exact SonarQube issue referenced by FR-S as a false positive?',
+        'Mark SonarQube issue SONAR-AYabc123 on https://sonar.acme.test as a false positive? FR-S of this report names it.',
         'Prepare a 90-day CodeSonar false-positive exception for R-1 in src/a.js? Nothing changes in CodeSonar until you apply it there.',
         'Save a 90-day MobSF exception for R-1 in src/a.js? Future Workbench scans skip it while that file stays exactly as reviewed.',
       ]);
       assert.deepEqual(posts(f, '/api/triage/scanner-tuning'), []);
+      const confirmed = await openFpReport(report, { answers, confirm: true });
+      buttonsIn(confirmed.node('report-findings'), 'Tune source scanner…')[0].click();
+      await confirmed.flush();
+      const { issue, server } = Object.values(answers)[0];
+      assert.deepEqual(plain(posts(confirmed, '/api/triage/scanner-tuning')[0].body), {
+        ...{ reportId: 'r2', findingId: 'FR-S', confirm: true, issue, server },
+      });
     },
   );
+
+  it('Scenario: Given a working copy whose findings do not name their scanner, when it is read, then tuning is not offered and the reader says who can, and one that names an AVIT can still be closed', async () => {
+    const copy = fpReport([
+      ['FR-1', 'No origin.'],
+      ['FR-2', 'Original finding: AVIT0000001'],
+      ['FR-3', SEMGREP_BODY],
+    ]);
+    for (const [copyOf, offered] of [
+      [{ report: 'r2', version: 'v1', owner: 'Alice' }, 2],
+      [undefined, 3],
+    ]) {
+      const f = await openFpReport({ ...copy, copyOf });
+      const findings = f.node('report-findings');
+      assert.equal(buttonsIn(findings, 'Close FP & tune Semgrep…').length, offered);
+      const isSaid = /This copy does not say which scanner/.test(findings.textContent);
+      assert.equal(isSaid, Boolean(copyOf));
+    }
+  });
 
   it(
     'Scenario: Given a Trivy false positive, when tuning is confirmed and the server returns ' +
@@ -1575,18 +1605,18 @@ describe('Feature: the Workbench triages tickets from a configured issue tracker
   );
 
   it(
-    'Scenario: Given an open organization whose trackers cannot be used, when none is listed, then ' +
-      'the note gives that reason instead of the link to Settings',
+    'Scenario: Given an open organization without a tracker that has a token, when none is ' +
+      'listed, then the note says who can add one',
     async () => {
       const f = await bootShell({
         ...options({}, {}),
-        profile: { noTickets: 'No tracker of Acme can be used yet.' },
+        profile: { organization: { id: 'org_acme', name: 'Acme' } },
       });
       await f.flush();
       assert.equal(f.node('ticket-source-empty').hidden, false);
       assert.equal(
         f.node('ticket-source-empty').textContent,
-        'No tracker of Acme can be used yet.',
+        'Acme has no tracker with a token. An administrator can add one in Settings → Integrations.',
       );
     },
   );

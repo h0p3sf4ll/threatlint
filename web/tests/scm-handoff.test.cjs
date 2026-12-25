@@ -9,6 +9,7 @@ const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   scmHandoff,
+  azureOrganizations,
   handoffFor,
   handoffEnv,
   acceptHandoff,
@@ -164,6 +165,25 @@ describe('Feature: Saved rows become the hand-off', () => {
     assert.deepEqual(result.providers, ['azure-devops']);
   });
 
+  it('Scenario: Given saved rows, when the Azure DevOps organizations are named, then each usable one is, the default first, and none at all is told from no Azure DevOps one', () => {
+    const azure = (organization, more) =>
+      row(organization, 'azure-devops', { organization, ...more });
+    const github = row('g1', 'github', { organization: 'acme' });
+    assert.deepEqual(
+      azureOrganizations([
+        azure('contoso'),
+        azure('off', { enabled: false }),
+        azure('gone', { deletedAt: NOW }),
+        github,
+        azure('Contoso'),
+        azure('fabrikam', { isDefault: true }),
+      ]),
+      ['fabrikam', 'contoso'],
+    );
+    assert.deepEqual(azureOrganizations([github]), []);
+    assert.equal(azureOrganizations([azure('off', { enabled: false })]), null);
+  });
+
   it('Scenario: Given two GitHub Apps on github.com installed on different accounts, when handed over, then both go, each scoped to its account', async () => {
     const apps = ['2', '3'].map(installationId =>
       row(`app${installationId}`, 'github-app', { appId: '1', installationId, baseUrl: '' }),
@@ -230,6 +250,8 @@ describe('Feature: Saved rows become the hand-off', () => {
       error => error.status === 413 && !error.message.includes('xxxx'),
     );
     assert.deepEqual(handoffEnv([]), {});
+    // With only the hand-off to use, the CLI is told that there is nothing: it uses no sign-in of its own.
+    assert.deepEqual(handed(handoffFor([], { only: true })), []);
   });
 
   for (const [policy, env, expected] of [
@@ -361,9 +383,11 @@ describe('Feature: Only the review commands that reach a repository get the hand
       { id: 'a1', provider: 'azure-devops', organization: 'contoso', token: TOKEN },
     ]);
     const missing = [{ name: 'Azure DevOps PAT', configured: false, fix: 'threatlint ado login' }];
-    const f = fixture(t, { setup: missing, scmCredentials: async () => ado });
-    await f.run();
-    assert.equal(f.final().stage, 'done');
+    for (const scm of [ado, handoffFor([], { only: true })]) {
+      const f = fixture(t, { setup: missing, scmCredentials: async () => scm });
+      await f.run();
+      assert.equal(f.final().stage, 'done');
+    }
     const refused = fixture(t, { setup: missing });
     await assert.rejects(refused.run(), /Finish setup first: Azure DevOps PAT/);
   });

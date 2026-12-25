@@ -34,6 +34,7 @@
     <script src="/activity-log.js" defer></script>
     <script src="/poller-pager.js" defer></script>
     <script src="/platform-controls.js" defer></script>
+    <script src="/organization-decisions.js" defer></script>
     <!-- 4. The shell: its modules (workbench-*.js), then app.js, which creates them. -->
     <script src="/workbench-integration-settings.js" defer></script>
     <script src="/workbench-false-positives.js" defer></script>
@@ -49,6 +50,7 @@
     <script src="/operations.js" defer></script>
     <script src="/review-source.js" defer></script>
     <script src="/management-access.js" defer></script>
+    <script src="/management-members.js" defer></script>
     <script src="/management-organization.js" defer></script>
     <script src="/management-connections.js" defer></script>
     <script src="/management-integrations.js" defer></script>
@@ -1407,6 +1409,7 @@
               >
             </form>
             <p class="library-notice" id="findings-notice" role="status" hidden></p>
+            <p class="library-notice" id="findings-decisions-note" role="status" hidden></p>
             <p class="library-scope" id="findings-report-scope" hidden>
               <span id="findings-report-name"></span
               ><button class="text-button" id="findings-report-clear" type="button">
@@ -3907,6 +3910,21 @@
                   Connections are saved to this workspace. Secrets are never displayed.
                 </div>
                 <p class="management-scope" id="organization-note" hidden></p>
+                <section
+                  id="organization-received"
+                  aria-labelledby="organization-received-title"
+                  hidden
+                >
+                  <h3 id="organization-received-title">Tokens to replace</h3>
+                  <p class="subtle" id="organization-received-unknown" hidden></p>
+                  <p class="subtle" id="organization-received-about">
+                    The computers of these people received tokens, passwords or keys of the
+                    organization. Create a new one at the service and revoke the old one there, then
+                    save the new one here. An entry goes away when a new one is saved or the
+                    connection is removed, even if the old one still works at the service.
+                  </p>
+                  <ul id="organization-received-list"></ul>
+                </section>
                 <div id="management-connections" class="integration-groups" aria-live="polite">
                   <p class="subtle">Loading integrations…</p>
                 </div>
@@ -3986,6 +4004,8 @@
                 <div id="management-members" class="management-members" aria-live="polite"></div>
                 <p class="field-note subtle" id="management-members-note"></p>
                 <p class="form-error" id="management-access-error" role="alert"></p>
+                <!-- What the computer of a person who was just removed had received. -->
+                <div id="organization-access-received" role="status" hidden></div>
               </section>
 
               <form

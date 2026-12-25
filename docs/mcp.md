@@ -73,6 +73,86 @@ the process uses `~/.threatlint/workbench`. Keep state outside the repository be
 Avoid separate processes writing the same profile concurrently. Saved CLI integration settings
 use `THREATLINT_HOME` or `~/.threatlint`; selecting a state directory does not relocate them.
 
+### With the Threatlint app running
+
+While the desktop app or `npm start` runs for the same user, the stdio server passes every call to
+it, and the app answers as it does for [`POST /api/mcp`](#the-open-organization). Your AI tool then
+works in the app: with its workspaces and reports, in the organization that is open there, with your
+role, and with the connections and model keys of the app instead of those in the MCP client's `env`.
+The server looks again at every call, so you can open and close Threatlint while the AI tool stays
+connected.
+
+| On this computer | A call |
+| --- | --- |
+| The app runs | Goes to the app |
+| The desktop app runs, and nobody is signed in | Whatever `THREATLINT_STATE_DIR` says, is refused: "Sign in to Threatlint first." The tools are still listed |
+| The app runs with no organization open, and `THREATLINT_STATE_DIR` names another folder than the app's | Is answered from that folder, as before, also when an organization was open in another app that is closed |
+| The app runs but is too busy to answer | Is refused, with what to do. The tools are still listed |
+| An organization is open, and no app runs | Is refused: "Open Threatlint to work in Acme, or choose Work without an organization." The tools are still listed |
+| It cannot be told whether an organization is open, and no app runs | Is refused, with what to do. The tools are still listed |
+| No organization is open, and no app runs | Is answered by the stdio server itself |
+
+If the desktop app and `npm start` both run, the one with an organization open gets the calls, and
+otherwise the desktop app.
+
+A stdio server that answers calls itself is signed in as nobody. What it does is your own work, saved in
+its profile, and it does not list what an organization's work left there. It never opens the data
+folder of the desktop app: with `THREATLINT_STATE_DIR` set to that folder, calls are refused while the
+app is closed.
+
+It cannot be told whether an organization is open when the library ended your sign-in while one was,
+before the library has first said which ones you have, and when the saved sign-in cannot be read. Open
+Threatlint and sign in. If that does not help, check that you can read `shared-library.json` in each
+folder that `workbench-folders.json` lists (below), and that it is not a link: a link is not followed.
+
+A relative `repoPath` starts in the folder in which the AI tool started the stdio server, also when
+the app takes the call. A job that the stdio server started itself is not known to an app that opens
+later. It goes on, and the app shows its reports the next time it saves something or starts.
+A scan import is the exception: the app shows it while it runs, also its upload to ServiceNow. It can be
+stopped only where it was started, and nobody else can upload its report until that upload ends. If its
+process ends without finishing it, the import is shown as interrupted.
+
+`npm start` and a stdio server without `THREATLINT_STATE_DIR` use the same data folder. After the app
+has used it, the stdio server reads it again before it answers a call, so the workspaces, reports and
+findings from the app are there and stay. A server with a job of its own still under way does so when
+that job ends, and until then takes over only the workspaces, reports and findings. It then no longer
+knows the job's ID; the reports of the job are in its workspace.
+
+The app and the stdio server find each other through `THREATLINT_HOME` (`~/.threatlint` by default), so
+both need the same one. `workbench-folders.json` there lists the data folders the app has used. In its
+data folder a running app keeps `mcp-secret` and `mcp-port`, which only you can read; it removes them
+when it closes. On Windows, for a data folder outside your user profile or reached by a link, the two
+files are in [a folder of your profile](workbench.md#a-data-folder-outside-your-windows-profile). That
+secret opens `POST /api/mcp` and nothing else. If a crash leaves the two files behind, the stdio server
+notices, because it sends the secret only to a program that first proves that it has the secret and
+listens on that port. A program on another port that passes the question on to the app gets an answer
+that does not count. If another program took the port and does not answer, calls are refused as for a
+busy app until you open Threatlint again. The desktop app also leaves `mcp-sign-in` in its data folder,
+which says that the folder belongs to an app that requires a sign-in, and every app leaves `mcp-app`, a
+random name for its last launch.
+
+A listed folder counts only while it is yours, because another user of the computer could make one
+again that is gone. On Linux and macOS you must own the folder and its MCP and sign-in files, only you
+may write to those files, nobody else may read `mcp-secret`, and the folder must not be open for
+everyone to write in. Your group may write in it: somebody in the group can keep calls from reaching
+the app, by removing its files or putting old ones back, but does not get the secret or a call. An app
+whose data folder is left out gets no calls, and an organization open there does not stop the stdio
+server from answering them itself. To use that app, set the same `THREATLINT_STATE_DIR` for the stdio
+server. The stdio server's own data folder is not checked in this way, so let nobody else write in that
+one.
+
+On Windows the folder must be inside your user profile, with no link in its path. For one that is not,
+also when it is in `THREATLINT_HOME`, the stdio server uses only the two files in your profile, because
+another account may be able to change the rest. While that app runs, it gets the calls, unless the
+desktop app runs too, or another app with an organization open: those come first. The stdio server
+cannot tell whether an organization is open in that app. So with a `THREATLINT_STATE_DIR` of its own,
+the stdio server passes that app no calls, and once the app is closed, an organization that was open
+there does not stop the stdio server from answering. To use that app with `THREATLINT_STATE_DIR` set,
+set the same folder for both, written the same way.
+
+Run one app at a time on a data folder. With a second `npm start` on the same one, calls go to the
+app that started last, and when that one closes they no longer reach the first: start the first again.
+
 For provider-backed reviews, authenticate on the server host. Use an inherited
 `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, or sign in to the installed Codex/Claude Code CLI
 before selecting that provider. Pass the provider and model in the review request; opening
@@ -349,9 +429,9 @@ offsets change once then. An unknown `runId` fails with
 Already-admitted external writes and cleanup drain before the set becomes inactive.
 
 Sets started over `/api/mcp` belong to the running Workbench: they appear in its
-**Review sets** list and share its limits with sets started on the page. The stdio server is
-its own Workbench process, so its sets are not coordinated with a running desktop Workbench,
-nor with CLI or CI runs.
+**Review sets** list and share its limits with sets started on the page. So do sets started over
+stdio while the app runs. A stdio server that answers calls itself is its own Workbench
+process, so its sets are not coordinated with an app that opens later, nor with CLI or CI runs.
 
 ### Runtime request configuration
 
@@ -571,16 +651,41 @@ the contents of `launch-secret` in the `npm start` data folder (`$THREATLINT_STA
 `~/.threatlint/workbench`; on Windows, for a data folder outside your user profile or reached by a
 link, [the folder that `npm start` names](workbench.md#a-data-folder-outside-your-windows-profile)),
 which changes at every start. The desktop app's Workbench answers
-only its own window, so point a local client at `npm start` or use stdio. Hosted servers retain
-Auth0 session and profile authorization. HTTP clients need an authorized existing session
-cookie; there is no separate MCP OAuth registration flow. Viewer accounts cannot invoke it.
+only its own window and the [stdio server](#with-the-threatlint-app-running), so point a local
+client at `npm start` or use stdio. Hosted servers retain Auth0 session and profile
+authorization. HTTP clients need an authorized existing session
+cookie; there is no separate MCP OAuth registration flow. Viewer accounts cannot invoke it there.
 Use stdio when a client cannot supply existing session authentication. Workspace paths refer
 to the server host, including hosted containers.
 
 `GET` and `DELETE` return 405. HTTP transports keep no independent protocol session, so clients
-should not require an `Mcp-Session-Id`. Background jobs belong to the profile worker and can
+should not require an `Mcp-Session-Id`. The one that `initialize` answers is only a name that
+tells clients apart; send it back as MCP clients do. While an organization is open, a client that
+does not can decide a finding that is undecided, but not replace a decision: Threatlint cannot
+tell that it read it. Background jobs belong to the profile worker and can
 be polled by later requests. A fresh HTTP request does not create a new job store; stopping
 the stdio process or profile worker ends its in-memory jobs.
+
+### The open organization
+
+On your computer, a client of `POST /api/mcp`, or of the stdio server while the app runs, works in the [organization](shared-library.md#organizations)
+that is open in that Workbench, as its page does. With none open, it works with your own work.
+
+- What a tool starts belongs to the organization that was open when it started, and its report is
+  delivered there, also when you open another one before it ends.
+- Workspaces, findings, reports, scans, imports and jobs are those of the organization open now.
+  After a switch, the ID of a job of another organization is answered as not found, until you open
+  that organization again.
+- Your role there applies to each tool. A viewer's client can connect, list and read. A tool that
+  starts or changes something, or asks a source host or a model provider, is refused with the
+  sentence the Workbench shows.
+- While Threatlint cannot tell which organization is open, for example because your saved sign-in or
+  the settings of the team library cannot be read, every tool is refused. It does not fall back to
+  your own work.
+- If the library ends your sign-in while an organization is open, every tool is refused from then on,
+  also after a restart, until you sign in again. If you cannot sign in, choose **Continue without
+  signing in** in the sign-in dialog to go on with your own work. With no organization open, the
+  tools go on with your own work.
 
 Stdio messages and HTTP requests are bounded to 36 MiB; HTTP permits eight concurrent requests
 per profile, and tools permit eight active operations across transports. Tool result

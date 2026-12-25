@@ -32,6 +32,8 @@ const {
 const fromWriteBack = onFirstUse(() => require('../scan-import/write-back.cjs'));
 
 const FINDINGS_REVIEWER = 'appsec-findings-reviewer';
+const NO_ORIGIN =
+  'The library does not keep which scanner this finding came from, so it cannot be tuned from a working copy. Its owner can tune it from the original report.';
 const AVIT_TOKEN = /\bAVIT\d{7,15}\b/g;
 
 /** The AVIT a finding refers to, from its Original finding field, title, or body; exactly one is required. */
@@ -84,28 +86,57 @@ function registerTriageRoutes(
     return { report, finding, session: located.session };
   }
 
+  /** The scanner a false positive came from, in lower case; '' when nothing says it. */
+  function originOf({ report, finding }) {
+    const origin =
+      field(finding.body, 'Scanner origin') ||
+      (report.source?.tool === 'sonar' ? 'sonarqube' : report.source?.scanner) ||
+      '';
+    // The library keeps no scanner of a report, so a copy has only what the text of the finding says.
+    if (!origin && report.copyOf) throw new HttpError(NO_ORIGIN, 409);
+    return origin.toLowerCase();
+  }
+  /** The SonarQube issue that a false positive names, and the server it is changed on. */
+  function sonarIssue({ report, finding }) {
+    const issue =
+      /\bSONAR-(?:HOTSPOT-)?[A-Za-z0-9_-]{6,64}\b/.exec(
+        field(finding.body, 'Original finding'),
+      )?.[0] || (report.source?.tool === 'sonar' ? report.source.reference : null);
+    if (!issue)
+      throw new HttpError(
+        'No exact SonarQube issue reference was recorded; supply a SonarQube export with issue keys',
+        409,
+      );
+    return { issue, connection: scanners.connection('sonar') };
+  }
+
+  // What the person is asked to confirm. The finding may be another member's text, so the page shows
+  // which issue it names and where, and sends both back.
+  app.get(
+    '/api/triage/scanner-tuning',
+    handle(req => {
+      const named = falsePositive(req.query?.reportId, req.query?.findingId);
+      if (!/sonarqube/.test(originOf(named))) return { scanner: originOf(named) };
+      const { issue, connection } = sonarIssue(named);
+      return { scanner: 'sonarqube', issue, server: connection.url };
+    }),
+  );
+
   // Scanner-native handling is deliberately per finding; never deactivate a shared rule/profile.
   app.post(
     '/api/triage/scanner-tuning',
     handle(async req => {
       if (req.body?.confirm !== true) throw new HttpError('Confirm scanner tuning first');
       const { report, finding, session } = falsePositive(req.body?.reportId, req.body?.findingId);
-      const origin = (
-        field(finding.body, 'Scanner origin') ||
-        (report.source?.tool === 'sonar' ? 'sonarqube' : report.source?.scanner) ||
-        ''
-      ).toLowerCase();
+      const origin = originOf({ report, finding });
       if (/sonarqube/.test(origin)) {
-        const ref =
-          /\bSONAR-(?:HOTSPOT-)?[A-Za-z0-9_-]{6,64}\b/.exec(
-            field(finding.body, 'Original finding'),
-          )?.[0] || (report.source?.tool === 'sonar' ? report.source.reference : null);
-        if (!ref)
+        const { issue: ref, connection } = sonarIssue({ report, finding });
+        const { issue, server } = req.body;
+        if (issue !== ref || server !== connection.url)
           throw new HttpError(
-            'No exact SonarQube issue reference was recorded; supply a SonarQube export with issue keys',
+            'This is not the SonarQube issue or server you confirmed any more. Nothing was changed. Try again.',
             409,
           );
-        const connection = scanners.connection('sonar');
         const result = await manualWrites.run([scannerRecord('sonar', connection.url, ref)], () =>
           scanners.resolveSonar(
             connection,

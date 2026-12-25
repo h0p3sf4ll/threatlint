@@ -11,6 +11,8 @@ const { activationInput, activationAuth } = require('../connection-activation.cj
 
 // A failed saved connection is retried at most this often, so a bad credential does not hit the provider on every refresh.
 const SAVED_RETRY_MS = 60_000;
+// How long a session of an organization's connection is used before the organization is asked about it again.
+const SHARED_CHECK_MS = 30_000;
 const APP_PROVIDERS = Object.freeze({
   github: 'github',
   ghe: 'github-enterprise-cloud',
@@ -98,6 +100,10 @@ const SAVED_TOKEN_COMMANDS = Object.freeze({
  * ownSources() says whether what the person saved on this computer may be used: not while an organization is open.
  * Until it may again, nothing saved connects, and dropUnused() disconnects what had: server.js calls it when an
  * organization is opened. A token entered for the session stays connected.
+ *
+ * openOrganization() is the id of the open organization, or null, and organizationSources() its source
+ * connections ({ id, enabled, revision }). activateShared(organization, input, { renew, revision }) connects one
+ * of them; its session lasts while that organization is open and the connection is as it was then.
  */
 function registerSourceRoutes(
   app,
@@ -107,6 +113,8 @@ function registerSourceRoutes(
     integrations = {},
     activateSavedSource = createSavedSourceActivator(scm),
     ownSources = () => true,
+    openOrganization = () => null,
+    organizationSources = async () => [],
   },
 ) {
   const cli = (...args) =>
@@ -290,6 +298,45 @@ function registerSourceRoutes(
       ),
     );
   }
+  // The connections of an organization that are connected here, by id: { organization, revision }.
+  const shared = new Map();
+  let sharedCheckedAt = 0;
+  function forgetShared(gone) {
+    const ids = [...shared].filter(([id, held]) => gone(id, held)).map(([id]) => id);
+    for (const id of ids) shared.delete(id);
+    activateSavedSource.forget?.(new Set(ids));
+  }
+  async function activateShared(organization, input, { renew, revision }) {
+    const changed = () =>
+      Object.assign(new HttpError('Another organization is open now. Load the page again.', 409), {
+        code: 'organization_changed',
+      });
+    if (openOrganization() !== organization) throw changed();
+    // Listed before it connects, so that dropUnused() knows whose it is.
+    const held = { organization, revision };
+    shared.set(input.connectionId, held);
+    try {
+      return await activateSavedSource(input, { renew });
+    } catch (error) {
+      if (shared.get(input.connectionId) === held) shared.delete(input.connectionId);
+      throw openOrganization() === organization ? error : changed();
+    }
+  }
+  /** Drops what an administrator removed, turned off or changed. When that is not known now, it stays. */
+  async function retainShared() {
+    if (Date.now() - sharedCheckedAt < SHARED_CHECK_MS) return;
+    let rows;
+    try {
+      rows = new Map((await organizationSources()).map(row => [row.id, row]));
+    } catch {
+      return;
+    }
+    sharedCheckedAt = Date.now();
+    forgetShared((id, { revision }) => {
+      const row = rows.get(id);
+      return !row?.enabled || row.revision !== revision;
+    });
+  }
   // Enabled Azure DevOps connections in Integrations connect themselves, keyed by their row, as `ado token` once did.
   // A PAT, or an Entra token minted here, is held only by the source manager and never returned.
   async function connectManaged() {
@@ -311,6 +358,8 @@ function registerSourceRoutes(
         failedAt.delete(row.id);
         failureReasons.delete(row.id);
       } catch (error) {
+        // An organization was opened meanwhile: that says nothing about the row.
+        if (!ownSources()) break;
         failedAt.set(row.id, Date.now());
         failureReasons.set(
           row.id,
@@ -333,9 +382,10 @@ function registerSourceRoutes(
     dropUnused();
   }
   function dropUnused() {
+    forgetShared((_id, { organization }) => organization !== openOrganization());
     if (ownSources()) return;
     dropAppConnection();
-    activateSavedSource.retain?.(new Set());
+    activateSavedSource.retain?.(new Set(shared.keys()));
     for (const id of savedTokenSessions) scm.disconnect(id);
     savedTokenSessions.clear();
     savedTokens = [];
@@ -408,7 +458,8 @@ function registerSourceRoutes(
   app.get('/api/scm/providers', (_req, res) => res.json(SOURCE_MANAGER_CAPABILITIES));
   async function currentConnection(id) {
     if (activateSavedSource.owns?.(id)) {
-      retainManaged();
+      if (ownSources()) retainManaged();
+      else await retainShared();
       if (!scm.list().some(item => item.id === id))
         throw new HttpError(
           'This connection was removed or disabled in Integrations. Refresh Connected accounts and select the repository again.',
@@ -562,6 +613,8 @@ function registerSourceRoutes(
     checkout,
     dropUnused,
   };
+  // For the server's own route alone: MCP and the page name a saved connection, never its input.
+  Object.defineProperty(facade, 'activateShared', { enumerable: false, value: activateShared });
   // Host-internal and non-enumerable, so spreading or serializing the facade never carries it. It refreshes
   // saved credentials exactly like discovery, then returns the token for a local child-process environment only.
   Object.defineProperty(facade, 'credentialFor', {
