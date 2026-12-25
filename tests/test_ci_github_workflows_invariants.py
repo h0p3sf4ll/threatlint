@@ -1020,29 +1020,57 @@ def test_given_the_macos_tests_when_read_then_they_are_the_same_suites_and_one_j
         (["queued", "queued"], 2, "cancelled", ["POST 7/cancel", "DELETE 7"]),
         # A Mac took the tests at the last moment and finished: the result stays.
         (["queued", "queued"], 2, "success", ["POST 7/cancel"]),
-        (["fail", "fail"], 2, "cancelled", ["POST 7/cancel", "DELETE 7"]),
+        # Without an answer a Mac may be at work. An answer to the second look is enough.
+        (["queued", "fail"], 2, "", []),
+        (["fail", "queued"], 2, "cancelled", ["POST 7/cancel", "DELETE 7"]),
         (["no run", "no run"], 2, "", []),
+        # A repeated run keeps the results of its earlier attempts.
+        (["queued", "queued", "attempt 2"], 2, "cancelled", ["POST 7/cancel"]),
+        # GitHub refuses the cancel and the first delete: no failure, and the run still goes.
+        (
+            ["queued", "queued", "refuse 2"],
+            2,
+            "cancelled",
+            ["POST 7/cancel", "DELETE 7", "DELETE 7"],
+        ),
     ],
 )
+@pytest.mark.parametrize("pull_request", ["", "22"])
 def test_given_the_macos_tests_when_no_mac_takes_them_in_two_looks_then_their_run_is_removed(
-    tmp_path, answers, looks, end, changes
+    tmp_path, answers, looks, end, changes, pull_request
 ):
     step = step_named(read(MAC_SKIP), "skip", "Skip the macOS tests")
-    (tmp_path / "answers").write_text("\n".join(answers) + "\n", encoding="utf-8")
+    options = dict(item.split() for item in answers[2:])
+    (tmp_path / "answers").write_text("\n".join(answers[:2]) + "\n", encoding="utf-8")
+    ours, other = ".github/workflows/tests-macos.yml", ".github/workflows/tests-macos-skip.yml"
+    runs = [
+        {"id": 9, "path": other, "run_attempt": 1, "pull_requests": [{"number": 22}]},
+        # Another pull request with the same commit.
+        {"id": 8, "path": ours, "run_attempt": 1, "pull_requests": [{"number": 21}]},
+        {
+            "id": 7,
+            "path": f"{ours}@main",
+            "run_attempt": int(options.get("attempt", 1)),
+            "pull_requests": [{"number": 22}],
+        },
+    ]
+    if not pull_request:
+        del runs[1]
+    if "no run" in answers:
+        runs = runs[:-1]
+    (tmp_path / "runs").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    (tmp_path / "refusals").write_text("x\n" * int(options.get("refuse", 0)), encoding="utf-8")
     fake_bin(tmp_path, "sleep", 'echo "sleep $*" >> "$CALLS"\n')
     fakes = fake_bin(
         tmp_path,
         "gh",
         """echo "$*" >> "$CALLS"
-[ "$2" != --method ] || exit 0
-answer="$(head -n 1 "$ANSWERS")"
+take() { head -n 1 "$1"; sed 1d "$1" > "$1.rest"; mv "$1.rest" "$1"; }
 case "$2" in
-  *head_sha=abc*event=push*)
-    run='{"id": 7, "path": ".github/workflows/tests-macos.yml@main"}'
-    [ "$answer" != "no run" ] || run='{"id": 8, "path": ".github/workflows/tests.yml"}'
-    json='{"workflow_runs": [{"id": 9, "path": ".github/workflows/tests-macos-skip.yml"}, '"$run]}" ;;
+  --method) [ -z "$(take "$DATA/refusals")" ]; exit ;;
+  *head_sha=abc*event=push*) json="$(cat "$DATA/runs")" ;;
   */7/jobs)
-    sed 1d "$ANSWERS" > "$ANSWERS.rest" && mv "$ANSWERS.rest" "$ANSWERS"
+    answer="$(take "$DATA/answers")"
     [ "$answer" != fail ] || exit 1
     json='{"jobs": [{"status": "'"$answer"'"}]}' ;;
   */7) json='{"status": "completed", "conclusion": "'"$END"'"}' ;;
@@ -1058,22 +1086,23 @@ printf '%s' "$json" | jq -r "$4"
         RUNS="repos/o/r/actions/runs",
         SHA="abc",
         EVENT="push",
+        PR=pull_request,
+        OURS=flat(value(step, "env", 8).split("OURS: >-")[1]),
         CALLS=calls.as_posix(),
-        ANSWERS=(tmp_path / "answers").as_posix(),
+        DATA=tmp_path.as_posix(),
         END=end,
     )
 
     result = run_shell(value(step, "run", 8), tmp_path, env)
 
     made = calls.read_text(encoding="utf-8")
-    skipped = looks == 2 and answers[-1] != "in_progress"
     assert result.returncode == 0, result.stderr
     assert made.count("sleep 30\n") == looks
     assert [
         " ".join(change)
         for change in re.findall(r"--method (\w+) repos/o/r/actions/runs/(\S+)", made)
     ] == changes
-    assert ("macOS tests skipped" in result.stdout) == skipped
+    assert ("macOS tests skipped" in result.stdout) == bool(changes)
 
 
 def test_given_the_test_suite_when_its_steps_run_then_each_reports_even_after_an_earlier_failure():

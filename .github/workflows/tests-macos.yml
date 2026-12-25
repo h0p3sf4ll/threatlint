@@ -1,8 +1,9 @@
 name: macOS tests
 # Optional: GitHub often has no free macOS machine, and what works on Linux is taken to work there.
 # tests-macos-skip.yml removes a run that no machine takes, so no check of this file may be required for
-# a merge or a release. To repeat the tests, re-run both workflows: a repeat of this one alone waits for a
-# machine without limit. The Mac app is built by desktop-build.yml and desktop-release.yml.
+# a merge or a release. After a skip only a new push or a reopened pull request starts them again. To repeat
+# tests that ran, re-run both workflows: this one alone waits for a machine without limit.
+# The Mac app is built by desktop-build.yml and desktop-release.yml.
 on:
   pull_request:
   push:
