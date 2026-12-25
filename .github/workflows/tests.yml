@@ -1,6 +1,6 @@
 name: Tests
 # Python and Workbench test suites on Windows and Linux, and the PostgreSQL tests and browser smoke tests on Linux.
-# None on macOS: GitHub often has no free macOS runner, and what works on Linux is taken to work there.
+# tests-macos.yml runs the suites on macOS too, when GitHub has a free machine for it.
 on:
   pull_request:
   push:
@@ -17,40 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # Threatlint itself, editable, so the tests get the dependencies pyproject.toml declares.
-      - name: Python tests
-        run: |
-          python -m pip install -q pytest -e .
-          python -m pytest -q tests
-        env:
-          PYTHONPATH: src
-      # Each suite reports even when an earlier one failed: one run shows every failure.
-      - name: Install the Workbench
-        if: ${{ !cancelled() }}
-        run: npm --prefix web ci --ignore-scripts
-      - name: Workbench tests
-        if: ${{ !cancelled() }}
-        run: npm --prefix web test
-      - name: Check MCP tool documentation
-        if: ${{ !cancelled() }}
-        run: npm --prefix web run docs:mcp:check
-      - name: Check agent mirrors
-        if: ${{ !cancelled() }}
-        run: python scripts/agent_mirrors.py --check
-      - name: VS Code extension tests
-        if: ${{ !cancelled() }}
-        run: npm --prefix ide/vscode test
+    uses: ./.github/workflows/test-suite.yml
+    with:
+      os: ${{ matrix.os }}
 
   # Formatting and lint. A file the formatters would change, or a new lint violation, fails here.
   style:

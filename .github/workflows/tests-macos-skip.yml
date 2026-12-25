@@ -1,0 +1,57 @@
+name: macOS tests, if a Mac is free
+# Looks twice, 30 seconds apart, whether a machine took the run of tests-macos.yml for the same commit.
+# If none did, it cancels that run and deletes it: GitHub counts a cancelled check as a failed one.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  skip:
+    name: macOS tests run or are skipped
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only this job may change a run, and it runs no code of the repository.
+    permissions:
+      actions: write
+    steps:
+      - name: Skip the macOS tests when no Mac takes them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/runs
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          for look in 1 2; do
+            sleep 30
+            id="$(gh api "$RUNS?head_sha=$SHA&event=$EVENT&per_page=100" --jq '[.workflow_runs[] | select(.path | startswith(".github/workflows/tests-macos.yml"))][0].id // empty')" || id=
+            status=unknown
+            if [ -n "$id" ]; then
+              status="$(gh api "$RUNS/$id/jobs" --jq '.jobs[0].status // "unknown"')" || status=unknown
+            fi
+            case "$status" in
+              in_progress | completed)
+                echo "A Mac took the tests: see the macOS tests workflow."
+                exit 0
+                ;;
+            esac
+            echo "Look $look: no Mac has taken the tests ($status)."
+          done
+          echo "::notice title=macOS tests skipped::No Mac was free within a minute. The tests on Windows and Linux decide."
+          if [ -z "$id" ]; then
+            exit 0
+          fi
+          gh api --method POST "$RUNS/$id/cancel"
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            sleep 5
+            state="$(gh api "$RUNS/$id" --jq '"\(.status) \(.conclusion)"')" || state=unknown
+            case "$state" in
+              "completed cancelled")
+                gh api --method DELETE "$RUNS/$id"
+                exit 0
+                ;;
+              completed*) exit 0 ;;
+            esac
+          done
+          echo "::warning::The skipped macOS run did not end within a minute, so it was not removed."
