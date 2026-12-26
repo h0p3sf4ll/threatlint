@@ -354,6 +354,23 @@ def test_given_many_findings_when_some_are_chosen_for_review_then_changed_files_
     assert "Reviewing 40 of 50" in summary.read_text(encoding="utf-8")
 
 
+@POSIX_SHELL
+@pytest.mark.parametrize("deployed", [True, False])
+def test_given_the_trusted_checkout_when_sarif_is_written_then_a_base_without_the_script_is_no_error(
+    tmp_path, deployed
+):
+    tool = tmp_path / "sarif.py"
+    if deployed:
+        tool.write_text("import sys\nprint('ran', *sys.argv[1:])\n", encoding="utf-8")
+    env = shell_env(tmp_path, SARIF_TOOL=str(tool), SCAN_OUTPUT="scan", SARIF_OUTPUT="sarif")
+    step = step_named(read(SCANNER), "scan", "Write the findings for an import")
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    expected = "ran --scan scan --output sarif" if deployed else "::notice::No SARIF"
+    assert result.stdout.startswith(expected)
+
+
 def test_given_the_scanner_when_it_posts_then_only_same_repository_pull_requests_get_a_comment():
     step = step_named(read(SCANNER), "scan", "Post compact review")
 

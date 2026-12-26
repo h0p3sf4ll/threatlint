@@ -117,12 +117,18 @@ jobs:
           jq -r '"| Engine | Status | Findings |", "| --- | --- | --- |", (.engines[] | "| \(.id) | \(.status) | \(.findings) |")' "$SCAN_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
           jq -r '.engines[] | select(.status == "failed" or .status == "unavailable") | "::warning::\(.id) did not evaluate this revision (\(.status))."' "$SCAN_OUTPUT"
       - name: Write the findings for an import into the Workbench
+        # The script is the base branch's, never the target's: a base from before it has none.
         env:
           SCAN_OUTPUT: ${{ runner.temp }}/security-scanner.json
           SARIF_OUTPUT: ${{ runner.temp }}/security-scanner.sarif
           SARIF_TOOL: ${{ github.workspace }}/scanner-tool/.github/scripts/security_scanner_sarif.py
         working-directory: ${{ runner.temp }}
-        run: python3 "$SARIF_TOOL" --scan "$SCAN_OUTPUT" --output "$SARIF_OUTPUT"
+        run: |
+          if [ -f "$SARIF_TOOL" ]; then
+            python3 "$SARIF_TOOL" --scan "$SCAN_OUTPUT" --output "$SARIF_OUTPUT"
+          else
+            echo "::notice::No SARIF for an import: the base branch does not have security_scanner_sarif.py yet."
+          fi
       - name: Save scan evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
