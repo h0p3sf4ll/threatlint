@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const { browserLaunchOptions } = require('./helpers/browser.cjs');
+const { browserLaunchOptions, setUpModel, useModel } = require('./helpers/browser.cjs');
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-context-browser-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'home');
@@ -206,10 +206,8 @@ const deferred = () => {
     assert.equal(checkouts.length, 3);
     assert.match(await page.locator('#run-summary').textContent(), /2 repositories and branches/);
 
-    await page.locator('#settings-button').click();
-    await page.locator('summary', { hasText: 'Enter a model ID manually' }).click();
-    await page.locator('#model-id').fill('synthetic-local-model');
-    await page.locator('#settings-form button[type=submit]').click();
+    await setUpModel(page, { way: 'local', model: 'synthetic-local-model' });
+    await useModel(page);
     await page.locator('[data-view="workbench"]').click();
     await page.locator('#pipeline-execution-mode').selectOption('sequential');
     assert.equal(await page.locator('#pipeline-concurrency').isDisabled(), true);

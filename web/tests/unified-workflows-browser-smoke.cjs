@@ -1,6 +1,6 @@
 'use strict';
 const { chromium } = require('playwright');
-const { browserLaunchOptions } = require('./helpers/browser.cjs');
+const { browserLaunchOptions, setUpModel, useModel } = require('./helpers/browser.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -173,13 +173,8 @@ const { createWorkbench } = require('../server.js');
       },
     });
     assert.equal(saved.ok(), true);
-    await page.locator('#settings-button').click();
-    await page.locator('.settings-nav [data-settings-category=general]').click();
-    await page.locator('input[name=provider][value=lmstudio]').check();
-    if (!(await page.locator('#model-id').isVisible()))
-      await page.locator('summary', { hasText: 'Enter a model ID manually' }).click();
-    await page.locator('#model-id').fill('synthetic-model');
-    await page.locator('#settings-form button[type=submit]').click();
+    await setUpModel(page, { way: 'local', model: 'synthetic-model' });
+    await useModel(page);
     await page.locator('[data-view="fpreview"]').click();
     await page.locator('#triage-source').selectOption('github');
     await page.getByRole('button', { name: 'Triage tickets', exact: true }).click();

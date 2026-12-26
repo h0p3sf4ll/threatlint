@@ -84,9 +84,9 @@
  *
  * Organizations (migration 0004, deploy/supabase/organizations-contract.md): supabaseDatabase(t,
  * { migrations: ['0001', '0002', '0003', '0004'] }) applies the listed migrations in order, then those
- * that came later (0005 to 0008), as a project of today has them, and the last one again. With
+ * that came later (0005 to 0009), as a project of today has them, and the last one again. With
  * later: false it stops at the list: for what a migration does by itself, or to a project that has
- * not got the next one yet. Naming the migrations also stubs what 0004 relies on, as a project has it:
+ * not got the next one yet, such as applying 0005 again, which 0009 refuses. Naming the migrations also stubs what 0004 relies on, as a project has it:
  * auth.identities (one row per sign-in provider of a user), auth.users' last_sign_in_at and metadata
  * columns, the supabase_realtime publication, and the cluster role threatlint_gateway (NOLOGIN,
  * created once when missing). Without the option the database has DEFAULT_MIGRATIONS (0001 to 0003), each applied
@@ -320,7 +320,7 @@ after(async () => {
 });
 
 /** The migrations of organizations that came after 0004. */
-const LATER_MIGRATIONS = Object.freeze(['0005', '0006', '0007', '0008']);
+const LATER_MIGRATIONS = Object.freeze(['0005', '0006', '0007', '0008', '0009']);
 
 /** The listed migrations, and after 0004 also the later ones, unless later is false. */
 function withLater(migrations, later) {

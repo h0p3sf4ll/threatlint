@@ -9,7 +9,14 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { plain } = require('./helpers/dom.cjs');
-const { PROVIDERS, bootShell, buttonIn, posts, reply } = require('./helpers/shell-fixture.cjs');
+const {
+  bootShell,
+  buttonIn,
+  chooseProvider,
+  posts,
+  reply,
+  useOwnModel,
+} = require('./helpers/shell-fixture.cjs');
 const { WORKBENCH_NAMESPACES } = require('./helpers/shell-loader.cjs');
 const { EFFORT_LEVELS } = require('../lib/effort.cjs');
 const {
@@ -525,7 +532,8 @@ describe('Feature: the ServiceNow instance is an HTTPS origin before it is saved
       );
       assert.equal(sent[0].clientSecret, 'synthetic-snow-secret');
       const cached = f.entries.get('threatlint.preferences.v2');
-      assert.match(cached, /"snowInstance":"https:\/\/acme\.service-now\.com:8443"/);
+      // Nor the model defaults: at the next start they would pass for a model this person chose.
+      assert.deepEqual(JSON.parse(cached), { snowInstance: 'https://acme.service-now.com:8443' });
       assert.doesNotMatch(cached, /synthetic-snow-secret|fixture-secret|fixture-client/);
     },
   );
@@ -758,61 +766,36 @@ describe('Feature: session keys reach the shared context but no global and no st
   const GEMINI_KEY = 'synthetic-gemini-key-91c2';
   const openai = { provider: 'openai', models: { openai: 'fixture-model' } };
 
-  async function openSettings(options) {
-    const f = await bootShell(options);
-    f.emit('threatlint:navigate', { view: 'settings' });
-    await f.flush();
-    return f;
-  }
-
-  async function saveKey(f, key) {
-    f.node('model-id').value = 'fixture-model';
-    f.node('api-key').value = key;
-    f.submit('settings-form');
-    await f.flush();
-  }
-
-  // Picks a provider as the radio group does: only that radio checked, then its change event.
-  async function chooseProvider(f, provider) {
-    const radios = [...f.document.querySelectorAll('input[name=provider]')];
-    for (const radio of radios) radio.checked = radio.value === provider;
-    radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
-    await f.flush();
-  }
-
   async function savedOpenAiKey(options = {}) {
-    const f = await openSettings({ preferences: openai, ...options });
-    await saveKey(f, SESSION_KEY);
+    const f = await bootShell({ preferences: openai, ...options });
+    await chooseProvider(f, 'openai');
+    await useOwnModel(f, SESSION_KEY);
     return f;
   }
 
   it(
-    'Scenario: Given Codex is chosen in Settings, when the fields update, then the API key ' +
-      'field and its label carry the hidden class; for Claude and for Claude Code (whose field takes a ' +
-      '`claude setup-token` token) they do not',
+    'Scenario: Given the setup, when Codex is chosen, then no key field shows; for Claude and for ' +
+      'Claude Code (whose field takes a `claude setup-token` token) one does',
     async () => {
-      const f = await openSettings({ preferences: openai });
-      const hidden = () =>
-        ['api-key', 'api-key-label'].map(id => f.node(id).classList.contains('hidden'));
-      for (const [provider, expected] of [
-        ['claude-code', [false, false]],
-        ['claude', [false, false]],
-        ['codex', [true, true]],
-        ['openai', [false, false]],
+      const f = await bootShell({ preferences: openai });
+      for (const [provider, hidden, label] of [
+        ['claude-code', false, 'Claude Code token'],
+        ['claude', false, 'Anthropic API key'],
+        ['codex', true],
+        ['openai', false, 'OpenAI API key'],
       ]) {
         await chooseProvider(f, provider);
-        assert.deepEqual(hidden(), expected, provider);
+        assert.equal(f.node('cloud-settings').hidden, hidden, provider);
+        if (label) assert.equal(f.node('api-key-label').textContent, label);
       }
-      await chooseProvider(f, 'claude-code');
-      assert.match(f.node('api-key-label').firstChild.textContent, /^Claude Code token/);
     },
   );
 
   it(
-    'Scenario: Given Settings, when the provider changes, then the Codex sign-in shows for Codex ' +
-      'and for Daybreak Blue without an API key or another key source, and is hidden otherwise',
+    'Scenario: Given the setup, when the service or model changes, then the Codex sign-in shows for ' +
+      'Codex and for Daybreak Blue without an API key or another key source, and is hidden otherwise',
     async () => {
-      const f = await openSettings({ preferences: openai });
+      const f = await bootShell({ preferences: openai });
       const shown = () => !f.node('codex-login').hidden;
       for (const [provider, expected] of [
         ['codex', true],
@@ -828,13 +811,13 @@ describe('Feature: session keys reach the shared context but no global and no st
       f.node('api-key').value = 'synthetic-daybreak-key';
       f.node('api-key').dispatchEvent(new Event('input'));
       assert.equal(shown(), false, 'a typed key is used instead');
-      const keyed = await openSettings({
+      const keyed = await bootShell({
         preferences: openai,
         config: { providers: { daybreak: 'OPENAI_API_KEY' } },
       });
       await chooseProvider(keyed, 'daybreak');
       assert.equal(keyed.node('codex-login').hidden, true, 'a configured key is used instead');
-      const signedIn = await openSettings({
+      const signedIn = await bootShell({
         preferences: openai,
         config: {
           providers: { daybreak: 'Codex login (ChatGPT)', codex: 'Codex login (ChatGPT)' },
@@ -847,41 +830,25 @@ describe('Feature: session keys reach the shared context but no global and no st
   );
 
   it(
-    'Scenario: Given an unsaved provider choice, when threatlint:codex-login arrives, then the ' +
-      'config is read again and the checked provider stays',
+    'Scenario: Given an unsaved choice or a page whose Settings never opened, when ' +
+      'threatlint:codex-login arrives, then the config is read again, the choice stays and no error shows',
     async () => {
-      const f = await openSettings({ preferences: openai });
-      await chooseProvider(f, 'codex');
-      const since = f.requests.length;
-      f.emit('threatlint:codex-login', { state: 'ready' });
-      await f.flush();
-      assert.deepEqual(
-        f.after(since).map(item => [item.method, item.url]),
-        [['GET', '/api/config']],
-      );
-      assert.equal(
-        f.document.querySelector('input[name=provider]:checked').value,
-        'codex',
-        'the unsaved choice is kept',
-      );
-      assert.equal(f.node('codex-login').hidden, false);
-    },
-  );
-
-  it(
-    'Scenario: Given Settings never opened and no provider checked, when threatlint:codex-login ' +
-      'arrives, then the config is read again and no error toast is shown',
-    async () => {
-      const f = await bootShell();
-      assert.equal(f.document.querySelector('input[name=provider]:checked'), null);
-      const since = f.requests.length;
-      f.emit('threatlint:codex-login', { state: 'ready' });
-      await f.flush();
-      assert.deepEqual(
-        f.after(since).map(item => [item.method, item.url]),
-        [['GET', '/api/config']],
-      );
-      assert.equal(f.toast(), '');
+      for (const choose of [true, false]) {
+        const f = await bootShell({ preferences: openai });
+        if (choose) await chooseProvider(f, 'codex');
+        const since = f.requests.length;
+        f.emit('threatlint:codex-login', { state: 'ready' });
+        await f.flush();
+        assert.deepEqual(
+          f.after(since).map(item => [item.method, item.url]),
+          [['GET', '/api/config']],
+        );
+        assert.equal(
+          f.document.querySelector('input[name=model-connection]:checked')?.value,
+          choose ? 'codex' : undefined,
+        );
+        assert.equal(f.toast(), '');
+      }
     },
   );
 
@@ -913,10 +880,11 @@ describe('Feature: session keys reach the shared context but no global and no st
         provider: 'gemini',
         models: { gemini: 'fixture-model', openai: 'fixture-model' },
       };
-      const f = await openSettings({ preferences });
-      await saveKey(f, GEMINI_KEY);
+      const f = await bootShell({ preferences });
+      await chooseProvider(f, 'gemini');
+      await useOwnModel(f, GEMINI_KEY);
       await chooseProvider(f, 'openai');
-      await saveKey(f, SESSION_KEY);
+      await useOwnModel(f, SESSION_KEY);
       const contexts = f.events('threatlint:context');
       f.emit('threatlint:request-context');
       const asOpenAi = contexts.at(-1).settings;
@@ -925,10 +893,10 @@ describe('Feature: session keys reach the shared context but no global and no st
       assert.equal(asOpenAi.geminiApiKey, undefined);
       assert.doesNotMatch(JSON.stringify(asOpenAi), new RegExp(GEMINI_KEY));
       await chooseProvider(f, 'gemini');
-      // The Gemini key was kept in memory while OpenAI was selected.
-      assert.equal(f.node('api-key').value, GEMINI_KEY);
-      f.submit('settings-form');
-      await f.flush();
+      // The Gemini key was kept in memory while OpenAI was selected, and is never shown again.
+      assert.match(f.node('environment-key-note').textContent, /^The one you entered is used\./);
+      assert.equal(f.node('api-key').value, '');
+      await useOwnModel(f);
       f.emit('threatlint:request-context');
       const asGemini = contexts.at(-1).settings;
       assert.equal(asGemini.provider, 'gemini');
@@ -942,9 +910,10 @@ describe('Feature: session keys reach the shared context but no global and no st
     'Scenario: Given a context listener, when a session key is saved, then the context is ' +
       'republished with the new key without anyone requesting it',
     async () => {
-      const f = await openSettings({ preferences: openai });
+      const f = await bootShell({ preferences: openai });
+      await chooseProvider(f, 'openai');
       const contexts = f.events('threatlint:context');
-      await saveKey(f, SESSION_KEY);
+      await useOwnModel(f, SESSION_KEY);
       assert.ok(contexts.length > 0, 'saving published a context');
       assert.equal(contexts.at(-1).settings.openaiApiKey, SESSION_KEY);
     },
@@ -984,7 +953,8 @@ describe('Feature: session keys reach the shared context but no global and no st
     'Scenario: Given a web profile and a typed key, when models are listed, then the key is ' +
       'posted once, to the relative /api/models, through the profile fetch',
     async () => {
-      const f = await openSettings({ preferences: openai, profile: {} });
+      const f = await bootShell({ preferences: openai, profile: {} });
+      await chooseProvider(f, 'openai');
       f.node('api-key').value = SESSION_KEY;
       f.node('discover-models').click();
       await f.flush();
@@ -1016,71 +986,17 @@ describe("Feature: the Settings model form follows the server's model-provider r
     max: 'Max',
   };
 
-  async function chooseProvider(f, provider) {
-    const radios = [...f.document.querySelectorAll('input[name=provider]')];
-    for (const radio of radios) radio.checked = radio.value === provider;
-    radios.find(radio => radio.value === provider).dispatchEvent(new Event('change'));
-    await f.flush();
-  }
-
   it(
-    'Scenario: Given each registered model provider, when its radio is chosen in Settings, then ' +
-      '#model-effort offers Provider default and exactly the efforts lib/effort.cjs accepts',
+    'Scenario: Given each registered model provider, when it is chosen in the setup, then ' +
+      '#model-effort offers Default and exactly the efforts lib/effort.cjs accepts',
     async () => {
       const f = await bootShell();
-      f.emit('threatlint:navigate', { view: 'settings' });
-      await f.flush();
-      assert.deepEqual([...PROVIDERS].sort(), [...MODEL_PROVIDERS].sort(), 'one radio each');
       for (const provider of MODEL_PROVIDERS) {
         await chooseProvider(f, provider);
         const options = f.node('model-effort').children.map(item => [item.value, item.textContent]);
         assert.deepEqual(
           options,
-          [
-            ['', 'Provider default'],
-            ...EFFORT_LEVELS[provider].map(level => [level, EFFORT_LABELS[level]]),
-          ],
-          provider,
-        );
-        assert.equal(f.node('effort-picker').classList.contains('hidden'), false, provider);
-      }
-    },
-  );
-
-  // What the note under #model-effort says for each provider, byte for byte. 'Provider default
-  // sends nothing.' is what blank effort does today (tests/fixtures/model-call-budgets.json).
-  const EFFORT_NOTE_MIDDLE = {
-    claude: 'Extra high and Max are available on models that support them.',
-    'claude-code': 'Passed to Claude Code as --effort.',
-    bedrock: 'Extra high and Max are available on models that support them.',
-    'foundry-claude': 'Extra high and Max are available on models that support them.',
-    daybreak: 'Sent only to models that support reasoning effort; others may reject it.',
-    'daybreak-bedrock': 'Sent only to models that support reasoning effort; others may reject it.',
-    openai: 'Sent only to models that support reasoning effort; others may reject it.',
-    gemini: 'Sent only to models that support reasoning effort; others may reject it.',
-    grok: 'Sent only to models that support reasoning effort; others may reject it.',
-    'bedrock-models': 'Sent only to models that support reasoning effort; others may reject it.',
-    foundry: 'Sent only to models that support reasoning effort; others may reject it.',
-    copilot: 'Sent only to models that support reasoning effort; others may reject it.',
-    codex: 'Passed to Codex as model_reasoning_effort.',
-    lmstudio: 'Sent only to models that support reasoning effort; others may reject it.',
-  };
-
-  it(
-    'Scenario: Given each registered model provider, when its radio is chosen in Settings, then ' +
-      '#model-effort-note names where the effort goes and that Provider default sends nothing',
-    async () => {
-      const f = await bootShell();
-      f.emit('threatlint:navigate', { view: 'settings' });
-      await f.flush();
-      assert.deepEqual(Object.keys(EFFORT_NOTE_MIDDLE).sort(), [...MODEL_PROVIDERS].sort());
-      for (const provider of MODEL_PROVIDERS) {
-        await chooseProvider(f, provider);
-        assert.equal(
-          f.node('model-effort-note').textContent,
-          'How much the model reasons before answering. Higher effort is more thorough but ' +
-            `slower and uses more tokens. ${EFFORT_NOTE_MIDDLE[provider]} Provider default sends ` +
-            'nothing.',
+          [['', 'Default'], ...EFFORT_LEVELS[provider].map(level => [level, EFFORT_LABELS[level]])],
           provider,
         );
       }
@@ -1090,17 +1006,12 @@ describe("Feature: the Settings model form follows the server's model-provider r
   for (const provider of MODEL_PROVIDERS) {
     const field = modelProvider(provider).sessionKeyField;
     it(
-      `Scenario: Given ${provider} and a typed session key, when Settings are saved and ` +
+      `Scenario: Given ${provider} and a typed session key, when it is used and ` +
         `context is requested, then ${field ? `only ${field} carries the key` : 'no key field is set'}`,
       async () => {
-        const preferences = { provider, models: { [provider]: 'fixture-model' } };
-        const f = await bootShell({ preferences });
-        f.emit('threatlint:navigate', { view: 'settings' });
-        await f.flush();
-        f.node('model-id').value = 'fixture-model';
-        f.node('api-key').value = SESSION_KEY;
-        f.submit('settings-form');
-        await f.flush();
+        const f = await bootShell({ config: { providers: { codex: 'Codex login' } } });
+        await chooseProvider(f, provider);
+        await useOwnModel(f, SESSION_KEY);
         assert.equal(f.node('settings-error').textContent, '', 'the settings were saved');
         const contexts = f.events('threatlint:context');
         f.emit('threatlint:request-context');
@@ -1130,16 +1041,6 @@ describe("Feature: the Settings model form follows the server's model-provider r
         const f = await bootShell({ preferences: { provider: saved, models: {} } });
         const cached = JSON.parse(f.entries.get('threatlint.preferences.v2'));
         assert.equal(cached.provider, expected, saved);
-        f.emit('threatlint:navigate', { view: 'settings' });
-        await f.flush();
-        const checked = [...f.document.querySelectorAll('input[name=provider]')].filter(
-          r => r.checked,
-        );
-        assert.deepEqual(
-          checked.map(radio => radio.value),
-          [expected],
-          saved,
-        );
       }
     },
   );
@@ -1187,13 +1088,9 @@ describe("Feature: the Settings model form follows the server's model-provider r
           snowInstance: '',
         }),
       );
-      f.emit('threatlint:navigate', { view: 'settings' });
-      await f.flush();
       await chooseProvider(f, 'copilot');
-      f.node('model-id').value = 'fixture-model';
       f.node('model-effort').value = 'low';
-      f.submit('settings-form');
-      await f.flush();
+      await useOwnModel(f, SESSION_KEY);
       const saved = { ...models, copilot: 'fixture-model' };
       const efforts = { ...restored, copilot: 'low' };
       const [put] = posts(f, '/api/model-preferences');

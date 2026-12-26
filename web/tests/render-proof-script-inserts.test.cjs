@@ -192,6 +192,14 @@ const RECORDED = {
     "inserts batchControls()' fieldset before div.settings-actions",
   'div#shared-library-sign-in shared-library.js escapes (CallExpression)':
     'moved as it is into #desktop-login-email, on the desktop',
+  'div#cloud-settings model-settings.js escapes (CallExpression)':
+    'moved as it is between two blocks of the own model’s setup',
+  'div#model-more-fields model-settings.js escapes (CallExpression)':
+    'only takes blocks moved as they are',
+  'div#model-manual model-settings.js escapes (CallExpression)':
+    'moved as it is between two blocks of the own model’s setup',
+  'div#management-model-manual management-models.js escapes (CallExpression)':
+    'moved as it is between two blocks of the connection dialog',
   'div#finding-filters.finding-filters.hidden workbench-reports.js insertBefore':
     'a flex container at every width (styles.css), so edge whitespace has no box',
 };
@@ -244,7 +252,11 @@ describe('Feature: whitespace at the edge of a static container never renders be
       'p#twoshell-model.small.subtle (end text "Checking your model settings…") <- two-shell.js append: emptied first',
       'form#fpreview-form.settings-card.fpreview-form (start <label>, inside <textarea>) <- unified-workflows.js escapes (Property): stored in panels, whose only use sets hidden',
       "form#scanimport-form.settings-card.scanimport-form (inside <input>) <- scan-import.js insertBefore: inserts batchControls()' fieldset before div.settings-actions",
+      'div#cloud-settings (start <label>, end <button>, inside <input>) <- model-settings.js escapes (CallExpression): moved as it is between two blocks of the own model’s setup',
+      'div#model-more-fields (end <label>, inside <label>) <- model-settings.js escapes (CallExpression): only takes blocks moved as they are',
+      'div#model-manual (start <label>, end <input>) <- model-settings.js escapes (CallExpression): moved as it is between two blocks of the own model’s setup',
       'div#shared-library-sign-in (start <label>, inside <input>) <- shared-library.js escapes (CallExpression): moved as it is into #desktop-login-email, on the desktop',
+      'div#management-model-manual (start <label>, end <input>) <- management-models.js escapes (CallExpression): moved as it is between two blocks of the connection dialog',
       'p#snow-access-note.field-note.small.subtle (end text "To triage ServiceNow application") <- app.js append: emptied first',
       'div#finding-filters.finding-filters.hidden (start <select>, end <button>) <- workbench-reports.js insertBefore: a flex container at every width (styles.css), so edge whitespace has no box',
     ]);

@@ -474,6 +474,7 @@ async function copilotProtocol(model, key, { fetchImpl = fetch } = {}) {
 }
 
 module.exports = {
+  ANTHROPIC_API,
   GEMINI_API,
   anthropicBaseUrl,
   resolveKey,

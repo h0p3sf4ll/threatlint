@@ -21,8 +21,8 @@
  *
  * It answers threatlint_sync_me, create_, accept_, decline_, open_, leave_ and delete_organization,
  * members, add_member, invite, revoke_invitation, set_role, remove_member, organization_state and
- * id_taken (false: the fake keeps no reports), and the functions of 0005 (its connections and
- * settings: helpers/supabase-orgs-data-fake.cjs), 0006 (its decisions:
+ * id_taken (false: the fake keeps no reports), and the functions of 0005 and 0009 (connections,
+ * settings and the organization's model: helpers/supabase-orgs-data-fake.cjs), 0006 (its decisions:
  * helpers/supabase-orgs-decisions-fake.cjs) and 0008 (access through a GitHub organization:
  * helpers/supabase-orgs-github-fake.cjs). Those of 0008 for the Edge Function (threatlint_svc_*) are
  * asked with the project's secret key and no token, through stub.fetchImpl. A well-formed call of another
@@ -41,7 +41,11 @@
  */
 const crypto = require('node:crypto');
 const { startSupabaseAuthStub, githubIdentity, ALICE_GITHUB } = require('./supabase-auth-stub.cjs');
-const { organizationData, DATA_FUNCTIONS } = require('./supabase-orgs-data-fake.cjs');
+const {
+  organizationData,
+  DATA_FUNCTIONS,
+  MODEL_FUNCTIONS,
+} = require('./supabase-orgs-data-fake.cjs');
 const { organizationDecisions, DECISION_FUNCTIONS } = require('./supabase-orgs-decisions-fake.cjs');
 const {
   organizationGithub,
@@ -125,6 +129,7 @@ const FUNCTIONS = Object.freeze({
   threatlint_id_taken: { p_org: 'text', p_id: 'text' },
   threatlint_organization_state: { p_org: 'text' },
   ...DATA_FUNCTIONS,
+  ...MODEL_FUNCTIONS,
   ...DECISION_FUNCTIONS,
   ...GITHUB_FUNCTIONS,
   ...SERVICE_FUNCTIONS,
@@ -1244,6 +1249,7 @@ async function startOrganizationsProject(
       Object.hasOwn(FUNCTIONS, name) && (project.githubAccess || !is0008) ? FUNCTIONS[name] : null;
     if (
       !types ||
+      (project.organizationModels === null && Object.hasOwn(MODEL_FUNCTIONS, name)) ||
       !Object.keys(types).every(key => keys.includes(key) || types[key].endsWith('?')) ||
       !keys.every(key => Object.hasOwn(types, key))
     )

@@ -564,21 +564,11 @@ describe('Feature: what outranks the hidden class, element by element', () => {
     assert.deepEqual(hiddenClassSites(), [
       "app.js: $('activity-empty')",
       "app.js: $('activity-log')",
-      "app.js: $('api-key')",
-      "app.js: $('api-key-label')",
-      "app.js: $('bedrock-settings')",
       "app.js: $('cancel-run')",
-      "app.js: $('cloud-settings')",
-      "app.js: $('codex-daybreak-label')",
       "app.js: $('directory-browser')",
-      "app.js: $('effort-picker')",
-      "app.js: $('foundry-settings')",
-      "app.js: $('local-settings')",
-      "app.js: $('model-picker')",
       "app.js: $('remove-attachment')",
       "app.js: $('toast')",
       'app.js: container',
-      "app.js: document.querySelector('.model-manual')",
       "fpreview-run.js: 'fp-run hidden'",
       'fpreview-run.js: section',
       "scan-import.js: $('scanimport-remove')",
@@ -637,18 +627,9 @@ describe('Feature: what outranks the hidden class, element by element', () => {
         ...[
           'activity-empty',
           'activity-log',
-          'api-key',
-          'api-key-label',
-          'bedrock-settings',
           'cancel-run',
-          'cloud-settings',
-          'codex-daybreak-label',
           'directory-browser',
-          'effort-picker',
           'finding-filters',
-          'foundry-settings',
-          'local-settings',
-          'model-picker',
           'remove-attachment',
           'report-findings',
           'report-markdown',
@@ -659,7 +640,6 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           'download-onepager',
           'scanimport-remove',
         ].map(byId),
-        nodes.find(node => classesOf(node).includes('model-manual')),
         run,
         scannerRun,
       ];
@@ -676,9 +656,9 @@ describe('Feature: what outranks the hidden class, element by element', () => {
           return [label(node), outranksHidden(node)];
         })
         .sort(([left], [right]) => left.localeCompare(right));
-      assert.equal(table.length, 26);
-      // .hidden is forced, so no display rule beats it. Before, two rows did: #api-key-label
-      // ('.settings-card label:not(.checkbox-label)') and #fpreview-run ('.fp-run').
+      assert.equal(table.length, 16);
+      // .hidden is forced, so no display rule beats it. Before, #fpreview-run ('.fp-run')
+      // did.
       assert.deepEqual(
         table.filter(([, winners]) => winners.length),
         [],

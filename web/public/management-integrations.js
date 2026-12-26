@@ -25,6 +25,7 @@
   connectionCard,
   connectionsLoaded,
   reloadConnections,
+  models,
 }) {
   // The client catalog. providers: the saved-connection providers of a row (any number of named
   // connections each; the first is the one a new connection starts with); form: the id of the one
@@ -278,7 +279,7 @@
       section.setAttribute('aria-labelledby', heading.id);
       const rows = node('ul', 'integration-list');
       for (const item of group.items) rows.append(row(item));
-      section.append(heading, rows);
+      section.append(heading, ...(group === MODELS ? [models.summary()] : []), rows);
       list.append(section);
     }
     if (focused) controlOf(focused.dataset.integration, control)?.focus();
@@ -316,7 +317,7 @@
       action.disabled = !mayChange();
     }
     const controls = node('div', 'integration-row-actions');
-    controls.append(badge, action);
+    controls.append(...(saved.some(models.isChosen) ? [models.tag()] : []), badge, action);
     const names = importable.get(IMPORTS.get(item.id)) || [];
     if (names.length) controls.append(importButton(item, names));
     summary.append(info, controls);
@@ -454,12 +455,22 @@
     controlOf(item.id)?.focus();
   }
   /**
-   * Opens what a Settings section names (servicenow, tracker-jira, ...), if anything. A
+   * Opens what a Settings section names (servicenow, tracker-jira, ...), if anything; models is the
+   * group of the organization's model services. A
    * saved-connection provider waits for the saved connections: one that has some shows them under
    * its row, since a blank connect dialog would add a duplicate; one that has none opens the
    * dialog to connect the first.
    */
   async function openSection(section) {
+    if (section === 'models') {
+      await connectionsLoaded();
+      const heading = document.getElementById(`integration-group-${MODELS.id}`);
+      if (!heading) return;
+      heading.tabIndex = -1;
+      heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      heading.focus({ preventScroll: true });
+      return;
+    }
     if (!SECTIONS.has(section)) return;
     const own = OWN.items.get(SECTIONS.get(section));
     if (!own.providers && !profile?.organization) {

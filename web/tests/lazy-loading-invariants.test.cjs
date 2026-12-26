@@ -107,6 +107,8 @@ const EXPORTS = {
     ['createPipeline', 'function'],
     ['runModel', 'function'],
     ['providerRequest', 'function'],
+    ['plannedSettings', 'function'],
+    ['runSettings', 'function'],
     ['validateAttachment', 'function'],
     ['buildUserMessage', 'function'],
     ['redact', 'function'],

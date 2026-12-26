@@ -654,7 +654,7 @@
         "x-permission": "read",
         "responses": {
           "200": {
-            "description": "`preferences`, or null inside it when nothing was saved. It holds `provider`, `models`, `codexDaybreak`, `bedrockRegion` and `lmstudioUrl`, plus `efforts` and `foundryResource` when set.",
+            "description": "`preferences`, or null inside it when nothing was saved. It holds `provider`, `models`, `codexDaybreak`, `bedrockRegion` and `lmstudioUrl`, plus `efforts`, `foundryResource` and `organizationChoices` when set.",
             "content": {
               "application/json": {
                 "schema": {
@@ -692,6 +692,18 @@
                         },
                         "lmstudioUrl": {
                           "type": "string"
+                        },
+                        "organizationChoices": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string",
+                            "enum": [
+                              "organization",
+                              "own"
+                            ]
+                          },
+                          "maxProperties": 200,
+                          "description": "Organization ID to whether reviews there use its model (`organization`) or your own (`own`). At most 200."
                         }
                       },
                       "description": "Null when nothing was saved."
@@ -976,6 +988,18 @@
                   "remoteAuthorizations": {
                     "description": "Obsolete. Accepted and ignored.",
                     "deprecated": true
+                  },
+                  "organizationChoices": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "enum": [
+                        "organization",
+                        "own"
+                      ]
+                    },
+                    "maxProperties": 200,
+                    "description": "Organization ID to whether reviews there use its model (`organization`) or your own (`own`). At most 200. Without an entry, the page uses your own model when you have saved one, else the organization's. Each save replaces all entries."
                   }
                 },
                 "required": [
@@ -1029,6 +1053,18 @@
                         },
                         "lmstudioUrl": {
                           "type": "string"
+                        },
+                        "organizationChoices": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string",
+                            "enum": [
+                              "organization",
+                              "own"
+                            ]
+                          },
+                          "maxProperties": 200,
+                          "description": "Organization ID to whether reviews there use its model (`organization`) or your own (`own`). At most 200."
                         }
                       }
                     }
@@ -1042,6 +1078,119 @@
           },
           "500": {
             "description": "The existing file is damaged, or the new one could not be written; the earlier choices are kept."
+          }
+        }
+      }
+    },
+    "/api/organization-model": {
+      "get": {
+        "operationId": "getOrganizationModel",
+        "tags": [
+          "Preferences"
+        ],
+        "summary": "Reads the model of the open organization and whether it can run.",
+        "description": "Every member can read it. It holds no key.\n\nReviews and conversations use this model when you send `organization` as the `provider`.",
+        "x-permission": "read",
+        "responses": {
+          "200": {
+            "description": "`organization` (null while none is open), `model` (null when none is chosen), `problem` (null when there is none) and `supported`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "canChange": {
+                          "type": "boolean",
+                          "description": "True for an administrator."
+                        }
+                      }
+                    },
+                    "model": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "integration": {
+                          "type": "string",
+                          "description": "Id of the connection."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "Name of the connection."
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "service": {
+                          "type": "string",
+                          "description": "Name of the service, such as `Anthropic`."
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "effort": {
+                          "type": "string",
+                          "description": "Empty for the default."
+                        },
+                        "destination": {
+                          "type": "string",
+                          "description": "Where the code is sent."
+                        }
+                      }
+                    },
+                    "problem": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "key",
+                            "model",
+                            "unreadable"
+                          ]
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "When a run on this computer met it."
+                        }
+                      }
+                    },
+                    "supported": {
+                      "type": "boolean",
+                      "description": "False when the team library has to be updated first, and while no organization is open."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`paused`: GitHub does not confirm now that you are a member."
+          },
+          "503": {
+            "description": "`library_unavailable`: the team library could not be reached."
           }
         }
       }
@@ -5902,9 +6051,10 @@
                       "grok",
                       "copilot",
                       "codex",
-                      "lmstudio"
+                      "lmstudio",
+                      "organization"
                     ],
-                    "description": "Model provider that analyses the collected files."
+                    "description": "Model provider that analyses the collected files. `organization` runs the model of the open organization: send no model, effort or key with it. It is refused while no organization is open."
                   },
                   "model": {
                     "type": "string",
@@ -6127,6 +6277,10 @@
                           },
                           "model": {
                             "type": "string"
+                          },
+                          "organization": {
+                            "type": "boolean",
+                            "description": "True when it is the model of the organization."
                           }
                         }
                       },
@@ -6357,6 +6511,10 @@
                         },
                         "model": {
                           "type": "string"
+                        },
+                        "organization": {
+                          "type": "boolean",
+                          "description": "True when it is the model of the organization."
                         }
                       }
                     },
@@ -6872,9 +7030,10 @@
                       "grok",
                       "copilot",
                       "codex",
-                      "lmstudio"
+                      "lmstudio",
+                      "organization"
                     ],
-                    "description": "Model provider that analyses the collected files."
+                    "description": "Model provider that analyses the collected files. `organization` runs the model of the open organization: send no model, effort or key with it. It is refused while no organization is open."
                   },
                   "model": {
                     "type": "string",
@@ -7097,6 +7256,10 @@
                           },
                           "model": {
                             "type": "string"
+                          },
+                          "organization": {
+                            "type": "boolean",
+                            "description": "True when it is the model of the organization."
                           }
                         }
                       },
@@ -7327,6 +7490,10 @@
                         },
                         "model": {
                           "type": "string"
+                        },
+                        "organization": {
+                          "type": "boolean",
+                          "description": "True when it is the model of the organization."
                         }
                       }
                     },
@@ -8992,9 +9159,10 @@
                       "grok",
                       "copilot",
                       "codex",
-                      "lmstudio"
+                      "lmstudio",
+                      "organization"
                     ],
-                    "description": "Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review."
+                    "description": "Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review. `organization` runs the model of the open organization: send no model, effort or key with it. When it cannot run, the findings are saved without model review."
                   },
                   "model": {
                     "type": "string",
@@ -9345,6 +9513,10 @@
                           },
                           "effort": {
                             "type": "string"
+                          },
+                          "organization": {
+                            "type": "boolean",
+                            "description": "True when it is the model of the organization."
                           }
                         }
                       },
@@ -9587,6 +9759,10 @@
                         },
                         "effort": {
                           "type": "string"
+                        },
+                        "organization": {
+                          "type": "boolean",
+                          "description": "True when it is the model of the organization."
                         }
                       }
                     },
@@ -9944,6 +10120,10 @@
                         },
                         "effort": {
                           "type": "string"
+                        },
+                        "organization": {
+                          "type": "boolean",
+                          "description": "True when it is the model of the organization."
                         }
                       }
                     },
@@ -10201,9 +10381,10 @@
                       "claude",
                       "claude-code",
                       "codex",
-                      "copilot"
+                      "copilot",
+                      "organization"
                     ],
-                    "description": "Model provider that reviews code-scanner AVITs again before they are closed as false positives. Default: the provider used for the import."
+                    "description": "Model provider that reviews code-scanner AVITs again before they are closed as false positives. Default: the provider used for the import. `organization` uses the model of the open organization, which has to be an Anthropic key without a gateway address."
                   },
                   "model": {
                     "type": "string",
@@ -10737,9 +10918,10 @@
                       "grok",
                       "copilot",
                       "codex",
-                      "lmstudio"
+                      "lmstudio",
+                      "organization"
                     ],
-                    "description": "Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review."
+                    "description": "Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review. `organization` runs the model of the open organization: send no model, effort or key with it. When it cannot run, the findings are saved without model review."
                   },
                   "model": {
                     "type": "string",
@@ -11783,9 +11965,10 @@
                       "claude",
                       "claude-code",
                       "codex",
-                      "copilot"
+                      "copilot",
+                      "organization"
                     ],
-                    "description": "Model provider for the extra review. Required when the AVIT came from a code scanner such as Semgrep."
+                    "description": "Model provider for the extra review. Required when the AVIT came from a code scanner such as Semgrep. `organization` uses the model of the open organization, which has to be an Anthropic key without a gateway address."
                   },
                   "model": {
                     "type": "string",
@@ -20391,7 +20574,7 @@
         "x-permission": "read",
         "responses": {
           "200": {
-            "description": "`connections` (each with `id`, `name`, `kind`, `provider`, `enabled`, `isDefault`, `hasToken`, `hasPassword`, `hasPrivateKey` and the provider fields) and `providers` (each with `id`, `label`, `kind`, `fields`, `secrets`). With an organization open the connections also have `hasClientSecret` and `hasApiKey`, and the answer has `organization` and `settings`; each connection then has `revision`, `changedBy`, `changedAt` and `secrets`.",
+            "description": "`connections` (each with `id`, `name`, `kind`, `provider`, `enabled`, `isDefault`, `hasToken`, `hasPassword`, `hasPrivateKey` and the provider fields) and `providers` (each with `id`, `label`, `kind`, `fields`, `secrets`). With an organization open the connections also have `hasClientSecret` and `hasApiKey`, and the answer has `organization` and `organizationModel`; each connection then has `revision`, `changedBy`, `changedAt` and `secrets`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20533,53 +20716,33 @@
                     },
                     "organization": {
                       "type": "object",
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open. `choosesModel` is false when the team library has to be updated before a model can be chosen."
                     },
-                    "settings": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "label": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "value": {
-                            "type": [
-                              "string",
-                              "array",
-                              "null"
-                            ],
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "setBy": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "setAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
+                    "organizationModel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "description": "Send it as `from` when you change the choice."
+                        },
+                        "integration": {
+                          "type": "string",
+                          "description": "Id of the connection whose model it is."
+                        },
+                        "setBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "setAt": {
+                          "type": "string"
                         }
                       },
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open: the choice of the organization model, or null when none is chosen."
                     }
                   }
                 }
@@ -20865,6 +21028,46 @@
                     "minimum": 0,
                     "default": 0,
                     "description": "Only while an organization is open: the `revision` of the connection being edited. Default 0, for a new one."
+                  },
+                  "model": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "For a model service: the ID of the model it runs. For `foundry`, the deployment name."
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "description": "For a model service: the effort level. The levels depend on the model; empty means the default."
+                  },
+                  "family": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "claude",
+                      "other"
+                    ],
+                    "description": "For `foundry`: whether the deployment is a Claude model. Required with `model`."
+                  },
+                  "useForOrganization": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "For a model service: also makes its model the organization model. It needs `model` and a saved or typed `apiKey`. When only this step fails, the answer has the code `saved_not_chosen`."
+                  },
+                  "organizationModelFrom": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "default": null,
+                    "description": "With `useForOrganization`: the `id` of the `organizationModel` you started from, or null when there was none."
                   }
                 }
               },
@@ -21101,53 +21304,33 @@
                     },
                     "organization": {
                       "type": "object",
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open. `choosesModel` is false when the team library has to be updated before a model can be chosen."
                     },
-                    "settings": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "label": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "value": {
-                            "type": [
-                              "string",
-                              "array",
-                              "null"
-                            ],
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "setBy": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "setAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
+                    "organizationModel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "description": "Send it as `from` when you change the choice."
+                        },
+                        "integration": {
+                          "type": "string",
+                          "description": "Id of the connection whose model it is."
+                        },
+                        "setBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "setAt": {
+                          "type": "string"
                         }
                       },
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open: the choice of the organization model, or null when none is chosen."
                     }
                   }
                 }
@@ -21516,6 +21699,46 @@
                     "minimum": 0,
                     "default": 0,
                     "description": "Only while an organization is open: the `revision` of the connection being edited. Default 0, for a new one."
+                  },
+                  "model": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "For a model service: the ID of the model it runs. For `foundry`, the deployment name."
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "description": "For a model service: the effort level. The levels depend on the model; empty means the default."
+                  },
+                  "family": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "claude",
+                      "other"
+                    ],
+                    "description": "For `foundry`: whether the deployment is a Claude model. Required with `model`."
+                  },
+                  "useForOrganization": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "For a model service: also makes its model the organization model. It needs `model` and a saved or typed `apiKey`. When only this step fails, the answer has the code `saved_not_chosen`."
+                  },
+                  "organizationModelFrom": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "default": null,
+                    "description": "With `useForOrganization`: the `id` of the `organizationModel` you started from, or null when there was none."
                   }
                 }
               },
@@ -21752,53 +21975,33 @@
                     },
                     "organization": {
                       "type": "object",
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open. `choosesModel` is false when the team library has to be updated before a model can be chosen."
                     },
-                    "settings": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "label": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "value": {
-                            "type": [
-                              "string",
-                              "array",
-                              "null"
-                            ],
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "setBy": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "setAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
+                    "organizationModel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "description": "Send it as `from` when you change the choice."
+                        },
+                        "integration": {
+                          "type": "string",
+                          "description": "Id of the connection whose model it is."
+                        },
+                        "setBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "setAt": {
+                          "type": "string"
                         }
                       },
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open: the choice of the organization model, or null when none is chosen."
                     }
                   }
                 }
@@ -22293,53 +22496,33 @@
                     },
                     "organization": {
                       "type": "object",
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open. `choosesModel` is false when the team library has to be updated before a model can be chosen."
                     },
-                    "settings": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "label": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "value": {
-                            "type": [
-                              "string",
-                              "array",
-                              "null"
-                            ],
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "setBy": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "setAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
+                    "organizationModel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "description": "Send it as `from` when you change the choice."
+                        },
+                        "integration": {
+                          "type": "string",
+                          "description": "Id of the connection whose model it is."
+                        },
+                        "setBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "setAt": {
+                          "type": "string"
                         }
                       },
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open: the choice of the organization model, or null when none is chosen."
                     }
                   }
                 }
@@ -22539,53 +22722,33 @@
                     },
                     "organization": {
                       "type": "object",
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open. `choosesModel` is false when the team library has to be updated before a model can be chosen."
                     },
-                    "settings": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "label": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "value": {
-                            "type": [
-                              "string",
-                              "array",
-                              "null"
-                            ],
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "setBy": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "setAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
+                    "organizationModel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "description": "Send it as `from` when you change the choice."
+                        },
+                        "integration": {
+                          "type": "string",
+                          "description": "Id of the connection whose model it is."
+                        },
+                        "setBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "setAt": {
+                          "type": "string"
                         }
                       },
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open: the choice of the organization model, or null when none is chosen."
                     }
                   }
                 }
@@ -22840,14 +23003,14 @@
         }
       }
     },
-    "/api/management/connections/settings": {
+    "/api/management/connections/organization-model": {
       "post": {
-        "operationId": "postManagementConnectionsSettings",
+        "operationId": "postManagementConnectionsOrganizationModel",
         "tags": [
           "Integrations"
         ],
-        "summary": "Sets or clears one setting of the open organization, such as its allowed models or AWS region.",
-        "description": "Changes the setting for every member of the organization. Exists only on a desktop Workbench with a team library.",
+        "summary": "Chooses the connection whose model the open organization reviews with, or none.",
+        "description": "Changes the model for every member who did not choose their own. The connection must be a model service that is turned on, with a model and a saved API key. Exists only on a desktop Workbench with a team library.",
         "x-permission": "manageSettings",
         "parameters": [
           {
@@ -22867,38 +23030,15 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "name",
-                  "value"
+                  "integration"
                 ],
                 "properties": {
-                  "name": {
-                    "type": "string",
-                    "enum": [
-                      "scan_model",
-                      "general_model",
-                      "allowed_models",
-                      "aws_start_url",
-                      "aws_sso_region",
-                      "aws_region",
-                      "aws_account_id",
-                      "aws_role",
-                      "sso_url",
-                      "report_footer",
-                      "email_domain",
-                      "secret_validation"
-                    ],
-                    "description": "`scan_model`, `general_model`, `allowed_models`, `aws_start_url`, `aws_sso_region`, `aws_region`, `aws_account_id`, `aws_role`, `sso_url`, `report_footer`, `email_domain` or `secret_validation`."
-                  },
-                  "value": {
+                  "integration": {
                     "type": [
                       "string",
-                      "array",
                       "null"
                     ],
-                    "items": {
-                      "type": "string"
-                    },
-                    "description": "An array for `allowed_models` (at most 100 entries), `on` or `off` for `secret_validation`, at most 500 characters for `report_footer`, else a text. null or an empty value clears the setting."
+                    "description": "Id of the connection, or null to choose none."
                   },
                   "from": {
                     "type": [
@@ -22907,20 +23047,20 @@
                     ],
                     "minimum": 0,
                     "default": null,
-                    "description": "The `id` of the setting value you started from, as GET /api/management/connections lists it, so that a change by someone else is noticed. Default null, which means no value was ever set: with one saved, the answer is 409 `changed_meanwhile`."
+                    "description": "The `id` of the `organizationModel` you started from, so that a change by someone else is noticed. Null when there was none."
                   }
                 }
               },
               "example": {
-                "name": "report_footer",
-                "value": null
+                "integration": "6f1c2a52-6f0e-4b5e-9d0c-0d8f6b1f2a10",
+                "from": null
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "The same answer as GET /api/management/connections: `organization`, `connections`, `providers` and `settings`.",
+            "description": "The same answer as GET /api/management/connections: `organization`, `organizationModel`, `connections` and `providers`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23062,53 +23202,33 @@
                     },
                     "organization": {
                       "type": "object",
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open. `choosesModel` is false when the team library has to be updated before a model can be chosen."
                     },
-                    "settings": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "label": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "value": {
-                            "type": [
-                              "string",
-                              "array",
-                              "null"
-                            ],
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "setBy": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "setAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
+                    "organizationModel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "description": "Send it as `from` when you change the choice."
+                        },
+                        "integration": {
+                          "type": "string",
+                          "description": "Id of the connection whose model it is."
+                        },
+                        "setBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "setAt": {
+                          "type": "string"
                         }
                       },
-                      "description": "Only with an organization open."
+                      "description": "Only with an organization open: the choice of the organization model, or null when none is chosen."
                     }
                   }
                 }
@@ -23116,21 +23236,160 @@
             }
           },
           "400": {
-            "description": "The setting is unknown or the value is invalid."
+            "description": "`invalid`: the connection is not a model service, is turned off, or has no model or API key."
           },
           "403": {
             "description": "`forbidden` or `not_member`: the team library refuses it."
           },
           "404": {
-            "description": "No organization is open and none is named."
+            "description": "`not_found`: the connection is no longer there."
           },
           "409": {
-            "description": "`organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the setting first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep settings yet."
+            "description": "`organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the choice first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot choose a model yet."
           },
           "503": {
             "description": "`list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached."
           }
         }
+      }
+    },
+    "/api/management/connections/models": {
+      "post": {
+        "operationId": "postManagementConnectionsModels",
+        "tags": [
+          "Integrations"
+        ],
+        "summary": "Lists the models that a key of an organization can use.",
+        "description": "Asks the service with the key you send, or with the saved key of connection `id`. It never uses a key, address or region that is configured on the computer, and it saves nothing. A saved key is only used for the address it was saved for. Exists only on a desktop Workbench with a team library.",
+        "x-permission": "manageSettings",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "query",
+            "required": true,
+            "description": "Id of the open organization.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "provider"
+                ],
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "bedrock",
+                      "foundry",
+                      "openai",
+                      "gemini",
+                      "grok"
+                    ],
+                    "description": "The model service."
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "Id of a saved connection. Its key is used when `apiKey` is empty."
+                  },
+                  "apiKey": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "The API key. It is used for this request only."
+                  },
+                  "baseUrl": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 300,
+                    "description": "For `claude`: gateway address."
+                  },
+                  "region": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "For `bedrock`: AWS region. Required."
+                  },
+                  "resource": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "For `foundry`: resource name. Required."
+                  },
+                  "family": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "claude",
+                      "other"
+                    ],
+                    "description": "For `foundry`: whether the deployment is a Claude model."
+                  }
+                }
+              },
+              "example": {
+                "provider": "claude",
+                "id": "6f1c2a52-6f0e-4b5e-9d0c-0d8f6b1f2a10"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`models` (at most 2000 objects with `id` and `name`) and `manual`. The key is never returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "maxItems": 2000
+                    },
+                    "manual": {
+                      "type": "boolean",
+                      "description": "True when the service cannot list every model, so you may have to type the model or deployment name."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No key, a missing or invalid address, or an address other than the one the saved key is for."
+          },
+          "403": {
+            "description": "`forbidden` or `not_member`: the team library refuses it."
+          },
+          "404": {
+            "description": "`not_found`: the connection is no longer there."
+          },
+          "409": {
+            "description": "`organization_changed`: `organization` does not name the open one. `paused`: GitHub does not confirm now that you are a member. `unreadable`: the saved key cannot be opened. `secrets_unavailable`: the team library has no credential service."
+          },
+          "502": {
+            "description": "The service refused the key or could not be reached."
+          },
+          "503": {
+            "description": "`list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached."
+          }
+        },
+        "x-uses-credential": true
       }
     },
     "/api/management/issue-sources": {

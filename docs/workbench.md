@@ -65,13 +65,18 @@ Changing the experience does not start a scan or apply a fix. The selection is s
 
 ## Choose a model {#models-and-credentials}
 
-The built-in baseline scan and sample findings report work without a model. Specialist reviews, model-based triage, and **Ask Threatlint** need a configured provider.
+The built-in baseline scan and sample findings report work without a model. Specialist reviews, model-based triage, and **Ask Threatlint** need a model.
 
-Open **Settings → Model provider**, choose the provider and model, and save the settings. Starting a review or chat sends prompts, supporting documents, and inspected source to that provider.
+Open **Settings → General**. **Which model runs your reviews?** shows up to two cards, and the one marked **In use** runs them:
+
+- **Organization model**, while an organization is open: the model its administrator chose. It runs with the organization's key.
+- **My own model**: your own sign-in, API key, or a model on this computer. Choose **Set up my own** or **Change**.
+
+Each card says whose key or sign-in is used and where your code is sent. Starting a review or chat sends prompts, supporting documents, and inspected source there.
 
 In the web app, model-server URLs and credential files are reached from the server runtime. A loopback URL there does not point to your laptop.
 
-See [Model providers](model-providers.md) for provider setup and credential behavior.
+See [Model providers](model-providers.md) for the setup of each service and credential behavior.
 
 ## Scan source code
 
@@ -167,7 +172,7 @@ Open **Finding triage** and choose **Finding source**. The current source option
 
 Supported upload formats are **Invicti XML/JSON/PDF, MobSF JSON/PDF, DefectDojo JSON, SonarQube issues/hotspots JSON, Semgrep JSON, Trivy JSON, SARIF (including CodeSonar and Datadog SAIST), and the OWASP ABAP Code Scanner XLSX report**. **Auto-detect** can also extract identifiable findings from other scanner PDFs with selectable text. Upload one file up to 25 MB; image-only PDFs need OCR outside Threatlint. See [Supported uploaded reports](reports.md#supported-uploaded-reports) for exact shapes and limits. Architecture and design attachments under **Add supporting docs** remain context for a specialist review rather than a scanner import.
 
-Model triage uses **Settings → Model provider**. **Import without review** makes no model request and saves unverified true positives with a not-triaged explanation. Inspect each disposition, evidence gap, and coverage note before deciding on an action. Do not treat an imported scanner verdict as independently verified.
+Model triage uses the model in use under **Settings → General**. **Import without review** makes no model request and saves unverified true positives with a not-triaged explanation. Inspect each disposition, evidence gap, and coverage note before deciding on an action. Do not treat an imported scanner verdict as independently verified.
 
 <a name="scan-report-servicenow-upload"></a>
 

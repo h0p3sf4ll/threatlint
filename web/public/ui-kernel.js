@@ -10,6 +10,8 @@
  * - button(label, className, action, ariaLabel): a type=button element that runs action on click,
  *   with aria-label only when ariaLabel is given (the form operations, review-source, insights
  *   and scan-import share; scripts with another signature keep their own).
+ * - modelName(id): a model ID as a person calls it (claude-opus-5-6 is Claude Opus 5.6), or the ID
+ *   itself when it has no such name.
  * - toast(message, error): dispatches threatlint:toast with the detail { message, error }, exactly
  *   as the caller passes them (error stays undefined when omitted).
  * - renderReportMarkdown(container, text) and renderChatMarkdown(container, text): the only
@@ -54,6 +56,19 @@
     if (accessibleLabel) node.setAttribute('aria-label', accessibleLabel);
     node.addEventListener('click', action);
     return node;
+  }
+  const BRANDS = { gpt: 'GPT-', gemini: 'Gemini ', grok: 'Grok ' };
+  function modelName(id) {
+    const text = String(id || '');
+    const word = value => (value ? ` ${value[0].toUpperCase()}${value.slice(1)}` : '');
+    // Also as Bedrock writes it: us.anthropic.claude-opus-5-6-20261101-v1:0.
+    const claude =
+      /^(?:(?:[a-z]+\.)?anthropic\.)?claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:-v\d+(?::\d+)?)?$/.exec(
+        text,
+      );
+    if (claude) return `Claude${word(claude[1])} ${claude[2]}${claude[3] ? `.${claude[3]}` : ''}`;
+    const other = /^(gpt|gemini|grok)-(\d+(?:\.\d+)?)(?:-([a-z]+))?$/.exec(text);
+    return other ? `${BRANDS[other[1]]}${other[2]}${word(other[3])}` : text;
   }
   function toast(message, error) {
     document.dispatchEvent(new CustomEvent('threatlint:toast', { detail: { message, error } }));
@@ -330,6 +345,7 @@
   window.ThreatlintKernel = Object.freeze({
     el,
     button,
+    modelName,
     toast,
     renderReportMarkdown: boundTo(REPORT),
     renderChatMarkdown: boundTo(CHAT),

@@ -146,18 +146,6 @@
       if (node) node.textContent = text;
     };
     setCopy(
-      'settings-description',
-      'Choose your models, connect the tools your organization uses, and manage access. Organization integrations are shared with your company; model and scanner preferences stay in your profile. Saved secrets are never shown again.',
-    );
-    setCopy(
-      'settings-provider-note',
-      'Choose a provider and model ID. Use a session key or a credential configured in your personal profile runtime.',
-    );
-    setCopy(
-      'settings-model-privacy',
-      'Model API keys entered here remain in memory for this session. Non-secret model preferences and report history are saved to your profile on the server. Integration credentials saved in the connection sections are also kept in your profile. A remote model provider receives prompts and the source inspected by its agents.',
-    );
-    setCopy(
       'model-server-note',
       'This URL is reached from your profile runtime on the server. Loopback refers to that runtime, so it cannot reach a model running only on your laptop. Use an accessible HTTPS model server.',
     );
@@ -274,13 +262,8 @@
     const name = profile.organization?.name;
     if (!name) return;
     const saved = `Reports are saved for ${name}, and everyone in ${name} sees them.`;
-    for (const [id, text] of [
-      ['repository-history-note', saved],
-      ['settings-report-history', `Non-secret preferences are stored locally. ${saved}`],
-    ]) {
-      const node = document.getElementById(id);
-      if (node) node.textContent = text;
-    }
+    const node = document.getElementById('repository-history-note');
+    if (node) node.textContent = saved;
   }
   /**
    * Why there is no issue inbox while an organization is open, in the words of the server's refusal

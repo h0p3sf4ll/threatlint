@@ -22,8 +22,9 @@
  *                             out, and secrets holds only what was typed now
  *
  * The database keeps its own copy of the kinds, fields and lists (integration_provider in
- * deploy/supabase/migrations/0005_threatlint_organization_data.sql), so that no other field is saved
- * and a changed destination ends the saved secret, whoever saves; tests/shared-library-org-data-rls.test.cjs compares the two.
+ * deploy/supabase/migrations/0009_threatlint_organization_model.sql), so that no other field is saved
+ * and a changed destination ends the saved secret, whoever saves;
+ * tests/shared-library-org-model-rls.test.cjs compares the two.
  */
 const { HttpError } = require('../http.cjs');
 const {
@@ -34,6 +35,8 @@ const {
 const { ADAPTERS } = require('../trackers/registry.cjs');
 const { frozen } = require('../trackers/shared.cjs');
 const { validateWith } = require('../issue-trackers.cjs');
+const { modelProvider } = require('../model-providers.cjs');
+const { checkModel } = require('./model-services.cjs');
 
 const BINDING_VERSION = 'threatlint-integration-secret-v1';
 /** Every name a secret can have: never the name of a field. */
@@ -156,16 +159,51 @@ const sonarQube = {
       value.repositoryUrl = httpsAddress(value.repositoryUrl, 'repository address');
   },
 };
-/** A model service with a key of the organization. Its id is the provider's in model-providers.cjs. */
+const EFFORT_LABELS = Object.freeze({ xhigh: 'Extra high' });
+const effortLabel = level => EFFORT_LABELS[level] ?? `${level[0].toUpperCase()}${level.slice(1)}`;
+/** Whether a Microsoft Foundry deployment is Claude: its name does not say it, and it decides the API. */
+const FAMILY = {
+  name: 'family',
+  label: 'Kind of model',
+  type: 'select',
+  options: [
+    { value: '', label: 'Not chosen' },
+    { value: 'claude', label: 'Claude' },
+    { value: 'other', label: 'Another model' },
+  ],
+};
+/**
+ * A model service with a key of the organization, and the model that it runs with it. Neither the
+ * model nor the effort is where the key goes, so changing one keeps the key.
+ */
 const modelService = (id, label, fields = [], validate = () => {}) => ({
   descriptor: {
     id,
     label,
     kind: 'model',
-    fields,
+    fields: [
+      ...fields,
+      { name: 'model', label: 'Model (optional)' },
+      {
+        name: 'effort',
+        label: 'Effort (optional)',
+        type: 'select',
+        options: [
+          { value: '', label: 'Default' },
+          ...modelProvider(id === 'foundry' ? 'foundry-claude' : id).efforts.map(value => ({
+            value,
+            label: effortLabel(value),
+          })),
+        ],
+      },
+    ],
     secrets: [{ name: 'apiKey', label: 'API key', format: 'token' }],
   },
-  validate,
+  validate(value) {
+    validate(value);
+    if (value.model) checkModel(value);
+    else if (value.effort) throw new HttpError('Choose a model before its effort');
+  },
 });
 
 const ENTRIES = Object.freeze([
@@ -200,7 +238,10 @@ const ENTRIES = Object.freeze([
   modelService(
     'foundry',
     'Microsoft Foundry',
-    [{ name: 'resource', label: 'Resource name', required: true, placeholder: 'my-foundry' }],
+    [
+      { name: 'resource', label: 'Resource name', required: true, placeholder: 'my-foundry' },
+      FAMILY,
+    ],
     value => {
       value.resource = require('../foundry.cjs').foundryResource(value.resource, {});
     },

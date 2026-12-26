@@ -7,7 +7,7 @@
  *   1. the scripts listed before /app.js that the test asks for in `helpers` (for example
  *      activity-log.js), with ui-kernel.js first as loadWithKernel does;
  *   2. onShell(context), where a test takes its snapshots of the context and the window;
- *   3. every /workbench-*.js listed before /app.js (app.js creates its modules from them, so they
+ *   3. /model-settings.js and every /workbench-*.js listed before /app.js (app.js creates its modules from them, so they
  *      always load) except those named in `without`, which stand for a file that did not load
  *      (missing or blocked): its namespace is then missing, as in the page;
  *   4. app.js. With exports: true, `module` is defined only while app.js runs, so app.js hands
@@ -30,10 +30,11 @@ function scriptsBeforeApp() {
   return names.slice(0, app);
 }
 
-const isWorkbenchModule = name => /^workbench-[a-z-]+\.js$/.test(name);
+const isWorkbenchModule = name => /^(?:model-settings|workbench-[a-z-]+)\.js$/.test(name);
 
 /** The window namespaces the shell modules add, and the only names the shell scripts may add. */
 const WORKBENCH_NAMESPACES = Object.freeze([
+  'ThreatlintModelSettings',
   'ThreatlintWorkbenchCustomWorkflows',
   'ThreatlintWorkbenchFalsePositives',
   'ThreatlintWorkbenchIntegrationSettings',

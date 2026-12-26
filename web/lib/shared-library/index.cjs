@@ -40,11 +40,13 @@
  *                 routes (lib/routes/shared-github-access.cjs) answer
  *     organizationData(): the open organization's data (organization-reads.cjs), which Metrics counts;
  *                 null with none open
- *     configuration: { open(), read, save, remove, setDefault, history, setSetting }: the connections
- *                 and settings of the open organization (organization-configuration.cjs), what
- *                 lib/routes/organization-integrations.cjs answers; and list(org) and
- *                 use(org, id, purpose), which connections.rows() (organization-connections.cjs) calls
- *                 for the runs and requests that use one
+ *     configuration: { open(), read, save, remove, setDefault, chooseModel, history,
+ *                 modelConnection }: the connections of the open organization and the choice of its
+ *                 model (organization-configuration.cjs), what
+ *                 lib/routes/organization-integrations.cjs answers; organizationModel(org), which
+ *                 lib/organization-model.cjs reads; and list(org) and use(org, id, purpose), which
+ *                 connections.rows() (organization-connections.cjs) calls for the runs and requests
+ *                 that use one
  *     workContext(named): the organization and person that work started now is for (organizations.cjs),
  *                 asked by the report writer (lib/report-writer.cjs); null before start() and with no
  *                 organization open. Synchronous, and never asks the project. Throws for a viewer, and
@@ -437,7 +439,9 @@ function createSharedLibrary({
       remove: async (org, id) => build().configuration.remove(org, id),
       setDefault: async (org, id) => build().configuration.setDefault(org, id),
       history: async (org, id) => build().configuration.history(org, id),
-      setSetting: async (org, setting) => build().configuration.setSetting(org, setting),
+      chooseModel: async (org, choice) => build().configuration.chooseModel(org, choice),
+      organizationModel: async org => build().configuration.organizationModel(org),
+      modelConnection: async (org, form) => build().configuration.modelConnection(org, form),
       list: async org => build().configuration.list(org),
       use: async (org, id, purpose) => build().configuration.use(org, id, purpose),
     },

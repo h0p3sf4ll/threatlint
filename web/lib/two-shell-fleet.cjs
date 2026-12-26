@@ -31,6 +31,7 @@ const { createRepositoryDirectory } = require('./repo-store.cjs');
 const { redactor } = require('./redaction.cjs');
 const { OWN_WORK, sameScope } = require('./work-scope.cjs');
 const { HANDOFF_PROVIDER } = require('./scm-handoff.cjs');
+const { usesOrganizationModel, NO_ORGANIZATION_MODEL } = require('./organization-model.cjs');
 
 const AGENT_ID = 'appsec-xshell-detector';
 const SCAN_PROVIDERS = Object.freeze([
@@ -251,6 +252,7 @@ function createTwoShellFleet({
   pipeline,
   integrations = {},
   work = OWN_WORK,
+  organizationModel = NO_ORGANIZATION_MODEL,
 } = {}) {
   const jobs = new Map();
   const controllers = new Map();
@@ -288,7 +290,7 @@ function createTwoShellFleet({
   }
 
   /** Provider request for the pipeline; validated up front so a missing model or key fails before collection. */
-  function modelRequest(body) {
+  async function modelRequest(body, organization) {
     const request = Object.fromEntries(
       MODEL_FIELDS.filter(key => body[key] !== undefined).map(key => [key, body[key]]),
     );
@@ -296,12 +298,17 @@ function createTwoShellFleet({
       throw new HttpError(
         'Choose a model provider in Settings; *-Shell reviews run on the model you select',
       );
+    // The review asks for the organization's model and key when it starts; here it only has to be there.
+    if (usesOrganizationModel(request)) {
+      const { provider, model } = await organizationModel.chosen({ work: organization });
+      return { request: { provider: request.provider }, provider, model, organization: true };
+    }
     const { providerRequest } = require('./pipeline.cjs');
     const settings = providerRequest(request, 'review');
     return { request, provider: settings.provider, model: settings.model || '' };
   }
 
-  async function plan(body) {
+  async function plan(body, organization) {
     if (!body || typeof body !== 'object' || Array.isArray(body))
       throw new HttpError('Send a scan selection');
     if (!sources || typeof sources.list !== 'function')
@@ -349,7 +356,7 @@ function createTwoShellFleet({
         'Maximum branches per repository',
       ),
       maxTargets: integer(body.maxTargets, 100, 1, 200, 'Maximum repository branches'),
-      model: modelRequest(body),
+      model: await modelRequest(body, organization),
     };
   }
 
@@ -633,7 +640,7 @@ function createTwoShellFleet({
     // Before the first wait: the report is for the organization open now, not for the one that is open
     // when the inputs, which can take an hour to collect, reach the model.
     const organization = pipeline?.startWork?.(controller, named) ?? null;
-    const settings = await plan(body);
+    const settings = await plan(body, organization);
     if (running() >= CONCURRENT)
       throw new HttpError(
         `${CONCURRENT} *-Shell reviews are already running; wait for one to finish`,
@@ -647,7 +654,11 @@ function createTwoShellFleet({
       startedAt: Date.now(),
       finishedAt: null,
       workers: settings.workers,
-      model: { provider: settings.model.provider, model: settings.model.model },
+      model: {
+        provider: settings.model.provider,
+        model: settings.model.model,
+        ...(settings.model.organization ? { organization: true } : {}),
+      },
       agentId: AGENT_ID,
       selection: settings.selection.map(
         ({ connectionId, provider, label, repositories, branches }) => ({

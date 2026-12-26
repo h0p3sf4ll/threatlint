@@ -99,7 +99,7 @@ const anchorsOf = container =>
   );
 
 describe('Feature: the kernel is one frozen namespace and nothing else', () => {
-  it('Scenario: Given ui-kernel.js loaded into a page, when window is read, then ThreatlintKernel is frozen with exactly el, button, toast, the two Markdown entry points and the two URL checks, and no other global appears', () => {
+  it('Scenario: Given ui-kernel.js loaded into a page, when window is read, then ThreatlintKernel is frozen with exactly el, button, modelName, toast, the two Markdown entry points and the two URL checks, and no other global appears', () => {
     const document = createDocument();
     const window = {};
     const globals = { document, window, CustomEvent: DetailEvent };
@@ -112,6 +112,7 @@ describe('Feature: the kernel is one frozen namespace and nothing else', () => {
     assert.deepEqual(Object.keys(kernel), [
       'el',
       'button',
+      'modelName',
       'toast',
       'renderReportMarkdown',
       'renderChatMarkdown',
@@ -125,6 +126,26 @@ describe('Feature: the kernel is one frozen namespace and nothing else', () => {
     assert.throws(() => {
       kernel.renderChatMarkdown.policy = {};
     }, TypeError);
+  });
+
+  it('Scenario: Given model IDs, when modelName reads them, then a known one has the name a person uses and any other stays as it is', () => {
+    const window = {};
+    loadPublicScript('ui-kernel.js', { document: createDocument(), window });
+    const { modelName } = window.ThreatlintKernel;
+    for (const [id, name] of [
+      ['claude-opus-5-6', 'Claude Opus 5.6'],
+      ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5'],
+      ['us.anthropic.claude-opus-5-6-20261101-v1:0', 'Claude Opus 5.6'],
+      ['claude-sonnet-5', 'Claude Sonnet 5'],
+      ['gpt-6-sol', 'GPT-6 Sol'],
+      ['gemini-3-pro', 'Gemini 3 Pro'],
+      ['grok-5', 'Grok 5'],
+      ['my-claude-deployment', 'my-claude-deployment'],
+      ['qwen/qwen3-coder-30b', 'qwen/qwen3-coder-30b'],
+      ['', ''],
+      [undefined, ''],
+    ])
+      assert.equal(modelName(id), name, String(id));
   });
 });
 

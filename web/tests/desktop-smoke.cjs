@@ -12,6 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { _electron: electron } = require('playwright');
+const { setUpModel } = require('./helpers/browser.cjs');
 const { SKILL_MAP } = require('../lib/agents.cjs');
 const { saveReportFromPage } = require('./helpers/desktop-report.cjs');
 
@@ -259,21 +260,17 @@ else
       });
       assert.deepEqual(unresolved, [], 'the lazily loaded SDKs must resolve in the desktop build');
       await page.keyboard.press('Escape');
-      await page.locator('#settings-button').click();
-      await page.locator('input[name=provider][value=codex]').check();
-      if (!(await page.locator('#model-id').isVisible()))
-        await page.locator('.model-manual summary').click();
-      await page.locator('#model-id').fill('fixture-desktop-model');
-      await page.locator('#codex-daybreak').check();
+      await setUpModel(page, { way: 'local', model: 'fixture-desktop-model' });
+      await page.locator('#model-url').fill('http://localhost:12345/v1');
       const saved = page.waitForResponse(
         response =>
           response.url().endsWith('/api/model-preferences') &&
           response.request().method() === 'PUT',
       );
-      await page.locator('#settings-form button[type=submit]').click();
+      await page.locator('#use-own-model').click();
       assert.equal((await saved).status(), 200);
       await page.waitForFunction(() =>
-        document.getElementById('toast').textContent.includes('saved for the next launch'),
+        document.getElementById('model-status').textContent.startsWith('Reviews now use'),
       );
       const previousOrigin = new URL(page.url()).origin;
       const previousPort = Number(new URL(previousOrigin).port);
@@ -313,9 +310,10 @@ else
       page = await launchWorkbench();
       assert.notEqual(new URL(page.url()).origin, previousOrigin);
       await page.locator('#settings-button').click();
-      assert.equal(await page.locator('input[name=provider][value=codex]').isChecked(), true);
+      await page.locator('#own-model-change').click();
+      assert.equal(await page.locator('input[name=model-way][value=local]').isChecked(), true);
       assert.equal(await page.locator('#model-id').inputValue(), 'fixture-desktop-model');
-      assert.equal(await page.locator('#codex-daybreak').isChecked(), true);
+      assert.equal(await page.locator('#model-url').inputValue(), 'http://localhost:12345/v1');
       assert.equal(await page.locator('#cloud-consent').count(), 0);
       assert.equal(await page.locator('#api-key').inputValue(), '');
       assert.deepEqual(errors, []);

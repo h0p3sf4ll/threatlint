@@ -22,8 +22,13 @@ const FIELDS = new Set([
   'foundryResource',
   'lmstudioUrl',
   'remoteAuthorizations',
+  'organizationChoices',
 ]);
-const MAX_FILE_BYTES = 32 * 1024;
+const MAX_FILE_BYTES = 64 * 1024;
+// Whether a person's reviews in an organization use its model or their own (organization-model.cjs).
+const CHOICES = new Set(['organization', 'own']);
+const MAX_CHOICES = 200;
+const ORGANIZATION_ID = /^org_[A-Za-z0-9]{1,128}$/;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function normalizePreferences(value) {
@@ -50,6 +55,19 @@ function normalizePreferences(value) {
       if (effort === null) throw new HttpError(`Choose a supported effort level for ${provider}`);
       if (effort) efforts[provider] = effort;
     }
+  }
+  let organizationChoices;
+  if (value.organizationChoices !== undefined) {
+    const choices = object(value.organizationChoices)
+      ? Object.entries(value.organizationChoices)
+      : null;
+    if (
+      !choices ||
+      choices.length > MAX_CHOICES ||
+      choices.some(([org, choice]) => !ORGANIZATION_ID.test(org) || !CHOICES.has(choice))
+    )
+      throw new HttpError('Model preferences need a valid choice for each organization');
+    organizationChoices = Object.fromEntries(choices);
   }
   if (value.codexDaybreak !== undefined && typeof value.codexDaybreak !== 'boolean')
     throw new HttpError('Codex Daybreak preference must be true or false');
@@ -90,6 +108,7 @@ function normalizePreferences(value) {
     // Only when set, so a preferences file without Foundry stays as it was.
     ...(foundryResource.trim() ? { foundryResource: foundryResource.trim().toLowerCase() } : {}),
     lmstudioUrl,
+    ...(organizationChoices ? { organizationChoices } : {}),
   };
 }
 

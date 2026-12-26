@@ -24,8 +24,8 @@ const bootReviewer = (options = {}) =>
 
 /** The namespace a shell module registers (workbench-reports.js: ThreatlintWorkbenchReports). */
 const shellNamespace = file =>
-  `ThreatlintWorkbench${/^workbench-([a-z-]+)\.js$/
-    .exec(file)[1]
+  `Threatlint${file
+    .replace(/\.js$/, '')
     .split('-')
     .map(part => part[0].toUpperCase() + part.slice(1))
     .join('')}`;

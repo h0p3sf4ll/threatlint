@@ -9,6 +9,8 @@
 -- It can be applied again: tables, columns and indexes are created only when missing, functions are
 -- replaced, triggers are dropped and created again, and the grants are applied again. The owner's
 -- limits in threatlint_private.settings stay as they are. Once it is recorded, 0004 refuses to run.
+-- Once migration 0009 is recorded, this one refuses to run: it would bring back the functions that 0009
+-- replaced.
 --
 -- It follows the rules of 0004: a person is their GitHub number; every rule is written once as
 -- threatlint_private.op_*(p_actor bigint, ...), with a wrapper public.threatlint_* for the desktop
@@ -36,7 +38,11 @@ do $$
 declare
   v_ready boolean := false;
 begin
+  -- 0009 builds on this migration and replaces functions of it, which are created again below.
   if to_regclass('threatlint_private.schema_version') is not null then
+    if exists (select 1 from threatlint_private.schema_version v where v.version = '0009') then
+      raise exception 'This project has migration 0009, which builds on 0005: 0005 is not applied again after it. Nothing was changed';
+    end if;
     select exists (select 1 from threatlint_private.schema_version v where v.version = '0004')
       into v_ready;
   end if;
@@ -149,7 +155,7 @@ as $$
   where v.name = p_provider
 $$;
 
--- The names a setting can have (web/lib/organization-data/settings.cjs; the same suite compares them).
+-- The names a setting can have. (Threatlint no longer shows or changes settings: the saved rows stay.)
 create or replace function threatlint_private.organization_setting_names()
 returns text[]
 language sql

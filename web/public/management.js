@@ -5,8 +5,8 @@
 // management-*.js scripts register on window.ThreatlintManagement. The page entry at the end of
 // this file calls it once; the tests call it with their own env.
 (window.ThreatlintManagement ||= {}).createManagement = function createManagement(env, parts) {
-  // The page's globals, and the kernel's el (as node) and checkedHttpsUrl, which the page entry
-  // binds and passes by name.
+  // The page's globals, and the kernel's el (as node), checkedHttpsUrl and modelName, which
+  // the page entry binds and passes by name.
   const {
     document,
     window,
@@ -18,6 +18,7 @@
     clearTimeout,
     node,
     checkedHttpsUrl,
+    modelName,
   } = env;
   const $ = id => document.getElementById(id);
   const profile = window.ThreatlintProfile;
@@ -26,6 +27,8 @@
     // The open organization as the server answered it with the connections, or null. Before the first
     // answer it is the profile's, marked unread (management-organization.js).
     organization: null,
+    // Which connection has the organization's model: { id, integration, setBy, setAt }, or null.
+    organizationModel: null,
     providers: [],
     findings: [],
     access: null,
@@ -933,6 +936,7 @@
   const SECTION_CATEGORIES = new Map(
     [
       'integrations',
+      'models',
       'aws',
       'scanners',
       'servicenow',
@@ -983,12 +987,27 @@
     api,
     node,
     button,
+    CustomEvent,
+    can,
+    providerFor,
+    renderConnections: () => renderConnections(),
+  });
+  const models = parts.createModelPanel({
+    $,
+    document,
+    confirm,
+    state,
+    api,
+    node,
+    button,
     option,
     toast,
-    can,
+    modelName,
     focusLost,
     providerFor,
     renderConnections: () => renderConnections(),
+    providerControl: provider => providerControl(provider),
+    organization,
   });
   const githubAccess = parts.createGithubAccessPanel({
     $,
@@ -1030,6 +1049,7 @@
     connectionCard: connection => connectionCard(connection),
     connectionsLoaded: () => connectionsLoading,
     reloadConnections: () => loadConnections(),
+    models,
   });
   const { loadConnections, connectionCard, openConnection } = parts.createConnections({
     $,
@@ -1053,6 +1073,7 @@
     providerControl,
     wireSecretSource,
     organization,
+    models,
   });
   function fillTrackerFilters() {
     const select = $('management-tracker-filter');
@@ -1389,7 +1410,7 @@
 // in the console, and the Management view shows one fixed sentence in place of its content, so
 // no control a part had already wired stays in reach.
 (async () => {
-  const { el: node, checkedHttpsUrl } = window.ThreatlintKernel;
+  const { el: node, checkedHttpsUrl, modelName } = window.ThreatlintKernel;
   const parts = Object.freeze(window.ThreatlintManagement);
   const unavailable = () => {
     const view = document.getElementById('view-management');
@@ -1408,6 +1429,7 @@
     'createMembersPanel',
     'createOrganizationPanel',
     'createGithubAccessPanel',
+    'createModelPanel',
     'createConnections',
     'createIntegrations',
     'createTicketDialogs',
@@ -1435,6 +1457,7 @@
     clearTimeout,
     node,
     checkedHttpsUrl,
+    modelName,
   };
   let management;
   try {

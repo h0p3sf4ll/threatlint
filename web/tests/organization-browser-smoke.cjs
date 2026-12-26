@@ -8,7 +8,7 @@
  *   1. No organization open: the chooser, Not now, this computer's own workspace, and the menu.
  *   2. Administrator of Acme: the notice of what Alice moved; everyone's findings and reports, and no
  *      workspace of this computer; Integrations: a connection saved without a token, refused, looked
- *      up and removed, and a setting, each leaving the keyboard where it was; Metrics: the numbers, the
+ *      up and removed, each leaving the keyboard where it was, and the model services; Metrics: the numbers, the
  *      file; then Beta, with its own numbers only.
  *   3. Analyst: Integrations to read only; the pages that would use a connection of Acme say why they
  *      cannot, and tickets are triaged with its own; signing out; a review whose results go to Acme,
@@ -27,7 +27,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const { browserLaunchOptions } = require('./helpers/browser.cjs');
+const { browserLaunchOptions, setUpModel, useModel } = require('./helpers/browser.cjs');
 const {
   computer,
   until,
@@ -45,7 +45,7 @@ const OWN = 'own-private-repo';
 const VIEWER =
   'You are a viewer in Acme: you can look at everything, but not start or change anything. Ask an administrator of Acme if you need to.';
 const NOTE =
-  'These are the connections and settings of Acme. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues for everyone who can start work here. It does not use the others, or the settings, yet.';
+  'These are the connections of Acme. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues, and the organization model, for everyone who can start work here. It does not use the others yet.';
 const NO_TICKETS =
   'Threatlint cannot use the connections of Acme for this yet, and does not use your own while it is open.';
 const NO_SOURCES =
@@ -55,7 +55,8 @@ const CHANGES = [
   ...['#start-run', '#choose-repo', '#security-scan-start', '#scm-add-connection', '#scm-connect'],
   ...['#onboarding', '.guided-path', '#workflow-presets', '.workbench-grid', '#configure-provider'],
   ...['#dashboard-new', '#management-connections button:text-matches("^(Connect|Manage|Edit)")'],
-  ...['#report-list button:text("Delete…")', '#organization-settings button'],
+  ...['#report-list button:text("Delete…")', '#organization-model-card button'],
+  '#settings-form button',
   ...['#view-agents button:text-matches("pipeline")', '#detail-footer button'],
   '#report-dialog button:text-matches("^(Work on|Triage finding|Resolve|Push|Create tracker)")',
 ].join(', ');
@@ -331,34 +332,26 @@ async function administrator(browser, { harness }) {
   await page.keyboard.press('Escape');
   await page.locator('#management-history-dialog').waitFor({ state: 'hidden' });
   await at.focused(history, 'the button that opened the history');
-  await page.getByRole('textbox', { name: 'AWS region', exact: true }).fill('eu-central-1');
-  await page.getByRole('button', { name: 'Save AWS region' }).click();
-  await says('[data-setting="aws_region"]', /Changed by @octocat on/);
-  await at.focused(page.getByRole('button', { name: 'Save AWS region' }), 'a saved setting');
+  await says('.organization-model-line', 'No organization model is chosen.');
   at.clean('before what is refused');
-  await page.getByRole('textbox', { name: 'AWS account' }).fill('not an account');
-  await page.getByRole('button', { name: 'Save AWS account' }).click();
-  await says('[data-setting="aws_account_id"] .form-error', /./);
-  await at.focused(page.getByRole('button', { name: 'Save AWS account' }), 'a refused setting');
   await row('gitlab').getByRole('button', { name: 'Connect GitLab' }).click();
   await page.locator('#management-field-baseUrl').fill('http://gitlab.example.test');
   await page.locator('#management-save-connection').click();
   await says('#management-connection-error', /./);
   await at.focused(page.locator('#management-save-connection'), 'a refused connection');
   await page.keyboard.press('Escape');
-  at.clean('what is refused', [
-    '400 /api/management/connections/connect',
-    '400 /api/management/connections/settings',
-  ]);
+  at.clean('what is refused', ['400 /api/management/connections/connect']);
   page.once('dialog', question => question.accept());
   await row('github').getByRole('button', { name: 'Remove' }).click();
   await at.focused(row('github').getByRole('button', { name: 'Connect GitHub' }), 'a removal');
-  const width = async name =>
-    (await page.locator(`#organization-setting-${name}`).boundingBox()).width;
-  assert.equal(await width('allowed_models'), await width('aws_region'));
-  assert.ok((await at.space('.integration-group', '#organization-settings-title')) >= 16);
   await says('#aws-company-title', 'On this computer');
+  assert.ok((await at.space('.integration-group', '#aws-company-title')) >= 16);
   await at.laidOut('Integrations');
+  await at.settings('general');
+  await says('#organization-model-card', 'Acme has not chosen a model');
+  await at.laidOut('General');
+  await page.getByRole('button', { name: 'Choose one in Integrations' }).click();
+  await at.focused(page.getByRole('heading', { name: 'Model services' }), 'the model services');
   await at.settings('access');
   await says('#settings-access', 'You are an administrator in Acme.');
   await says('#management-members', 'Organization members');
@@ -409,7 +402,6 @@ async function analyst(browser, { harness, project, acme }) {
       0,
       name,
     );
-  assert.equal(await page.locator('#organization-settings button:visible').count(), 0);
   await at.laidOut('Integrations, read only');
 
   await at.go('workbench');
@@ -440,10 +432,8 @@ async function analyst(browser, { harness, project, acme }) {
   await page.locator('#repo-path').fill(repo);
   await page.locator('#open-repository').click();
   await page.locator('#repository-dialog').waitFor({ state: 'hidden' });
-  await at.settings('general');
-  await page.locator('summary', { hasText: 'Enter a model ID manually' }).click();
-  await page.locator('#model-id').fill(MODEL.model);
-  await page.locator('#settings-form button[type=submit]').click();
+  await setUpModel(page, { way: 'local', model: MODEL.model });
+  await useModel(page);
   await at.go('workbench');
   await says('.pipeline-panel', 'Results go to Acme. Everyone in Acme sees them.');
   await page.locator('#start-run').click();
@@ -530,6 +520,7 @@ async function viewer(browser, { harness, acme }) {
   await at.settings('general');
   await says('#shared-library-identity', /^Signed in as @octocat\. Acme is open\.$/);
   await page.locator('#shared-library-sign-out').click({ trial: true });
+  await nothingToChange('General');
   await at.settings('integrations');
   await says('#organization-note', 'Only an administrator of Acme can change them.');
   await page.getByRole('button', { name: 'Show Jira' }).click();
@@ -561,7 +552,7 @@ async function withoutProject(browser, { harness, project }) {
     for (const name of names) failures[callName(`threatlint_${name}`)] = reply;
   };
   const library = ['list_reports', 'list_findings', 'facets', 'metric_reports', 'metric_facts'];
-  const configuration = ['integrations', 'organization_settings'];
+  const configuration = ['integrations', 'organization_model'];
   const all = [...library, ...configuration, 'organization_state', 'sync_me'];
   answer(all, () => ({ status: 503, body: {} }));
   await at.load(/^Acme/);
@@ -587,7 +578,11 @@ async function withoutProject(browser, { harness, project }) {
   assert.doesNotMatch(await at.text('#view-reports'), /There are no reports/);
   assert.equal(await at.page.locator('#report-list .report-card').count(), 0);
   await at.laidOut('Findings while Acme cannot be reached');
-  at.clean('while Acme cannot be reached', ['503 /api/management/connections', `503 ${changes}`]);
+  at.clean('while Acme cannot be reached', [
+    '503 /api/management/connections',
+    '503 /api/organization-model',
+    `503 ${changes}`,
+  ]);
   for (const name of all) delete failures[callName(`threatlint_${name}`)];
 
   answer(configuration, () => ({
