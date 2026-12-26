@@ -246,12 +246,18 @@
   }
   /**
    * The same for the person just removed or made a viewer under Roles & access (management-members.js),
-   * where that was done. Any other role uses the connections, so nothing has to be replaced.
+   * where that was done. Any other role uses the connections: then what was said of that person goes,
+   * and what was said of somebody else stays.
    */
   let changes = 0;
+  let toldOf = '';
   async function showReceivedBy({ detail }) {
     const { organization, member } = detail;
     const place = $('organization-access-received');
+    const usesConnections = member.role !== null && member.role !== 'viewer';
+    const person = `${organization} ${member.githubId || member.login}`;
+    if (usesConnections && person !== toldOf) return;
+    toldOf = person;
     const change = ++changes;
     const show = (...parts) => {
       if (change !== changes) return;
@@ -259,7 +265,6 @@
       place.replaceChildren(...parts);
     };
     show();
-    const usesConnections = member.role !== null && member.role !== 'viewer';
     if (organization !== current()?.id || !member.login || usesConnections) return;
     const who = `@${member.login}`;
     let answer;

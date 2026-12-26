@@ -267,21 +267,30 @@ describe('Feature: an administrator changes who is in the open organization', ()
       await until(() => received.hidden, 'the list to go');
     });
 
-  it('Scenario: Given a member who was made a viewer by mistake, when they get their role back, then the page no longer asks to replace their tokens', async t => {
+  it('Scenario: Given a member who was made a viewer by mistake, when somebody else’s role changes and then they get theirs back, then the page asks to replace their tokens until they have it back', async t => {
     const p = await pageIn(t, 'administrator', {
-      people: (project, acme) => project.member(acme, { ...BOB_GITHUB, name: 'Bob' }, 'analyst'),
+      people: (project, acme) => {
+        project.member(acme, { ...BOB_GITHUB, name: 'Bob' }, 'analyst');
+        project.member(acme, { ...CAROL_GITHUB, name: 'Carol' }, 'analyst');
+      },
     });
     const { id } = await p.aliceSaves({}, { token: p.sealed });
     await p.uses(BOB_GITHUB, id);
     const received = p.$('organization-access-received');
-    for (const [role, isHidden] of [
-      ['viewer', false],
-      ['analyst', true],
-    ]) {
-      p.row('Bob').querySelector('select').value = role;
-      await p.press(p.row('Bob'), 'Save role');
-      await until(() => received.hidden === isHidden, `the tokens of a new ${role}`);
-    }
+    const becomes = async (name, role) => {
+      p.row(name).querySelector('select').value = role;
+      await p.press(p.row(name), 'Save role');
+    };
+    await becomes('Bob', 'viewer');
+    await until(() => !received.hidden, 'the tokens of Bob');
+    await becomes('Carol', 'administrator');
+    assert.match(received.textContent, new RegExp(`^The computer of @${BOB_GITHUB.login} `));
+    // A library that cannot list the tokens has nothing to say of a member who may use them.
+    p.stub.failures[callName('threatlint_received_secrets')] = () => ({
+      ...{ status: 404, body: { code: 'PGRST202', message: 'No function' } },
+    });
+    await becomes('Bob', 'analyst');
+    await until(() => received.hidden, 'nothing about Bob any more');
   });
 
   it('Scenario: Given a library that cannot list what a computer received, when a member is removed, then the page says that, and not that there is nothing to replace', async t => {
