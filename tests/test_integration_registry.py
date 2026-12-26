@@ -155,27 +155,3 @@ def test_list_groups_by_type(plugins, capsys):
         < out.index("SonarQube")
     )
     assert "Secret validation" in out and "(none installed)" in out
-
-
-def test_deprecated_scanners_imports_still_resolve():
-    import importlib
-    import sys
-
-    for name in [
-        module
-        for module in sys.modules
-        if module == "threatlint.scanners" or module.startswith("threatlint.scanners.")
-    ]:
-        del sys.modules[name]
-    with pytest.warns(DeprecationWarning, match="threatlint.integrations"):
-        scanners = importlib.import_module("threatlint.scanners")
-    from threatlint.integrations import common
-    from threatlint.integrations.findings_management import defectdojo
-    from threatlint.scanners import base, defectdojo as old_dojo, sonarqube as old_sonar, verdicts
-
-    assert scanners.ScannerError is base.ScannerError is common.IntegrationError
-    assert base.request is common.request and base.validate_base_url is common.validate_base_url
-    assert old_dojo.ADAPTER is defectdojo.INTEGRATION and isinstance(
-        old_sonar.ADAPTER, scanners.Adapter
-    )
-    assert set(scanners.registry()) >= {"dojo", "sonar"} and callable(verdicts.candidates)

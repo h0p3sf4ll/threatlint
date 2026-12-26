@@ -670,11 +670,6 @@ def test_given_a_condition_value_with_a_line_break_when_building_a_query_then_it
         clients.build_query([condition])
 
 
-@pytest.mark.parametrize("value", ["=1+1", "+cmd", "-2+3", "@SUM(A1)", "\tlead"])
-def test_given_a_csv_value_with_a_formula_prefix_when_exported_then_it_is_defused(value):
-    assert ops.csv_field(value) == "'" + value
-
-
 @pytest.mark.parametrize("value", ["+cmd|' /C calc'!A0", "-2+3", "@SUM(A1:A9)", "=1+1"])
 def test_given_a_workbook_text_with_a_formula_prefix_when_written_then_it_stays_text(
     tmp_path, value

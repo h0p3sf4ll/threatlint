@@ -80,12 +80,6 @@ function orgValue(key) {
   return ownOrgValue(key) || bundledOrgValue(key);
 }
 
-/** Explicit KEY -> Parameter Store name bindings from org.json (installer or setup code). */
-function orgParameters() {
-  const map = { ...bundled().parameters, ...readJson(orgPath()).parameters };
-  return map && typeof map === 'object' ? map : {};
-}
-
 const SETTINGS = {
   awsStartUrl: /^https:\/\/[a-z0-9-]+\.(?:awsapps\.com|app\.aws)\/start\/?$/i,
   awsSsoRegion: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+-\d+$/,
@@ -157,7 +151,6 @@ module.exports = {
   ownOrgValue,
   bundledOrgValue,
   orgValue,
-  orgParameters,
   parseSetupCode,
   saveOrgSettings,
 };

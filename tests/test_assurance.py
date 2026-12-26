@@ -190,8 +190,8 @@ def test_classify_detects_mobile_and_defaults_to_web(tmp_path):
 
 
 def test_vendor_submissions_are_stubbed_then_use_a_provider():
-    assert vendors.invicti_stubbed() and vendors.nowsecure_stubbed()
     assert vendors.submit_invicti({})["submitted"] is False
+    assert vendors.submit_nowsecure({})["submitted"] is False
     try:
         vendors.set_nowsecure_provider(
             lambda ctx: {"reference": "NS-1", "findings": [{"severity": "HIGH", "title": "x"}]}

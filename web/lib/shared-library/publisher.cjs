@@ -85,7 +85,7 @@ const fs = require('node:fs');
 const { HttpError } = require('../http.cjs');
 const { createLibrarySync, SYNC_DEFAULTS } = require('../gateway/library-sync.cjs');
 const { SCOPE } = require('./repository.cjs');
-const { createPublishTargets, passId, ORGANIZATION } = require('./publish-target.cjs');
+const { createPublishTargets, passId } = require('./publish-target.cjs');
 const { SupabaseError } = require('./client.cjs');
 
 const DEFAULTS = Object.freeze({
@@ -785,4 +785,4 @@ function createSharedPublisher({
   };
 }
 
-module.exports = { createSharedPublisher, PUBLISHER_DEFAULTS: DEFAULTS, ORGANIZATION };
+module.exports = { createSharedPublisher };

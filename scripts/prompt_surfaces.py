@@ -852,10 +852,6 @@ def _agent_mode(agent: str) -> str:
     return next(mode for mode, owner in _run_modes().items() if owner == agent)
 
 
-class _Captured(Exception):
-    """Raised by a fake at the boundary once it has recorded the request."""
-
-
 def _cli_capture(
     case: str, provider: str, boundary: Callable[[list], contextlib.AbstractContextManager]
 ):

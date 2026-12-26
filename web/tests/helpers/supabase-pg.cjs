@@ -172,7 +172,6 @@ function migrationSql(version) {
  */
 const DEFAULT_MIGRATIONS = Object.freeze(['0001', '0002', '0003']);
 const MIGRATIONS = DEFAULT_MIGRATIONS.map(migrationSql);
-const [MIGRATION] = MIGRATIONS;
 
 /** Supabase's API roles: cluster-wide, so created only when missing (a parallel run may race). */
 const ROLES = `DO $$
@@ -1633,7 +1632,6 @@ module.exports = {
   uploadAs,
   SKIP,
   DATABASE_URL,
-  MIGRATION,
   MIGRATIONS,
   ROLES,
   SUPABASE_STUB,
