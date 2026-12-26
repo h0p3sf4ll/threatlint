@@ -5,7 +5,9 @@
  * checked against migration 0004 (deploy/supabase/migrations/0004_threatlint_organizations.sql)
  * applied over 0001 (the shared library it replaces), 0002 (the web gateway's directory, which it
  * leaves as it is) and 0003 (the report list's agent aliases, which it does not require) on a real
- * PostgreSQL server. The parts of Supabase it relies on are stubbed
+ * PostgreSQL server. The projects have the later migrations too, as 0007 replaces some of its
+ * functions; the scenarios about 0004 itself (its catalog, grants and settings, and applying it
+ * again, which 0005 ends) stop at it. The parts of Supabase it relies on are stubbed
  * (helpers/supabase-pg.cjs): the API roles anon, authenticated and service_role with Supabase's
  * default privileges, auth.users and auth.identities with auth.uid() and auth.jwt() reading
  * request.jwt.claims as PostgREST sets them, storage.buckets and storage.objects, the
@@ -255,6 +257,7 @@ const SYNC_KEYS = [
   'lastOrgId',
   'minimumClient',
   'organizations',
+  'paused',
   'person',
   'retrySoon',
 ];
@@ -265,11 +268,13 @@ const ENTRY_KEYS = [
   'addedBy',
   'createdAt',
   'id',
+  'lasting',
   'name',
   'opened',
   'role',
   'slug',
   'suspended',
+  'via',
 ];
 const MEMBER_KEYS = [
   'accepted',
@@ -280,6 +285,7 @@ const MEMBER_KEYS = [
   'invitedAs',
   'login',
   'name',
+  'paused',
   'role',
   'via',
 ];
@@ -712,12 +718,15 @@ function statements(sql) {
   return parts.filter(part => part.replace(/--[^\n]*/g, '').trim() !== ';');
 }
 
-/** A new project: 0001, 0002, 0003, then 0004 twice, with these people signed up with GitHub. */
-async function project(t, people = EVERYONE) {
-  const db = await supabaseDatabase(t, { migrations: ['0001', '0002', '0003', '0004'] });
+/** A new project of today: every migration, with these people signed up with GitHub. */
+async function project(t, people = EVERYONE, options = {}) {
+  const migrations = ['0001', '0002', '0003', '0004'];
+  const db = await supabaseDatabase(t, { migrations, ...options });
   for (const person of people) await addGithubPerson(db, person);
   return db;
 }
+/** The same as 0004 leaves it, applied twice. */
+const projectAt0004 = (t, people) => project(t, people, { later: false });
 
 /**
  * 0001's library holding a member, a report with two findings and the report's file in the bucket
@@ -1536,7 +1545,7 @@ async function assertGrants(db, { strays = [] } = {}) {
 describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, () => {
   describe('Rule: 0004 archives 0001 once, is applied again without change, leaves 0002 working, needs no 0003, and neither 0001 nor 0003 can return', () => {
     it("Scenario: Given 0001, 0002 and 0003 applied to an empty project when 0004 is applied then 0001's tables are archived in threatlint_private, its helpers, RPCs (0003's report list too) and storage policies are gone, refuse keeps its signature and schema_version holds 0004", async t => {
-      const db = await project(t, []);
+      const db = await projectAt0004(t, []);
       assert.equal(
         (await one(db, "SELECT to_regclass('public.threatlint_members')::text AS name")).name,
         null,
@@ -1677,9 +1686,9 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given 0001 and 0002 without 0003 when 0004 is applied (twice) then it succeeds with the catalog it makes over 0003, schema_version holds 0004, its report list takes agents as 0003’s does, and 0003 applied afterwards is refused', async t => {
-      const db = await supabaseDatabase(t, { migrations: ['0001', '0002', '0004'] });
+      const db = await supabaseDatabase(t, { migrations: ['0001', '0002', '0004'], later: false });
       for (const person of EVERYONE) await addGithubPerson(db, person);
-      const overAliases = await project(t, []);
+      const overAliases = await projectAt0004(t, []);
       assert.deepEqual(await catalog(db), await catalog(overAliases));
       assert.deepEqual(
         (await all(db, 'SELECT version FROM threatlint_private.schema_version')).map(
@@ -1695,7 +1704,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given organizations, members, ended memberships, invitations, published reports and changed settings when 0004 is applied once more then the catalog, the grants and every row are unchanged', async t => {
-      const db = await project(t);
+      const db = await projectAt0004(t);
       const acme = await organization(db, ALICE, 'Acme');
       await join(db, ALICE, acme.id, BOB, 'analyst');
       await pin(db, ALICE, acme.id, CAROL, 'viewer');
@@ -1718,7 +1727,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given 0004 with Acme when 0002 is applied again then it succeeds and changes nothing, 0002’s gateway functions still work as service_role beside 0004, which service_role cannot reach, and 0004 applied again after it still holds its closing assertions', async t => {
-      const db = await project(t);
+      const db = await projectAt0004(t);
       const acme = await organization(db, ALICE, 'Acme');
       await join(db, ALICE, acme.id, BOB, 'analyst');
       await invite(db, ALICE, acme.id, 'dave', 'viewer');
@@ -1802,7 +1811,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given stray grants to the API roles on 0004’s functions and tables and on threatlint_private when 0004 is applied again then it revokes them and the closing assertions hold', async t => {
-      const db = await project(t, []);
+      const db = await projectAt0004(t, []);
       const directory = directoryFunctions();
       const functions = (
         await all(
@@ -1836,7 +1845,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given 0004 when its settings are read then one row (id true) holds the defaults of the contract, and a second row is refused', async t => {
-      const db = await project(t, []);
+      const db = await projectAt0004(t, []);
       const rows = await all(db, 'SELECT * FROM threatlint_private.settings');
       assert.equal(rows.length, 1);
       assert.equal(rows[0].id, true);
@@ -3554,7 +3563,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given a project that took 0004 when usernames had no underscore when 0004 is applied again then its three checks accept a company-managed username, and a second time changes nothing', async t => {
-      const db = await project(t, [...EVERYONE, MANAGED]);
+      const db = await projectAt0004(t, [...EVERYONE, MANAGED]);
       const acme = await organization(db, ALICE, 'Acme');
       const checks = () =>
         all(
@@ -6385,7 +6394,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given every gateway wrapper when a person or anon calls one then PostgreSQL refuses it, as it refuses the desktop wrappers to anon and the gateway, and the private functions to every API role', async t => {
-      const db = await project(t);
+      const db = await projectAt0004(t);
       const functions = await all(
         db,
         `SELECT n.nspname AS schema, p.proname AS name,
@@ -8932,7 +8941,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given files that came or went with the triggers off when the owner counts again, or applies 0004 again, then the counts are those of the bucket, and a second time writes nothing', async t => {
-      const db = await project(t);
+      const db = await projectAt0004(t);
       const acme = await organization(db, ALICE, 'Acme');
       const kept = report();
       const lost = report();
@@ -9031,8 +9040,8 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
 
   describe('Rule: a project that took an earlier 0004 ends as a fresh one, and 0005 ends 0004', () => {
     it('Scenario: Given a project as the first 0004 left it, with a report and a file, when 0004 is applied then its catalog is a fresh project’s, its rows stay, its file is counted, and applied again it changes nothing', async t => {
-      const fresh = await catalog(await project(t, []));
-      const db = await project(t);
+      const fresh = await catalog(await projectAt0004(t, []));
+      const db = await projectAt0004(t);
       const acme = await organization(db, ALICE, 'Acme');
       const kept = report();
       await publish(db, ALICE, acme.id, kept);
@@ -9083,7 +9092,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given 0005 is recorded when 0004 is applied again then its first statement refuses, naming 0005, and nothing changes', async t => {
-      const db = await project(t, []);
+      const db = await projectAt0004(t, []);
       await db.query("INSERT INTO threatlint_private.schema_version (version) VALUES ('0005')");
       const before = [await catalog(db), await contents(db)];
       const refused = error => /migration 0005, which builds on 0004/.test(error.message);
@@ -9136,7 +9145,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given 0004 applied twice when the grants are read then anon executes nothing, authenticated exactly the desktop wrappers and policy helpers, the gateway exactly its wrappers, service_role exactly 0002’s gateway functions, no API role uses threatlint_private or writes a threatlint table, every table of 0004 has both no-delete triggers, no foreign key cascades, and each wrapper takes the contract’s named arguments', async t => {
-      const db = await project(t, []);
+      const db = await projectAt0004(t, []);
       await assertGrants(db);
       const rows = await all(
         db,
@@ -9150,7 +9159,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
     });
 
     it('Scenario: Given a role holding UPDATE with grant option on the findings table granted authenticated UPDATE of one column when 0004 is applied again then its closing assertions fail, changing nothing, and pass once that grant is revoked', async t => {
-      const db = await project(t, []);
+      const db = await projectAt0004(t, []);
       const grantor = `threatlint_test_grantor_${crypto.randomBytes(4).toString('hex')}`;
       await db.query(`CREATE ROLE ${grantor} NOLOGIN`);
       /** sql run as the grantor role, in one transaction of its own. */
@@ -9378,7 +9387,7 @@ describe(
         /recorded in `threatlint_private\.events`[^.]*; changes you make in the SQL editor[^.]* are not/,
         'the README says what events record',
       );
-      const [events, ...none] = readmeStatements('from threatlint_private.events');
+      const [events, ...none] = readmeStatements('threatlint_private.events order by');
       assert.deepEqual(none, []);
       const recorded = (await db.query(events)).rows;
       assert.ok(recorded.length > 0 && recorded.length <= 50, `${recorded.length} events`);

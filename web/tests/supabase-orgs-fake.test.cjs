@@ -3,7 +3,8 @@
 /**
  * The fake 0004 project (helpers/supabase-orgs-fake.cjs) checked against what
  * deploy/supabase/migrations/0004_threatlint_organizations.sql says, for the behaviour a wrong fake
- * would hide from the Workbench's organization tests. Calls go over HTTP, as the Workbench's do,
+ * would hide from the Workbench's organization tests, and its helpers for access through a GitHub
+ * organization (0007), whose rules are in helpers/organizations-conformance.cjs. Calls go over HTTP, as the Workbench's do,
  * unless a scenario is about another device.
  */
 const { describe, it } = require('node:test');
@@ -22,6 +23,7 @@ const {
   ALICE_GITHUB: ALICE,
   OCTOCAT,
 } = require('./helpers/supabase-auth-stub.cjs');
+const { startGithubAccess } = require('./helpers/supabase-orgs-github-fake.cjs');
 const { createSupabaseClient } = require('../lib/shared-library/client.cjs');
 
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?\+00:00$/;
@@ -181,6 +183,8 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
       opened: false,
       suspended: false,
       addedBy: null,
+      via: 'creator',
+      lasting: true,
     });
 
     const other = await octocat('create_organization', {
@@ -264,6 +268,7 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
       body: {
         person: { githubId: 583231, login: 'octocat', name: 'The Octocat' },
         organizations: [],
+        paused: [],
         canCreate: true,
         lastOrgId: null,
         minimumClient: null,
@@ -288,6 +293,8 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
       opened: false,
       suspended: false,
       addedBy: { githubId: 1000001, login: 'alice-acme' },
+      via: 'github_login',
+      lasting: true,
     });
     assert.equal(project.invitations.get(id).status, 'used');
 
@@ -383,6 +390,7 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
       invitation: null,
       addedBy: { githubId: 1000001, login: 'alice-acme' },
       accepted: false,
+      paused: false,
     };
     assert.deepEqual(pin, { githubId: 1000003, name: 'Carol', ...hidden });
     const again = { p_org, p_github_id: 1000003, p_login: 'x', p_name: null, p_role: 'viewer' };
@@ -542,6 +550,91 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
     assertRefused(await carol('accept_organization', { p_org: acme.id }), 400, 'P0001', 'limit');
     assert.deepEqual(project.events, []);
     assert.equal(project.people.has(CAROL.githubId), false);
+  });
+});
+
+describe('Feature: The fake project is linked to a GitHub organization', () => {
+  it('Scenario: Given a project without 0007, when it is asked about a link, then the functions are not there, for the desktop and the Edge Function, and no answer has the new keys', async t => {
+    const project = await startOrganizationsProject(t, { githubAccess: false });
+    const acme = project.organization();
+    project.member(acme, OCTOCAT, 'administrator');
+    const octocat = callerOf(project, OCTOCAT);
+    const { body } = await octocat('sync_me');
+    const { body: listing } = await octocat('members', { p_org: acme.id });
+    for (const [answer, key] of [
+      ...[
+        [body, 'paused'],
+        [body.organizations[0], 'via'],
+        [body.organizations[0], 'lasting'],
+      ],
+      [listing.members[0], 'paused'],
+    ])
+      assert.equal(Object.hasOwn(answer, key), false, key);
+    const absent = await octocat('github_link', { p_org: acme.id });
+    assert.deepEqual([absent.status, absent.body.code], [404, 'PGRST202']);
+    const { ask } = await startGithubAccess(project);
+    const status = await ask(OCTOCAT, { action: 'status' });
+    assert.deepEqual([status.status, status.body.code], [404, 'PGRST202']);
+
+    project.githubAccess = true;
+    assert.equal((await ask(OCTOCAT, { action: 'status' })).body.ready, true);
+    assert.deepEqual((await octocat('sync_me')).body.paused, []);
+  });
+
+  it('Scenario: Given a project with the Edge Function, when the Workbench’s fetch reaches for it, then it answers over the project, and everything else goes there as before', async t => {
+    const project = await startOrganizationsProject(t);
+    const { github, link, served, fetchImpl } = await startGithubAccess(project);
+    const acme = project.organization();
+    const corp = link(acme, { role: 'viewer', members: [OCTOCAT], joined: [BOB] });
+    assert.deepEqual([...github.people.values()], ['alice-acme', 'octocat', 'bob-acme']);
+    assert.deepEqual(kinds(project), []);
+    const { stub } = project;
+    const token = project.signIn(OCTOCAT);
+    const post = async (path, body) =>
+      (
+        await fetchImpl(`${stub.url}${path}`, {
+          method: 'POST',
+          headers: { apikey: stub.key, Authorization: `Bearer ${token}` },
+          body: JSON.stringify(body),
+        })
+      ).json();
+    const check = { action: 'check', scope: 'all' };
+    assert.equal((await post('/functions/v1/threatlint-github', check)).joined, 1);
+    assert.deepEqual(served, [check]);
+    const read = await post('/rest/v1/rpc/threatlint_github_link', { p_org: acme.id });
+    assert.equal(read.link.githubOrganization.id, corp.id);
+  });
+
+  it('Scenario: Given a member through the link in an organization another transaction holds, when the App is suspended or gone, then access ends at once, and the next call ends the membership and writes the event', async t => {
+    const project = await startOrganizationsProject(t);
+    const { link } = await startGithubAccess(project);
+    const octocat = callerOf(project, OCTOCAT);
+    for (const [state, written] of [
+      ['suspended', ['github_link_suspended', 'member_left_github']],
+      ['gone', ['github_unlinked', 'member_left_github']],
+    ]) {
+      const acme = project.organization();
+      link(acme, { login: `acme-${state}`, joined: [OCTOCAT] });
+      const { id, app_id: app } = [...project.github.links.values()].at(-1);
+      const listed = async () => {
+        const { organizations, paused } = (await octocat('sync_me')).body;
+        return [organizations.length, paused.length];
+      };
+      const record = () =>
+        project.callAsService('threatlint_svc_github_record', {
+          ...{ p_link: id, p_app: app, p_as_of: project.time(), p_checks: [] },
+          p_installation: { state, login: null },
+        }).body;
+      assert.deepEqual(await listed(), [1, 0]);
+      project.busy(acme);
+      assert.deepEqual(record(), { joined: [], ended: [], refused: [], busy: true });
+      assert.deepEqual(await listed(), [0, 1]);
+      project.busy(acme, false);
+      project.events.length = 0;
+      assert.deepEqual(record().ended, [Number(OCTOCAT.githubId)]);
+      assert.deepEqual(kinds(project), written);
+      assert.deepEqual(await listed(), [0, 0]);
+    }
   });
 });
 
