@@ -2,7 +2,7 @@
 
 /**
  * Access through a GitHub organization, on a project with migration 0008 and the Edge Function
- * threatlint-github (deploy/supabase/organizations-contract.md §13). The members of the GitHub
+ * threatlint-github (deploy/supabase/organizations-contract.md §14). The members of the GitHub
  * organization that an organization is linked to get into it without an invitation. Two parts:
  *
  *   createGithubAccessCheck({ session, client, now, log, timings }) -> { state(pin), refused(pin), isDue(pin) }

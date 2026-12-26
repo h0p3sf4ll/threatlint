@@ -1508,10 +1508,7 @@ describe('Feature: access through a GitHub organization (0008)', { skip: SKIP },
 
     it('Scenario: Given a project without 0007 when 0008 is applied then it refuses and changes nothing', async t => {
       const db = await supabaseDatabase(t, { migrations: BEFORE.slice(0, 6), later: false });
-      await assert.rejects(
-        db.migrate('0008'),
-        /Apply 0007_threatlint_found_counts.sql first/,
-      );
+      await assert.rejects(db.migrate('0008'), /Apply 0007_threatlint_found_counts.sql first/);
       const { t: table } = await one(
         db,
         "SELECT to_regclass('threatlint_private.github_links') AS t",

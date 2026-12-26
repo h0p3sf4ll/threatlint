@@ -8753,7 +8753,8 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
         version,
       }));
       const facts = await both(db, CAROL, 'metric_facts', { p_org: acme.id, p_reports: asked });
-      const fact = (finding, evidence) => {
+      const keys = model.knownFindingKeys(model.normalizePublishedReport(current));
+      const fact = (finding, evidence, key) => {
         const [kept] = model.normalizePublishedReport({ ...old, findings: [finding] }).findings;
         return {
           finding_id: kept.id,
@@ -8765,6 +8766,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
           cwe: kept.cwe,
           fingerprint: kept.fingerprint,
           has_evidence: evidence,
+          finding_key: key,
         };
       };
       const kept = (
@@ -8777,7 +8779,7 @@ describe('Feature: organizations in Supabase (migration 0004)', { skip: SKIP }, 
           {
             id: 'a-1',
             version: current.version,
-            findings: current.findings.map((finding, n) => fact(finding, kept[n])),
+            findings: current.findings.map((finding, n) => fact(finding, kept[n], keys[n])),
           },
         ],
         left: [],
@@ -9525,8 +9527,10 @@ describe(
            ORDER BY 1, 2`,
         );
       const enabled = await triggers();
+      // All but the one that adds the keys of new findings (0007) refuse changes, and always fire.
+      const refusing = enabled.filter(({ name }) => name !== 'threatlint_findings_keys');
       assert.ok(
-        enabled.length >= 2 && enabled.every(trigger => trigger.enabled === 'A'),
+        refusing.length >= 2 && refusing.every(trigger => trigger.enabled === 'A'),
         JSON.stringify(enabled),
       );
       const before = await contents(db);

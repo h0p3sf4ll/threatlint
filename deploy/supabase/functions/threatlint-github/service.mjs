@@ -1,6 +1,6 @@
 /**
  * The GitHub access service of a project with organizations (deploy/supabase/organizations-contract.md
- * §13): the only place that holds the private key of the project's Threatlint GitHub App. It asks GitHub who is a
+ * §14): the only place that holds the private key of the project's Threatlint GitHub App. It asks GitHub who is a
  * member of a linked GitHub organization and records the answers in the database.
  *
  *   createGithubService({ projectUrl, secretKeys, serviceRoleKey, appId, privateKey,
