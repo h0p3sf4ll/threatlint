@@ -24,7 +24,7 @@ request of its merge commit. GitHub leaves files out of that list without a word
 has to be in it, and the actions and the exactly pinned Python packages are looked up one by one in
 GitHub's advisory database, under every spelling that it has of their names. Each advisory blocks
 unless a person dismissed its Dependabot alert. An open alert blocks too, except on a pull request
-whose merge commit no longer has what it is about.
+or on dev when the commit no longer has what it is about: alerts describe main.
 
 Anyone can read the log, the summary, the annotations and the outputs of a run, and GitHub shows an
 open alert only to people with write access. So what is printed here holds counts by severity and
@@ -55,6 +55,8 @@ BLOCKING = ("critical", "high", "medium")
 # For a rule without a security severity: the severity of the rule itself.
 RULE_SEVERITY = {"error": "high", "warning": "medium", "note": "low"}
 CLOSED = ("dismissed", "fixed")
+# Every change is merged here first, and from here into the default branch.
+DEVELOPMENT = "refs/heads/dev"
 # How GitHub writes the author of a pull request that Dependabot opened. No person can have this name.
 DEPENDABOT = "dependabot[bot]"
 
@@ -264,10 +266,10 @@ def target(env):
     """What to look for: the refs with their commits, and the branch the commit is compared with."""
     if env.get("EVENT_NAME") != "pull_request":
         base = f"refs/heads/{env['BASE_BRANCH']}"
-        if env["GITHUB_REF"] != base:
+        if env["GITHUB_REF"] not in (base, DEVELOPMENT):
             raise NotEvaluated(
-                f"GitHub runs CodeQL for {env['BASE_BRANCH']} and for pull requests into it, not for "
-                f"{env['GITHUB_REF']}. Open a pull request into {env['BASE_BRANCH']} instead."
+                f"GitHub runs CodeQL for {env['BASE_BRANCH']}, dev and pull requests into them, not for "
+                f"{env['GITHUB_REF']}. Open a pull request into dev instead."
             )
         return [(env["GITHUB_REF"], env["GITHUB_SHA"])], base
     if env.get("HEAD_REPOSITORY") != env["GITHUB_REPOSITORY"]:
@@ -561,7 +563,7 @@ def add_pinned(api, files, found):
 
 
 def judged_dependencies(api, files, env):
-    """The open alerts and the advisories without one, and how many alerts a pull request fixes."""
+    """The open alerts and the advisories without one, and how many alerts the change fixes."""
     repository = env["GITHUB_REPOSITORY"]
     # On a pull request this is the merge commit: what the base branch would have.
     present, manifests = advisories(api, repository, env["GITHUB_SHA"])
@@ -575,7 +577,7 @@ def judged_dependencies(api, files, env):
     add_pinned(api, paths, present)
     opened, dismissed = dependency_alerts(api, repository, env["GITHUB_SERVER_URL"])
     fixed = set()
-    if env["EVENT_NAME"] == "pull_request":
+    if env["EVENT_NAME"] == "pull_request" or env["GITHUB_REF"] == DEVELOPMENT:
         # That a file is left out says nothing about the alert, unless the file is gone.
         fixed = {
             key
@@ -628,7 +630,7 @@ def evaluate(api, files, env, **timing):
     found = judged_code_alerts(api, env, **timing)
     dependencies, fixed = judged_dependencies(api, files, env)
     blocking = worst_first(found + dependencies)
-    notes = [f"Open Dependabot alerts that this pull request fixes: {fixed}."] if fixed else []
+    notes = [f"Open Dependabot alerts that this change fixes: {fixed}."] if fixed else []
     earlier = sum("earlier" in item for item in blocking)
     if earlier:
         notes.append(EARLIER_HINT.format(earlier))
