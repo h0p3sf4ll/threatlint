@@ -2421,9 +2421,43 @@ For documentation/media changes, validate relative links and SVG XML, render eac
 figure, and inspect its pixels. Use the [current-UI capture procedure](media/README.md) for
 screenshots. Passing DOM tests is not a successful browser capture.
 
+## Two branches and their rules
+
+[CONTRIBUTING.md](../CONTRIBUTING.md#branches) says how `dev` and `main` are used. GitHub enforces it:
+
+| Rule | `main` | `dev` |
+| --- | --- | --- |
+| Change it only with a pull request, merged with a merge commit | Yes | Yes |
+| Never rewrite or delete it | Yes | Yes |
+| **Security gate** and **Semgrep source scan** pass | Yes | Yes |
+| **Only dev merges into main** passes | Yes | No |
+| The code owner in `.github/CODEOWNERS` approves, again after each new commit | Yes | No |
+
+Nobody can go around these rules, administrators included. `scripts/protect_repository.py` sets them, and
+running it again brings a repository up to date:
+
+```bash
+python3 scripts/protect_repository.py Threatlint/threatlint --check "Security gate" --check "Semgrep source scan"
+```
+
+- **A workflow opens the pull request into `main`**, because GitHub lets nobody approve a pull request
+  of their own. For that, **Settings → Actions → General → Allow GitHub Actions to create and approve
+  pull requests** is on, for the organization and for the repository. An approval by a workflow does
+  not count, because it is not the code owner's. That holds only while `CODEOWNERS` on `main` is valid,
+  so the script stops when it is not.
+- GitHub shows **Approve workflows to run** on that pull request. The required checks have already run
+  on the same commit when it reached `dev`, so this is optional.
+- Dependabot proposes version updates for `dev`. It opens security updates for `main` only, where they
+  cannot be merged: push the update to a branch and open a pull request into `dev`.
+- GitHub sells rules for a whole organization with a paid plan only, so each repository gets its own. On
+  the free plan, a private repository cannot have them.
+
+- These checks run the workflow files of the change itself. Before you approve a pull request into
+  `main`, read what it changes in `.github/` and in `scripts/protect_repository.py`.
+
 ## Get past the security gate
 
-The **Security gate** check fails for a pull request into `main` and for a push to `main` while a
+The **Security gate** check fails for a pull request into `main` or `dev` and for a push to them while a
 critical, high or medium code scanning or Dependabot alert is open, while GitHub lists such an
 advisory for a package, or while the gate cannot tell, and no desktop release is built then. The
 **Semgrep source scan** check fails on any finding. The gate's summary counts the alerts and links

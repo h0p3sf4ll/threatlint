@@ -2,6 +2,8 @@
 # because a freshly published package can be malicious or broken; security updates do not wait.
 # Minor and patch updates of one entry come as one pull request, a major update as its own.
 # https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+# Updates go to dev like every change. GitHub opens security updates for main only: push those to a
+# branch and open a pull request into dev.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -9,6 +11,7 @@ updates:
       - /web
       - /docs-site
       - /teams-app
+    target-branch: dev
     schedule:
       interval: daily
     cooldown:
@@ -19,6 +22,7 @@ updates:
 
   - package-ecosystem: pip
     directory: /
+    target-branch: dev
     schedule:
       interval: daily
     cooldown:
@@ -32,6 +36,7 @@ updates:
     directories:
       - /
       - /.github/actions/threatlint
+    target-branch: dev
     schedule:
       interval: daily
     cooldown:
@@ -42,6 +47,7 @@ updates:
 
   - package-ecosystem: docker
     directory: /
+    target-branch: dev
     schedule:
       interval: daily
     cooldown:

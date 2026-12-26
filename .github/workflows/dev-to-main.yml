@@ -1,0 +1,70 @@
+name: Dev to main
+
+# main takes changes from dev only, and only with the owner's approval (CONTRIBUTING.md, "Branches").
+# GitHub has no rule for the branch that a pull request comes from, so the first job is a required
+# check. It also runs on a push to dev: the checks of a pull request that a workflow opened wait for
+# a person, and GitHub counts the ones that its commit already has.
+#
+# The second job opens the pull request, because GitHub lets nobody approve a pull request of their own.
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-to-main-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  only-dev:
+    name: Only dev merges into main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check where the change comes from
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          FROM: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        run: |
+          if [ "$BRANCH" != dev ] || [ "$FROM" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::main takes changes from dev only. Change the base branch of this pull request to dev."
+            exit 1
+          fi
+
+  open-pull-request:
+    name: Open the pull request into main
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open it unless it is open or there is nothing to merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          open="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head dev --state open --json url --jq '.[].url')"
+          if [ -n "$open" ]; then
+            echo "Already open: $open" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          files="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...dev" --jq '.files | length')"
+          if [ "$files" = 0 ]; then
+            echo "main has everything that dev has." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          body="Everything that was merged into dev since the last release.
+
+          The owner reviews and approves it, then merges it with a merge commit. A new commit on dev withdraws the approval. dev stays after the merge."
+          if url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head dev --title "Release dev to main" --body "$body")"; then
+            echo "Opened: $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::GitHub did not open the pull request. Turn on Settings > Actions > General > Allow GitHub Actions to create and approve pull requests, for the organization and for this repository."
+            exit 1
+          fi
