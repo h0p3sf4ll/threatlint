@@ -430,6 +430,14 @@ function createWorkbench(options = {}) {
   app.get('/vendor/purify.js', (_req, res) =>
     res.sendFile(path.join(__dirname, 'node_modules/dompurify/dist/purify.min.js'), SEND_FILE),
   );
+  // Swagger UI, for the API explorer (public/api-explorer.html).
+  for (const [route, file] of [
+    ['/vendor/swagger-ui.js', 'swagger-ui-bundle.js'],
+    ['/vendor/swagger-ui.css', 'swagger-ui.css'],
+  ])
+    app.get(route, (_req, res) =>
+      res.sendFile(path.join(__dirname, 'node_modules/swagger-ui-dist', file), SEND_FILE),
+    );
   app.use(express.static(path.join(__dirname, 'public')));
 
   // AWS SSO sign-in for connect forms that read a Parameter Store reference (secret-source.cjs). A

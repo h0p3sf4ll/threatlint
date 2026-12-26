@@ -138,7 +138,8 @@ Catalogues are data files that the code reads, or that tests compare the code wi
 | [agent-skills.json](../src/threatlint/data/agent-skills.json), [agent-contracts.json](../src/threatlint/data/agent-contracts.json) | [skills.py](../src/threatlint/skills.py), [installation.py](../src/threatlint/installation.py), [agents.cjs](../web/lib/agents.cjs) and the CI script [appsec_api.py](../src/threatlint/data/scripts/appsec_api.py) | The Workbench refuses to start unless the contracts name exactly the agents in agent-skills.json; [test_skills.py](../tests/test_skills.py) |
 | [agent-roles.json](../src/threatlint/data/agent-roles.json) | [agents.cjs](../web/lib/agents.cjs) only | The same Workbench start-up check; [test_agents_skills_commands_invariants.py](../tests/test_agents_skills_commands_invariants.py) |
 | The mirrors under `.claude/`, `.agents/`, `.codex/` and `.github/` | The assistants and CI jobs of this checkout | `python3 scripts/agent_mirrors.py --check` ([agent_mirrors.py](../scripts/agent_mirrors.py)) |
-| [mcp-tools.md](mcp-tools.md) | Readers of the MCP tool reference | `npm --prefix web run docs:mcp:check` |
+| [mcp-tools.md](mcp-tools.md) and the API explorer's `web/public/mcp-openapi.json` | Readers of the MCP tool reference | `npm --prefix web run docs:mcp:check` |
+| [http-api.md](http-api.md), its endpoint part made from `web/public/openapi.json` | Readers of the HTTP API reference | `web/tests/permission-routes.test.cjs` |
 
 ## Execution controls
 

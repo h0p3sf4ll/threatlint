@@ -355,25 +355,150 @@ function render(tools) {
   return lines.join('\n');
 }
 
+/** The smallest value a schema takes, as an example to edit. A consent (const true) is left false. */
+function sample(schema, name = 'value') {
+  if (Object.hasOwn(schema, 'const')) return schema.const === true ? false : schema.const;
+  if (Object.hasOwn(schema, 'default')) return schema.default;
+  if (schema.enum) return schema.enum[0];
+  const variant = schema.anyOf || schema.oneOf;
+  if (variant) return sample(variant[0], name);
+  const kind = Array.isArray(schema.type) ? schema.type[0] : schema.type;
+  if (kind === 'array') return schema.minItems ? [sample(schema.items || {}, name)] : [];
+  if (kind === 'object') return sampleRequired(schema);
+  if (kind === 'integer' || kind === 'number') return schema.minimum ?? 1;
+  if (kind === 'boolean') return false;
+  return name.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase();
+}
+function sampleRequired(schema) {
+  return Object.fromEntries(
+    (schema.required || []).map(key => [key, sample(schema.properties?.[key] || {}, key)]),
+  );
+}
+
+/** One JSON-RPC message as an operation. The fragment tells operations of the one address apart. */
+function operation({ id, tag, summary, description, method, params, example, annotations }) {
+  const constant = value => ({ type: 'string', const: value });
+  return [
+    `/api/mcp#${id}`,
+    {
+      post: {
+        operationId: id.replace('/', '-'),
+        tags: [tag],
+        summary,
+        ...(description && description !== summary ? { description } : {}),
+        ...(annotations ? { 'x-mcp-annotations': annotations } : {}),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['jsonrpc', 'id', 'method', ...(params ? ['params'] : [])],
+                properties: {
+                  jsonrpc: constant('2.0'),
+                  id: { type: 'integer' },
+                  method: constant(method),
+                  ...(params ? { params } : {}),
+                },
+              },
+              example: { jsonrpc: '2.0', id: 1, method, ...(example ? { params: example } : {}) },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: params
+              ? "The tool's answer. Read `structuredContent.result` after checking that `isError` is not true."
+              : 'The list.',
+            content: { 'application/json': { schema: { type: 'object' } } },
+          },
+          413: { description: 'The request is over 36 MiB.' },
+          429: { description: 'Eight requests are already running.' },
+        },
+      },
+    },
+  ];
+}
+
+/** Every tool as an OpenAPI operation of POST /api/mcp, for the API explorer of the Workbench. */
+function openapi(tools) {
+  const byName = new Map(tools.map(tool => [tool.name, tool]));
+  const paths = ['tools/list', 'resources/list', 'prompts/list'].map(method =>
+    operation({ id: method, tag: 'Discovery', summary: `Calls ${method}.`, method }),
+  );
+  for (const [tag, , names] of groups)
+    for (const name of names) {
+      const { description, annotations, inputSchema } = byName.get(name);
+      const { $schema: _dialect, ...schema } = inputSchema;
+      const [summary] = description.split(/(?<=[.;]) /);
+      paths.push(
+        operation({
+          id: name,
+          tag,
+          summary: summary.replace(/;$/, '.'),
+          description,
+          annotations,
+          method: 'tools/call',
+          params: {
+            type: 'object',
+            required: ['name', 'arguments'],
+            properties: { name: { type: 'string', const: name }, arguments: schema },
+          },
+          example: { name, arguments: sampleRequired(schema) },
+        }),
+      );
+    }
+  return `${JSON.stringify(
+    {
+      openapi: '3.1.0',
+      info: {
+        title: 'Threatlint MCP tools',
+        version: 'unversioned',
+        description:
+          'Each tool as the JSON-RPC message that an MCP client sends to `POST /api/mcp`. Required consents such as `confirm` are `false` in the examples, and the tool refuses the call until you set them to `true`.',
+      },
+      externalDocs: {
+        description: 'MCP guide',
+        url: 'https://threatlint.dev/docs/mcp/',
+      },
+      servers: [{ url: '/' }],
+      tags: ['Discovery', ...groups.map(([label]) => label)].map(name => ({ name })),
+      paths: Object.fromEntries(paths),
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length > 1 || (args.length && args[0] !== '--check'))
     throw new Error('Usage: node scripts/mcp-reference.cjs [--check]');
   const tools = await discover();
-  const expected = render(tools);
-  const filename = path.resolve(__dirname, '../../docs/mcp-tools.md');
+  const outputs = [
+    ['docs/mcp-tools.md', render(tools)],
+    ['web/public/mcp-openapi.json', openapi(tools)],
+  ].map(([name, expected]) => ({
+    name,
+    expected,
+    filename: path.resolve(__dirname, '../..', name),
+  }));
   if (args[0] === '--check') {
-    const actual = fs.existsSync(filename)
-      ? fs.readFileSync(filename, 'utf8').replaceAll('\r\n', '\n')
-      : '';
-    if (actual !== expected)
-      throw new Error(
-        'MCP reference is stale. Run npm --prefix web run docs:mcp and commit docs/mcp-tools.md.',
-      );
+    for (const { name, expected, filename } of outputs) {
+      const actual = fs.existsSync(filename)
+        ? fs.readFileSync(filename, 'utf8').replaceAll('\r\n', '\n')
+        : '';
+      if (actual !== expected)
+        throw new Error(
+          `MCP reference is stale. Run npm --prefix web run docs:mcp and commit ${name}.`,
+        );
+    }
     console.log(`MCP reference matches all ${tools.length} registered tools.`);
   } else {
-    fs.writeFileSync(filename, expected);
-    console.log(`Generated docs/mcp-tools.md for ${tools.length} registered tools.`);
+    for (const { expected, filename } of outputs) fs.writeFileSync(filename, expected);
+    console.log(
+      `Generated ${outputs.map(({ name }) => name).join(' and ')} for ${tools.length} registered tools.`,
+    );
   }
 }
 main().catch(error => {

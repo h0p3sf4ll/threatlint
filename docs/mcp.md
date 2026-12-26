@@ -672,6 +672,9 @@ by `tools/list` describe the connected server's supported options.
 | Offline previews | `preview_composite_servicenow`, `preview_developer_risk` |
 | Reports | `list_reports`, `get_report`, `save_report`, `export_report`, `delete_report` |
 
+To try a tool in your browser, open the [API explorer](http-api.md#api-explorer) of your Workbench and choose
+**MCP tools**.
+
 ### What has no MCP tool
 
 Use the Workbench or the [HTTP API](http-api.md) for these, or the CLI where it is named:

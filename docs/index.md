@@ -41,7 +41,8 @@ Scans need no AI model. Add a [model provider](model-providers.md) when you want
 | Pull in or create tickets | [Manage connections and tickets](integrations.md) |
 | Run checks on every pull request | [CI templates](ci-templates.md) |
 | Use Threatlint from an AI assistant or script | [MCP and headless workflows](mcp.md) |
-| Call the Workbench from your own program | [HTTP API reference](http-api.md) |
+| Call the Workbench from your own program | [HTTP API reference](http-api.md) and [WebSocket actions](websocket.md) |
+| Try an endpoint or an MCP tool in the browser | [API explorer](http-api.md#api-explorer) |
 
 ## Explore further
 

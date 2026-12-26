@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" class="dark-mode">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>API explorer · Threatlint</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/vendor/swagger-ui.css" />
+    <link rel="stylesheet" href="/api-explorer.css" />
+    <!-- First, as on the Workbench page: it takes a launch link's token out of the address bar and adds the launch secret to every request. -->
+    <script src="/launch-secret.js" defer></script>
+    <script src="/vendor/swagger-ui.js" defer></script>
+    <script src="/api-explorer.js" defer></script>
+  </head>
+  <body>
+    <header class="explorer-header">
+      <a class="explorer-brand" href="/"
+        ><img src="/mark.svg" alt="" width="28" height="28" />Threatlint</a
+      >
+      <h1>API explorer</h1>
+      <nav aria-label="API">
+        <a href="/api-explorer.html" data-spec="http">HTTP API</a>
+        <a href="/api-explorer.html?spec=mcp" data-spec="mcp">MCP tools</a>
+      </nav>
+    </header>
+    <p class="explorer-note">
+      Choose <strong>Try it out</strong>, then <strong>Execute</strong>. Requests are real: they run
+      in this Workbench, with your role, on your workspaces and connections. Some start work that
+      costs money, post to other systems or delete data.
+    </p>
+    <p id="explorer-status" class="explorer-note" role="status">Loading…</p>
+    <main id="explorer"></main>
+  </body>
+</html>

@@ -361,14 +361,20 @@ describe('Feature: Workbench files are served from installs under dot directorie
         express.response.sendFile = original;
       });
       const harness = await startWorkbench(t, { env: { THREATLINT_PROFILE_WORKER: undefined } });
-      for (const route of ['/vendor/marked.js', '/vendor/purify.js', '/workspace/deep/link']) {
+      for (const route of [
+        '/vendor/marked.js',
+        '/vendor/purify.js',
+        '/vendor/swagger-ui.js',
+        '/vendor/swagger-ui.css',
+        '/workspace/deep/link',
+      ]) {
         const response = await fetch(harness.base + route);
         await response.arrayBuffer();
         assert.equal(response.status, 200, route);
       }
       assert.deepEqual(
         served.map(entry => entry.name),
-        ['marked.umd.js', 'purify.min.js', 'index.html'],
+        ['marked.umd.js', 'purify.min.js', 'swagger-ui-bundle.js', 'swagger-ui.css', 'index.html'],
       );
       for (const entry of served) assert.equal(entry.settings.dotfiles, 'allow', entry.name);
     },

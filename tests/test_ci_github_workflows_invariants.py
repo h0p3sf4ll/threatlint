@@ -979,6 +979,17 @@ def test_given_a_cross_platform_job_when_read_then_its_systems_run_without_fail_
         assert value(job, "runs-on", 4) == "${{ matrix.os }}"
 
 
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_given_a_workbench_install_with_scripts_when_read_then_scarf_may_not_report_it(name):
+    # swagger-ui-dist, a dependency of the Workbench only, brings the reporting install script.
+    for job in jobs(read(name)).values():
+        for step in steps(job):
+            if re.search(
+                r"\bnpm\b(?! --prefix docs-site).* ci\b(?!.*--ignore-scripts)", _code(step)
+            ):
+                assert "SCARF_ANALYTICS: 'false'" in _code(step)
+
+
 OPTIONAL_MAC = "tests-macos.yml"
 MAC_SKIP = "tests-macos-skip.yml"
 

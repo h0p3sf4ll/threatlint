@@ -269,6 +269,7 @@ const ENTRY_POINTS = Object.freeze([
   'web/scripts/credential-bindings.cjs',
   'web/scripts/desktop-sync.cjs',
   'web/scripts/format-proof.cjs',
+  'web/scripts/http-api-reference.cjs',
   'web/scripts/live-review-smoke.cjs',
   'web/scripts/mcp-reference.cjs',
   'web/scripts/mcp.cjs',
