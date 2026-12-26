@@ -1516,10 +1516,14 @@ def test_given_a_pull_request_when_the_mac_app_is_built_then_it_is_the_same_buil
     assert "secrets" not in _code(mac)
     paths = value(value(desktop, "on", 0), "pull_request", 0)
     assert value(value(mac, "on", 0), "pull_request", 0) == paths + ours
-    # The called build is in a group of its own, and a group in the caller too would block it.
-    group = mapping(value(desktop, "concurrency", 0))["group"]
-    assert group == "desktop-build-${{ github.workflow }}-${{ github.ref }}"
-    assert value(mac, "concurrency", 0) is None
+    # Within the called build github.workflow is the caller's name. In one group the two would block.
+    called = mapping(value(desktop, "concurrency", 0))["group"]
+    assert called == "desktop-build-${{ github.workflow }}-${{ github.ref }}"
+    assert mapping(value(mac, "concurrency", 0)) == {
+        "group": "desktop-build-macos-${{ github.ref }}",
+        "cancel-in-progress": "true",
+    }
+    assert value(mac, "name", 0) != "macos"
 
 
 CANCELLED = "cancelled-checks.yml"
