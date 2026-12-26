@@ -2443,13 +2443,17 @@ python3 scripts/protect_repository.py Threatlint/threatlint --check "Security ga
 - **A workflow opens the pull request into `main`**, because GitHub lets nobody approve a pull request
   of their own. For that, **Settings → Actions → General → Allow GitHub Actions to create and approve
   pull requests** is on, for the organization and for the repository. An approval by a workflow does
-  not count, because it is not the code owner's.
+  not count, because it is not the code owner's. That holds only while `CODEOWNERS` on `main` is valid,
+  so the script stops when it is not.
 - GitHub shows **Approve workflows to run** on that pull request. The required checks have already run
   on the same commit when it reached `dev`, so this is optional.
 - Dependabot proposes version updates for `dev`. It opens security updates for `main` only, where they
   cannot be merged: push the update to a branch and open a pull request into `dev`.
 - GitHub sells rules for a whole organization with a paid plan only, so each repository gets its own. On
   the free plan, a private repository cannot have them.
+
+- These checks run the workflow files of the change itself. Before you approve a pull request into
+  `main`, read what it changes in `.github/` and in `scripts/protect_repository.py`.
 
 ## Get past the security gate
 

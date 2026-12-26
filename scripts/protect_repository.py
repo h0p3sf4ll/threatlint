@@ -6,7 +6,8 @@ Usage: python3 scripts/protect_repository.py OWNER/REPO [--check NAME ...]
 
 - dev is created from main when it is missing.
 - main takes a pull request with the approval of its code owner (.github/CODEOWNERS), and the check
-  "Only dev merges into main" (.github/workflows/dev-to-main.yml), which the repository needs first.
+  "Only dev merges into main" (.github/workflows/dev-to-main.yml). The repository needs both files
+  first: without a valid code owner on main, this script changes nothing.
 - dev takes a pull request. Nobody can push to, rewrite or delete either branch, administrators too.
 - --check names a check that both branches require.
 - GitHub deletes every other branch once its pull request is merged.
@@ -76,6 +77,11 @@ def ruleset(branch, checks, *, approval):
 
 def protect(repository, checks, api=gh):
     root = f"repos/{repository}"
+    # Without a valid code owner, GitHub takes the approval of anyone with write access. It answers 404
+    # when main has no CODEOWNERS file, and gh() stops there.
+    errors = api(f"{root}/codeowners/errors?ref=main")["errors"]
+    if errors:
+        raise SystemExit(f"{repository}: main has a CODEOWNERS file with errors: {errors}")
     branches = {item["ref"] for item in api(f"{root}/git/matching-refs/heads/dev")}
     if "refs/heads/dev" not in branches:
         main = api(f"{root}/git/ref/heads/main")["object"]["sha"]

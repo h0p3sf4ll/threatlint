@@ -37,7 +37,7 @@ const ENV = Object.freeze({
   SUPABASE_URL: '${{ vars.THREATLINT_SUPABASE_URL }}',
   SUPABASE_KEY: '${{ secrets.THREATLINT_SUPABASE_PUBLISHABLE_KEY }}',
 });
-const FROM_MAIN = "github.repository == 'Threatlint/threatlint' && github.ref == 'refs/heads/main'";
+const FROM_MAIN = "github.repository_id == '1437248528' && github.ref == 'refs/heads/main'";
 const URL_VALUE = 'https://abcdefghijklmnopqrst.supabase.co';
 const KEY_VALUE = 'sb_publishable_example';
 const HOST = 'abcdefghijklmnopqrst.supabase.co';

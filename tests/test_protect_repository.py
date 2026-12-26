@@ -12,8 +12,9 @@ REPOSITORY = "repos/fixture/repo"
 
 
 class Api:
-    def __init__(self, refs=(), rulesets=()):
+    def __init__(self, refs=(), rulesets=(), errors=()):
         self.answers = {
+            f"{REPOSITORY}/codeowners/errors?ref=main": {"errors": list(errors)},
             f"{REPOSITORY}/git/matching-refs/heads/dev": [{"ref": ref} for ref in refs],
             f"{REPOSITORY}/git/ref/heads/main": {"object": {"sha": "a" * 40}},
             f"{REPOSITORY}/rulesets": list(rulesets),
@@ -66,6 +67,16 @@ def test_given_a_protected_repository_when_run_again_then_dev_stays_and_the_rule
 
     assert ("POST", f"{REPOSITORY}/git/refs", "") not in api.changes
     assert rules_of(api, "PUT", f"{REPOSITORY}/rulesets/7", known)
+
+
+def test_given_main_without_a_valid_code_owner_when_protected_then_nothing_is_changed():
+    # GitHub would then take the approval of anyone with write access.
+    api = Api(errors=[{"kind": "Unknown owner"}])
+
+    with pytest.raises(SystemExit, match="CODEOWNERS file with errors"):
+        PROTECT.protect("fixture/repo", [], api)
+
+    assert api.changes == {}
 
 
 def test_given_the_rules_when_read_then_the_check_and_the_code_owner_they_need_exist():
