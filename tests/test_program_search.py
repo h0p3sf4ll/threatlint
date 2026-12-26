@@ -160,6 +160,7 @@ CARRIERS = (
     "src/threatlint/data/scripts/security_scanner_pr.py",
     "scripts/bench.py",
     "scripts/format_proof.py",
+    "scripts/protect_repository.py",
 )
 STANDALONE_FOLDERS = (
     ".github/scripts",

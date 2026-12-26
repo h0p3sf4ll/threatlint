@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['Dockerfile.web', '.dockerignore', 'web/**', 'src/**', 'pyproject.toml', '.github/workflows/web-image.yml']
   push:
-    branches: [main, 'feature/**']
+    branches: [main, dev, 'feature/**']
     paths: ['Dockerfile.web', '.dockerignore', 'web/**', 'src/**', 'pyproject.toml', '.github/workflows/web-image.yml']
   workflow_dispatch:
 permissions:

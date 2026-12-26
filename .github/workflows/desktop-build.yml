@@ -4,7 +4,7 @@ name: Desktop app build
 # the browser runner uses, so the desktop download never lags the web version.
 on:
   push:
-    branches: [main, 'codex/security-platform-foundation']
+    branches: [main, dev, 'codex/security-platform-foundation']
     paths:
       - 'web/**'
       - 'src/threatlint/**'
