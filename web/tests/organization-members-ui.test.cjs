@@ -10,7 +10,8 @@
  */
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
-const { DetailEvent, plain, settle } = require('./helpers/dom.cjs');
+const { parseCss } = require('./helpers/css-reader.cjs');
+const { DetailEvent, plain, publicSource, settle } = require('./helpers/dom.cjs');
 const { organizationPage } = require('./helpers/management.cjs');
 const { inAcme } = require('./helpers/organization-workbench.cjs');
 const { OCTOCAT, ALICE_GITHUB } = require('./helpers/supabase-auth-stub.cjs');
@@ -759,6 +760,34 @@ describe('Feature: the open organization is connected to a GitHub organization',
       assert.match(p.block.textContent, said);
       assert.deepEqual(p.labels(p.block), labels);
     });
+
+  it('Scenario: Given a step that says what it does, when nothing is said yet, then the status line is there and shown, so that a screen reader hears it, and takes no room', async t => {
+    const p = await pageIn(t, 'administrator', { wait: false });
+    p.instead.set(GITHUB, answering(p, { app }));
+    p.section('access');
+    await shows(p);
+    const silent = [...p.block.querySelectorAll('p')].filter(line => !line.textContent);
+    assert.deepEqual(
+      silent.map(line => line.getAttribute('role')),
+      ['status', 'alert'],
+    );
+    const { rules } = parseCss(publicSource('styles.css'));
+    const hiding = rules
+      .filter(({ selector }) => /^\.management-github-access p\b.*:empty/.test(selector))
+      .filter(({ declarations }) => declarations.some(({ value }) => value === 'none'));
+    assert.deepEqual(
+      hiding.map(({ selector }) => selector.replaceAll('"', "'")),
+      [".management-github-access p:empty:not([role='status'])"],
+    );
+    const status = rules.find(
+      ({ selector }) => selector === '.management-github-access p[role="status"]:empty',
+    );
+    assert.deepEqual(
+      status.declarations.map(({ property, value }) => [property, value]),
+      [['position', 'absolute']],
+      'no row of the grid, so no gap',
+    );
+  });
 
   it('Scenario: Given an app that could not be asked, when Try again is chosen, then the page says that GitHub still does not answer, and shows the form once it does, with the name of the app as text', async t => {
     const p = await pageIn(t, 'administrator', { wait: false });

@@ -21,7 +21,8 @@
  *   Refusals are HttpErrors by organizationFailure() (organizations.cjs), whose step and login they
  *   are given. A refusal of the role syncs, so the status read next is right; one of the membership is
  *   only told as lost access once organizations.lostAccess() has confirmed it. When the membership is
- *   paused it is 409 paused (organizations.cjs), else 503.
+ *   paused it is 409 paused (organizations.cjs), else 503, which says so when the access was confirmed,
+ *   or list_not_read when it was the read after a change that was refused.
  *   settle()          resolves once the calls that run now have ended; never rejects
  *   close()           no further call. One already running goes on: settle() waits for it
  *
@@ -31,7 +32,7 @@
 const { HttpError } = require('../http.cjs');
 const { SupabaseError } = require('./client.cjs');
 const { TEXTS, UNAVAILABLE } = require('./session.cjs');
-const { organizationFailure } = require('./organizations.cjs');
+const { confirmedAgain, organizationFailure } = require('./organizations.cjs');
 
 /** Refusals that end the membership or the sign-in, as far as one call can tell. */
 const ACCESS_OVER = new Set(['not_member', 'not_accepted']);
@@ -41,6 +42,14 @@ const ROLLED_BACK = new Set(['55P03', '57014']);
 function refusal(message, status, code) {
   return Object.assign(new HttpError(message, status), { code });
 }
+
+/** What a change answers that was made while the read after it was not answered. */
+const listNotRead = () =>
+  refusal(
+    'The change was made, but the list could not be read again. Load the list again shortly.',
+    503,
+    'list_not_read',
+  );
 
 const signedOut = () => new SupabaseError('unavailable', 'signed_out', 'Not signed in');
 const isSignedOut = error => error instanceof SupabaseError && error.code === 'signed_out';
@@ -105,13 +114,10 @@ function createOrganizationTurns({
       return await read();
     } catch (error) {
       const code = raisedCode(error);
-      if (ACCESS_OVER.has(code) || code === 'not_signed_in' || isSignedOut(error)) throw error;
+      if (ACCESS_OVER.has(code)) throw Object.assign(error, { changeMade: true });
+      if (code === 'not_signed_in' || isSignedOut(error)) throw error;
       sayFailed('reading the list after a change', error);
-      throw refusal(
-        'The change was made, but the list could not be read again. Load the list again shortly.',
-        503,
-        'list_not_read',
-      );
+      throw listNotRead();
     }
   }
 
@@ -168,10 +174,13 @@ function createOrganizationTurns({
   async function confirmed(who, org, error) {
     if (!ACCESS_OVER.has(raisedCode(error))) return error;
     // Outside the queue: it waits for its own turn there.
-    if ((await organizations.lostAccess(org, who)) === 'lost') return error;
+    const said = await organizations.lostAccess(org, who);
+    if (said === 'lost') return error;
     if (!session.isCurrent(who)) return signedOut();
+    if (said === 'kept') return error.changeMade ? listNotRead() : confirmedAgain();
     return (
       organizations.pausedRefusal(org) ??
+      (error.changeMade ? listNotRead() : null) ??
       new SupabaseError('unavailable', 'not_confirmed', 'The project could not confirm it')
     );
   }

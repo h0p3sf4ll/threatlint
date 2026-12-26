@@ -128,7 +128,7 @@
  * it follows the queue's rules too: it never calls exclusive(), syncMe() or lostAccess(), bounds its own
  * time, and a failure of it is logged and changes nothing about the sync. githubAccess says how far it
  * looks: 'all' (a confirmed sign-in, the person's own refresh), 'mine' (every other sync), or 'none'
- * (the syncs inside an organization step, which someone waits for).
+ * (the syncs inside an organization step, which someone waits for): then it only notes that nobody looked.
  *
  * GitHub sign-in in memory: at most one attempt (5 minutes: Supabase forgets the flow then), deleted
  * by takeAttempt before anything is awaited so two callbacks can never both exchange it; at most one
@@ -2116,7 +2116,7 @@ function createSharedSession({
 
   /** The work of beforeSync(), as far as githubAccess says. Never fails. */
   async function lookAtAccess(who, githubAccess) {
-    if (!accessCheck || githubAccess === 'none') return;
+    if (!accessCheck) return;
     try {
       await accessCheck(who, githubAccess);
     } catch (error) {

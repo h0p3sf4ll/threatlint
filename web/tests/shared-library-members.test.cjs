@@ -267,6 +267,8 @@ function failNext({ stub }, name, answer, { times = 1, after = 0 } = {}) {
   };
 }
 const DOWN = Object.freeze({ status: 503, body: { message: 'down' } });
+/** The project refuses the call as a stranger's. */
+const gone = code => ({ status: 403, body: { code: '42501', message: `${code}: you are not` } });
 /** Another change holds the organization: PostgreSQL undid the call. */
 const BUSY = Object.freeze({ status: 500, body: { code: '55P03', message: 'lock timeout' } });
 
@@ -1122,13 +1124,12 @@ describe('Feature: a call that does not go as asked', () => {
 
   it('Scenario: Given a refusal as no member that the project does not confirm, when the list is read, then 503, and the organization stays open', async t => {
     const context = await inAcme(t);
-    const gone = code => ({
-      status: 403,
-      body: { code: '42501', message: `${code}: you are not` },
-    });
     for (const code of ['not_member', 'not_accepted']) {
       failNext(context, MEMBERS, gone(code));
-      refused(await context.get(context.org), 503, 'library_unavailable');
+      refused(
+        await context.get(context.org),
+        ...[503, 'library_unavailable', 'Your access was confirmed again just now. Try again.'],
+      );
     }
     failNext(context, MEMBERS, gone('not_member'));
     failNext(context, SYNC, DOWN);
@@ -1250,17 +1251,23 @@ describe('Feature: a call that does not go as asked', () => {
     );
   });
 
-  it('Scenario: Given a change that was made while the list cannot be read again, when it is answered, then 503 list_not_read says that it was made', async t => {
-    const context = await inAcme(t);
-    failNext(context, MEMBERS, DOWN, { after: 1 });
-    refused(
-      await context.post('invite', { organization: context.org, login: 'hubot', role: 'viewer' }),
-      503,
-      'list_not_read',
-      'The change was made, but the list could not be read again. Load the list again shortly.',
-    );
-    assert.equal(context.project.invitations.size, 1);
-  });
+  for (const [what, answer, sync] of [
+    ['the project is down', DOWN],
+    ['the read is refused and the access is confirmed again', gone('not_member')],
+    ['the read is refused and the project is down then', gone('not_member'), DOWN],
+  ])
+    it(`Scenario: Given a change that was made while the list cannot be read again, because ${what}, when it is answered, then 503 list_not_read says that it was made`, async t => {
+      const context = await inAcme(t);
+      failNext(context, MEMBERS, answer, { after: 1 });
+      if (sync) failNext(context, SYNC, sync);
+      refused(
+        await context.post('invite', { organization: context.org, login: 'hubot', role: 'viewer' }),
+        503,
+        'list_not_read',
+        'The change was made, but the list could not be read again. Load the list again shortly.',
+      );
+      assert.equal(context.project.invitations.size, 1);
+    });
 
   it('Scenario: Given a lookup under way, when someone else signs in, then its answer is dropped, and nothing of it can be added', async t => {
     const context = await inAcme(t);

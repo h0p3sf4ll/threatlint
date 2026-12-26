@@ -774,6 +774,8 @@ describe('Feature: what the desktop has read goes when the organization or the s
       client: { rpc: (name, args) => acme.call(name.replace('threatlint_', ''), args) },
       session: { withTokenFor: (_pin, work) => work('token') },
       organizations: {
+        lostAccess: async () => here.access,
+        pausedRefusal: () => null,
         onChange: listener => {
           here.listener = listener;
           return () => {
@@ -792,6 +794,23 @@ describe('Feature: what the desktop has read goes when the organization or the s
     };
     return here;
   }
+
+  for (const [access, status, code, message] of [
+    [
+      'kept',
+      503,
+      'library_unavailable',
+      /^Your access was confirmed again just now\. Try again\.$/,
+    ],
+    ['unknown', 503, 'needs_connection', /cannot be read right now/],
+    ['lost', 403, 'not_member', /no longer have access to Acme/],
+  ])
+    it(`Scenario: Given a read that is refused as no member, when the sync after it answers ${access}, then the refusal says that`, async () => {
+      const here = desktop();
+      here.access = access;
+      here.acme.fail = Object.assign(new Error('no'), { kind: 'forbidden', code: 'not_member' });
+      await assert.rejects(here.reads.open().metricFacts(), { status, code, message });
+    });
 
   it('Scenario: Given another organization, or none, for a moment in which nobody asks for numbers, when Acme is open again, then it is read anew', async () => {
     const here = desktop();

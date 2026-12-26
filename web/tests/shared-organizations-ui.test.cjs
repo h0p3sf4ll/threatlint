@@ -69,6 +69,7 @@ function status(organization = {}, overrides = {}) {
       lost: null,
       waiting: [],
       githubAccess: null,
+      githubRefused: [],
       paused: [],
       syncedAt: NOW,
       ...organization,
@@ -1187,6 +1188,22 @@ describe('Feature: an organization that comes from GitHub may be missing or paus
       const p = await page(status({ screen: 'create', githubAccess }));
       assert.equal(p.shown('organization-github'), false);
     }
+  });
+
+  it('Scenario: Given GitHub confirmed the person and an organization did not take them, when the dialog opens or invitations are checked, then it says why, with a new sign-in to go on with', async () => {
+    const refused = { githubAccess: 'ok', githubRefused: ['full', 'invited'] };
+    const said =
+      /^An organization is open to you through GitHub, but it has no free place\. .* Sign in with GitHub again to answer the invitation\.$/;
+    const none = await page(status({ screen: 'create', ...refused }));
+    assert.match(none.text('organization-github-text'), said);
+    none.state.now += MINUTE;
+    await none.click('organization-github-again');
+    assert.match(none.text('organization-message'), /^Nothing new yet\./);
+    const open = await page(OPEN(refused));
+    open.state.now += MINUTE;
+    await open.choose('Check for invitations…');
+    assert.match(open.text('organization-message'), said);
+    for (const p of [none, open]) assert.equal(p.shown('organization-sign-in-again'), true);
   });
 
   it('Scenario: Given GitHub cannot be asked, when invitations are checked from the menu, then it says that an organization may be missing', async () => {

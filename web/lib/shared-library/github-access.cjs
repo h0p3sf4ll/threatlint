@@ -5,7 +5,7 @@
  * threatlint-github (deploy/supabase/organizations-contract.md §13). The members of the GitHub
  * organization that an organization is linked to get into it without an invitation. Two parts:
  *
- *   createGithubAccessCheck({ session, client, now, log, timings }) -> { state(pin) }
+ *   createGithubAccessCheck({ session, client, now, log, timings }) -> { state(pin), refused(pin), isDue(pin) }
  *     Has the function look at GitHub before a sync (session.cjs beforeSync()), so that the sync lists
  *     what is true now. The function finds out who asks from their token, and the database records what
  *     GitHub answered: nothing is decided here.
@@ -14,6 +14,14 @@
  *     function, or not migration 0007), or null before the first one. The status passes it on as
  *     organization.githubAccess, beside organization.paused, each entry's lasting and paused
  *     (organizations.cjs), and each member's via and paused (organization-members.cjs).
+ *     refused(pin) lists why the project let the person in nowhere new although GitHub said yes, as the
+ *     last whole look at all links found: 'full' (the organization has no free place), 'limit' (the
+ *     project takes in no more new people today), 'invited' (an invitation is there, which a new sign-in
+ *     finds; not once the sync lists one). It never says which organization: the person is not in it. So
+ *     once a later sync lists an organization they were not in before, which may be that one, there is no
+ *     reason until the next whole look finds one.
+ *     isDue(pin): a sync ran without a look since the last one, and a look may be made now. So what
+ *     that sync said is paused may be so only because nobody asked GitHub.
  *
  *   createGithubAccess({ session, client, organizations, check, log }) -> { read(org),
  *       connect({ organization, githubOrganization, role }), setRole({ organization, role }),
@@ -27,7 +35,8 @@
  * - It never fails and takes at most checkMs, for a token refresh, the call and its retry together.
  *   After that the sync goes on, and an answer that comes later is ignored: the next sync shows it.
  * - After 'unavailable' there is no check for retryMs, after 'absent' for absentMs, unless the person
- *   asks themselves. 'absent' is no failure and is not logged. The sync's answer tells it too, as only a
+ *   asks themselves. absentMs is much shorter than the hour that a confirmation lasts, so a function that
+ *   is missing for a moment, as while its key is changed, pauses nobody. 'absent' is no failure and is not logged. The sync's answer tells it too, as only a
  *   project with 0007 names the paused memberships.
  *
  * Every call of the second part answers, also after a change:
@@ -53,7 +62,7 @@
 const { performance } = require('node:perf_hooks');
 const { isServiceMissing } = require('../organization-data/integrations.cjs');
 const { SupabaseError } = require('./client.cjs');
-const { ORG_ID, ROLES, addedByOf, isTime } = require('./organization-state.cjs');
+const { ORG_ID, ROLES, addedByOf, isTime, pausedFrom } = require('./organization-state.cjs');
 const { createOrganizationTurns, raisedCode, refusal } = require('./organization-turns.cjs');
 
 const GITHUB_SERVICE = 'threatlint-github';
@@ -62,7 +71,7 @@ const TIMINGS = Object.freeze({
   /** The function itself answers within 12 seconds. */
   checkMs: 13_000,
   retryMs: 60_000,
-  absentMs: 60 * 60_000,
+  absentMs: 10 * 60_000,
   /** A sync looks at 'all' links when the last time is longer ago than this. */
   allMs: 60 * 60_000,
   /** What the page waits for the name and address of the app. */
@@ -78,6 +87,7 @@ const APP_NAME = /^[^\p{C}\p{Zl}\p{Zp}]{1,100}$/u;
 
 const objectOf = value =>
   value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+const isInvitation = row => row?.accepted === false;
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 const reasonOf = error => [error?.kind, error?.code].filter(Boolean).join(' ') || 'error';
 const badAnswer = what =>
@@ -152,14 +162,22 @@ function createGithubAccessCheck({
   if (typeof client?.invoke !== 'function')
     throw new TypeError('The look at GitHub needs a Supabase client');
   const settings = { ...TIMINGS, ...timings };
-  /** What this launch knows for one sign-in: { epoch, state, at, allAt, more }, or null. */
+  /**
+   * What this launch knows for one sign-in, or null: { epoch, state, at, allAt, more, refused, skipped,
+   * isFresh (refused is from the look before the sync that runs), mine (the ids of the organizations
+   * they were in at the last sync, paused or not, or null before one) }.
+   */
   let known = null;
 
   function knownOf(who) {
     if (known?.epoch !== who.epoch)
-      known = { epoch: who.epoch, state: null, at: 0, allAt: null, more: false };
+      known = {
+        ...{ epoch: who.epoch, state: null, at: 0, allAt: null, more: false },
+        ...{ refused: [], skipped: false, isFresh: false, mine: null },
+      };
     return known;
   }
+  const knownIf = who => (known && known.epoch === who?.epoch ? known : null);
 
   /** Whether at is longer ago than ms. A time from the future: the clock was set back. */
   function isOld(at, ms) {
@@ -201,10 +219,17 @@ function createGithubAccessCheck({
   async function look(who, wanted) {
     const kept = knownOf(who);
     const byPerson = wanted === 'all';
-    if (!byPerson && isWaiting(kept)) return;
+    kept.isFresh = false;
+    kept.skipped = wanted === 'none' || (!byPerson && isWaiting(kept));
+    if (kept.skipped) return;
     const all = byPerson || kept.more || kept.allAt === null || isOld(kept.allAt, settings.allMs);
     try {
-      const { complete, more, throttled } = await ask(who, all ? 'all' : 'mine');
+      const { complete, more, throttled, refused } = await ask(who, all ? 'all' : 'mine');
+      // Only a look at all links meets a refusal, and one that is not whole says nothing of the rest.
+      kept.isFresh = all && !throttled;
+      if (kept.isFresh)
+        kept.refused =
+          complete && !kept.more ? refused : [...new Set([...kept.refused, ...refused])];
       // Until all links were looked at, with every answer, the next sync asks for all of them again.
       if (all && complete && !throttled) Object.assign(kept, { allAt: now(), more });
       kept.state = complete ? 'ok' : 'unavailable';
@@ -219,11 +244,27 @@ function createGithubAccessCheck({
 
   session.beforeSync(look);
   session.onSynced(({ answer }, who) => {
-    if (answer && !Array.isArray(answer.paused))
-      Object.assign(knownOf(who), { state: 'absent', at: now() });
+    if (!answer) return;
+    const kept = knownOf(who);
+    if (!Array.isArray(answer.paused)) Object.assign(kept, { state: 'absent', at: now() });
+    if (!Array.isArray(answer.organizations)) return;
+    // The invitation that kept them from joining is in the list now, to be answered there.
+    if (answer.organizations.some(isInvitation))
+      kept.refused = kept.refused.filter(reason => reason !== 'invited');
+    const before = kept.mine;
+    const accepted = answer.organizations.filter(row => row?.accepted === true);
+    kept.mine = new Set([...accepted, ...pausedFrom(answer.paused)].map(({ id }) => id));
+    if (before && !kept.isFresh && accepted.some(({ id }) => !before.has(id))) kept.refused = [];
   });
 
-  return { state: who => (known && known.epoch === who?.epoch ? known.state : null) };
+  return {
+    state: who => knownIf(who)?.state ?? null,
+    refused: who => [...(knownIf(who)?.refused ?? [])],
+    isDue: who => {
+      const kept = knownIf(who);
+      return Boolean(kept?.skipped) && !isWaiting(kept);
+    },
+  };
 }
 
 // ── The link ────────────────────────────────────────────────────────────────────────────────────
@@ -253,7 +294,7 @@ function refusalOf(error, name) {
   switch (raisedCode(error)) {
     case 'forbidden':
       return refusal(
-        'Threatlint could not confirm that you are an owner of this GitHub organization. Check that the name is right and belongs to an organization, not a personal account, that you are one of its owners, and that the Threatlint app is installed there, is not suspended, may read the members and is not kept out by an IP allow list.',
+        'Threatlint could not confirm that you are an owner of this GitHub organization. Check that the name is right and belongs to an organization, not a personal account, that you are one of its owners, and that the Threatlint app is installed there, is not suspended, may read the members and is not kept out by an IP allow list, or GitHub did not answer; try again later.',
         403,
         'not_an_owner',
       );
@@ -366,12 +407,17 @@ function createGithubAccess({
     requireRole(role);
     return run(organization, 'connect', async turn => {
       const before = await read(turn).catch(orNoAccess);
-      if (!before.mayChange)
-        throw refusal(
-          `Only an administrator who was added to ${turn.open.name} directly can do this.`,
-          403,
-          'not_lasting',
-        );
+      if (!before.mayChange) {
+        // They are in through GitHub, or no administrator any more, which this computer may not know.
+        await turn.sync();
+        throw organizations.active()?.lasting === false
+          ? refusal(
+              `Only an administrator who was added to ${turn.open.name} directly can do this.`,
+              403,
+              'not_lasting',
+            )
+          : refusal(`Your role in ${turn.open.name} does not allow this.`, 403, 'forbidden');
+      }
       if (before.link) throw connectedAlready(turn.open.name);
       const send = async () => {
         try {

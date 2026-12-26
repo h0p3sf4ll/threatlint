@@ -186,9 +186,10 @@ An organization can be connected to one GitHub organization. Its members then ge
 **If you are a member of the GitHub organization**, sign in to Threatlint with GitHub. The organization is in your list, and there is nothing to accept. If someone has already invited you, you answer that invitation instead.
 
 - Threatlint knows you by the number of your GitHub account. Outside collaborators, billing managers and people whose GitHub invitation is still open do not get in this way.
-- If you leave the GitHub organization, you lose the access again. That usually takes minutes, and at most about an hour.
+- If you leave the GitHub organization, you lose the access again. That usually takes minutes, and at most about an hour, or up to 24 hours while GitHub does not answer. An administrator can remove you at once.
 - If you leave the organization in Threatlint, or an administrator removes you, you stay out, also as a member of the GitHub organization, until someone there adds or invites you.
 - An organization may be missing from your list because GitHub could not be asked. Threatlint then says so and offers **Try again**.
+- GitHub may confirm you, and you still do not get in: the organization has no free place, the team library takes in no more new people today, or there is an open invitation for your username, which you find by signing in with GitHub again. Threatlint says which it is, but not which organization. Administrators are not told, so ask one of them when there is no free place.
 
 **To connect one**, you have to be an administrator who was added or invited, or who created the organization, and an owner of the GitHub organization. Under **Settings → Roles & access → GitHub organization**:
 

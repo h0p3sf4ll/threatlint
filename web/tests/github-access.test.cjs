@@ -54,13 +54,16 @@ const DOWN = () => Response.json({ message: 'down' }, { status: 503 });
 const GONE = () => Response.json({ code: 'NOT_FOUND', message: 'no function' }, { status: 404 });
 /** A refusal of the function, as it answers one. */
 const refusing = (status, code, message) => () => Response.json({ code, message }, { status });
+/** The computer has no network. */
+const OFFLINE = () => Promise.reject(new TypeError('fetch failed'));
+const AGAIN = 'Your access was confirmed again just now. Try again.';
 const PAUSED =
   'GitHub could not confirm that you are still a member of Acme. Until it does, you cannot start anything new there, and your reports for it wait on this computer. Try again shortly.';
 
 /**
  * octocat's computer. steps lists what the project was asked, in order: 'all' or 'mine' for a look at
  * GitHub, 'status' and 'connect' for the function's other actions, 'sync' for a sync. service answers for the
- * function when it is set; checkMs is the longest look at GitHub.
+ * function when it is set, and network for the project and the function; checkMs is the longest look at GitHub.
  */
 async function setup(t, { checkMs = 5000, ...options } = {}) {
   const project = await startOrganizationsProject(t, options);
@@ -70,11 +73,13 @@ async function setup(t, { checkMs = 5000, ...options } = {}) {
   stub.now = now;
   const access = await startGithubAccess(project);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-github-access-'));
-  const context = { project, stub, access, steps: [], logs: [], service: null, directory };
+  const context = { project, stub, access, steps: [], logs: [], directory };
+  Object.assign(context, { service: null, network: null });
   const log = message => context.logs.push(message);
   const answers = [];
   const made = [];
   const fetchImpl = async (url, init) => {
+    if (context.network) return context.network();
     const name = new URL(url).pathname.split('/').pop();
     if (name === SYNC) context.steps.push('sync');
     if (name !== SERVICE) return access.fetchImpl(url, init);
@@ -309,6 +314,84 @@ describe('Feature: GitHub is looked at before every sync', () => {
   });
 });
 
+describe('Feature: the status says why GitHub’s yes let the person in nowhere', () => {
+  const said = ({ organizations }) => organizations.block().githubRefused;
+
+  it('Scenario: Given an organization without a free place, when a member of its GitHub organization signs in, then the status has the reason and not which organization, also after the syncs that do not look at all links, until a whole look finds otherwise', async t => {
+    const context = await setup(t);
+    const acme = context.project.organization({ name: 'Acme' });
+    context.access.link(acme, { members: [OCTOCAT] });
+    const { members_per_org: most } = context.project.settings;
+    context.project.settings.members_per_org = 1;
+    const block = await signIn(context);
+    assert.deepEqual([block.githubRefused, block.githubAccess, block.list], [['full'], 'ok', []]);
+    assert.equal(JSON.stringify(block).includes('Acme'), false);
+    await context.session.syncMe();
+    assert.deepEqual(said(context), ['full']);
+    context.project.settings.members_per_org = most;
+    context.advance(HOUR + MINUTE);
+    await context.session.syncMe();
+    assert.deepEqual(said(context), []);
+    assert.equal(context.organizations.block().list.length, 1);
+  });
+
+  it('Scenario: Given a reason, when a later sync lists an organization the person was not in before, then the reason is over, but not when the look before that very sync found it', async t => {
+    const context = await setup(t);
+    const acme = context.project.organization({ name: 'Acme' });
+    const beta = context.project.organization({ name: 'Beta' });
+    context.service = () => Response.json({ ...LOOKED, refused: ['full'] });
+    await signIn(context);
+    context.project.member(beta, OCTOCAT, 'analyst');
+    context.advance(MINUTE);
+    await context.organizations.refresh({ now: true });
+    assert.deepEqual([said(context), context.organizations.block().list.length], [['full'], 1]);
+    context.service = null;
+    await context.session.syncMe();
+    assert.deepEqual(said(context), ['full'], 'nothing new is listed');
+    context.project.member(acme, OCTOCAT, 'analyst');
+    await context.session.syncMe();
+    assert.deepEqual([said(context), context.organizations.block().list.length], [[], 2]);
+  });
+
+  it('Scenario: Given an invitation by username, when it came after the sign-in, then the status says that one is there, and no more once a new sign-in lists it', async t => {
+    const context = await setup(t);
+    const acme = context.project.organization({ name: 'Acme' });
+    context.access.link(acme, { members: [OCTOCAT] });
+    context.service = DOWN;
+    await signIn(context);
+    context.service = null;
+    context.advance(MINUTE);
+    context.project.call(ALICE_GITHUB, 'threatlint_invite', {
+      ...{ p_org: acme.id, p_login: OCTOCAT.login, p_role: 'viewer' },
+    });
+    await context.organizations.refresh({ now: true });
+    assert.deepEqual([said(context), context.organizations.block().list], [['invited'], []]);
+    await context.session.signOut();
+    context.advance(6 * MINUTE);
+    const { githubRefused, list } = await signIn(context);
+    assert.deepEqual([githubRefused, list.map(({ accepted }) => accepted)], [[], [false]]);
+  });
+
+  it('Scenario: Given a look at all links that takes several calls, when each finds a reason, then the status has all of them, and the next whole look starts anew', async t => {
+    const context = await inAcme(t);
+    const found = [];
+    for (const change of [
+      { refused: ['full'], more: true },
+      { refused: [], throttled: true },
+      { refused: ['limit'], complete: false },
+      { refused: ['full'] },
+      { refused: [] },
+    ]) {
+      context.service = () => Response.json({ ...LOOKED, ...change });
+      await context.organizations.refresh({ now: true });
+      context.advance(MINUTE);
+      found.push(said(context));
+    }
+    const both = ['full', 'limit'];
+    assert.deepEqual(found, [['full'], ['full'], both, both, []]);
+  });
+});
+
 describe('Feature: a look at GitHub never fails or holds up a sync', () => {
   const failures = {
     'an error': DOWN,
@@ -429,7 +512,7 @@ describe('Feature: a project without access through GitHub works as before', () 
     ['the function, but no migration 0007', { githubAccess: false }, null],
     ['a function that fails, and no migration 0007', { githubAccess: false }, DOWN],
   ])
-    it(`Scenario: Given ${what}, when a person signs in and works, then nothing is said of GitHub, and it is not asked again for an hour`, async t => {
+    it(`Scenario: Given ${what}, when a person signs in and works, then nothing is said of GitHub, and it is not asked again for 10 minutes`, async t => {
       const context = await setup(t, options);
       context.service = service;
       const acme = context.project.organization({ name: 'Acme' });
@@ -440,9 +523,12 @@ describe('Feature: a project without access through GitHub works as before', () 
       const { lasting, paused } = context.organizations.active();
       assert.deepEqual([lasting, paused], [true, false]);
       context.asked();
-      context.advance(50 * MINUTE);
+      context.advance(9 * MINUTE);
       await context.session.syncMe();
       assert.deepEqual(context.asked(), ['sync']);
+      context.advance(11 * MINUTE);
+      await context.session.syncMe();
+      assert.deepEqual(context.asked(), ['all', 'sync'], 'long before a confirmation is too old');
       const { status, body } = await context.read(acme);
       assert.equal(status, 200);
       assert.deepEqual(body, {
@@ -508,6 +594,101 @@ describe('Feature: a membership that GitHub does not confirm is paused, not lost
     await organizations.confirmAccess();
     assert.equal(syncs(context) - before, 1);
     assert.equal(organizations.active().paused, false);
+  });
+
+  for (const [what, service, isPaused] of [
+    ['GitHub answers', null, false],
+    ['GitHub is still out', DOWN, true],
+  ])
+    it(`Scenario: Given a computer that woke up before its network did, when the syncs are back within the minute in which GitHub is left alone, and ${what}, then the page’s next check has GitHub asked, once`, async t => {
+      const context = await inAcme(t);
+      const { organizations, session } = context;
+      context.advance(8 * HOUR);
+      context.network = OFFLINE;
+      await assert.rejects(session.syncMe());
+      context.network = null;
+      context.service = service;
+      context.advance(10_000);
+      await organizations.refresh();
+      context.advance(45_000);
+      await organizations.confirmAccess();
+      assert.deepEqual(context.asked(), ['sync'], 'nobody asked GitHub');
+      assert.equal(organizations.active().paused, true);
+      for (let minute = 0; minute < 4; minute++) {
+        context.advance(MINUTE);
+        await organizations.confirmAccess();
+        assert.equal(organizations.active().paused, isPaused);
+      }
+      assert.deepEqual(context.asked(), ['all', 'sync']);
+    });
+
+  for (const [step, name, left] of [
+    ['open', 'Acme', 0],
+    ['leave', undefined, 1],
+  ])
+    it(`Scenario: Given nobody confirmed the membership for two hours, when the first call is the step ${step}, then GitHub is asked, and the step is done after all`, async t => {
+      const context = await inAcme(t);
+      const { organizations, acme } = context;
+      context.advance(2 * HOUR);
+      await organizations[step](acme.id);
+      assert.deepEqual(context.asked(), ['sync', 'all', 'sync', 'sync']);
+      const { active, paused, lost } = organizations.block();
+      assert.deepEqual([active?.name, paused, lost], [name, [], null]);
+      assert.equal(organizations.record().left.length, left);
+    });
+
+  for (const [step, other] of [
+    ['open', 'Beta'],
+    ['accept', 'Beta'],
+    ['open', 'Acme'],
+  ])
+    it(`Scenario: Given the step ${step} for Acme that waits for GitHub, when another window opens ${other} meanwhile, then ${other} is open, and the step is refused only for another organization`, async t => {
+      const context = await inAcme(t);
+      const { access, organizations, project, acme } = context;
+      const beta = project.organization({ name: 'Beta' });
+      project.member(beta, OCTOCAT, 'analyst');
+      await organizations.refresh({ now: true });
+      context.advance(2 * HOUR);
+      context.asked();
+      let answer;
+      const held = new Promise(resolve => {
+        answer = resolve;
+      });
+      context.service = (url, init) => held.then(() => access.fetchImpl(url, init));
+      const steps = [organizations[step](acme.id)];
+      if (other === 'Beta') steps[0] = refusal(steps[0], 409, 'organization_changed');
+      await until(() => context.steps.includes('all'));
+      steps.push(organizations.open(other === 'Beta' ? beta.id : acme.id));
+      answer();
+      await Promise.all(steps);
+      assert.equal(organizations.active().name, other);
+    });
+
+  it('Scenario: Given somebody who left the GitHub organization two hours ago, when the first call is a step, then it is refused as over, not as paused', async t => {
+    const context = await inAcme(t);
+    const { organizations, acme, corp } = context;
+    corp.members.delete(Number(OCTOCAT.githubId));
+    context.advance(2 * HOUR);
+    await refusal(organizations.open(acme.id), 403, 'not_member');
+    assert.equal(organizations.block().lost.name, 'Acme');
+  });
+
+  it('Scenario: Given nobody confirmed the membership for two hours, when the first call is a read, then its refusal says that the access is confirmed again, and the next one is answered', async t => {
+    const context = await inAcme(t);
+    context.advance(2 * HOUR);
+    refused(await context.read(context.acme), 503, 'library_unavailable', AGAIN);
+    assert.equal((await context.read(context.acme)).status, 200);
+  });
+
+  it('Scenario: Given a paused organization, when the request to leave it is lost, then it is not told as left, and the wish is kept', async t => {
+    const context = await inAcme(t);
+    const { organizations, acme, stub } = context;
+    outage(context);
+    await organizations.lostAccess(acme.id);
+    stub.failures[callName(LEAVE)] = () => ({ status: 503, body: { message: 'down' } });
+    await refusal(organizations.leave(acme.id), 503, 'library_unavailable');
+    const { active, left, leaving } = organizations.record();
+    assert.deepEqual([active, left, leaving.map(({ id }) => id)], [acme.id, [], [acme.id]]);
   });
 
   it('Scenario: Given an outage that this computer has not noticed, when the person takes a step or reads the link, then they are told why it is refused, and leave nothing by it', async t => {
@@ -697,6 +878,15 @@ describe('Feature: the link to a GitHub organization', () => {
     refused(await context.post(`${BASE}/disconnect`, acme), 404, 'not_found');
   });
 
+  it('Scenario: Given a lasting administrator who became an analyst on another computer, when they connect, then the refusal is about their role, and this computer knows it', async t => {
+    const context = await unlinked(t);
+    const { acme, organizations } = context;
+    context.project.member(acme, OCTOCAT, 'analyst');
+    const text = 'Your role in Acme does not allow this.';
+    refused(await context.post(`${BASE}/connect`, acme, form), 403, 'forbidden', text);
+    assert.equal(organizations.active().role, 'analyst');
+  });
+
   it('Scenario: Given a member who is no administrator, when they read the link, then they see it and may not change it, and the app is not asked for', async t => {
     const context = await inAcme(t);
     const { body } = await context.read(context.acme);
@@ -730,10 +920,11 @@ describe('Feature: the link to a GitHub organization', () => {
   const TAKEN = 'this GitHub organization is connected to another Threatlint organization';
   for (const [what, prepare, status, code, text] of [
     ['is not theirs', context => owning(context, {}, 'member'), 403, 'not_an_owner', /owner/],
-    ['is not on GitHub', () => {}, 403, 'not_an_owner', /name is right/],
+    ['is not on GitHub', () => {}, 403, 'not_an_owner', /name is right.* try again later\.$/],
     [
       'cannot be asked about',
-      ({ access }) => access.github.answers.push(() => ({ status: 500 })),
+      context =>
+        void (context.service = refusing(503, 'P0001', 'unavailable: GitHub did not answer')),
       ...[503, 'github_unavailable', /Try again/],
     ],
     [

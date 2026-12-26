@@ -267,6 +267,7 @@ describe('Feature: what the Workbench says about the person’s organizations', 
       notNow: false,
       lost: null,
       githubAccess: null,
+      githubRefused: [],
       paused: [],
       syncedAt: context.clock(),
     });

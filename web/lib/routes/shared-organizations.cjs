@@ -38,7 +38,8 @@
  * with an email code), 409 not_signed_in, 409 no_organizations (a project without migration 0004, or
  * one that has not answered yet), 400 invalid_organization, 429 rate_limited, 500 not_saved (this
  * computer could not save the change), 409 paused (GitHub does not confirm the membership now), 503
- * library_unavailable. After a refusal the page reads the status again: the list may have changed.
+ * library_unavailable. accept and open also: 409 organization_changed (another one was opened here while
+ * GitHub was asked). After a refusal the page reads the status again: the list may have changed.
  */
 const { routeSteps } = require('../shared-library/route-step.cjs');
 

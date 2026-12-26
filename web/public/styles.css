@@ -7546,8 +7546,13 @@
 .management-github-access p {
   overflow-wrap: anywhere;
 }
-.management-github-access p:empty {
+/* The status line stays while it is empty, because a screen reader only hears what is written into an
+   element that is shown. Out of the grid it makes no row, and so no gap. */
+.management-github-access p:empty:not([role="status"]) {
   display: none;
+}
+.management-github-access p[role="status"]:empty {
+  position: absolute;
 }
 .management-github-access select {
   justify-self: start;

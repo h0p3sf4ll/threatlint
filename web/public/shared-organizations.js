@@ -11,6 +11,7 @@
 //
 // A membership that comes from a GitHub organization is paused while GitHub does not confirm it
 // (the status's githubAccess and paused say how that went): the page says so, and offers to ask again.
+// It also says why GitHub's confirmation let the person in nowhere new (githubRefused).
 //
 // A step that changes the open organization ends with a reload, so no page ever shows one
 // organization's reports under another's name. A reload nobody asked for happens only when the
@@ -132,6 +133,10 @@
       return `GitHub could not confirm that you are still a member of ${names.length ? `${names.join(', ')} and ` : ''}${last}. You can go on there once it does.`;
     return block()?.githubAccess === 'unavailable' ? GITHUB_UNASKED : '';
   }
+
+  /** The same, and why GitHub's confirmation let the person in nowhere new, or ''. */
+  const githubLines = () =>
+    [githubLine(), block() ? library.githubRefusals() : ''].filter(Boolean).join(' ');
 
   /** Where the results of work started now go, or ''. */
   const resultsLine = () => (block() ? library.resultsLine() : '');
@@ -474,7 +479,7 @@
   function renderPart() {
     const value = block();
     for (const name of PARTS) $(`organization-${name}`).hidden = name !== part;
-    const github = ['choose', 'create'].includes(part) ? githubLine() : '';
+    const github = ['choose', 'create'].includes(part) ? githubLines() : '';
     $('organization-github').hidden = !github;
     write('organization-github-text', github);
     const open = active(value);
@@ -905,8 +910,8 @@
       else if (block()?.state === 'offline') say(UNREACHABLE);
       else if (block()?.syncedAt >= clicked && githubLine())
         // The list and the form say it beside the button already.
-        say(part ? GITHUB_STILL : githubLine());
-      else if (block()?.syncedAt >= clicked) say(NOTHING_NEW, true);
+        say(part ? GITHUB_STILL : githubLines());
+      else if (block()?.syncedAt >= clicked) say((!part && githubLines()) || NOTHING_NEW, true);
       else say(notAsked(block()?.syncedAt), true);
       return false;
     });
