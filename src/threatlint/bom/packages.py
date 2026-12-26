@@ -1038,7 +1038,6 @@ _BY_NAME: dict[str, Format] = {
 }
 _REQUIREMENTS = Format("requirements.txt", "pypi", True, parse_requirements)
 _MSBUILD = Format("*.csproj", "nuget", False, parse_msbuild_project)
-FORMAT_NAMES = (*_BY_NAME, "requirements*.txt", "*.csproj / *.fsproj / *.vbproj")
 
 
 def format_for(path: str) -> Format | None:

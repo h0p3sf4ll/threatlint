@@ -705,10 +705,6 @@ class Atom:
         return _width(self.data, self.font, self.size)
 
 
-def _atom_font(font: str) -> str:
-    return "R" if font == "I" else font
-
-
 def wrap_runs(
     items: list[tuple[str, str]], size: float, width: float, color=INK, code_color=CODE_INK
 ) -> list[list[Atom]]:

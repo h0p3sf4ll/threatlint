@@ -25,14 +25,6 @@ def set_nowsecure_provider(provider: Callable[[dict], dict] | None) -> None:
     _NOWSECURE = provider
 
 
-def invicti_stubbed() -> bool:
-    return _INVICTI is None
-
-
-def nowsecure_stubbed() -> bool:
-    return _NOWSECURE is None
-
-
 def _submit(provider, vendor: str, context: dict) -> dict:
     if provider is None:
         return {

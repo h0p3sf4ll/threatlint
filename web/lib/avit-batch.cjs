@@ -240,10 +240,9 @@ function createAvitBatch({
     // SCTASK and ISST numbers are expanded server-side (SCTASK from its description, ISST by repository + branch).
     if (message.createFixPr !== undefined && typeof message.createFixPr !== 'boolean')
       throw new HttpError('createFixPr must be true or false');
-    const { avits: numbers, sctasks, issts, ritms, order } = parseBatchInput(message.avits);
+    const { sctasks, issts, ritms, order } = parseBatchInput(message.avits);
     if (ritms.length) throw new HttpError(RITM_UNSUPPORTED);
     return {
-      numbers,
       sctasks,
       issts,
       order,
@@ -320,7 +319,7 @@ function createAvitBatch({
       else if (stamped.type === 'sctask_item')
         groupClaims.get(stamped.sctask)?.release(decided(stamped));
     };
-    const { numbers, sctasks, issts, order, settings, execution } = validate(message);
+    const { sctasks, issts, order, settings, execution } = validate(message);
     checkAbort(controller.signal);
     const { reviewOne } = loadReviewer();
     await retryCleanup();

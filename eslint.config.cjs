@@ -25,28 +25,6 @@ const RULES = {
 // with this rule and text in this file, so the line may move but a new violation still fails.
 // Remove an entry when its code is fixed.
 const EXISTING_EXCEPTIONS = [
-  // Dead code: an evidence pool is built and never used; link evidence is not checked against it.
-  {
-    file: 'web/lib/finding-intelligence-graph.cjs',
-    rule: 'no-unused-vars',
-    message: "'available' is assigned a value but never used.",
-  },
-  // Dead code: destructured and never read.
-  {
-    file: 'web/lib/avit-batch.cjs',
-    rule: 'no-unused-vars',
-    message: "'numbers' is assigned a value but never used.",
-  },
-  {
-    file: 'web/lib/mcp.cjs',
-    rule: 'no-unused-vars',
-    message: "'reviews' is assigned a value but never used.",
-  },
-  {
-    file: 'web/tests/api.test.cjs',
-    rule: 'no-unused-vars',
-    message: "'path' is assigned a value but never used.",
-  },
   // Intentional: the trailing id wins over any id in inner.attrs.
   {
     file: 'web/lib/design-inputs.cjs',

@@ -64,4 +64,4 @@ function githubEndpoints(url) {
   throw new GitHubEndpointError();
 }
 
-module.exports = { githubEndpoints, GitHubEndpointError, GITHUB_ENDPOINT_INVALID: INVALID };
+module.exports = { githubEndpoints, GitHubEndpointError };
