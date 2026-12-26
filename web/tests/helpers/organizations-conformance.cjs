@@ -1993,7 +1993,7 @@ given(
 );
 
 given(
-  'secrets that people received on their computers, when some leave, then an administrator is told which of them are still saved, until each is replaced or the person is back',
+  'secrets that people received on their computers, when some leave or become viewers, then an administrator is told which of them are still saved, until each is replaced or the person may use connections again',
   async side => {
     const { alice, acme, octocat } = await acmeWith(side);
     const place = { p_org: acme.id };
@@ -2012,7 +2012,7 @@ given(
     await removeMember(alice, acme, OCTOCAT);
     const [left, ...others] = await received();
     assert.deepEqual(others, []);
-    assert.equal(left.person.login, OCTOCAT.login);
+    assert.deepEqual([left.person.login, left.role], [OCTOCAT.login, null]);
     assert.ok(Date.parse(left.endedAt) >= Date.parse(left.secrets[0].receivedAt));
     assert.deepEqual(
       left.secrets.map(({ receivedAt: _at, ...secret }) => secret),
@@ -2026,8 +2026,24 @@ given(
       (await received())[0].secrets.map(({ integration }) => integration),
       [first],
     );
+    /** Who is listed: [role, since when, the connections]. */
+    const listed = async () =>
+      (await received()).map(({ role, endedAt, secrets }) => [
+        ...[role, endedAt],
+        secrets.map(({ integration }) => integration),
+      ]);
     await join(side, alice, acme, OCTOCAT, 'viewer');
-    assert.deepEqual(await received(), []);
+    assert.deepEqual(await listed(), [['viewer', left.endedAt, [first]]]);
+    const become = p_role =>
+      alice.ask('set_role', { ...place, p_github_id: Number(OCTOCAT.githubId), p_role });
+    await become('analyst');
+    assert.deepEqual(await listed(), []);
+    await become('viewer');
+    const [[role, demotedAt, connections]] = await listed();
+    assert.deepEqual([role, connections], ['viewer', [first]]);
+    assert.ok(Date.parse(demotedAt) > Date.parse(left.endedAt));
+    await become('viewer');
+    assert.deepEqual(await listed(), [['viewer', demotedAt, [first]]], 'nothing was lost again');
   },
 );
 

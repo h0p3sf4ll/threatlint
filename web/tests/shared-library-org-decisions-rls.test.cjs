@@ -46,6 +46,7 @@ const TABLES = Object.freeze([
   'finding_decision_citations',
   'finding_decision_evidence',
   'finding_decision_findings',
+  'finding_decision_words',
   'finding_decisions',
 ]);
 const TYPES = Object.freeze({
@@ -101,6 +102,19 @@ async function contents(db) {
 }
 
 // ── A project with decided findings ──────────────────────────────────────────
+
+/** Waits until `most` calls wait for an advisory lock. */
+async function waitFor(db, most) {
+  const end = Date.now() + 2500;
+  for (let waiting = 0; waiting < most;) {
+    assert.ok(Date.now() < end, `${waiting} of ${most} decisions wait for the lock`);
+    [{ waiting }] = await all(
+      db,
+      `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+    );
+  }
+}
 
 const SIZE = 90;
 /** The computer the reports are published from. */
@@ -281,6 +295,50 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
       }
       // The version is what a republish changes; located is computed from the location.
       assert.deepEqual(same.sort(), ['located', 'position', 'version']);
+      // The digests of decided findings are kept: a migration that changes this one has to work them
+      // out again, or the decisions made before it no longer apply.
+      const [{ digest }] = await all(
+        db,
+        `SELECT encode(threatlint_private.finding_words(jsonb_populate_record(
+           NULL::public.threatlint_findings, $1)), 'hex') AS digest`,
+        [
+          JSON.stringify({
+            ...{ org_id: 'org', report_id: 'r-1', version: 'v', position: 0, finding_id: 'F-1' },
+            ...{ title: 'Größe', severity: 'HIGH', unverified: false, body: 'a\nb' },
+            evidence: [{ path: 'a.js', line: 1.5 }],
+          }),
+        ],
+      );
+      assert.equal(digest, '5b599eba0a8180e0d2a9c38504e2d2cc6e74938ce8cb873cc2603a1d72f09c82');
+    });
+
+    it('Scenario: Given decided findings when their decisions are read then no text of them is read again, and only the changed version’s own after a republish', async t => {
+      const { db, acme, version } = await project(t);
+      const { id } = await desk(db, ALICE, 'record_decision', recording(acme, version));
+      const [{ source }] = await all(
+        db,
+        "SELECT pg_get_functiondef('threatlint_private.finding_words'::regproc) AS source",
+      );
+      const newest = async () => {
+        const { reports } = await desk(db, CAROL, 'decisions', { p_org: acme });
+        const read = await desk(db, CAROL, 'report_decisions', operations(acme).report_decisions);
+        assert.deepEqual(
+          read.decisions.map(each => each.id),
+          reports.flatMap(each => each.findings.map(({ decision: last }) => last)),
+        );
+        return read.decisions.map(each => each.id);
+      };
+      const refuseToRead = () =>
+        db.query(
+          source.replace(/\$function\$[^]*\$function\$/, '$f$ SELECT (1 / 0)::text::bytea $f$'),
+        );
+      await refuseToRead();
+      assert.deepEqual(await newest(), [id]);
+      await db.query(source);
+      await publish(db, BOB, acme, 'r-1', { title: 'Published again' });
+      assert.deepEqual(await newest(), [id]);
+      await refuseToRead();
+      await assert.rejects(newest(), error => (assert.equal(error.code, '22012'), true));
     });
   });
 
@@ -328,7 +386,9 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
               [`TRUNCATE threatlint_private.${table} CASCADE`, 'hard_delete_refused'],
               [
                 `UPDATE threatlint_private.${table} SET ${
-                  table === 'finding_decisions' ? 'reason = reason' : 'decision_id = decision_id'
+                  { finding_decisions: 'reason = reason', finding_decision_words: 'words = words' }[
+                    table
+                  ] ?? 'decision_id = decision_id'
                 }`,
                 'append_only',
               ],
@@ -353,6 +413,32 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
           ),
           error => (assert.equal(error.code, '23503', error.message), true),
         );
+    });
+  });
+
+  describe('Rule: however many decisions one person sends at once, the members can be changed', () => {
+    it('Scenario: Given an analyst whose decisions wait for one another when an administrator makes them a viewer then that is done at once, and the decisions that waited are refused', async t => {
+      const { db, acme, version } = await project(t);
+      const holder = await db.pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query(
+          "SELECT pg_advisory_xact_lock(hashtext('threatlint_decide'), hashtext($1))",
+          [String(BOB.githubId)],
+        );
+        const sent = Promise.allSettled(
+          [0, 1, 2].map(() => desk(db, BOB, 'record_decision', recording(acme, version))),
+        );
+        await waitFor(db, 3);
+        await desk(db, ALICE, 'set_role', {
+          ...{ p_org: acme, p_github_id: BOB.githubId, p_role: 'viewer' },
+        });
+        await holder.query('COMMIT');
+        for (const { reason } of await sent) FORBIDDEN(reason);
+      } finally {
+        holder.release();
+      }
+      assert.equal((await contents(db)).finding_decisions.length, 0);
     });
   });
 
@@ -390,14 +476,7 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
             desk(db, ALICE, 'record_decision', about(acme, 'r-1', version)),
             desk(db, second.who, 'record_decision', about(second.org, second.id, second.version)),
           ]);
-          for (let waiting = 0, tries = 0; waiting < 2; tries += 1) {
-            assert.ok(tries < 100, `${waiting} of 2 decisions wait for the lock`);
-            [{ waiting }] = await all(
-              db,
-              `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
-            );
-          }
+          await waitFor(db, 2);
           await holder.query('COMMIT');
           outcomes = await both;
         } finally {
@@ -452,10 +531,15 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
       const [{ bytes, answer, stored }] = await all(
         db,
         `SELECT d.bytes, octet_length(threatlint_private.decision_entry(d.id)::text) AS answer,
-           (${TABLES.map(
-             table =>
-               `(SELECT coalesce(sum(pg_column_size(x)), 0) FROM threatlint_private.${table} x WHERE x.${table === 'finding_decisions' ? 'id' : 'decision_id'} = d.id)`,
-           ).join(' + ')})::int AS stored
+           (${TABLES.map(table => {
+             const [ofThis] = [
+               table === 'finding_decisions' && 'x.id = d.id',
+               // The only decision there is.
+               table === 'finding_decision_words' && 'true',
+               'x.decision_id = d.id',
+             ].filter(Boolean);
+             return `(SELECT coalesce(sum(pg_column_size(x)), 0) FROM threatlint_private.${table} x WHERE ${ofThis})`;
+           }).join(' + ')})::int AS stored
          FROM threatlint_private.finding_decisions d WHERE d.id = $1`,
         [id],
       );
@@ -480,6 +564,27 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
       assert.deepEqual([limits.n, limits.bytes], [7, 8000]);
       await assert.rejects(db.migrate('0004'), /which builds on 0004/);
       assert.equal((await desk(db, CAROL, 'decisions', { p_org: acme })).reports.length, 1);
+    });
+
+    it('Scenario: Given decisions from before the digests were kept when 0006 is applied again then each decided finding has its digest, and the decisions still apply', async t => {
+      const { db, acme, version } = await project(t);
+      await desk(db, ALICE, 'record_decision', recording(acme, version));
+      const before = await contents(db);
+      await db.query('DROP TABLE threatlint_private.finding_decision_words CASCADE');
+      await db.migrate('0006');
+      assert.deepEqual(await contents(db), before);
+      assert.equal((await desk(db, CAROL, 'decisions', { p_org: acme })).reports.length, 1);
+      await publish(db, BOB, acme, 'r-2');
+      await assert.rejects(
+        db.query(
+          `INSERT INTO threatlint_private.finding_decision_findings
+             (decision_id, org_id, report_id, version, position)
+           SELECT d.id, r.org_id, r.id, r.version, 0
+           FROM threatlint_private.finding_decisions d, public.threatlint_reports r WHERE r.id = 'r-2'`,
+        ),
+        /finding_decision_findings_words_fkey/,
+        'a decided finding without a digest',
+      );
     });
 
     it('Scenario: Given a project without 0005 when 0006 is applied then it refuses and changes nothing', async t => {

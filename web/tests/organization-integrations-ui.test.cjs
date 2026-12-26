@@ -293,9 +293,17 @@ describe('Feature: the page says which connections of Acme Threatlint uses', () 
     here.project.end(here.acme, BOB_GITHUB, 'removed');
     page.section('integrations');
     await until(() => !page.$('organization-received').hidden, 'the list');
+    const listed = () => page.$('organization-received-list').textContent;
     assert.match(
-      page.$('organization-received-list').textContent,
+      listed(),
       new RegExp(`^@${BOB_GITHUB.login} left on .*Jira: API token, received on `),
+    );
+    here.project.member(here.acme, BOB_GITHUB, 'viewer');
+    page.section('integrations');
+    await until(() => !/ left on /.test(listed()), 'the same person as a viewer');
+    assert.match(
+      listed(),
+      new RegExp(`^@${BOB_GITHUB.login} is a viewer nowJira: API token, received on `),
     );
     await here.aliceSaves({}, { token: here.sealed }, { id, from: 1 });
     page.section('integrations');

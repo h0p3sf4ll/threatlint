@@ -1287,7 +1287,7 @@
   $('management-pull-snow-filters').addEventListener('click', () =>
     $('management-avits-title').scrollIntoView({ behavior: 'smooth', block: 'start' }),
   );
-  document.addEventListener('threatlint:member-removed', organization.showReceivedBy);
+  document.addEventListener('threatlint:member-changed', organization.showReceivedBy);
   document.addEventListener('threatlint:view', event => {
     if (event.detail.view === 'settings') {
       chooseCategory(state.category);

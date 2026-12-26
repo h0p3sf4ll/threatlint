@@ -18,7 +18,7 @@ const { BOB_GITHUB, CAROL_GITHUB, callName } = require('./helpers/supabase-orgs-
 const STATUS = '/api/shared-library';
 const MEMBERS = `${STATUS}/members`;
 const ACCESS = '/api/access';
-const REMOVED = 'threatlint:member-removed';
+const CHANGED = 'threatlint:member-changed';
 const HOSTILE = '<img src=x onerror=alert(1)>';
 const OFFLINE = { status: 503, body: { error: 'Offline.', code: 'x' } };
 
@@ -90,8 +90,8 @@ async function pageIn(t, role = 'administrator', { people, wait = true, access }
     globals: { ThreatlintSharedLibrary: library },
   });
   const { $, document } = page;
-  const removed = [];
-  document.addEventListener(REMOVED, event => removed.push(plain(event.detail)));
+  const changed = [];
+  document.addEventListener(CHANGED, event => changed.push(plain(event.detail)));
   $('settings-access').hidden = true;
   $('settings-access').setAttribute('data-settings-panel', 'access');
   document.body.append($('settings-access'));
@@ -136,7 +136,7 @@ async function pageIn(t, role = 'administrator', { people, wait = true, access }
   const error = () => $('management-access-error').textContent;
   const note = () => $('management-members-note').textContent;
   const focused = () => document.activeElement?.dataset?.memberControl;
-  Object.assign(here, page, { library, instead, asked, removed, list, rows, row, labels, press });
+  Object.assign(here, page, { library, instead, asked, changed, list, rows, row, labels, press });
   Object.assign(here, { form, find, typed, sent, error, note, focused, quiet, org: here.acme.id });
   if (wait) {
     page.section('access');
@@ -234,25 +234,63 @@ describe('Feature: every member sees who is in the open organization', () => {
 });
 
 describe('Feature: an administrator changes who is in the open organization', () => {
-  it('Scenario: Given a member whose computer received the Jira token, and one whose did not, when each is removed, then the page lists the token for the first and nothing for the second', async t => {
-    const bob = { ...BOB_GITHUB, name: 'Bob' };
-    const carol = { ...CAROL_GITHUB, name: 'Carol' };
+  for (const [step, act] of [
+    ['removed', (p, name) => p.press(p.row(name), 'Remove access')],
+    [
+      'made a viewer',
+      (p, name) => {
+        p.row(name).querySelector('select').value = 'viewer';
+        return p.press(p.row(name), 'Save role');
+      },
+    ],
+  ])
+    it(`Scenario: Given a member whose computer received the Jira token, and one whose did not, when each is ${step}, then the page lists the token for the first and nothing for the second`, async t => {
+      const bob = { ...BOB_GITHUB, name: 'Bob' };
+      const carol = { ...CAROL_GITHUB, name: 'Carol' };
+      const p = await pageIn(t, 'administrator', {
+        people: (project, acme) => {
+          for (const person of [bob, carol]) project.member(acme, person, 'analyst');
+        },
+      });
+      const { id } = await p.aliceSaves({}, { token: p.sealed });
+      await p.uses(bob, id);
+      const received = p.$('organization-access-received');
+      await act(p, 'Bob');
+      await until(() => !received.hidden, 'what the computer received');
+      assert.match(
+        received.textContent,
+        new RegExp(
+          `^The computer of @${BOB_GITHUB.login} received these tokens\\..*Jira: API token`,
+        ),
+      );
+      await act(p, 'Carol');
+      await until(() => received.hidden, 'the list to go');
+    });
+
+  it('Scenario: Given a member who was made a viewer by mistake, when somebody else’s role changes and then they get theirs back, then the page asks to replace their tokens until they have it back', async t => {
     const p = await pageIn(t, 'administrator', {
       people: (project, acme) => {
-        for (const person of [bob, carol]) project.member(acme, person, 'analyst');
+        project.member(acme, { ...BOB_GITHUB, name: 'Bob' }, 'analyst');
+        project.member(acme, { ...CAROL_GITHUB, name: 'Carol' }, 'analyst');
       },
     });
     const { id } = await p.aliceSaves({}, { token: p.sealed });
-    await p.uses(bob, id);
+    await p.uses(BOB_GITHUB, id);
     const received = p.$('organization-access-received');
-    await p.press(p.row('Bob'), 'Remove access');
-    await until(() => !received.hidden, 'what the computer received');
-    assert.match(
-      received.textContent,
-      new RegExp(`^The computer of @${BOB_GITHUB.login} received these tokens\\..*Jira: API token`),
-    );
-    await p.press(p.row('Carol'), 'Remove access');
-    await until(() => received.hidden, 'the list to go');
+    const becomes = async (name, role) => {
+      p.row(name).querySelector('select').value = role;
+      await p.press(p.row(name), 'Save role');
+    };
+    await becomes('Bob', 'viewer');
+    await until(() => !received.hidden, 'the tokens of Bob');
+    await becomes('Carol', 'administrator');
+    assert.match(received.textContent, new RegExp(`^The computer of @${BOB_GITHUB.login} `));
+    // A library that cannot list the tokens has nothing to say of a member who may use them.
+    p.stub.failures[callName('threatlint_received_secrets')] = () => ({
+      ...{ status: 404, body: { code: 'PGRST202', message: 'No function' } },
+    });
+    await becomes('Bob', 'analyst');
+    await until(() => received.hidden, 'nothing about Bob any more');
   });
 
   it('Scenario: Given a library that cannot list what a computer received, when a member is removed, then the page says that, and not that there is nothing to replace', async t => {
@@ -353,11 +391,15 @@ describe('Feature: an administrator changes who is in the open organization', ()
       assert.equal(p.error(), '');
     });
 
-  it('Scenario: Given a member, when the role is saved and the member removed, then each is sent, the keyboard stays, and the removal is announced for what their computer had received', async t => {
+  it('Scenario: Given a member, when the role is saved and the member removed, then each is sent, the keyboard stays, and each is announced for what their computer had received', async t => {
     const p = await pageIn(t, 'administrator', {
       people: (project, acme) => project.member(acme, BOB_GITHUB, 'analyst'),
     });
     const member = { githubId: BOB_GITHUB.githubId };
+    const announced = role => ({
+      organization: p.org,
+      member: { ...member, login: BOB_GITHUB.login, role },
+    });
     p.row('Bob').querySelector('select').value = 'viewer';
     await p.press(p.row('Bob'), 'Save role');
     assert.deepEqual(plain(p.sent().at(-1)), [
@@ -366,15 +408,13 @@ describe('Feature: an administrator changes who is in the open organization', ()
     ]);
     assert.equal(p.row('Bob').querySelector('select').value, 'viewer');
     assert.equal(p.focused(), `${BOB_GITHUB.githubId} Save role`);
-    assert.deepEqual(p.removed, []);
+    assert.deepEqual(p.changed, [announced('viewer')]);
     await p.press(p.row('Bob'), 'Remove access');
     assert.deepEqual(p.confirmed, [
       'Remove Bob from Acme? They will lose access to this organization.',
     ]);
     assert.equal(p.row('Bob'), undefined);
-    assert.deepEqual(p.removed, [
-      { organization: p.org, member: { ...member, login: BOB_GITHUB.login } },
-    ]);
+    assert.deepEqual(p.changed, [announced('viewer'), announced(null)]);
     assert.deepEqual(p.toasts, ['Member role updated.', 'Organization access removed.']);
   });
 
@@ -407,7 +447,7 @@ describe('Feature: an administrator changes who is in the open organization', ()
       p.instead.set(`${MEMBERS}/remove`, () => ({ status: 200, body: answer }));
       await p.press(p.row(login), 'Remove access');
       assert.match(p.list.textContent, /Check the list\./);
-      assert.equal(p.removed.length, announced ? 1 : 0);
+      assert.equal(p.changed.length, announced ? 1 : 0);
       assert.deepEqual(p.toasts, []);
     });
 
@@ -437,11 +477,11 @@ describe('Feature: an administrator changes who is in the open organization', ()
     p.instead.set(`${MEMBERS}/remove`, said(409, 'last_admin'));
     await p.press(p.row(ALICE_GITHUB.name), 'Remove access');
     assert.equal(p.error(), 'last_admin.');
-    assert.deepEqual(p.removed, []);
+    assert.deepEqual(p.changed, []);
     p.instead.set(`${MEMBERS}/remove`, said(503, 'list_not_read'));
     await p.press(p.row(ALICE_GITHUB.name), 'Remove access');
     assert.equal(p.error(), 'list_not_read.');
-    assert.equal(p.removed.length, 1);
+    assert.equal(p.changed.length, 1);
   });
 
   it('Scenario: Given the only administrator, when they change their own role, then they are asked first, the server refuses, and the list is as it was; with another administrator the page reads its status again', async t => {
@@ -497,6 +537,6 @@ describe('Feature: an administrator changes who is in the open organization', ()
     assert.equal(p.error(), 'Another organization is open now. Load the page again.');
     assert.ok(p.asked.includes(STATUS));
     assert.equal(p.rows().length, 0);
-    assert.deepEqual(p.removed, []);
+    assert.deepEqual(p.changed, []);
   });
 });
