@@ -4,6 +4,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { METHODS, PAGE, SPEC, expected } = require('../scripts/http-api-reference.cjs');
 const { startWorkbench } = require('./helpers/workbench.cjs');
 const { createDesktopAccess } = require('../lib/desktop-access.cjs');
 const { createMcpServer } = require('../lib/mcp.cjs');
@@ -16,7 +17,7 @@ const {
 /**
  * Every /api route of the Workbench by the permission it needs. A * marks a route that uses a
  * credential: a saved connection, a sign-in at another service, or a key the request brings. Add a new
- * route here, and decide both.
+ * route here, and decide both; then describe it in public/openapi.json.
  */
 const ROUTES = {
   read: `
@@ -384,6 +385,28 @@ describe('Feature: one permission table for the desktop and the web', () => {
       assert.ok(mounted.includes(key(entry)), key(entry));
       assert.equal(permissions.requiredPermission(entry.method, entry.route), entry.permission);
     }
+  });
+
+  it('Scenario: Given the OpenAPI document, when compared with the lists, then it describes each route once, with its permission and whether it uses a credential, and docs/http-api.md is made from it', () => {
+    const spec = JSON.parse(fs.readFileSync(SPEC, 'utf8'));
+    const described = Object.entries(spec.paths).flatMap(([address, item]) =>
+      METHODS.filter(method => item[method] && !item[method].tags.includes('Hosted web app')).map(
+        method => {
+          const { 'x-permission': permission, 'x-uses-credential': credential } = item[method];
+          const route = address.replace(/\{(\w+)\}/g, ':$1');
+          return `${method.toUpperCase()} ${route} ${permission}${credential ? ' *' : ''}`;
+        },
+      ),
+    );
+    assert.deepEqual(
+      described.toSorted(),
+      [...LISTED, ...listed(ORGANIZATION_ROUTES)]
+        .map(entry => `${key(entry)} ${entry.permission}${entry.credential ? ' *' : ''}`)
+        .toSorted(),
+      'describe a new or changed route in web/public/openapi.json',
+    );
+    const page = fs.readFileSync(PAGE, 'utf8').replaceAll('\r\n', '\n');
+    assert.ok(page === expected(page, spec), 'run npm --prefix web run docs:api');
   });
 
   it('Scenario: Given nobody signed in where a sign-in is required, when every listed route is checked, then every GET that uses no saved credential is answered and, of the rest, only what concerns the person and the setup link of their company', () => {

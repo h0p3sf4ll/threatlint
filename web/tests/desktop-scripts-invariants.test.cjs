@@ -316,6 +316,7 @@ describe('Feature: MCP reference generation uses inert services', () => {
   const scripts = path.join(WEB, 'scripts');
   const source = fs.readFileSync(path.join(scripts, 'mcp-reference.cjs'), 'utf8');
   const reference = path.resolve(scripts, '..', '..', 'docs', 'mcp-tools.md');
+  const spec = path.resolve(scripts, '..', 'public', 'mcp-openapi.json');
   // One tool per grouped name, so render() succeeds and the --check branch is reached.
   // A group row may sit on one line or be wrapped over several; the names read the same.
   const grouped = [
@@ -339,10 +340,10 @@ describe('Feature: MCP reference generation uses inert services', () => {
       '../lib/program-search.cjs': {},
       'node:path': path,
       'node:fs': {
-        existsSync: file => existing !== undefined && file === reference,
+        existsSync: file => existing?.[file] !== undefined,
         readFileSync: file => {
           recorded.reads.push(file);
-          return existing;
+          return existing[file];
         },
         writeFileSync: (file, content) => recorded.writes.push({ file, content }),
       },
@@ -428,12 +429,20 @@ describe('Feature: MCP reference generation uses inert services', () => {
 
   it(
     'Scenario: Given no flag when the reference is generated' +
-      ' then docs/mcp-tools.md is written once',
+      ' then docs/mcp-tools.md and the OpenAPI document are written once',
     async () => {
       const result = await runReference([], undefined);
       assert.deepEqual(result.errors, []);
-      assert.equal(result.writes.length, 1);
-      assert.equal(result.writes[0].file, reference);
+      assert.deepEqual(
+        result.writes.map(write => write.file),
+        [reference, spec],
+      );
+      // The three discovery calls, then every tool.
+      const { paths } = JSON.parse(result.writes[1].content);
+      assert.deepEqual(
+        Object.keys(paths).slice(3),
+        grouped.map(name => `/api/mcp#${name}`),
+      );
       assert.match(result.writes[0].content, /^---\ntitle: "MCP tool reference"/);
       assert.ok(result.writes[0].content.includes(`exposes **${tools.length} tools**`));
       assert.deepEqual(result.reads, [], 'generation does not read the old reference');
@@ -444,15 +453,21 @@ describe('Feature: MCP reference generation uses inert services', () => {
     'Scenario: Given --check with a stale or current reference when checked' +
       ' then it compares and never writes',
     async () => {
-      const {
-        writes: [generated],
-      } = await runReference([], undefined);
-      const stale = await runReference(['--check'], `${generated.content}\nedited by hand\n`);
+      const { writes } = await runReference([], undefined);
+      const generated = Object.fromEntries(writes.map(({ file, content }) => [file, content]));
+      const edited = file => ({ ...generated, [file]: `${generated[file]}\nedited by hand\n` });
+      const stale = await runReference(['--check'], edited(reference));
       assert.deepEqual(stale.errors, [STALE]);
       assert.equal(stale.exitCode, 1);
       assert.deepEqual(stale.reads, [reference]);
       assert.deepEqual(stale.writes, []);
-      const crlf = generated.content.replaceAll('\n', '\r\n');
+      const staleSpec = await runReference(['--check'], edited(spec));
+      assert.deepEqual(staleSpec.errors, [
+        STALE.replace('docs/mcp-tools.md', 'web/public/mcp-openapi.json'),
+      ]);
+      const crlf = Object.fromEntries(
+        writes.map(({ file, content }) => [file, content.replaceAll('\n', '\r\n')]),
+      );
       const current = await runReference(['--check'], crlf);
       assert.deepEqual(current.errors, []);
       assert.deepEqual(current.logs, [

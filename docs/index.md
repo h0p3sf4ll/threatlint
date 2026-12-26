@@ -41,9 +41,13 @@ Scans need no AI model. Add a [model provider](model-providers.md) when you want
 | Pull in or create tickets | [Manage connections and tickets](integrations.md) |
 | Run checks on every pull request | [CI templates](ci-templates.md) |
 | Use Threatlint from an AI assistant or script | [MCP and headless workflows](mcp.md) |
+| Call the Workbench from your own program | [HTTP API reference](http-api.md) and [WebSocket actions](websocket.md) |
+| Try an endpoint or an MCP tool in the browser | [API explorer](http-api.md#api-explorer) |
 
 ## Explore further
 
-**Integrations** covers source providers, scanners, trackers and collaboration tools. **Automation** covers editors, CI and batch reviews. **Reference** covers specialists, the MCP tool list, advanced scanners and self-hosting.
+**Integrations** covers source providers, scanners, trackers and collaboration tools. **Automation** covers editors, CI and batch reviews. **Reference** covers specialists, the MCP tool list, the HTTP API, advanced scanners and self-hosting.
+
+To find something, choose **Search docs** at the top of [this site](https://threatlint.dev/docs/) or press `/`. It searches every page, including tool names, settings and error codes.
 
 If a step fails, start with [Troubleshooting](troubleshooting.md). Before treating an empty result as good news, check which scanners actually ran.

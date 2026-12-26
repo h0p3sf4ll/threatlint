@@ -1340,8 +1340,8 @@ describe('Feature: the runner socket protocol around page exit and reconnects', 
   };
 
   it(
-    'Scenario: Given a running pipeline, when the page unloads, then a cancel is sent ' +
-      'and the closing socket does not reconnect',
+    'Scenario: Given a running pipeline, when the API explorer is chosen and when the page unloads, ' +
+      'then the first is refused, and a cancel is sent and the closing socket does not reconnect',
     async () => {
       const f = await bootShell(options);
       const socket = f.sockets[0];
@@ -1352,6 +1352,11 @@ describe('Feature: the runner socket protocol around page exit and reconnects', 
         socket.sent.map(item => item.action),
         ['avit_runs_attach', 'scanner_runs_attach', 'run_pipeline'],
       );
+      // The API explorer would replace the page, so its link waits for the review.
+      const leave = new Event('click', { cancelable: true });
+      f.node('open-api-explorer').dispatchEvent(leave);
+      assert.equal(leave.defaultPrevented, true);
+      assert.match(f.toast(), /then open the API explorer/);
       f.window.dispatchEvent(new Event('beforeunload'));
       assert.deepEqual(socket.sent.at(-1), { action: 'cancel' });
       socket.close();
@@ -1366,6 +1371,11 @@ describe('Feature: the runner socket protocol around page exit and reconnects', 
       const f = await bootShell(options);
       const socket = f.sockets[0];
       socket.open();
+      // Neither a review nor an answer is under way, so nothing would end with the page.
+      f.node('chat-stop').hidden = true;
+      const leave = new Event('click', { cancelable: true });
+      f.node('open-api-explorer').dispatchEvent(leave);
+      assert.equal(leave.defaultPrevented, false);
       socket.receive({
         type: 'avit_runs',
         runs: [{ runId: 'r-1', seq: 1, name: 'Set 1', status: 'running', active: true }],

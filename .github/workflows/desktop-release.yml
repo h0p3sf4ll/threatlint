@@ -74,6 +74,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install
         working-directory: web
+        env:
+          # swagger-ui-dist brings @scarf/scarf, whose install script reports installs unless told not to.
+          SCARF_ANALYTICS: 'false'
         run: npm ci
       # 0: a release updates itself, whatever build-assets holds (scripts/desktop-sync.cjs).
       - name: Icons and build stamp

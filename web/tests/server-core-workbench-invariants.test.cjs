@@ -348,8 +348,8 @@ describe('Feature: Workbench body-size limits depend on parser order', () => {
 
 describe('Feature: Workbench files are served from installs under dot directories', () => {
   it(
-    'Scenario: Given vendor scripts and the app shell, when they are served, then sendFile ' +
-      'allows dot directories in the install path',
+    'Scenario: Given vendor files and the app shell, when they are served, then each is its own ' +
+      'file and sendFile allows dot directories in the install path',
     async t => {
       const original = express.response.sendFile;
       const served = [];
@@ -361,10 +361,17 @@ describe('Feature: Workbench files are served from installs under dot directorie
         express.response.sendFile = original;
       });
       const harness = await startWorkbench(t, { env: { THREATLINT_PROFILE_WORKER: undefined } });
-      for (const route of ['/vendor/marked.js', '/vendor/purify.js', '/workspace/deep/link']) {
+      for (const [route, type] of [
+        ['/vendor/marked.js', 'text/javascript'],
+        ['/vendor/purify.js', 'text/javascript'],
+        ['/vendor/swagger-ui.js', 'text/javascript'],
+        ['/vendor/swagger-ui.css', 'text/css'],
+        ['/workspace/deep/link', 'text/html'],
+      ]) {
         const response = await fetch(harness.base + route);
         await response.arrayBuffer();
         assert.equal(response.status, 200, route);
+        assert.equal(response.headers.get('content-type'), `${type}; charset=utf-8`, route);
       }
       assert.deepEqual(
         served.map(entry => entry.name),

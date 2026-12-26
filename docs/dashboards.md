@@ -152,31 +152,37 @@ Heatmaps always show **finding counts**. Severity colors are fixed; other entity
 workspace, agent/category, ID, title, severity, confidence, disposition, and evidence flag.
 Formula-like prefixes are escaped. Treat exports as sensitive.
 
-For a local Workbench started with `npm start` on its default port, send this launch's secret
+For a local Workbench started with `npm start`, send this launch's secret
 in the `X-Threatlint-Launch` header. `npm start` writes it to `launch-secret` in its data folder
 (`$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`), readable only by you, with the port it
 listens on in `launch-port` beside it, and removes both when it stops; each start makes a new
 secret, so read the file again after a restart. On Windows, when the data folder is outside your
 user profile or reached by a link, both files are in a folder of your profile that `npm start` names
 (see [A data folder outside your Windows profile](workbench.md#a-data-folder-outside-your-windows-profile)).
-Send the secret only to that port:
+Send the secret only to that port. The [HTTP API reference](http-api.md) lists every endpoint:
 
 ```bash
-LAUNCH="X-Threatlint-Launch: $(cat ~/.threatlint/workbench/launch-secret)"
-curl -s http://127.0.0.1:3000/api/metrics/overview -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/metrics/schema -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/metrics/sources -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/trackers -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/metrics/query -H "$LAUNCH" -H 'Content-Type: application/json' \
+DIR=~/.threatlint/workbench
+API="http://127.0.0.1:$(cat "$DIR/launch-port")/api"
+workbench() { printf 'X-Threatlint-Launch: %s\n' "$(cat "$DIR/launch-secret")" | curl -s -H @- "$@"; }
+workbench "$API/metrics/overview"
+workbench "$API/metrics/schema"
+workbench "$API/metrics/sources"
+workbench "$API/trackers"
+workbench "$API/metrics/query" -H 'Content-Type: application/json' \
   -d '{"metric":"riskScore","groupBy":"workspace","filters":{"severity":"HIGH","source":"report"}}'
 ```
+
+The `workbench` function gives curl the secret through a pipe, so it does not show in the computer's list of running programs.
 
 In PowerShell:
 
 ```powershell
-$launch = @{ 'X-Threatlint-Launch' = Get-Content -Raw "$HOME\.threatlint\workbench\launch-secret" }
-Invoke-RestMethod http://127.0.0.1:3000/api/metrics/overview -Headers $launch
-Invoke-RestMethod http://127.0.0.1:3000/api/metrics/query -Method Post -Headers $launch `
+$dir = "$HOME\.threatlint\workbench"
+$api = "http://127.0.0.1:$(Get-Content -Raw "$dir\launch-port")/api"
+$launch = @{ 'X-Threatlint-Launch' = Get-Content -Raw "$dir\launch-secret" }
+Invoke-RestMethod "$api/metrics/overview" -Headers $launch
+Invoke-RestMethod "$api/metrics/query" -Method Post -Headers $launch `
   -ContentType 'application/json' `
   -Body '{"metric":"riskScore","groupBy":"workspace","filters":{"severity":"HIGH","source":"report"}}'
 ```
