@@ -82,7 +82,10 @@ disprove stays open. One run reviews up to 40 findings, those in the files the p
 changes first, then the most severe, and warns when some were left. This uses your model
 provider and can cost money. Without one, the findings are saved unreviewed. The separate
 Semgrep workflow is not reviewed by a model: it fails on any finding and saves
-`semgrep-results.json` in its artifact for 14 days.
+`semgrep-results.json` in its artifact for 14 days. Pro follows data between files, so it can
+report findings that Community did not. Fix a real one. For one you proved false, put the reason
+and `// nosemgrep: <full rule id>` on the lines above it: that rule is then silent there, also
+after the code changes. In this repository a test lists every such exception.
 
 **Found again.** The `security-scanner-<run id>` artifact holds `security-scanner.sarif`.
 Upload it, or the Semgrep workflow's `semgrep-results.json`, under **Finding triage → Scan

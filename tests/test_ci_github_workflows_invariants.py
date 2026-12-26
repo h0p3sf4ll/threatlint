@@ -184,6 +184,38 @@ def test_given_the_scanner_steps_when_read_then_only_semgrep_steps_get_its_token
     assert "vars.SEMGREP" not in read(SCANNER) + read("semgrep.yml")
 
 
+def test_given_semgrep_exceptions_when_listed_then_each_is_reviewed_and_names_its_rule_and_reason():
+    # The Semgrep check is silent on these lines: a new exception needs a review, and a row here.
+    traversal = "javascript.express.file.fs-express.fs-express"
+    redirect = "javascript.express.web.tainted-redirect-express.tainted-redirect-express"
+    reviewed = [
+        (
+            "web/lib/gateway/account-routes.cjs",
+            redirect,
+            "return res.redirect(`/c/${company.slug}/`)",
+        ),
+        ("web/lib/review-evidence.cjs", traversal, "fs.readFileSync(resolved, 'utf8')"),
+        ("web/lib/tools.cjs", traversal, "target = fs.readlinkSync(next);"),
+        ("web/lib/tools.cjs", traversal, "target = fs.readlinkSync(next);"),
+        ("web/lib/tools.cjs", traversal, "return fs.readdirSync(folder).some(isWindowsDevice);"),
+        ("web/lib/tools.cjs", traversal, "target = fs.readlinkSync(next).replace("),
+    ]
+    command = ["git", "-C", str(ROOT), "grep", "-lE", r"(//|#|/\*|<!--) *nosem"]
+    paths = [":!tests", ":!web/tests", ":!*.md"]
+    listed = subprocess.run([*command, "--", ".", *paths], capture_output=True, text=True)
+    found = []
+    for name in listed.stdout.split():
+        lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines):
+            if re.search(r"(//|#|/\*|<!--) *nosem", line):
+                assert "// False positive: " in lines[number - 1], (name, number + 1)
+                rule = line.strip().removeprefix("// nosemgrep: ")
+                found.append((name, rule, lines[number + 1]))
+
+    assert [entry[:2] for entry in found] == [entry[:2] for entry in reviewed]
+    assert all(code in entry[2] for entry, (_, _, code) in zip(found, reviewed))
+
+
 def test_given_the_trivy_download_when_read_then_its_checksum_is_checked_before_it_is_unpacked():
     step = step_named(read(SCANNER), "scan", "Install pinned Semgrep and Trivy")
     run = value(step, "run", 8)
