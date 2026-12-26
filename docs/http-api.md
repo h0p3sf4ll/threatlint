@@ -134,7 +134,7 @@ The endpoints below name other errors only where they help you act. Most errors 
 | [Issue tracking](#issue-tracking) | 8 |
 | [Team library](#team-library) | 12 |
 | [Organizations](#organizations) | 8 |
-| [Organization members](#organization-members) | 7 |
+| [Organization members](#organization-members) | 11 |
 | [Organization decisions](#organization-decisions) | 3 |
 | [Access](#access) | 1 |
 | [Hosted web app](#hosted-web-app) | 15 |
@@ -364,6 +364,7 @@ Reviews and conversations use this model when you send `organization` as the `pr
 | Status | Answer |
 | --- | --- |
 | 200 | `organization` (null while none is open), `model` (null when none is chosen), `problem` (null when there is none) and `supported`. |
+| 409 | `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `library_unavailable`: the team library could not be reached. |
 
 ### `GET /api/ui-preferences`
@@ -888,7 +889,7 @@ Contacts the team library and writes files on this computer. The new workspace h
 | 400 | The copy could not be saved on this computer. |
 | 403 | `not_member`: you lost access to the organization. |
 | 404 | There is no team library here, the ID is not valid, the report or its text is not in the library, or the sign-in ended during the request. |
-| 409 | `organization_changed`: `organization` is missing or is not the open one. `suspended`: the organization is suspended. `not_supported`: the report needs a newer Threatlint. |
+| 409 | `organization_changed`: `organization` is missing or is not the open one. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `not_supported`: the report needs a newer Threatlint. |
 | 503 | `library_unavailable`: the library cannot be reached. |
 
 ## Conversations
@@ -1342,7 +1343,7 @@ Runs on this computer. The extra engines may download rules or vulnerability dat
 | 202 | 202 with `id`. |
 | 400 | An engine is not supported. |
 | 404 | The workspace is not found. |
-| 409 | The repository already has a scan, fix or review running. `no_repository`: the workspace has no source code. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there. |
+| 409 | The repository already has a scan, fix or review running. `no_repository`: the workspace has no source code. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there. |
 | 429 | Three scans are running. |
 | 503 | The Workbench is closing. |
 
@@ -1404,7 +1405,7 @@ Only findings with `fixAvailable: true` have one.
 | 201 | 201 with the proposal: `id` (used to apply it), `ruleId`, `path`, `line`, `before`, `after`, `description`, `canApply` and `applyUnavailableReason`. |
 | 400 | The scan has not finished, the finding has no automatic fix, or the repository content changed since the scan. |
 | 404 | The scan is unknown, or its workspace is no longer open. |
-| 409 | The repository has a scan, fix or review running, or the workspace now points to another repository. `no_repository`: the workspace has no source code. `suspended`: the open organization is suspended. |
+| 409 | The repository has a scan, fix or review running, or the workspace now points to another repository. `no_repository`: the workspace has no source code. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended. |
 | 503 | The Workbench is closing. |
 
 ### `POST /api/security-scanner/fixes/{id}/apply`
@@ -1437,7 +1438,7 @@ Changes a source file in the workspace. Application tests are not run.
 | 200 | `status` (`applied`), `path`, `findingId`, `validation`, `reviewRequiredBeforeMerge`, `scan` (the new scan) and `scanId`. |
 | 400 | The edit is not confirmed, `canApply` is false, the repository changed since the proposal, or the check after the edit failed. The message says whether the file was restored or must be inspected. |
 | 404 | The proposal is unknown or belongs to another workspace, or the workspace is no longer open. |
-| 409 | The fix was already applied, the repository has a scan, fix or review running, or the workspace now points to another repository. `suspended`: the open organization is suspended. |
+| 409 | The fix was already applied, the repository has a scan, fix or review running, or the workspace now points to another repository. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended. |
 | 503 | The Workbench is closing. |
 
 ## Shell exposure detection
@@ -1509,7 +1510,7 @@ Contacts the source providers and sends the collected files to the chosen model 
 | --- | --- |
 | 202 | 202 with `id`, `status` and `phase`. |
 | 400 | The selection or a limit is not valid, a source is not connected or not supported, or the model settings are missing or not valid. |
-| 409 | `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there. |
+| 409 | `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there. |
 | 429 | Two reviews are already running. |
 | 503 | The Workbench is closing, or source connections are not available. |
 
@@ -1639,7 +1640,7 @@ Alias of `POST /api/detect-xshell/scans`, with the same parameters and errors. U
 | --- | --- |
 | 202 | Same as `POST /api/detect-xshell/scans`. |
 | 400 | The selection or a limit is not valid, a source is not connected or not supported, or the model settings are missing or not valid. |
-| 409 | `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there. |
+| 409 | `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there. |
 | 429 | Two reviews are already running. |
 | 503 | The Workbench is closing, or source connections are not available. |
 
@@ -1829,7 +1830,7 @@ Sends GET requests to the target, plus one POST to the token or login endpoint f
 | 401 | With `source.url`: `SCM_AUTHORIZATION_FAILED`, the source provider does not accept the credential. |
 | 403 | With `source.url`: `SCM_AUTHORIZATION_FAILED`, the credential may not read the repository. |
 | 404 | The source workspace is not found. |
-| 409 | `no_repository`: the workspace has no source code. With `source.url`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there. |
+| 409 | `no_repository`: the workspace has no source code. With `source.url`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there. |
 | 412 | `source.url` is not readable with a connected account. |
 | 429 | Two scans of the same kind are running, the sandbox history is full of running scans, or four checkouts are running. |
 | 502 | With `source.url`: the source provider failed. |
@@ -2014,7 +2015,7 @@ Send `application/json` or `multipart/form-data`. Sends redacted findings to the
 | 401 | With `sourceUrl`: `SCM_AUTHORIZATION_FAILED`, the source provider does not accept the credential. |
 | 403 | With `sourceUrl`: `SCM_AUTHORIZATION_FAILED`, the credential may not read the repository. |
 | 404 | The workspace is not found. |
-| 409 | `no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there. |
+| 409 | `no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there. |
 | 412 | `sourceUrl` is not readable with a connected account. |
 | 413 | The report is over 25 MB, or the saved list has no room. |
 | 415 | The content type is neither JSON nor `multipart/form-data`. |
@@ -2087,7 +2088,7 @@ Writes to ServiceNow with the saved connection: it replaces earlier ThreatLint r
 | 200 | The import, with `upload.state` set to `pending`. The upload runs in the background; poll `GET /api/scan-import/:id`. |
 | 400 | The upload is not confirmed, the import names no record, the number is not valid, or there are more than 25 records. |
 | 404 | The import or its report is gone. |
-| 409 | Triage is not done, an upload is running, the number is not the import's record, or the last unfinished upload was a verdict post or went to another record: post that one again instead. `suspended`: the open organization is suspended. |
+| 409 | Triage is not done, an upload is running, the number is not the import's record, or the last unfinished upload was a verdict post or went to another record: post that one again instead. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended. |
 | 503 | The Workbench is closing. |
 
 ### `POST /api/scan-import/{id}/servicenow`
@@ -2133,7 +2134,7 @@ Writes to ServiceNow. An AVIT whose findings are all false positives is closed; 
 | 200 | `ok` and `actions`, one per record with `number`, `action`, `detail` and, for AVITs, `disposition` and `closed`. With several AVITs a failed one is listed with `error`. `ok` is `false`, still with status 200, when one failed or a false positive was not closed. |
 | 400 | The post is not confirmed, names no record or a wrong one, sends both `number` and `avit`, or has no ServiceNow credentials. |
 | 404 | The import or its report is gone. `avit_unreadable` or `review_ticket_unreadable`: the record cannot be read in ServiceNow. |
-| 409 | Triage is not done, an upload is running, there is no PDF report for an AVIT, or the verdicts are only in the report. The report has no finding to summarize, the same report is already being attached, no copy of it can be attached, or ServiceNow has several possible ISST tables. `record_in_review_set`: a running review set holds the record. `avit_review_blocked`: the code-scanner review was blocked. `suspended`: the open organization is suspended. |
+| 409 | Triage is not done, an upload is running, there is no PDF report for an AVIT, or the verdicts are only in the report. The report has no finding to summarize, the same report is already being attached, no copy of it can be attached, or ServiceNow has several possible ISST tables. `record_in_review_set`: a running review set holds the record. `avit_review_blocked`: the code-scanner review was blocked. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended. |
 | 412 | A code-scanner false positive has no supported provider. |
 | 500 | The one-page summary could not be generated. Nothing was posted. |
 | 502 | ServiceNow or the code-scanner review refused or failed. `step` names the ServiceNow step. |
@@ -2172,7 +2173,7 @@ Writes to the tracker. DefectDojo gets the report files, a note and the status; 
 | 200 | `ok`, `tool` and `actions`, one per reference with `reference`, `disposition`, `action`, `closed` and `detail`. With several references a failed one is listed with `error`. `ok` is `false` when one failed or a false positive was not closed. |
 | 400 | The post is not confirmed, the tool is unknown, references are missing or not valid, or `reportUrl` is not an `https://` link. |
 | 404 | The import or its report is gone. `finding_unreadable`: the finding cannot be read in the tool. |
-| 409 | Triage is not done, the verdicts are only in the report, or DefectDojo has no PDF report to attach or no finding to summarize. `record_in_review_set`: a running review set holds the finding. `suspended`: the open organization is suspended. |
+| 409 | Triage is not done, the verdicts are only in the report, or DefectDojo has no PDF report to attach or no finding to summarize. `record_in_review_set`: a running review set holds the finding. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended. |
 | 412 | The tool is not connected. |
 | 500 | The one-page summary for DefectDojo could not be generated. |
 | 502 | The tool refused the request, failed or could not be reached. |
@@ -2272,7 +2273,7 @@ Reads from the issue tracker and writes nothing to it. Sends redacted findings t
 | 401 | With `sourceUrl`: `SCM_AUTHORIZATION_FAILED`, the source provider does not accept the credential. |
 | 403 | With `sourceUrl`: `SCM_AUTHORIZATION_FAILED`, the credential may not read the repository. |
 | 404 | The connection or the workspace is not found. |
-| 409 | `no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there. |
+| 409 | `no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there. |
 | 412 | The tracker is not connected, or `sourceUrl` is not readable with a connected account. |
 | 413 | The saved list has no room. |
 | 429 | With `sourceUrl`: four checkouts are running. |
@@ -2373,7 +2374,7 @@ Writes to the tracker. For a Semgrep false positive in DefectDojo it also checks
 | 200 | `ok`, `reference`, `disposition`, `outcome` (`reference`, `disposition`, `attachments`, `closed` and `url`; empty when the result could not be read), `lines` (what was done, as text) and `recorded` (whether the review set logged it). |
 | 400 | The post is not confirmed, the tool or reference is not valid, the report is not a Finding Review or has no such finding or verdict, or `reportUrl` is not an `https://` link. |
 | 404 | The report is unknown. |
-| 409 | DefectDojo has no PDF report to attach. `record_in_review_set`: a running review set holds the finding. `suspended`: the open organization is suspended. |
+| 409 | DefectDojo has no PDF report to attach. `record_in_review_set`: a running review set holds the finding. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended. |
 | 412 | The tool is not connected. |
 | 502 | The post failed, or the source for Semgrep tuning could not be checked out. |
 
@@ -3307,7 +3308,7 @@ Records a decision about one finding, with the evidence it rests on.
 | 200 | The finding with its updated `reviewHistory` and `evidence`. |
 | 400 | A field is invalid, evidence is missing, unknown or unverified, or a closed decision is reversed without new verified evidence that refutes it. |
 | 404 | The finding or the workspace is not found. |
-| 409 | `not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open. |
+| 409 | `not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open. |
 | 503 | `needs_connection`: the open organization cannot be reached. `not_confirmed`: check whether the decision was recorded before you send it again. |
 
 ### `POST /api/intelligence/findings/resolve`
@@ -3379,7 +3380,7 @@ Records a decision only; it does not close tickets or scanner findings. With an 
 | 200 | `resolved`: an array of the updated findings. |
 | 400 | `confirm` is not `true`, the number of ids is wrong, or the evidence is not sufficient. |
 | 404 | The workspace or a finding is not found. |
-| 409 | `not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open. |
+| 409 | `not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open. |
 | 503 | `needs_connection`: the open organization cannot be reached. `not_confirmed`: check whether the decision was recorded before you send it again. |
 
 ### `POST /api/intelligence/composites`
@@ -3576,7 +3577,7 @@ Answers from the team library or the open organization when there is one, otherw
 | 200 | `reports`, `total`, `offset`, `limit` and `unpublished`. Each report has `id`, `title`, `agentId`, `sourceKind`, `workspace`, `createdAt`, `findingCount`, `severityCounts`, `owner`, `mine`, `formats`, `mdUrl`, `pdfUrl`, `docxUrl`, `sessionId` and more. |
 | 400 | A filter value is unknown, a filter is given twice, or the paging is out of range. |
 | 403 | The team library refuses it: `not_member` or `forbidden`. |
-| 409 | `organization_changed`: another organization was opened meanwhile. |
+| 409 | `organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `library_unavailable`: the team library cannot answer. |
 
 ### `GET /api/library/findings`
@@ -3607,7 +3608,7 @@ Answers from the team library or the open organization when there is one, otherw
 | 400 | A filter value is unknown, a filter is given twice, or the paging is out of range. |
 | 403 | The team library refuses it: `not_member` or `forbidden`. |
 | 404 | With an organization open, the report named by `report` is not found. |
-| 409 | `organization_changed`: another organization was opened meanwhile. |
+| 409 | `organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `library_unavailable`: the team library cannot answer. |
 
 ### `GET /api/library/facets`
@@ -3624,7 +3625,7 @@ Answers from the team library or the open organization when there is one, otherw
 | --- | --- |
 | 200 | `reports`, `findings`, `mine` (`reports` and `findings`), `severity` and `disposition` (finding counts) and `source` (report counts). |
 | 403 | The team library refuses it: `not_member` or `forbidden`. |
-| 409 | `organization_changed`: another organization was opened meanwhile. |
+| 409 | `organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `library_unavailable`: the team library cannot answer. |
 
 ### `GET /api/library/reports/{id}`
@@ -3644,7 +3645,7 @@ Answers from the team library or the open organization when there is one, otherw
 | 200 | The fields of the report list plus `markdown`, `summary`, `findings` (with `body` and `evidence`), `conversionNote` and `quality`. |
 | 403 | The team library refuses it: `not_member` or `forbidden`. |
 | 404 | The report is unknown, or its Markdown file is gone. |
-| 409 | `organization_changed`: another organization was opened meanwhile. |
+| 409 | `organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `library_unavailable`: the team library cannot answer. |
 
 ### `DELETE /api/library/reports/{id}`
@@ -3665,7 +3666,7 @@ With a team library or an organization open, deletes the report for everyone who
 | 200 | `ok` true. When your sign-in supports organizations, also `organization`: the open one, or null. |
 | 403 | Your role or ownership does not allow it: `library_delete_forbidden`, `forbidden` or `not_member`. |
 | 404 | The report is not found. |
-| 409 | `organization_changed`: `organization` is missing or does not match what is open. Nothing is deleted. |
+| 409 | `organization_changed`: `organization` is missing or does not match what is open. Nothing is deleted. `paused`: GitHub does not confirm now that you are a member. |
 | 500 | The files could not be deleted from this computer. |
 | 503 | `library_unavailable`: the team library cannot answer. |
 
@@ -3687,7 +3688,7 @@ Check `formats` in the report list first: not every report has a PDF or Word fil
 | 200 | An attachment: `text/markdown`, `application/pdf` or `application/vnd.openxmlformats-officedocument.wordprocessingml.document`. |
 | 403 | The team library refuses it: `not_member` or `forbidden`. |
 | 404 | The report or the format is unknown, or the report has no file in that format. |
-| 409 | `organization_changed`: another organization was opened meanwhile. |
+| 409 | `organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `library_unavailable`: the team library cannot answer. |
 
 ## Sidekick
@@ -4109,7 +4110,7 @@ Poll `GET /api/sidekick/jobs/:id` for progress and the result.
 | --- | --- |
 | 200 | `jobId`. The work has only been started: failures, an unknown loadout for example, show up later in the job. |
 | 400 | The kind is unknown, or a field that it needs is missing or invalid. |
-| 409 | A job of the same kind is running. `record_in_review_set`: a running review set holds an AVIT that the job could change. `organization_changed`: `organization` is missing or does not match what is open. `suspended`: the open organization is suspended. |
+| 409 | A job of the same kind is running. `record_in_review_set`: a running review set holds an AVIT that the job could change. `organization_changed`: `organization` is missing or does not match what is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended. |
 
 ### `GET /api/sidekick/jobs/{id}`
 
@@ -4241,7 +4242,7 @@ Changes settings and needs the administrator role. While an organization is open
 | 400 | A field is missing or invalid, or a changed destination or account needs the secret again. |
 | 403 | With an organization open, the team library refuses it: `forbidden` or `not_member`. |
 | 404 | The connection to edit does not exist. |
-| 409 | There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet. |
+| 409 | There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. `not_sealed`: the secret could not be encrypted, and nothing was saved. |
 
 ### `POST /api/management/connections/connect`
@@ -4329,7 +4330,7 @@ Contacts the provider, and AWS when a Parameter Store reference is used. A faile
 | 400 | A field is missing or invalid, a changed destination or account needs the secret again, both a secret and its Parameter Store reference are sent, Microsoft Entra refuses the sign-in, or the server is on a private network that is not allowed. |
 | 403 | The provider refuses the credential. With an organization open, the team library refuses it: `forbidden` or `not_member`. |
 | 404 | The connection to edit does not exist. |
-| 409 | There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet. |
+| 409 | There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet. |
 | 500 | GitHub refuses the App, or cannot be reached for it. |
 | 502 | The provider fails or cannot be reached, or Parameter Store cannot be read. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. `not_sealed`: the secret could not be encrypted, and nothing was saved. |
@@ -4395,7 +4396,7 @@ The earlier default of that provider is cleared.
 | 200 | `connection` and `connections`. While an organization is open, the same answer as GET /api/management/connections. |
 | 403 | With an organization open, the team library refuses it: `forbidden` or `not_member`. |
 | 404 | The connection does not exist. |
-| 409 | The connection is turned off or is the ServiceNow source. With an organization open: `organization_changed`: `organization` does not name the open one. `suspended`: the organization is suspended. |
+| 409 | The connection is turned off or is the ServiceNow source. With an organization open: `organization_changed`: `organization` does not name the open one. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. |
 
 ### `DELETE /api/management/connections/{id}`
@@ -4515,7 +4516,7 @@ Changes the model for every member who did not choose their own. The connection 
 | 400 | `invalid`: the connection is not a model service, is turned off, or has no model or API key. |
 | 403 | `forbidden` or `not_member`: the team library refuses it. |
 | 404 | `not_found`: the connection is no longer there. |
-| 409 | `organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the choice first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot choose a model yet. |
+| 409 | `organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the choice first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot choose a model yet. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. |
 
 ### `POST /api/management/connections/models`
@@ -4550,7 +4551,7 @@ Asks the service with the key you send, or with the saved key of connection `id`
 | 400 | No key, a missing or invalid address, or an address other than the one the saved key is for. |
 | 403 | `forbidden` or `not_member`: the team library refuses it. |
 | 404 | `not_found`: the connection is no longer there. |
-| 409 | `organization_changed`: `organization` does not name the open one. `unreadable`: the saved key cannot be opened. `secrets_unavailable`: the team library has no credential service. |
+| 409 | `organization_changed`: `organization` does not name the open one. `paused`: GitHub does not confirm now that you are a member. `unreadable`: the saved key cannot be opened. `secrets_unavailable`: the team library has no credential service. |
 | 502 | The service refused the key or could not be reached. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. |
 
@@ -5124,7 +5125,7 @@ Changes what every later request sees: reports, connections and settings are tho
 | 200 | The same status as GET /api/shared-library. |
 | 400 | `invalid_organization`: this is not the id of an organization. |
 | 403 | `not_member`: you have no access to this organization. |
-| 409 | `not_accepted`: accept the invitation first; `limit`: a limit of the library is reached; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 409 | `not_accepted`: accept the invitation first; `limit`: a limit of the library is reached; `paused`: GitHub does not confirm now that you are a member; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 500 | `not_saved`: the change could not be saved on this computer. |
 | 503 | `library_unavailable`: the team library could not be reached. |
@@ -5166,7 +5167,7 @@ Ends your own access at once; there is no confirm field. An administrator has to
 | 200 | The same status as GET /api/shared-library. |
 | 400 | `invalid_organization`: this is not the id of an organization. |
 | 403 | `not_member`: you have no access to this organization. |
-| 409 | `last_admin`: you are its only administrator; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 409 | `last_admin`: you are its only administrator; `paused`: GitHub does not confirm now that you are a member; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 500 | `not_saved`: the change could not be saved on this computer. |
 | 503 | `library_unavailable`: the team library could not be reached. |
@@ -5197,8 +5198,8 @@ Ends the access of every member. `name` is the confirmation.
 | --- | --- |
 | 200 | The same status as GET /api/shared-library. |
 | 400 | `name_differs`: `name` is not the name of the organization. `invalid_organization`: this is not the id of an organization. |
-| 403 | `forbidden`: you are not an administrator of it. `not_member`: you have no access to this organization. |
-| 409 | `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 403 | `forbidden`: you are not an administrator of it. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot delete it. |
+| 409 | `organization_changed`: another organization is open, or none; `paused`: GitHub does not confirm now that you are a member; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 500 | `not_saved`: the change could not be saved on this computer. |
 | 503 | `library_unavailable`: the team library could not be reached. |
@@ -5224,7 +5225,7 @@ Reads from the team library.
 | 200 | `organization`, `role` (yours) and `members` (each with `githubId`, `login`, `name`, `role`, `accepted`, `you`, `addedBy`, `addedAt`). An administrator also gets `invitations` (each with `id`, `login`, `role`, `expiresAt`). |
 | 400 | `invalid_organization`: this is not the id of an organization. |
 | 403 | `not_member`: you have no access to this organization. |
-| 409 | `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 409 | `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 503 | `library_unavailable`: the team library could not be reached. |
 
@@ -5255,7 +5256,7 @@ Sends the username to the public GitHub API, without credentials. It changes not
 | 200 | `result` (`found`, `unknown`, `not_a_person`, `limited` or `unreachable`), and `account` (`githubId`, `login`, `name`) when it is `found`. |
 | 400 | `invalid_login` or `invalid_organization`. |
 | 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. |
-| 409 | `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 409 | `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 503 | `library_unavailable`: the team library could not be reached. |
 
@@ -5289,8 +5290,8 @@ Writes to the team library.
 | --- | --- |
 | 200 | The members as GET /api/shared-library/members answers them after the change, and `notice` when there is something to check. |
 | 400 | `invalid_login`, `invalid_role` or `invalid_organization`. |
-| 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. |
-| 409 | `find_first`: find has not shown this account in the last 10 minutes; `already_member`; `limit`: a limit of the library is reached; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot make someone an administrator. |
+| 409 | `find_first`: find has not shown this account in the last 10 minutes; `already_member`; `limit`: a limit of the library is reached; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
 
@@ -5320,8 +5321,8 @@ Writes to the team library.
 | --- | --- |
 | 200 | The members as GET /api/shared-library/members answers them after the change, and `notice` when there is something to check. |
 | 400 | `invalid_login`, `invalid_role` or `invalid_organization`. |
-| 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. |
-| 409 | `limit`: a limit of the library is reached; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot make someone an administrator. |
+| 409 | `limit`: a limit of the library is reached; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
 
@@ -5351,7 +5352,7 @@ Writes to the team library.
 | 400 | `invalid_invitation` or `invalid_organization`. |
 | 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. |
 | 404 | `not_found`: the invitation is no longer there. |
-| 409 | `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 409 | `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
 
@@ -5385,9 +5386,9 @@ Writes to the team library. Open invitations and additions of an administrator w
 | --- | --- |
 | 200 | The members as GET /api/shared-library/members answers them after the change, and `notice` when there is something to check. |
 | 400 | `invalid_member`, `invalid_role` or `invalid_organization`. |
-| 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. |
+| 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot make someone an administrator. |
 | 404 | `not_found`: the member is no longer there. |
-| 409 | `last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 409 | `last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
 
@@ -5421,9 +5422,127 @@ Ends the access of that person at once; there is no confirm field. For a member 
 | 400 | `invalid_member` or `invalid_organization`. |
 | 403 | `forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. |
 | 404 | `not_found`: the member is no longer there. |
-| 409 | `use_leave`: this is you, so leave instead; `last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 409 | `use_leave`: this is you, so leave instead; `last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
 | 429 | `rate_limited`: too many requests. Wait before you try again. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
+
+### `GET /api/shared-library/github-access`
+
+Tells which GitHub organization the open organization is connected to.
+
+**Permission:** `read`.
+
+Every member may ask.
+
+Reads from the team library. When nothing is connected and you may connect, GitHub is asked for the Threatlint app.
+
+| Parameter | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| `organization` | query | string | **Yes** | Id of the open organization. |
+
+| Status | Answer |
+| --- | --- |
+| 200 | `organization`, `available`, `link` (null when nothing is connected), `mayChange` and `app`. |
+| 400 | `invalid_organization`: this is not the id of an organization. |
+| 403 | `not_member`: you have no access to this organization. |
+| 409 | `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 429 | `rate_limited`: too many requests. Wait before you try again. |
+| 503 | `library_unavailable`: the team library could not be reached. |
+
+### `POST /api/shared-library/github-access/connect`
+
+Connects the open organization to a GitHub organization.
+
+**Permission:** `manageMembers`.
+
+You must be an owner of the GitHub organization, and the Threatlint app must be installed there. Every member of it then gets into the open organization without an invitation, with the role you choose.
+
+Asks GitHub and writes to the team library.
+
+| Parameter | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| `organization` | body | string | **Yes** | Id of the open organization. |
+| `githubOrganization` | body | string | **Yes** | Name of the GitHub organization as it is in its address. |
+| `role` | body | string | **Yes** | What its members get: `administrator`, `analyst` or `viewer`. Values: `administrator`, `analyst`, `viewer`. |
+
+```json
+{
+  "organization": "org_EXAMPLE",
+  "githubOrganization": "acme-corp",
+  "role": "viewer"
+}
+```
+
+| Status | Answer |
+| --- | --- |
+| 200 | The connection as GET /api/shared-library/github-access answers it after the change. |
+| 400 | `invalid_github_organization`, `invalid_role` or `invalid_organization`. |
+| 403 | `not_an_owner`: GitHub does not confirm that you are an owner, or the app is not installed there, is suspended or may not read the members. `forbidden`: the team library says that you are not an administrator. `not_lasting`: you are an administrator only through GitHub and cannot change this. `not_member`: you have no access to this organization. |
+| 409 | `already_connected`: this organization is connected already; `connected_elsewhere`: the GitHub organization is connected to another one; `limit`: a limit of the library is reached; `suspended`: the open organization is suspended; `github_access_off`: the library has no access through GitHub; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 429 | `rate_limited`: too many requests. Wait before you try again. |
+| 503 | `github_unavailable`: GitHub could not be asked. `list_not_read`: the change was made and only the answer could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
+
+### `POST /api/shared-library/github-access/role`
+
+Changes the role of those who join through GitHub from now on.
+
+**Permission:** `manageMembers`.
+
+Members who are in already keep their role.
+
+Writes to the team library.
+
+| Parameter | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| `organization` | body | string | **Yes** | Id of the open organization. |
+| `role` | body | string | **Yes** | `administrator`, `analyst` or `viewer`. Values: `administrator`, `analyst`, `viewer`. |
+
+```json
+{
+  "organization": "org_EXAMPLE",
+  "role": "viewer"
+}
+```
+
+| Status | Answer |
+| --- | --- |
+| 200 | The connection as GET /api/shared-library/github-access answers it after the change. |
+| 400 | `invalid_role` or `invalid_organization`. |
+| 403 | `forbidden`: the team library says that you are not an administrator. `not_lasting`: you are an administrator only through GitHub and cannot change this. `not_member`: you have no access to this organization. |
+| 404 | `not_found`: nothing is connected any more. |
+| 409 | `github_access_off`: the library has no access through GitHub; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 429 | `rate_limited`: too many requests. Wait before you try again. |
+| 503 | `list_not_read`: the change was made and only the answer could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
+
+### `POST /api/shared-library/github-access/disconnect`
+
+Ends the connection to the GitHub organization.
+
+**Permission:** `manageMembers`.
+
+Everyone who is in only through it loses access at once; there is no confirm field. Members who were added or invited stay.
+
+Writes to the team library.
+
+| Parameter | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| `organization` | body | string | **Yes** | Id of the open organization. |
+
+```json
+{
+  "organization": "org_EXAMPLE"
+}
+```
+
+| Status | Answer |
+| --- | --- |
+| 200 | The connection as GET /api/shared-library/github-access answers it after the change. |
+| 400 | `invalid_organization`: this is not the id of an organization. |
+| 403 | `forbidden`: the team library says that you are not an administrator. `not_lasting`: you are an administrator only through GitHub and cannot change this. `not_member`: you have no access to this organization. |
+| 404 | `not_found`: nothing is connected any more. |
+| 409 | `github_access_off`: the library has no access through GitHub; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none. |
+| 429 | `rate_limited`: too many requests. Wait before you try again. |
+| 503 | `list_not_read`: the change was made and only the answer could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached. |
 
 ## Organization decisions
 
@@ -5445,7 +5564,7 @@ Reads from the team library and writes nothing.
 | --- | --- |
 | 200 | `organization` (`id`, `name`) and `changes`, an object with one number for each part: `library`, `members`, `decisions`, `trackers`, `settings`, `team` and `work`. Both are null when no organization is open. |
 | 403 | `not_member`: you have no access to this organization. |
-| 409 | `organization_changed`: the organization you named is not the open one. |
+| 409 | `organization_changed`: the organization you named is not the open one. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `needs_connection`: the team library cannot be read now. |
 
 ### `GET /api/organization/decisions`
@@ -5465,7 +5584,7 @@ Lists the newest triage decision of every decided finding in the open organizati
 | 200 | `organization`, `available`, `change`, `current`, `at` and `findings` (each with `report`, `position`, `findingId`, `fingerprint`, `decision`, `disposition`, `by`, `at`). `current` is false when these are the last known ones. |
 | 403 | `not_member`: you have no access to this organization. |
 | 404 | No organization is open. |
-| 409 | `organization_changed`: the organization you named is not the open one. |
+| 409 | `organization_changed`: the organization you named is not the open one. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `needs_connection`: the team library cannot be read now. |
 
 ### `GET /api/organization/decisions/{report}`
@@ -5486,7 +5605,7 @@ A report without decisions answers with empty lists and `version` null.
 | 200 | The same top fields as the list, and `report`, `version`, `findings` (each with `positions`, `findingId`, `fingerprint`, `decisions`) and `decisions` (each with `id`, `disposition`, `reason`, `safeBehavior`, `by`, `at`, `evidence`, `basis`). |
 | 403 | `not_member`: you have no access to this organization. |
 | 404 | No organization is open, or the report id is malformed. |
-| 409 | `organization_changed`: the organization you named is not the open one. |
+| 409 | `organization_changed`: the organization you named is not the open one. `paused`: GitHub does not confirm now that you are a member. |
 | 503 | `needs_connection`: the team library cannot be read now. |
 
 ## Access

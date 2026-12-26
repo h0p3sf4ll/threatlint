@@ -42,6 +42,7 @@ const ADMIN = { manageFindings: true, manageSettings: true, review: true };
 const PARTS = [
   'createAccessPanel',
   'createConnections',
+  'createGithubAccessPanel',
   'createIntegrations',
   'createManagement',
   'createMembersPanel',
@@ -502,6 +503,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
     'management-access.js': 'createAccessPanel',
     'management-members.js': 'createMembersPanel',
     'management-organization.js': 'createOrganizationPanel',
+    'management-github-access.js': 'createGithubAccessPanel',
     'management-models.js': 'createModelPanel',
     'management-connections.js': 'createConnections',
     'management-integrations.js': 'createIntegrations',
@@ -635,6 +637,7 @@ describe('Feature: a part whose factory throws while it is built', () => {
     'createMembersPanel',
     'createTicketDialogs',
     'createOrganizationPanel',
+    'createGithubAccessPanel',
     'createConnections',
     'createIntegrations',
     'createPullRequests',

@@ -368,7 +368,10 @@
     node,
     noTickets,
     refreshPullControls,
-    showMembers: began => members.show(began),
+    showMembers: began => {
+      members.show(began);
+      void githubAccess.show();
+    },
   });
   const members = parts.createMembersPanel({
     $,
@@ -1006,6 +1009,23 @@
     providerControl: provider => providerControl(provider),
     organization,
   });
+  const githubAccess = parts.createGithubAccessPanel({
+    $,
+    window,
+    confirm,
+    profile,
+    api,
+    node,
+    button,
+    checkedHttpsUrl,
+    toast,
+    focusLost,
+    signed: organization.signed,
+    dayOf: organization.dayOf,
+    roleSelect: members.roleSelect,
+    throughGithub: members.throughGithub,
+    showMembers: () => members.show(),
+  });
   const {
     renderConnections,
     providerControl,
@@ -1408,6 +1428,7 @@
     'createAccessPanel',
     'createMembersPanel',
     'createOrganizationPanel',
+    'createGithubAccessPanel',
     'createModelPanel',
     'createConnections',
     'createIntegrations',

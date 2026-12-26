@@ -22,7 +22,7 @@
  *                             out, and secrets holds only what was typed now
  *
  * The database keeps its own copy of the kinds, fields and lists (integration_provider in
- * deploy/supabase/migrations/0008_threatlint_organization_model.sql), so that no other field is saved
+ * deploy/supabase/migrations/0009_threatlint_organization_model.sql), so that no other field is saved
  * and a changed destination ends the saved secret, whoever saves;
  * tests/shared-library-org-model-rls.test.cjs compares the two.
  */

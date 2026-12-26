@@ -38,8 +38,8 @@ const {
 const { readmeStatements, runAsOwner } = require('./helpers/owner-readme.cjs');
 
 const MIGRATIONS = Object.freeze(['0001', '0002', '0003', '0004', '0005']);
-/** With the fields of the code's providers: 0008 has the newest ones. */
-const LATEST = Object.freeze([...MIGRATIONS, '0006', '0007', '0008']);
+/** With the fields of the code's providers: 0009 has the newest ones. */
+const LATEST = Object.freeze([...MIGRATIONS, '0006', '0007', '0008', '0009']);
 const person = (n, githubId, login) =>
   Object.freeze({
     userId: `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`,
@@ -193,8 +193,8 @@ async function save(db, org, connection, { id = crypto.randomUUID(), from = 0, s
 }
 
 /** A project with Acme and Beta: { db, acme, beta }. */
-async function project(t, migrations = MIGRATIONS) {
-  const db = await supabaseDatabase(t, { migrations });
+async function project(t, migrations = MIGRATIONS, later = true) {
+  const db = await supabaseDatabase(t, { migrations, later });
   for (const each of [ALICE, BOB, CAROL, DAVE, OCTOCAT, MANAGED]) {
     await addGithubPerson(db, each);
     await desk(db, each, 'sync_me');
@@ -1047,7 +1047,7 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
 
   describe('Rule: growth is bounded, and the project owner can raise each limit', () => {
     it('Scenario: Given the starting limits when they are read then they are the design’s, and a project owner’s value stays when 0005 is applied again', async t => {
-      const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
+      const db = await supabaseDatabase(t, { migrations: MIGRATIONS, later: false });
       const limits = () =>
         one(
           db,
@@ -1313,7 +1313,7 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
     });
 
     it('Scenario: Given a project with connections when 0005 is applied again then nothing changes, and 0004 refuses', async t => {
-      const { db, acme } = await project(t);
+      const { db, acme } = await project(t, MIGRATIONS, false);
       await save(db, acme, jira(), { secret: 'token-1' });
       const before = await contents(db);
       await db.migrate('0005');
@@ -1334,7 +1334,7 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
     });
 
     it('Scenario: Given a grant that should not be there when 0005 is applied again then its closing check takes it back or names it', async t => {
-      const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
+      const db = await supabaseDatabase(t, { migrations: MIGRATIONS, later: false });
       await db.query(
         'GRANT EXECUTE ON FUNCTION public.threatlint_use_integration(text, uuid, text) TO anon',
       );

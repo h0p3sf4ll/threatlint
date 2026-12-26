@@ -16,7 +16,7 @@
  *                 where the code goes
  *     problem     why it cannot run now: { code: 'key' | 'model' | 'unreadable', text, at }, or null. at is
  *                 when the service or the library said it in a run on this computer, or null
- *     supported   false when the library is without migration 0008, and while no organization is open
+ *     supported   false when the library is without migration 0009, and while no organization is open
  *   chosen()      what a run started now would use: { provider, model }, the provider as
  *                 model-providers.cjs has it. It opens no key
  *   settings()    what providerRequest() (pipeline.cjs) answers, and onOutcome(error or null), which the

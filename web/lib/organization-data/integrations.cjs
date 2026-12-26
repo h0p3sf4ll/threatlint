@@ -2,7 +2,7 @@
 
 /**
  * What an organization has configured, for both apps: its connections to other services, and which of
- * them has the model it reviews with (deploy/supabase/organizations-contract.md §11 and §14). Every
+ * them has the model it reviews with (deploy/supabase/organizations-contract.md §11 and §15). Every
  * member reads it; an administrator changes it, and the project decides that again on every call.
  *
  *   createOrganizationIntegrations() -> { of(place) }
@@ -39,7 +39,7 @@
  *               names only people who left, and no role
  *   organizationModel  { id, integration, setBy, setAt }: the choice, and the id of the connection
  *               whose model it is; null when none is chosen. A change of it names the id it started from
- *   choosesModel  false for a project without migration 0008. Its connections have no model fields, and
+ *   choosesModel  false for a project without migration 0009. Its connections have no model fields, and
  *               everything else works
  *
  * form is what the connection dialog sends (integration-providers.cjs checkedConnection()), with the id
@@ -205,7 +205,7 @@ function destinationOf(provider, fields) {
   return [server, ...Object.values(others).filter(Boolean)].join(' / ');
 }
 
-/** A provider as a project without migration 0008 has it. */
+/** A provider as a project without migration 0009 has it. */
 const withoutModel = provider =>
   provider?.kind === 'model'
     ? { ...provider, fields: provider.fields.filter(({ name }) => !MODEL_FIELDS.includes(name)) }
@@ -328,7 +328,7 @@ function createOrganizationIntegrations() {
       }
     }
 
-    /** The choice of the organization's model, or none and choosesModel: false without 0008. */
+    /** The choice of the organization's model, or none and choosesModel: false without 0009. */
     async function organizationModel() {
       try {
         const { model } = await place.call('organization_model');

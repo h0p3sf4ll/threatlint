@@ -1,17 +1,17 @@
 -- The model an organization reviews with, in a Supabase project (the contract:
--- deploy/supabase/organizations-contract.md, section 14): a connection to a model service also says
+-- deploy/supabase/organizations-contract.md, section 15): a connection to a model service also says
 -- which model it runs, and an administrator chooses the connection whose model is the organization's.
 --
--- Apply it as the project's postgres role, after 0007 and in the same way: in the Dashboard SQL
+-- Apply it as the project's postgres role, after 0008 and in the same way: in the Dashboard SQL
 -- editor, or with the Supabase MCP apply_migration (each runs it as one transaction). With psql, run
 -- it as one transaction that stops at the first error:
 -- psql --single-transaction -v ON_ERROR_STOP=1 -f <file>.
 -- It can be applied again: the table and its index are created only when missing, functions are
--- replaced, triggers are dropped and created again, and the grants are applied again. 0006 and 0007 can
+-- replaced, triggers are dropped and created again, and the grants are applied again. 0006 to 0008 can
 -- still be applied again after it. Once it is recorded, 0005 refuses to run: it would bring back its own
 -- forms of the four functions that this migration replaces.
 --
--- It follows the rules of 0004 to 0007: a person is their GitHub number; every rule is written once as
+-- It follows the rules of 0004 to 0008: a person is their GitHub number; every rule is written once as
 -- threatlint_private.op_*(p_actor bigint, ...), with a wrapper public.threatlint_* for the desktop
 -- (EXECUTE for authenticated) and one public.threatlint_gw_* for the web gateway (EXECUTE for
 -- threatlint_gateway); no API role reads a table; nothing is deleted; a refusal is raised as
@@ -34,11 +34,11 @@ declare
   v_ready boolean := false;
 begin
   if to_regclass('threatlint_private.schema_version') is not null then
-    select exists (select 1 from threatlint_private.schema_version v where v.version = '0007')
+    select exists (select 1 from threatlint_private.schema_version v where v.version = '0008')
       into v_ready;
   end if;
   if not v_ready then
-    raise exception 'Apply 0007_threatlint_found_counts.sql first. Nothing was changed';
+    raise exception 'Apply 0008_threatlint_github_access.sql first. Nothing was changed';
   end if;
   if not exists (
     select 1 from pg_roles where rolname = current_user and (rolsuper or rolbypassrls)
@@ -158,7 +158,7 @@ $$;
 
 -- ── Tables ───────────────────────────────────────────────────────────────────
 
--- (0005's kinds, and the two of this migration.)
+-- (The kinds of 0005 and 0008, and the two of this migration.)
 alter table threatlint_private.events drop constraint if exists events_kind_check;
 alter table threatlint_private.events add constraint events_kind_check check (kind in (
   'person_synced', 'membership_bound', 'invitation_used', 'invitation_skipped',
@@ -169,7 +169,10 @@ alter table threatlint_private.events add constraint events_kind_check check (ki
   'report_deleted',
   'integration_saved', 'integration_default_set', 'integration_default_cleared',
   'integration_removed', 'integration_secret_set', 'integration_secret_ended', 'credential_used',
-  'setting_set', 'organization_model_set', 'organization_model_cleared'
+  'setting_set',
+  'github_linked', 'github_unlinked', 'github_link_suspended', 'github_link_resumed',
+  'github_role_set', 'member_joined', 'member_left_github',
+  'organization_model_set', 'organization_model_cleared'
 ));
 
 -- Which connection's model an organization reviews with. The newest row of an organization counts (the
@@ -745,12 +748,12 @@ grant execute on function public.threatlint_gw_organization_model(bigint, text),
   public.threatlint_gw_set_organization_model(bigint, text, uuid, bigint)
   to threatlint_gateway;
 
-insert into threatlint_private.schema_version (version) values ('0008')
+insert into threatlint_private.schema_version (version) values ('0009')
 on conflict (version) do nothing;
 
 -- ── Verification ─────────────────────────────────────────────────────────────
 --
--- Fails the migration (and so undoes it) unless what 0004 to 0007 assert of their own functions and
+-- Fails the migration (and so undoes it) unless what 0004 to 0008 assert of their own functions and
 -- tables also holds with those of this migration: who may execute what, no grant on a private table,
 -- security definer with a fixed search_path, the triggers, and no foreign key that cascades.
 
@@ -761,7 +764,8 @@ declare
   v_no_delete oid := 'threatlint_private.no_delete()'::regprocedure;
   v_tables regclass[] := array['threatlint_private.organization_models']::regclass[];
   -- Every function of threatlint_private that an API role may execute is one of 0004's policy
-  -- helpers; of the public ones, the desktop's are authenticated's and the gateway's its own.
+  -- helpers; of the public ones, the desktop's are authenticated's, and the gateway's and the
+  -- service's (threatlint_svc_*, made by 0008) their own.
   v_helpers oid[] := array[
     'threatlint_private.caller_github_id()'::regprocedure,
     'threatlint_private.my_org_ids()'::regprocedure,
@@ -784,9 +788,12 @@ begin
             and p.proname not like 'threatlint\_gateway\_%'))
         and has_function_privilege(v_role, p.oid, 'EXECUTE') <> (case
           when v_role = 'authenticated' then p.oid = any (v_helpers)
-            or (p.pronamespace = 'public'::regnamespace and p.proname not like 'threatlint\_gw\_%')
+            or (p.pronamespace = 'public'::regnamespace
+              and p.proname not like 'threatlint\_gw\_%' and p.proname not like 'threatlint\_svc\_%')
           when v_role = 'threatlint_gateway'
             then p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_gw\_%'
+          when v_role = 'service_role'
+            then p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_svc\_%'
           else false
         end);
     if v_bad is not null then

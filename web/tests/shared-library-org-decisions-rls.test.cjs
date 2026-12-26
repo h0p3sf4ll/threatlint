@@ -144,8 +144,8 @@ async function publish(db, who, org, id, more = {}) {
 }
 
 /** A project with Acme and Beta, and Bob's report r-1 in Acme: { db, acme, beta, version }. */
-async function project(t) {
-  const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
+async function project(t, { later = true } = {}) {
+  const db = await supabaseDatabase(t, { migrations: MIGRATIONS, later });
   for (const each of [ALICE, BOB, CAROL, DAVE]) {
     await addGithubPerson(db, each);
     await desk(db, each, 'sync_me');
@@ -549,7 +549,7 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
 
   describe('Rule: 0006 builds on 0005 and can be applied again', () => {
     it('Scenario: Given a project with decisions and an owner’s limit when 0006 and 0005 are applied again then nothing changes, and 0004 refuses', async t => {
-      const { db, acme, version } = await project(t);
+      const { db, acme, version } = await project(t, { later: false });
       await desk(db, ALICE, 'record_decision', recording(acme, version));
       await db.query(
         'UPDATE threatlint_private.settings SET decisions_per_org_per_day = 7, decision_bytes_per_org = 8000',
@@ -588,7 +588,7 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
     });
 
     it('Scenario: Given a project without 0005 when 0006 is applied then it refuses and changes nothing', async t => {
-      const db = await supabaseDatabase(t, { migrations: MIGRATIONS.slice(0, 4) });
+      const db = await supabaseDatabase(t, { migrations: MIGRATIONS.slice(0, 4), later: false });
       await assert.rejects(db.migrate('0006'), /Apply 0005_threatlint_organization_data.sql first/);
       const [{ t: table }] = await all(
         db,

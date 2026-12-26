@@ -52,9 +52,9 @@
  *   ends, it is 409 organization_changed, never what was read. Signed out by then, the local library
  *   answers, with organization null.
  * - not_member is no outage: one sync confirms it. Access lost: the local library answers with a notice
- *   that says so, and a report it does not list is 403 not_member. Not confirmed: 503. Any other
- *   refusal of the person's role is 403. A 403 that the project's functions did not raise (a proxy's,
- *   say) is an outage.
+ *   that says so, and a report it does not list is 403 not_member. Not confirmed: 503, which says so
+ *   when the sync confirmed the access instead. Any other refusal of the person's role is 403. A 403
+ *   that the project's functions did not raise (a proxy's, say) is an outage.
  * - This computer adds only the person's own reports for this organization that its library does not
  *   have yet, each marked waiting: true. All of them when the project cannot be reached, with a notice
  *   that this is not the whole library (each answer is waiting: true itself then, also an empty one);
@@ -78,7 +78,7 @@ const model = require('../data/library-model.cjs');
 const { HttpError } = require('../http.cjs');
 const { NOT_A_MEMBER, organizationChanged } = require('../organization-data/refusals.cjs');
 const { SupabaseError } = require('./client.cjs');
-const { organizationFailure, isNamed } = require('./organizations.cjs');
+const { confirmedAgain, organizationFailure, isNamed } = require('./organizations.cjs');
 
 const UNAVAILABLE =
   'The report library is unavailable right now. Try again shortly; if it keeps failing, ask the administrator to check the library database.';
@@ -98,6 +98,7 @@ const ACCESS_OVER = new Set([...NOT_A_MEMBER, 'not_signed_in']);
 const REASONS = Object.freeze({
   viewer: () => 'you are a viewer there now',
   suspended: name => `${name} is suspended`,
+  paused: name => `GitHub could not confirm that you are still a member of ${name}`,
   full: name => `the library of ${name} is full, or your own limit is reached`,
 });
 /** SupabaseError kinds that are answers about the request, not about reaching the project. */
@@ -347,8 +348,9 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       const said = await shared.lostAccess(open);
       if (said !== 'lost') {
         if (!open.isOpen()) return closedMeanwhile();
-        // The project could not say, or still lists the person: neither "removed" nor "offline".
-        throw failure(error);
+        if (said === 'kept') throw confirmedAgain();
+        // The project could not say: neither "removed" nor "offline".
+        throw shared.pausedRefusal?.(open) ?? failure(error);
       }
       // Something else may have been opened since.
       if (organization()) return closedMeanwhile();
@@ -515,11 +517,13 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       if (error instanceof HttpError) throw error;
       log(`Shared library: a report could not be deleted (${reasonOf(error)}).`);
       if (!ACCESS_OVER.has(error?.code)) throw refusalOf(error, open);
-      if ((await shared.lostAccess(open)) === 'lost') throw goneFrom(open);
+      const said = await shared.lostAccess(open);
+      if (said === 'lost') throw goneFrom(open);
+      if (said === 'kept') throw confirmedAgain();
       // Not confirmed. A sign-in that ended with it is said as one.
       throw organization() === undefined
         ? refusalOf(new SupabaseError('unavailable', 'signed_out', 'Not signed in'), open)
-        : unavailable();
+        : (shared.pausedRefusal?.(open) ?? unavailable());
     }
     // Not in the library (any more): the person's own copy for it is all there is, else 404.
     if (!removed) local.remove(id, { stamp: open.stamp });

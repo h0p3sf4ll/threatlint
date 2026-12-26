@@ -1,7 +1,8 @@
 'use strict';
 
 // The access part of the Management page: the person's own role and the page gating. The members and
-// invitations are management-members.js, which showMembers() draws after every answer. management.js
+// invitations are management-members.js, and the connection to a GitHub organization is
+// management-github-access.js: showMembers() draws both after every answer. management.js
 // calls createAccessPanel once and passes, by name, every page global and helper these
 // functions use; no browser global but window is defined here (see eslint.config.cjs). can()
 // stays false until /api/access answers.

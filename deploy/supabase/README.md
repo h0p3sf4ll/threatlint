@@ -27,7 +27,7 @@ The first two create:
 | schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
 | bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
 
-A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005). A sixth, [migrations/0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql), adds their triage decisions: see [Triage decisions](#triage-decisions-migration-0006). A seventh, [migrations/0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql), counts how often each finding was found: see [Found counts](#found-counts-migration-0007). An eighth, [migrations/0008_threatlint_organization_model.sql](migrations/0008_threatlint_organization_model.sql), lets an administrator choose the organization's model: see [The organization's model](#the-organizations-model-migration-0008).
+A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005). A sixth, [migrations/0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql), adds their triage decisions: see [Triage decisions](#triage-decisions-migration-0006). A seventh, [migrations/0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql), counts how often each finding was found: see [Found counts](#found-counts-migration-0007). An eighth, [migrations/0008_threatlint_github_access.sql](migrations/0008_threatlint_github_access.sql), lets the members of a GitHub organization into the Threatlint organization it is connected to: see [Members of a GitHub organization](#members-of-a-github-organization-migration-0008). A ninth, [migrations/0009_threatlint_organization_model.sql](migrations/0009_threatlint_organization_model.sql), lets an administrator choose the organization's model: see [The organization's model](#the-organizations-model-migration-0009).
 
 ## 0. Before you start
 
@@ -296,7 +296,7 @@ Migration 0005 keeps what an organization has configured: its connections to Git
 
 The database holds no key. It accepts a secret only already encrypted, and keeps nothing of one that was replaced or removed, or whose organization was deleted, but who set it and when. A database backup made before that still holds the encrypted secret, so revoke a leaked secret at the service it belongs to.
 
-After you remove someone or make them a viewer, **Settings → Integrations** lists for administrators the secrets that person's computer received and that are still in use. Create a new one at the service and revoke the old one there, then save the new one in Threatlint. Removing a connection in Threatlint does not revoke its token. The list leaves out what was replaced or removed since; to see everything a person's computer received, also for an address that changed:
+After you remove someone or make them a viewer, or someone who joined through GitHub leaves the GitHub organization, **Settings → Integrations** lists for administrators the secrets that person's computer received and that are still in use. Create a new one at the service and revoke the old one there, then save the new one in Threatlint. Removing a connection in Threatlint does not revoke its token. The list leaves out what was replaced or removed since; to see everything a person's computer received, also for an address that changed:
 
 ```sql
 select p.login, r.name as connection, s.name as secret, c.received_at, s.ended_at
@@ -327,6 +327,8 @@ Until this is set up, an organization can save its connections but no tokens, pa
    supabase secrets set --env-file ../threatlint-credentials.env --remote=<ref>
    supabase functions deploy threatlint-credentials --remote=<ref> --workdir deploy --use-api
    ```
+
+   Each command names the project and asks before it changes anything: answer `y`, as Enter alone means no. Go on only when both have reported success.
 
    `--use-api` bundles the function at Supabase, so you need no Docker. These are the options of CLI 3.8; an older CLI without `--remote` takes `--project-ref <ref>` instead.
 
@@ -373,7 +375,7 @@ Database backups made before still hold the text for their retention period.
 
 ### Triage decisions (migration 0006)
 
-Migration 0006 keeps what an organization decided about the findings of its reports: the decision, who made it and when, the reason and the evidence. Administrators and analysts decide; viewers read. Apply it after 0005, as the `postgres` role, the same way: paste [0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0006_threatlint_organization_decisions.sql`. Without 0005 it refuses and changes nothing. It ends with the same checks, and `schema_version` then has a row `0006`. You can apply it again at any time, and 0005 until [0008](#the-organizations-model-migration-0008) is applied, and a project that took an earlier version of either is brought up to date by that.
+Migration 0006 keeps what an organization decided about the findings of its reports: the decision, who made it and when, the reason and the evidence. Administrators and analysts decide; viewers read. Apply it after 0005, as the `postgres` role, the same way: paste [0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0006_threatlint_organization_decisions.sql`. Without 0005 it refuses and changes nothing. It ends with the same checks, and `schema_version` then has a row `0006`. You can apply it again at any time, and 0005 until [0009](#the-organizations-model-migration-0009) is applied, and a project that took an earlier version of either is brought up to date by that.
 
 Reasons and quotes of evidence may hold source code. They are stored as they are, like the reports ([why](organizations-contract.md#what-is-stored-as-it-is)), and a decision is never changed or deleted. Someone who writes a secret into one has to revoke it at the service it belongs to.
 
@@ -381,7 +383,7 @@ Reasons and quotes of evidence may hold source code. They are stored as they are
 
 Migration 0007 counts in how many reports of an organization a finding was found: `found_count`, a column of `threatlint_private.found_findings`. It is 1 the first time and goes up by one for each other report that has the finding again. Publishing a report again does not count twice, and deleting a report takes its findings back. Members see it as **Times found** in **Findings** and as metrics in **Metrics**. [The contract](organizations-contract.md#13-found-counts-migration-0007) says which finding is the same one.
 
-Apply it after 0006, as the `postgres` role, the same way: paste [0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0007_threatlint_found_counts.sql`. Without 0006 it refuses and changes nothing. It counts the reports that are there already, and nobody can publish or delete a report while it runs. `schema_version` then has a row `0007`. You can apply it and 0006 again at any time, and 0005 until [0008](#the-organizations-model-migration-0008) is applied; it then works every count out again.
+Apply it after 0006, as the `postgres` role, the same way: paste [0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0007_threatlint_found_counts.sql`. Without 0006 it refuses and changes nothing. It counts the reports that are there already, and nobody can publish or delete a report while it runs. `schema_version` then has a row `0007`. You can apply it and 0006 again at any time, and 0005 until [0009](#the-organizations-model-migration-0009) is applied; it then works every count out again.
 
 It keeps a SHA-256 hash of each finding's workspace, rule (or title) and file, which no API role can read. A hash can confirm a guess of what it was made from. After you removed the texts of a deleted report [as below](#deleted-reports), replace its hashes too, in one transaction, with `<org_id>` and `<report id>` replaced. Every row stays:
 
@@ -404,13 +406,101 @@ alter table threatlint_private.finding_keys enable always trigger finding_keys_a
 commit;
 ```
 
-### The organization's model (migration 0008)
+### Members of a GitHub organization (migration 0008)
 
-Migration 0008 lets an administrator choose which model an organization reviews with: in **Settings → Integrations**, a connection to a model service names its model, and one of these connections is the organization's choice. Every member sees it. Each person can still use a model of their own.
+With this, an organization in Threatlint can be connected to one GitHub organization. Everybody who is a member there gets in when they sign in to the desktop app, without an invitation, as an administrator unless the person who connects it chooses a lower role. Somebody who leaves the GitHub organization loses the access again. The web app keeps its own organizations and does not use this.
 
-Apply it after 0007, as the `postgres` role, the same way: paste [0008_threatlint_organization_model.sql](migrations/0008_threatlint_organization_model.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0008_threatlint_organization_model.sql`. Without 0007 it refuses and changes nothing. If the project took an earlier version of 0005, apply the current 0005 first: 0005 refuses to run once 0008 is applied, because it would bring back functions that 0008 replaced. It ends with the same checks, and `schema_version` then has a row `0008`. You can apply it, 0006 and 0007 again at any time. It changes no connection and chooses nothing.
+It has three parts: migration 0008, a GitHub App that you register once for the whole project, and the Edge Function `threatlint-github`, the only place that holds the App's private key. The App can read who is a member of an organization that installed it, and nothing else: no code, no repository. It is neither the OAuth App of [GitHub sign-in](#9-github-sign-in-in-the-desktop-releases) nor the App that connects repositories ([docs/github-app.md](../../docs/github-app.md)); do not reuse either.
 
-Until it is applied, no model can be chosen for the organization, and everything else works as before. The choice ends when its connection is removed, is turned off, or loses its model or its key, and no other connection takes its place. Threatlint releases from before 0008 do not know the model of a connection: when an administrator saves a model connection with one, its model is lost, and so is the choice. Update every administrator's app first.
+**Apply the migration.** Apply it after 0007, as the `postgres` role, the same way: paste [0008_threatlint_github_access.sql](migrations/0008_threatlint_github_access.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0008_threatlint_github_access.sql`. Without 0007 it refuses and changes nothing, and so it does after 5 seconds when the project is too busy: apply it again. `schema_version` then has a row `0008`. Use 0005, 0006 and 0007 from the same version of this repository when you apply them again: earlier copies refuse to run after 0008. 0005 can be applied again until [0009](#the-organizations-model-migration-0009) is. Until the function below is set up too, members notice nothing.
+
+**Register the App.** On GitHub, as an owner of the organization that is to own the App. Choose one without an IP allow list (see **IP allow lists** below):
+
+1. Click your profile picture, **Your organizations**, then **Settings** next to that organization, and in the sidebar **Developer settings → GitHub Apps → New GitHub App**.
+2. Fill in the form:
+
+   | Field | Enter |
+   |---|---|
+   | GitHub App name | A name of at most 34 characters that no other App has, such as `Threatlint for Acme`. The owners who install it see it. |
+   | Homepage URL | The address of your Threatlint page or repository |
+   | Callback URL, Setup URL | Leave empty |
+   | Request user authorization (OAuth) during installation, Enable Device Flow | Off |
+   | Webhook → Active | Off |
+   | Permissions → Organization permissions → Members | **Read-only** |
+   | Every other permission | **No access** |
+   | Where can this GitHub App be installed? | **Any account**, so that other organizations can install it. **Only on this account** is enough if only the organization that owns the App will use it. |
+
+3. Click **Create GitHub App** and note the **App ID**, a number, on the page that opens. The Client ID does not work here.
+4. Open **Credentials → Key pairs** in the App's sidebar and click **New key** (in older versions of the page: **Private keys → Generate a private key**). The browser downloads a `.pem` file. Move it out of any repository.
+
+**Store the App's ID and key, and deploy the function.** You need the Supabase CLI, signed in, as for the [credential service](#saved-tokens-the-credential-service). Run all of it from the root of this repository.
+
+1. Write both values to a file outside the repository, with your App ID and the path of the `.pem` file in place of the two in angle brackets. The command puts the key on one line, in base64:
+
+   ```sh
+   node -e "const fs = require('node:fs'); const [id, pem, out] = process.argv.slice(1); fs.writeFileSync(out, 'THREATLINT_GITHUB_APP_ID=' + id + '\nTHREATLINT_GITHUB_APP_PRIVATE_KEY=' + fs.readFileSync(pem).toString('base64') + '\n', { flag: 'wx', mode: 0o600 })" "<App ID>" "<path of the .pem file>" ../threatlint-github.env
+   ```
+
+2. Store them in the project, then deploy the function, with your project's reference for `<ref>`:
+
+   ```sh
+   supabase secrets set --env-file ../threatlint-github.env --remote=<ref>
+   supabase functions deploy threatlint-github --remote=<ref> --workdir deploy --use-api
+   ```
+
+   Each command names the project and asks before it changes anything: answer `y`, as Enter alone means no. Go on only when both have reported success.
+
+3. Delete `threatlint-github.env` and the `.pem` file. You need no copy: if the key is ever lost, make a new one.
+
+Leave the function's JWT verification on, which is the default. The function takes the project's address and secret key from Supabase itself; you set neither.
+
+**Check it.** In the desktop app, signed in as an administrator of an organization who did not join it through GitHub, open **Settings → Roles & access**. The block **GitHub organization** appears, and its install link opens the page of your App on GitHub. Then connect an organization you own: install the App there, enter its name and connect it. Let another member of it sign in, and look at what was recorded:
+
+```sql
+select at, actor, org_id, kind, subject_github_id, role, reason
+from threatlint_private.events
+where kind like 'github\_%' or kind in ('member_joined', 'member_left_github')
+order by id desc limit 50;
+```
+
+If the block does not appear, the function or the migration is missing, or the function cannot use its settings: an App ID that is not a number, a key that is not a whole PEM file, or a key that GitHub no longer takes. What the function itself writes to its log (**Edge Functions → threatlint-github → Logs**) names no person, token or key, so it does not say which of these it is.
+
+The repository's tests run the function against a GitHub and a database in memory. These steps cannot be tested there and have not been run on a real project yet: registering and installing the App, `supabase secrets set`, the deployment, JWT verification in front of the function, and the answers of the real GitHub. Try them on a throwaway project with a GitHub organization of your own before you use this one. If one of your organizations has an IP allow list, try that too, beside one without: install the App in both and see that the members of the other one still get in.
+
+**What members notice.**
+
+- They are matched by their GitHub account number. Outside collaborators, people whose invitation on GitHub is still open and billing managers do not get in.
+- Who joined through GitHub as an administrator can do what administrators do, except delete the organization, change the connection to GitHub, or make somebody an administrator who did not join through GitHub. At least one administrator who was added or invited, or who created the organization, always stays.
+- Somebody whom an administrator removed, or who left or declined, is not let in again by signing in; an administrator can invite them. A role that an administrator set stays, too.
+- Memberships are checked while members use the desktop app. An organization's people who left GitHub are found within minutes while somebody there is online. Access that nobody confirmed for an hour pauses until GitHub confirms it again; when GitHub was asked and does not answer, it goes on for up to 24 hours. A pause removes nobody.
+- When an owner uninstalls or suspends the App on GitHub (**organization Settings → GitHub Apps → Configure**), everybody who joined through it loses the access. After a suspension ends they get in again at their next check; after an uninstall the organization has to be connected again. The people who were added or invited stay.
+- When somebody left, **Settings → Integrations** lists the tokens their computer received, as after a removal ([Connections and settings](#connections-and-settings-migration-0005)).
+
+**A GitHub organization that is connected elsewhere.** A GitHub organization is connected to one Threatlint organization at a time. If somebody connected yours to another one, uninstall the App on GitHub, install it again and connect: that ends the other connection and the access of everybody who joined through it.
+
+**IP allow lists.** An organization on GitHub that has an IP allow list refuses requests from other addresses, also those of an installed App. Supabase Edge Functions have no fixed addresses by default, so such an organization cannot be connected, and one that turns the list on later has its automatic memberships paused. **Settings → Roles & access** then says that GitHub does not let Threatlint read the members. Invite the people of such an organization instead; do not ask its owners to open the list for all addresses.
+
+The organization that owns the App should have no IP allow list either: GitHub can then refuse the list of the App's installations, for which the function asks as the App. The function asks for each connected organization's installation alone in that case, at most once in 5 minutes for each running copy of the function, or again when GitHub refuses a question about its members. That takes more requests; when less than half of the App's are left, they are kept for the organizations with members to check. The members of an organization whose own installation GitHub refuses too are paused after a while, and its administrators see that GitHub does not let Threatlint read the members.
+
+**Change the key.** Do this after a leak at once, and whenever you like: GitHub's keys do not expire, and an App can have several.
+
+1. Make a new key on the App's page, as above, and leave the old one there.
+2. Write the file again with the new key and run the `supabase secrets set` command above. Answer `y` when it asks, as Enter alone means no, and go on only when it has reported success. The function needs no new deployment.
+3. After a few minutes, check that **Settings → Roles & access** still shows the block, and that **Check for invitations** in the organization's menu finishes without a message that GitHub could not be asked. Then delete the old key on the App's page, and the two files.
+
+After a leak, delete the old key right after step 1 (GitHub does not delete an App's only key). Until the new one is stored, nobody new gets in and nobody is removed.
+
+**Another App.** Keep the App you have. A connection belongs to the App it was made with: if you set the ID of another one, the function no longer asks about the connections made before, the memberships they gave pause, and each organization has to disconnect and connect again.
+
+**Turn it off.** For one organization, an administrator who did not join through GitHub disconnects it in **Settings → Roles & access**, or an owner on GitHub uninstalls the App. For the whole project, delete the function in the Dashboard (**Edge Functions → threatlint-github**), then remove the stored values: `supabase secrets unset THREATLINT_GITHUB_APP_ID THREATLINT_GITHUB_APP_PRIVATE_KEY --remote=<ref>`. GitHub does not delete an App's only key: to make it useless, make a new one there, delete the old one, and delete the downloaded file. From then on nobody joins through GitHub, and within an hour the memberships that came from it pause. Nobody is removed, and people who were added or invited notice nothing. The connections stay recorded: deploy the function again with a new key, and the memberships continue. Leave migration 0008 applied. Do not delete the App itself on GitHub unless this is to end for good, as a new App means connecting every organization again.
+
+### The organization's model (migration 0009)
+
+Migration 0009 lets an administrator choose which model an organization reviews with: in **Settings → Integrations**, a connection to a model service names its model, and one of these connections is the organization's choice. Every member sees it. Each person can still use a model of their own.
+
+Apply it after 0008, as the `postgres` role, the same way: paste [0009_threatlint_organization_model.sql](migrations/0009_threatlint_organization_model.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0009_threatlint_organization_model.sql`. Without 0008 it refuses and changes nothing. If the project took an earlier version of 0005, apply the current 0005 first: 0005 refuses to run once 0009 is applied, because it would bring back functions that 0009 replaced. It ends with the same checks, and `schema_version` then has a row `0009`. You can apply it, 0006, 0007 and 0008 again at any time. It changes no connection and chooses nothing.
+
+Until it is applied, no model can be chosen for the organization, and everything else works as before. The choice ends when its connection is removed, is turned off, or loses its model or its key, and no other connection takes its place. Threatlint releases from before 0009 do not know the model of a connection: when an administrator saves a model connection with one, its model is lost, and so is the choice. Update every administrator's app first.
 
 To see who chose what, and when:
 
@@ -516,7 +606,7 @@ The limits live in one row of `threatlint_private.settings`. The defaults: 200 r
 update threatlint_private.settings set members_per_org = 1000;
 ```
 
-Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings, and choices of the organization's model) and `changes_per_group` (100,000 such changes in all, as each keeps a row). Migration 0006 adds `decisions_per_org_per_day` (5,000 triage decisions), and `changes_per_group` bounds all decisions of an organization too; one person may record a third of either. It also limits the room that decisions take, as none is ever deleted: `decision_bytes_per_org` (500 MiB), `decision_bytes_per_person` (100 MiB in all organizations together) and `decision_bytes_per_report` (48 MiB, of which one person may use a third). A usual decision counts 3 to 5 KiB: its bytes, and 512 for each row it may add, two for each finding. Nothing frees this room, so raise a limit when somebody who triages a lot reaches it. A decision that the first form of 0006 recorded, before these limits, counts nothing.
+Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings, and choices of the organization's model) and `changes_per_group` (100,000 such changes in all, as each keeps a row). Migration 0006 adds `decisions_per_org_per_day` (5,000 triage decisions), and `changes_per_group` bounds all decisions of an organization too; one person may record a third of either. It also limits the room that decisions take, as none is ever deleted: `decision_bytes_per_org` (500 MiB), `decision_bytes_per_person` (100 MiB in all organizations together) and `decision_bytes_per_report` (48 MiB, of which one person may use a third). A usual decision counts 3 to 5 KiB: its bytes, and 512 for each row it may add, two for each finding. Nothing frees this room, so raise a limit when somebody who triages a lot reaches it. A decision that the first form of 0006 recorded, before these limits, counts nothing. Migration 0008 adds `github_links_per_project` (200 connected GitHub organizations), `github_links_per_person` (3 made by one person) and `daily_new_github_links` (20 new ones a day across the project, of which one person may make a third; those disconnected again count too).
 
 To stop people creating organizations, set `organizations_enabled = false`. Existing organizations keep working.
 
@@ -611,7 +701,7 @@ To move to another project later (such as the one that already holds your librar
 1. Wait for the release that supports organizations, for the desktop app and for any web gateway that uses the project: 0004 replaces the library that earlier releases use (see [Organizations](#8-organizations-migration-0004)).
 2. Back up the permanent project's database.
 3. Follow [Turn it on](#turn-it-on), steps 1 to 3, on the permanent project, with a GitHub OAuth App of its own: an OAuth App has one callback URL, so the throwaway's cannot serve both.
-4. Apply 0004 there ([Apply it](#apply-it)), then [0005](#connections-and-settings-migration-0005), [0006](#triage-decisions-migration-0006), [0007](#found-counts-migration-0007) and [0008](#the-organizations-model-migration-0008), and set up the [credential service](#saved-tokens-the-credential-service) with a key of its own. Check that `schema_version` says 0004 to 0008, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
+4. Apply 0004 there ([Apply it](#apply-it)), then [0005](#connections-and-settings-migration-0005), [0006](#triage-decisions-migration-0006), [0007](#found-counts-migration-0007), [0008](#members-of-a-github-organization-migration-0008) and [0009](#the-organizations-model-migration-0009), and set up the [credential service](#saved-tokens-the-credential-service) with a key of its own. If organizations let in the members of a GitHub organization, deploy the function of 0008 too; both projects can use the same Threatlint GitHub App, and each organization connects again. Check that `schema_version` says 0004 to 0009, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
 5. Read `GET /auth/v1/settings` with the publishable key: `external.github` true, `external.email` false and `disable_signup` false.
 6. Sign in once from the desktop app against the permanent project before the switch (step 4 of [Turn it on](#turn-it-on)), then make the switch.
 7. Only once every install has taken that release, delete the throwaway project and its GitHub OAuth App, and any local file that holds the throwaway's URL or key.

@@ -38,7 +38,7 @@ Open **Settings → General** and read the card marked **In use**, or the one wi
 - **Needs your key** or **Needs your sign-in**: a typed key is kept for one session only. Enter it again, sign in again, or use the organization's model.
 - **Reviews cannot run**: the service refused the organization's key or model, or the key is missing or could not be read. An administrator fixes it under **Settings → Integrations**. Until then, use a model of your own.
 - **… has not chosen a model**: an administrator has not chosen an organization model yet. Set up your own.
-- **… cannot choose a model yet**: the team library needs [migration 0008](../deploy/supabase/README.md#the-organizations-model-migration-0008) from its owner.
+- **… cannot choose a model yet**: the team library needs [migration 0009](../deploy/supabase/README.md#the-organizations-model-migration-0009) from its owner.
 
 Threatlint never switches to another model or key by itself. For your own model, also check the model identifier and any required region. Source-provider login and model-provider login can be separate steps. For a CLI-backed provider, confirm its executable is available to the app and its own authentication is complete.
 

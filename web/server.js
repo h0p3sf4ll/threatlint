@@ -96,6 +96,7 @@ const { pauseStoredGitHubSession } = require('./lib/shared-library/session-file.
 const { registerSharedLibraryRoutes } = require('./lib/routes/shared-library.cjs');
 const { registerSharedOrganizationRoutes } = require('./lib/routes/shared-organizations.cjs');
 const { registerSharedMemberRoutes } = require('./lib/routes/shared-members.cjs');
+const { registerSharedGithubAccessRoutes } = require('./lib/routes/shared-github-access.cjs');
 const { registerOrganizationDecisionRoutes } = require('./lib/routes/organization-decisions.cjs');
 const { registerWorkingCopyRoutes } = require('./lib/routes/working-copies.cjs');
 const { createWorkingCopies, copyIn } = require('./lib/working-copies.cjs');
@@ -575,6 +576,7 @@ function createWorkbench(options = {}) {
   registerSharedLibraryRoutes(app, { shared, configError: sharedConfig?.error });
   registerSharedOrganizationRoutes(app, { shared });
   registerSharedMemberRoutes(app, { shared });
+  registerSharedGithubAccessRoutes(app, { shared });
   const mcpActivity = { active: 0 };
   const mcpDependencies = {
     access,

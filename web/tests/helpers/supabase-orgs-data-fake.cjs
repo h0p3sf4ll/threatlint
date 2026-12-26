@@ -1,19 +1,19 @@
 'use strict';
 
 /**
- * The connections and settings of a project with migration 0005, and the organization's model of 0008,
+ * The connections and settings of a project with migration 0005, and the organization's model of 0009,
  * in memory: a part of helpers/supabase-orgs-fake.cjs, whose people, organizations and events it uses.
  * No test reaches a real project.
  *
  * It copies deploy/supabase/migrations/0005_threatlint_organization_data.sql and
- * 0008_threatlint_organization_model.sql: each function below names the SQL function it follows and
+ * 0009_threatlint_organization_model.sql: each function below names the SQL function it follows and
  * keeps the order of its checks, its codes, texts, events and answer keys. Change them together;
  * helpers/organizations-conformance.cjs runs both sides. The providers with their fields and what their
- * secrets are bound to come from the code's own table, which the suite of 0008 compares with the
+ * secrets are bound to come from the code's own table, which the suite of 0009 compares with the
  * database's; that of 0005 compares SETTING_NAMES.
  *
- * project.organizationModels = null makes it a project without 0008: its two functions are PGRST202, and
- * a model service has no field of 0008.
+ * project.organizationModels = null makes it a project without 0009: its two functions are PGRST202, and
+ * a model service has no field of 0009.
  */
 const {
   addressFields,
@@ -49,12 +49,12 @@ const DATA_FUNCTIONS = Object.freeze({
   threatlint_organization_settings: { p_org: 'text' },
   threatlint_set_setting: { p_org: 'text', p_name: 'text', p_value: 'jsonb', p_from: 'bigint?' },
 });
-/** The desktop functions of 0008. */
+/** The desktop functions of 0009. */
 const MODEL_FUNCTIONS = Object.freeze({
   threatlint_organization_model: { p_org: 'text' },
   threatlint_set_organization_model: { p_org: 'text', p_integration: 'uuid', p_from: 'bigint?' },
 });
-/** The fields 0008 adds to the model services. */
+/** The fields 0009 adds to the model services. */
 const MODEL_FIELDS = Object.freeze(['model', 'effort', 'family']);
 /** organization_setting_names */
 const SETTING_NAMES = Object.freeze([
@@ -86,7 +86,7 @@ const isSealed = value =>
   value.length <= 65536 &&
   (value.length - 12) % 4 === 0;
 
-/** The operations of 0005 and 0008 on a fake project; tools are the helpers of 0004's SQL that it has. */
+/** The operations of 0005 and 0009 on a fake project; tools are the helpers of 0004's SQL that it has. */
 function organizationData(project, tools) {
   const { deny, refuse, memberRole, requireAdministrator, logEvent, personRef, cleanText } = tools;
   const { timestamp } = tools;

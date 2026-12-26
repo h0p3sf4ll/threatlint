@@ -9,7 +9,7 @@
 -- It can be applied again: tables, columns and indexes are created only when missing, functions are
 -- replaced, triggers are dropped and created again, and the grants are applied again. The owner's
 -- limits in threatlint_private.settings stay as they are. Once it is recorded, 0004 refuses to run.
--- Once migration 0008 is recorded, this one refuses to run: it would bring back the functions that 0008
+-- Once migration 0009 is recorded, this one refuses to run: it would bring back the functions that 0009
 -- replaced.
 --
 -- It follows the rules of 0004: a person is their GitHub number; every rule is written once as
@@ -38,10 +38,10 @@ do $$
 declare
   v_ready boolean := false;
 begin
-  -- 0008 builds on this migration and replaces functions of it, which are created again below.
+  -- 0009 builds on this migration and replaces functions of it, which are created again below.
   if to_regclass('threatlint_private.schema_version') is not null then
-    if exists (select 1 from threatlint_private.schema_version v where v.version = '0008') then
-      raise exception 'This project has migration 0008, which builds on 0005: 0005 is not applied again after it. Nothing was changed';
+    if exists (select 1 from threatlint_private.schema_version v where v.version = '0009') then
+      raise exception 'This project has migration 0009, which builds on 0005: 0005 is not applied again after it. Nothing was changed';
     end if;
     select exists (select 1 from threatlint_private.schema_version v where v.version = '0004')
       into v_ready;
@@ -184,7 +184,8 @@ alter table threatlint_private.settings
     check (changes_per_group >= 0);
 
 -- The connection an event is about; its reason holds the name of the secret or setting, or the
--- purpose of a use, and its count the revision a save made.
+-- purpose of a use, and its count the revision a save made. The last seven kinds are written by 0008;
+-- they are here because this check is set again whenever this migration is applied.
 alter table threatlint_private.events add column if not exists integration_id uuid;
 create index if not exists events_integration_at_idx
   on threatlint_private.events (integration_id, at) where integration_id is not null;
@@ -198,7 +199,9 @@ alter table threatlint_private.events add constraint events_kind_check check (ki
   'report_deleted',
   'integration_saved', 'integration_default_set', 'integration_default_cleared',
   'integration_removed', 'integration_secret_set', 'integration_secret_ended', 'credential_used',
-  'setting_set'
+  'setting_set',
+  'github_linked', 'github_unlinked', 'github_link_suspended', 'github_link_resumed',
+  'github_role_set', 'member_joined', 'member_left_github'
 ));
 
 -- A connection of an organization to another service. What it says is a row of
@@ -1654,7 +1657,8 @@ declare
     'threatlint_private.organization_setting_items'
   ]::regclass[];
   -- Every function of threatlint_private that an API role may execute is one of 0004's policy
-  -- helpers; of the public ones, the desktop's are authenticated's and the gateway's its own.
+  -- helpers; of the public ones, the desktop's are authenticated's, and the gateway's and the
+  -- service's (threatlint_svc_*, made by 0008) their own.
   v_helpers oid[] := array[
     'threatlint_private.caller_github_id()'::regprocedure,
     'threatlint_private.my_org_ids()'::regprocedure,
@@ -1677,9 +1681,12 @@ begin
             and p.proname not like 'threatlint\_gateway\_%'))
         and has_function_privilege(v_role, p.oid, 'EXECUTE') <> (case
           when v_role = 'authenticated' then p.oid = any (v_helpers)
-            or (p.pronamespace = 'public'::regnamespace and p.proname not like 'threatlint\_gw\_%')
+            or (p.pronamespace = 'public'::regnamespace
+              and p.proname not like 'threatlint\_gw\_%' and p.proname not like 'threatlint\_svc\_%')
           when v_role = 'threatlint_gateway'
             then p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_gw\_%'
+          when v_role = 'service_role'
+            then p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_svc\_%'
           else false
         end);
     if v_bad is not null then

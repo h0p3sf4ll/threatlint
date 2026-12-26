@@ -9,6 +9,10 @@
 // window.ThreatlintSharedLibrary; this script keeps no copy of it. Every name comes from other
 // people and is written as text.
 //
+// A membership that comes from a GitHub organization is paused while GitHub does not confirm it
+// (the status's githubAccess and paused say how that went): the page says so, and offers to ask again.
+// It also says why GitHub's confirmation let the person in nowhere new (githubRefused).
+//
 // A step that changes the open organization ends with a reload, so no page ever shows one
 // organization's reports under another's name. A reload nobody asked for happens only when the
 // status names another open organization (or none), or another person, than this page was loaded
@@ -42,6 +46,9 @@
   const AGAIN = 'threatlint.organization-loaded-again';
   const NOTHING_NEW =
     'Nothing new yet. If someone invited your GitHub username, sign in with GitHub again to pick it up.';
+  const GITHUB_UNASKED =
+    'GitHub could not be asked just now, so an organization you are in through GitHub may be missing here.';
+  const GITHUB_STILL = 'GitHub still does not answer. Try again in a few minutes.';
   const UNREACHABLE = 'The team library cannot be reached right now. Try again in a few minutes.';
   const FAILED = 'The team library did not answer. Try again.';
   const SAVING = 'Saving your answer…';
@@ -49,6 +56,7 @@
   /** Why reports for an organization wait here (publisher.cjs waiting()), as waitingReports() ends its sentence. */
   const REASONS = Object.freeze({
     not_member: () => 'you no longer have access there',
+    paused: name => `GitHub could not confirm that you are still a member of ${name}`,
     viewer: name => `you are a viewer in ${name} now`,
     suspended: name => `${name} is suspended by the library owner`,
     full: name => `the library of ${name} is full, or your own limit is reached`,
@@ -112,7 +120,23 @@
     (Array.isArray(value?.list) ? value.list : []).filter(entry => text(entry?.id));
   const invitations = () => entries().filter(entry => entry.accepted !== true);
   const nameOf = entry => text(entry?.name) || 'this organization';
+  /** The memberships that GitHub does not confirm now, also those of no entry here: [{ id, name }]. */
+  const paused = (value = block()) =>
+    (Array.isArray(value?.paused) ? value.paused : []).filter(entry => text(entry?.id));
   const roleOf = entry => (Object.hasOwn(ROLES, entry?.role) ? ROLES[entry.role] : 'Member');
+
+  /** What a missing or paused organization has to do with GitHub, for the dialog, or ''. */
+  function githubLine() {
+    const names = paused().map(nameOf);
+    const last = names.pop();
+    if (last)
+      return `GitHub could not confirm that you are still a member of ${names.length ? `${names.join(', ')} and ` : ''}${last}. You can go on there once it does.`;
+    return block()?.githubAccess === 'unavailable' ? GITHUB_UNASKED : '';
+  }
+
+  /** The same, and why GitHub's confirmation let the person in nowhere new, or ''. */
+  const githubLines = () =>
+    [githubLine(), block() ? library.githubRefusals() : ''].filter(Boolean).join(' ');
 
   /** Where the results of work started now go, or ''. */
   const resultsLine = () => (block() ? library.resultsLine() : '');
@@ -336,7 +360,11 @@
       );
       item.append(
         el('span', 'organization-menu-name', nameOf(entry)),
-        el('span', 'organization-menu-note', accepted ? roleOf(entry) : 'Invitation'),
+        el(
+          'span',
+          'organization-menu-note',
+          !accepted ? 'Invitation' : entry.paused === true ? 'Paused' : roleOf(entry),
+        ),
       );
       if (accepted) item.setAttribute('aria-checked', String(entry.id === open?.id));
       items.push(item);
@@ -403,7 +431,7 @@
   /** The part a person without an open organization goes on with, or ''. */
   function nextPart() {
     if (invitations().length) return 'invitation';
-    if (entries().length) return 'choose';
+    if (entries().length || paused().length) return 'choose';
     return block()?.canCreate === true ? 'create' : '';
   }
 
@@ -451,6 +479,9 @@
   function renderPart() {
     const value = block();
     for (const name of PARTS) $(`organization-${name}`).hidden = name !== part;
+    const github = ['choose', 'create'].includes(part) ? githubLines() : '';
+    $('organization-github').hidden = !github;
+    write('organization-github-text', github);
     const open = active(value);
     // "Not now" is an answer (no organization, reports stay here). With one open, or with nothing to
     // answer, the button only closes the dialog.
@@ -485,8 +516,8 @@
   }
 
   function renderChoose(value, open) {
-    setTitle('Choose your organization');
     const list = entries(value);
+    setTitle(list.length ? 'Choose your organization' : 'No organization can be opened now');
     const built = JSON.stringify([open?.id, list]);
     if (built === listed) return;
     listed = built;
@@ -497,7 +528,7 @@
           accepted ? switchTo(entry) : showInvitation(entry.id),
         );
         const note = accepted
-          ? `${roleOf(entry)}${entry.id === open?.id ? ' · open now' : ''}`
+          ? `${roleOf(entry)}${entry.id === open?.id ? ' · open now' : ''}${entry.paused === true ? ' · paused' : ''}`
           : 'Invitation';
         choice.append(
           el('span', 'organization-choice-name', nameOf(entry)),
@@ -517,7 +548,7 @@
     }
     const gone =
       (part === 'invitation' && !invitations().some(entry => entry.id === invited)) ||
-      (part === 'choose' && !entries().length) ||
+      (part === 'choose' && !entries().length && !paused().length) ||
       (part === 'create' && block().canCreate !== true);
     if (!gone) {
       renderPart();
@@ -578,9 +609,13 @@
     write('organization-lost-text', lost);
     $('organization-lost-choose').hidden = !next;
     $('organization-lost-not-now').textContent = next ? 'Not now' : 'Close';
-    $('organization-lost-choose').textContent = entries().length
-      ? 'Choose another organization'
-      : 'Create an organization';
+    $('organization-lost-choose').textContent =
+      next === 'create' ? 'Create an organization' : 'Choose another organization';
+
+    // The server's own sentence, which every start control shows too.
+    const stopped = open?.paused === true ? text(value.startRefused) : '';
+    $('organization-paused').hidden = !stopped;
+    write('organization-paused-text', stopped);
 
     $('organization-held').hidden = !held;
     write('organization-held-text', held ? heldLine(open) : '');
@@ -600,9 +635,8 @@
     $('shared-library-waiting').hidden = !waiting.total;
     write('shared-library-waiting', waiting.lines.join(' '));
     $('shared-library-organization-actions').hidden = !value || Boolean(open) || !next;
-    $('shared-library-choose-organization').textContent = entries().length
-      ? 'Choose an organization…'
-      : 'Create an organization…';
+    $('shared-library-choose-organization').textContent =
+      next === 'create' ? 'Create an organization…' : 'Choose an organization…';
     renderLines();
   }
 
@@ -656,7 +690,11 @@
       ...['organization-menu-button', 'organization-lost-choose', 'organization-lost-not-now'].map(
         $,
       ),
-      ...['organization-joined-without', 'shared-library-choose-organization'].map($),
+      ...[
+        'organization-paused-again',
+        'organization-joined-without',
+        'shared-library-choose-organization',
+      ].map($),
       ...document.querySelectorAll('.results-line button'),
     ])
       control.disabled = value;
@@ -763,7 +801,7 @@
     if (
       busy ||
       !window.confirm(
-        `Leave ${nameOf(entry)}? Everything made for it stays there, and you can no longer see or delete it. Reports that still wait on this computer are not delivered.`,
+        `Leave ${nameOf(entry)}? Everything made for it stays there, and you can no longer see or delete it. Reports that still wait on this computer are not delivered.${entry.lasting === false ? ' You joined through GitHub, and you do not get in that way again: someone there has to add you.' : ''}`,
       )
     )
       return undefined;
@@ -850,11 +888,17 @@
    * Asks for invitations again and shows one, else says that there is none, but only when the
    * project was asked now: for a click the local server asks it at most every 15 seconds, whichever
    * window the clicks came from. An invitation by username is found only by a new GitHub sign-in,
-   * which also asks now, so that is offered.
+   * which also asks now, so that is offered. GitHub is asked before the project, so an organization
+   * may be there, or confirmed, without an invitation: then the list shows.
    */
-  function check() {
+  function check(doing = 'Checking for invitations…') {
     const clicked = Date.now();
-    return step('Checking for invitations…', async () => {
+    const usable = () =>
+      entries()
+        .filter(entry => entry.accepted === true && entry.paused !== true)
+        .map(entry => entry.id);
+    const before = usable();
+    return step(doing, async () => {
       await send('refresh', { now: true });
       const found = invitations().toSorted((a, b) =>
         text(b.addedAt).localeCompare(text(a.addedAt)),
@@ -862,8 +906,12 @@
       if (found) {
         invited = found.id;
         part = 'invitation';
-      } else if (block()?.state === 'offline') say(UNREACHABLE);
-      else if (block()?.syncedAt >= clicked) say(NOTHING_NEW, true);
+      } else if (usable().some(id => !before.includes(id))) part = 'choose';
+      else if (block()?.state === 'offline') say(UNREACHABLE);
+      else if (block()?.syncedAt >= clicked && githubLine())
+        // The list and the form say it beside the button already.
+        say(part ? GITHUB_STILL : githubLines());
+      else if (block()?.syncedAt >= clicked) say((!part && githubLines()) || NOTHING_NEW, true);
       else say(notAsked(block()?.syncedAt), true);
       return false;
     });
@@ -875,6 +923,28 @@
   function checkFromMenu() {
     showPart('', { title: 'Check for invitations' });
     return check();
+  }
+
+  /** Try again beside the notice that the open organization is paused. */
+  async function askAgain() {
+    const clicked = Date.now();
+    await step(
+      'Asking GitHub…',
+      async () => {
+        await send('refresh', { now: true });
+        if (block()?.state === 'offline') toast(UNREACHABLE);
+        else if (active()?.paused === true)
+          toast(
+            block().syncedAt >= clicked
+              ? GITHUB_STILL
+              : 'GitHub was asked a moment ago. Try again in 15 seconds.',
+          );
+        return false;
+      },
+      { title: 'GitHub was not asked' },
+    );
+    // The notice went with its button.
+    if ($('organization-paused').hidden && !dialog().open) $('main')?.focus();
   }
 
   // ── Checks the page makes by itself ────────────────────────────────────────────────────────────
@@ -968,6 +1038,8 @@
       void create();
     });
     $('organization-create-check').addEventListener('click', () => void check());
+    $('organization-github-again').addEventListener('click', () => void check('Asking GitHub…'));
+    $('organization-paused-again').addEventListener('click', () => void askAgain());
     $('organization-not-now').addEventListener('click', () => void leaveDialog());
     $('organization-sign-in-again').addEventListener('click', () => {
       library.closeDialog(dialog());

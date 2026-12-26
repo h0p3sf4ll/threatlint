@@ -1186,6 +1186,9 @@
               }
             }
           },
+          "409": {
+            "description": "`paused`: GitHub does not confirm now that you are a member."
+          },
           "503": {
             "description": "`library_unavailable`: the team library could not be reached."
           }
@@ -3545,7 +3548,7 @@
             "description": "There is no team library here, the ID is not valid, the report or its text is not in the library, or the sign-in ended during the request."
           },
           "409": {
-            "description": "`organization_changed`: `organization` is missing or is not the open one. `suspended`: the organization is suspended. `not_supported`: the report needs a newer Threatlint."
+            "description": "`organization_changed`: `organization` is missing or is not the open one. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `not_supported`: the report needs a newer Threatlint."
           },
           "503": {
             "description": "`library_unavailable`: the library cannot be reached."
@@ -5114,7 +5117,7 @@
             "description": "The workspace is not found."
           },
           "409": {
-            "description": "The repository already has a scan, fix or review running. `no_repository`: the workspace has no source code. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there."
+            "description": "The repository already has a scan, fix or review running. `no_repository`: the workspace has no source code. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there."
           },
           "429": {
             "description": "Three scans are running."
@@ -5661,7 +5664,7 @@
             "description": "The scan is unknown, or its workspace is no longer open."
           },
           "409": {
-            "description": "The repository has a scan, fix or review running, or the workspace now points to another repository. `no_repository`: the workspace has no source code. `suspended`: the open organization is suspended."
+            "description": "The repository has a scan, fix or review running, or the workspace now points to another repository. `no_repository`: the workspace has no source code. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended."
           },
           "503": {
             "description": "The Workbench is closing."
@@ -5948,7 +5951,7 @@
             "description": "The proposal is unknown or belongs to another workspace, or the workspace is no longer open."
           },
           "409": {
-            "description": "The fix was already applied, the repository has a scan, fix or review running, or the workspace now points to another repository. `suspended`: the open organization is suspended."
+            "description": "The fix was already applied, the repository has a scan, fix or review running, or the workspace now points to another repository. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended."
           },
           "503": {
             "description": "The Workbench is closing."
@@ -6206,7 +6209,7 @@
             "description": "The selection or a limit is not valid, a source is not connected or not supported, or the model settings are missing or not valid."
           },
           "409": {
-            "description": "`organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there."
+            "description": "`organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there."
           },
           "429": {
             "description": "Two reviews are already running."
@@ -7185,7 +7188,7 @@
             "description": "The selection or a limit is not valid, a source is not connected or not supported, or the model settings are missing or not valid."
           },
           "409": {
-            "description": "`organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there."
+            "description": "`organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there."
           },
           "429": {
             "description": "Two reviews are already running."
@@ -8500,7 +8503,7 @@
             "description": "The source workspace is not found."
           },
           "409": {
-            "description": "`no_repository`: the workspace has no source code. With `source.url`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there."
+            "description": "`no_repository`: the workspace has no source code. With `source.url`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there."
           },
           "412": {
             "description": "`source.url` is not readable with a connected account."
@@ -9367,7 +9370,7 @@
             "description": "The workspace is not found."
           },
           "409": {
-            "description": "`no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there."
+            "description": "`no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there."
           },
           "412": {
             "description": "`sourceUrl` is not readable with a connected account."
@@ -10276,7 +10279,7 @@
             "description": "The import or its report is gone."
           },
           "409": {
-            "description": "Triage is not done, an upload is running, the number is not the import's record, or the last unfinished upload was a verdict post or went to another record: post that one again instead. `suspended`: the open organization is suspended."
+            "description": "Triage is not done, an upload is running, the number is not the import's record, or the last unfinished upload was a verdict post or went to another record: post that one again instead. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended."
           },
           "503": {
             "description": "The Workbench is closing."
@@ -10502,7 +10505,7 @@
             "description": "The import or its report is gone. `avit_unreadable` or `review_ticket_unreadable`: the record cannot be read in ServiceNow."
           },
           "409": {
-            "description": "Triage is not done, an upload is running, there is no PDF report for an AVIT, or the verdicts are only in the report. The report has no finding to summarize, the same report is already being attached, no copy of it can be attached, or ServiceNow has several possible ISST tables. `record_in_review_set`: a running review set holds the record. `avit_review_blocked`: the code-scanner review was blocked. `suspended`: the open organization is suspended."
+            "description": "Triage is not done, an upload is running, there is no PDF report for an AVIT, or the verdicts are only in the report. The report has no finding to summarize, the same report is already being attached, no copy of it can be attached, or ServiceNow has several possible ISST tables. `record_in_review_set`: a running review set holds the record. `avit_review_blocked`: the code-scanner review was blocked. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended."
           },
           "412": {
             "description": "A code-scanner false positive has no supported provider."
@@ -10677,7 +10680,7 @@
             "description": "The import or its report is gone. `finding_unreadable`: the finding cannot be read in the tool."
           },
           "409": {
-            "description": "Triage is not done, the verdicts are only in the report, or DefectDojo has no PDF report to attach or no finding to summarize. `record_in_review_set`: a running review set holds the finding. `suspended`: the open organization is suspended."
+            "description": "Triage is not done, the verdicts are only in the report, or DefectDojo has no PDF report to attach or no finding to summarize. `record_in_review_set`: a running review set holds the finding. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended."
           },
           "412": {
             "description": "The tool is not connected."
@@ -11125,7 +11128,7 @@
             "description": "The connection or the workspace is not found."
           },
           "409": {
-            "description": "`no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `suspended`: the open organization is suspended, so nothing new can start there."
+            "description": "`no_repository`: the workspace has no source code. With `sourceUrl`, `SCM_BRANCH_MOVED`: the branch changed during the checkout. `organization_changed`: `organization` is missing or is not the one that is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended, so nothing new can start there."
           },
           "412": {
             "description": "The tracker is not connected, or `sourceUrl` is not readable with a connected account."
@@ -11564,7 +11567,7 @@
             "description": "The report is unknown."
           },
           "409": {
-            "description": "DefectDojo has no PDF report to attach. `record_in_review_set`: a running review set holds the finding. `suspended`: the open organization is suspended."
+            "description": "DefectDojo has no PDF report to attach. `record_in_review_set`: a running review set holds the finding. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended."
           },
           "412": {
             "description": "The tool is not connected."
@@ -16031,7 +16034,7 @@
             "description": "The finding or the workspace is not found."
           },
           "409": {
-            "description": "`not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open."
+            "description": "`not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open."
           },
           "503": {
             "description": "`needs_connection`: the open organization cannot be reached. `not_confirmed`: check whether the decision was recorded before you send it again."
@@ -16409,7 +16412,7 @@
             "description": "The workspace or a finding is not found."
           },
           "409": {
-            "description": "`not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open."
+            "description": "`not_shared`: the finding is not from a report. `not_delivered`: its report is not in the shared library yet. `changed_meanwhile`: there is a newer decision or version. `library_outdated`: the library cannot keep decisions. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `limit`: too many decisions were recorded. `organization_changed`: another organization was opened. All only with an organization open."
           },
           "503": {
             "description": "`needs_connection`: the open organization cannot be reached. `not_confirmed`: check whether the decision was recorded before you send it again."
@@ -17552,7 +17555,7 @@
             "description": "The team library refuses it: `not_member` or `forbidden`."
           },
           "409": {
-            "description": "`organization_changed`: another organization was opened meanwhile."
+            "description": "`organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`library_unavailable`: the team library cannot answer."
@@ -17779,7 +17782,7 @@
             "description": "With an organization open, the report named by `report` is not found."
           },
           "409": {
-            "description": "`organization_changed`: another organization was opened meanwhile."
+            "description": "`organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`library_unavailable`: the team library cannot answer."
@@ -17882,7 +17885,7 @@
             "description": "The team library refuses it: `not_member` or `forbidden`."
           },
           "409": {
-            "description": "`organization_changed`: another organization was opened meanwhile."
+            "description": "`organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`library_unavailable`: the team library cannot answer."
@@ -18146,7 +18149,7 @@
             "description": "The report is unknown, or its Markdown file is gone."
           },
           "409": {
-            "description": "`organization_changed`: another organization was opened meanwhile."
+            "description": "`organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`library_unavailable`: the team library cannot answer."
@@ -18219,7 +18222,7 @@
             "description": "The report is not found."
           },
           "409": {
-            "description": "`organization_changed`: `organization` is missing or does not match what is open. Nothing is deleted."
+            "description": "`organization_changed`: `organization` is missing or does not match what is open. Nothing is deleted. `paused`: GitHub does not confirm now that you are a member."
           },
           "500": {
             "description": "The files could not be deleted from this computer."
@@ -18280,7 +18283,7 @@
             "description": "The report or the format is unknown, or the report has no file in that format."
           },
           "409": {
-            "description": "`organization_changed`: another organization was opened meanwhile."
+            "description": "`organization_changed`: another organization was opened meanwhile. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`library_unavailable`: the team library cannot answer."
@@ -20425,7 +20428,7 @@
             "description": "The kind is unknown, or a field that it needs is missing or invalid."
           },
           "409": {
-            "description": "A job of the same kind is running. `record_in_review_set`: a running review set holds an AVIT that the job could change. `organization_changed`: `organization` is missing or does not match what is open. `suspended`: the open organization is suspended."
+            "description": "A job of the same kind is running. `record_in_review_set`: a running review set holds an AVIT that the job could change. `organization_changed`: `organization` is missing or does not match what is open. `paused`: GitHub does not confirm now that you are a member. `suspended`: the open organization is suspended."
           }
         }
       }
@@ -21344,7 +21347,7 @@
             "description": "The connection to edit does not exist."
           },
           "409": {
-            "description": "There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet."
+            "description": "There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet."
           },
           "503": {
             "description": "`list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. `not_sealed`: the secret could not be encrypted, and nothing was saved."
@@ -22015,7 +22018,7 @@
             "description": "The connection to edit does not exist."
           },
           "409": {
-            "description": "There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet."
+            "description": "There are 100 connections already, the Azure DevOps organization is already connected, or a connection with ticket history would get another destination. With an organization open: `organization_changed`: `organization` does not name the open one. `secrets_unavailable`: the team library cannot store secrets. `changed_meanwhile`: someone else changed the connection first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep connections yet."
           },
           "500": {
             "description": "GitHub refuses the App, or cannot be reached for it."
@@ -22533,7 +22536,7 @@
             "description": "The connection does not exist."
           },
           "409": {
-            "description": "The connection is turned off or is the ServiceNow source. With an organization open: `organization_changed`: `organization` does not name the open one. `suspended`: the organization is suspended."
+            "description": "The connection is turned off or is the ServiceNow source. With an organization open: `organization_changed`: `organization` does not name the open one. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended."
           },
           "503": {
             "description": "`list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached."
@@ -23242,7 +23245,7 @@
             "description": "`not_found`: the connection is no longer there."
           },
           "409": {
-            "description": "`organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the choice first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot choose a model yet."
+            "description": "`organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the choice first. `paused`: GitHub does not confirm now that you are a member. `suspended`: the organization is suspended. `library_outdated`: the team library cannot choose a model yet."
           },
           "503": {
             "description": "`list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached."
@@ -23377,7 +23380,7 @@
             "description": "`not_found`: the connection is no longer there."
           },
           "409": {
-            "description": "`organization_changed`: `organization` does not name the open one. `unreadable`: the saved key cannot be opened. `secrets_unavailable`: the team library has no credential service."
+            "description": "`organization_changed`: `organization` does not name the open one. `paused`: GitHub does not confirm now that you are a member. `unreadable`: the saved key cannot be opened. `secrets_unavailable`: the team library has no credential service."
           },
           "502": {
             "description": "The service refused the key or could not be reached."
@@ -24896,6 +24899,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -24969,6 +24980,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -24995,6 +25014,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -25329,6 +25391,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -25402,6 +25472,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -25428,6 +25506,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -25784,6 +25905,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -25857,6 +25986,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -25883,6 +26020,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -26211,6 +26391,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -26284,6 +26472,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -26310,6 +26506,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -26623,6 +26862,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -26696,6 +26943,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -26722,6 +26977,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -27035,6 +27333,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -27108,6 +27414,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -27134,6 +27448,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -27469,6 +27826,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -27542,6 +27907,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -27568,6 +27941,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -27886,6 +28302,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -27959,6 +28383,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -27985,6 +28417,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -28323,6 +28798,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -28396,6 +28879,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -28422,6 +28913,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -28741,6 +29275,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -28814,6 +29356,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -28840,6 +29390,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -29153,6 +29746,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -29226,6 +29827,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -29252,6 +29861,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -29564,6 +30216,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -29637,6 +30297,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -29663,6 +30331,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -30003,6 +30714,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -30076,6 +30795,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -30102,6 +30829,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -30446,6 +31216,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -30519,6 +31297,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -30545,6 +31331,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -30893,6 +31722,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -30966,6 +31803,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -30992,6 +31837,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -31343,6 +32231,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -31416,6 +32312,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -31442,6 +32346,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -31790,6 +32737,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -31863,6 +32818,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -31889,6 +32852,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -31949,7 +32955,7 @@
             "description": "`not_member`: you have no access to this organization."
           },
           "409": {
-            "description": "`not_accepted`: accept the invitation first; `limit`: a limit of the library is reached; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`not_accepted`: accept the invitation first; `limit`: a limit of the library is reached; `paused`: GitHub does not confirm now that you are a member; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -32217,6 +33223,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -32290,6 +33304,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -32316,6 +33338,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -32655,6 +33720,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -32728,6 +33801,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -32754,6 +33835,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -32814,7 +33938,7 @@
             "description": "`not_member`: you have no access to this organization."
           },
           "409": {
-            "description": "`last_admin`: you are its only administrator; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`last_admin`: you are its only administrator; `paused`: GitHub does not confirm now that you are a member; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -33111,6 +34235,14 @@
                                 "analyst",
                                 "viewer"
                               ]
+                            },
+                            "lasting": {
+                              "type": "boolean",
+                              "description": "false for a membership that exists only through a GitHub organization."
+                            },
+                            "paused": {
+                              "type": "boolean",
+                              "description": "GitHub does not confirm the membership now, so nothing can be started or read there."
                             }
                           }
                         },
@@ -33184,6 +34316,14 @@
                                     ]
                                   }
                                 }
+                              },
+                              "lasting": {
+                                "type": "boolean",
+                                "description": "false for a membership that exists only through a GitHub organization."
+                              },
+                              "paused": {
+                                "type": "boolean",
+                                "description": "GitHub does not confirm the membership now."
                               }
                             }
                           }
@@ -33210,6 +34350,49 @@
                               ]
                             }
                           }
+                        },
+                        "githubAccess": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "ok",
+                            "unavailable",
+                            "absent",
+                            null
+                          ],
+                          "description": "How the last look at GitHub organizations went. `unavailable`: an organization may be missing from the list. `absent`: the library has no access through GitHub."
+                        },
+                        "githubRefused": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "full",
+                              "limit",
+                              "invited"
+                            ]
+                          },
+                          "description": "Why GitHub confirmed you and you still did not get into an organization."
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            }
+                          },
+                          "description": "Your organizations whose membership GitHub does not confirm now."
                         },
                         "syncedAt": {
                           "type": [
@@ -33267,10 +34450,10 @@
             "description": "`name_differs`: `name` is not the name of the organization. `invalid_organization`: this is not the id of an organization."
           },
           "403": {
-            "description": "`forbidden`: you are not an administrator of it. `not_member`: you have no access to this organization."
+            "description": "`forbidden`: you are not an administrator of it. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot delete it."
           },
           "409": {
-            "description": "`organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`organization_changed`: another organization is open, or none; `paused`: GitHub does not confirm now that you are a member; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -33371,7 +34554,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "How the person was added."
+                            "description": "How the person was added: `github_account`, `email_invitation`, `github_login`, `creator`, or `github_organization` for a member of the connected GitHub organization."
                           },
                           "invitation": {
                             "type": [
@@ -33405,6 +34588,13 @@
                           },
                           "accepted": {
                             "type": "boolean"
+                          },
+                          "paused": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "GitHub does not confirm the membership now. null for anyone but an administrator."
                           },
                           "you": {
                             "type": "boolean"
@@ -33480,7 +34670,7 @@
             "description": "`not_member`: you have no access to this organization."
           },
           "409": {
-            "description": "`organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -33578,7 +34768,7 @@
             "description": "`forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization."
           },
           "409": {
-            "description": "`organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -33710,7 +34900,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "How the person was added."
+                            "description": "How the person was added: `github_account`, `email_invitation`, `github_login`, `creator`, or `github_organization` for a member of the connected GitHub organization."
                           },
                           "invitation": {
                             "type": [
@@ -33744,6 +34934,13 @@
                           },
                           "accepted": {
                             "type": "boolean"
+                          },
+                          "paused": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "GitHub does not confirm the membership now. null for anyone but an administrator."
                           },
                           "you": {
                             "type": "boolean"
@@ -33816,10 +35013,10 @@
             "description": "`invalid_login`, `invalid_role` or `invalid_organization`."
           },
           "403": {
-            "description": "`forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization."
+            "description": "`forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot make someone an administrator."
           },
           "409": {
-            "description": "`find_first`: find has not shown this account in the last 10 minutes; `already_member`; `limit`: a limit of the library is reached; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`find_first`: find has not shown this account in the last 10 minutes; `already_member`; `limit`: a limit of the library is reached; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -33945,7 +35142,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "How the person was added."
+                            "description": "How the person was added: `github_account`, `email_invitation`, `github_login`, `creator`, or `github_organization` for a member of the connected GitHub organization."
                           },
                           "invitation": {
                             "type": [
@@ -33979,6 +35176,13 @@
                           },
                           "accepted": {
                             "type": "boolean"
+                          },
+                          "paused": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "GitHub does not confirm the membership now. null for anyone but an administrator."
                           },
                           "you": {
                             "type": "boolean"
@@ -34051,10 +35255,10 @@
             "description": "`invalid_login`, `invalid_role` or `invalid_organization`."
           },
           "403": {
-            "description": "`forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization."
+            "description": "`forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot make someone an administrator."
           },
           "409": {
-            "description": "`limit`: a limit of the library is reached; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`limit`: a limit of the library is reached; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -34169,7 +35373,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "How the person was added."
+                            "description": "How the person was added: `github_account`, `email_invitation`, `github_login`, `creator`, or `github_organization` for a member of the connected GitHub organization."
                           },
                           "invitation": {
                             "type": [
@@ -34203,6 +35407,13 @@
                           },
                           "accepted": {
                             "type": "boolean"
+                          },
+                          "paused": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "GitHub does not confirm the membership now. null for anyone but an administrator."
                           },
                           "you": {
                             "type": "boolean"
@@ -34281,7 +35492,7 @@
             "description": "`not_found`: the invitation is no longer there."
           },
           "409": {
-            "description": "`organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -34432,7 +35643,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "How the person was added."
+                            "description": "How the person was added: `github_account`, `email_invitation`, `github_login`, `creator`, or `github_organization` for a member of the connected GitHub organization."
                           },
                           "invitation": {
                             "type": [
@@ -34466,6 +35677,13 @@
                           },
                           "accepted": {
                             "type": "boolean"
+                          },
+                          "paused": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "GitHub does not confirm the membership now. null for anyone but an administrator."
                           },
                           "you": {
                             "type": "boolean"
@@ -34538,13 +35756,13 @@
             "description": "`invalid_member`, `invalid_role` or `invalid_organization`."
           },
           "403": {
-            "description": "`forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization."
+            "description": "`forbidden`: the team library says that you are not an administrator. `not_member`: you have no access to this organization. `not_lasting`: you are an administrator only through GitHub and cannot make someone an administrator."
           },
           "404": {
             "description": "`not_found`: the member is no longer there."
           },
           "409": {
-            "description": "`last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
@@ -34684,7 +35902,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "How the person was added."
+                            "description": "How the person was added: `github_account`, `email_invitation`, `github_login`, `creator`, or `github_organization` for a member of the connected GitHub organization."
                           },
                           "invitation": {
                             "type": [
@@ -34718,6 +35936,13 @@
                           },
                           "accepted": {
                             "type": "boolean"
+                          },
+                          "paused": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ],
+                            "description": "GitHub does not confirm the membership now. null for anyone but an administrator."
                           },
                           "you": {
                             "type": "boolean"
@@ -34796,13 +36021,666 @@
             "description": "`not_found`: the member is no longer there."
           },
           "409": {
-            "description": "`use_leave`: this is you, so leave instead; `last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+            "description": "`use_leave`: this is you, so leave instead; `last_admin`: the organization would have no administrator; `account_not_confirmed`: it is not certain whose account the username is; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
           },
           "429": {
             "description": "`rate_limited`: too many requests. Wait before you try again."
           },
           "503": {
             "description": "`list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached."
+          }
+        }
+      }
+    },
+    "/api/shared-library/github-access": {
+      "get": {
+        "operationId": "getSharedLibraryGithubAccess",
+        "tags": [
+          "Organization members"
+        ],
+        "summary": "Tells which GitHub organization the open organization is connected to.",
+        "description": "Every member may ask.\n\nReads from the team library. When nothing is connected and you may connect, GitHub is asked for the Threatlint app.",
+        "x-permission": "read",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "query",
+            "required": true,
+            "description": "Id of the open organization.",
+            "schema": {
+              "type": "string",
+              "pattern": "^org_[A-Za-z0-9]{1,128}$",
+              "description": "Id of the open organization."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`organization`, `available`, `link` (null when nothing is connected), `mayChange` and `app`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "available": {
+                      "type": "boolean",
+                      "description": "false: the library has no access through GitHub."
+                    },
+                    "link": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "githubOrganization": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "defaultRole": {
+                          "type": "string",
+                          "enum": [
+                            "administrator",
+                            "analyst",
+                            "viewer"
+                          ],
+                          "description": "The role of members who join from now on."
+                        },
+                        "linkedBy": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "githubId": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "linkedAt": {
+                          "type": "string"
+                        },
+                        "suspended": {
+                          "type": "boolean",
+                          "description": "The Threatlint app is suspended on GitHub, so nobody has access through it."
+                        },
+                        "refusedSince": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Since when GitHub does not let Threatlint read the members. Only for an administrator."
+                        }
+                      },
+                      "description": "null when no GitHub organization is connected."
+                    },
+                    "mayChange": {
+                      "type": "boolean",
+                      "description": "You may connect, change the role and disconnect: an administrator who was added directly."
+                    },
+                    "app": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "installUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "description": "The Threatlint app on GitHub. Only when you may connect and nothing is connected; null then means that GitHub could not be asked now."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_organization`: this is not the id of an organization."
+          },
+          "403": {
+            "description": "`not_member`: you have no access to this organization."
+          },
+          "409": {
+            "description": "`paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests. Wait before you try again."
+          },
+          "503": {
+            "description": "`library_unavailable`: the team library could not be reached."
+          }
+        }
+      }
+    },
+    "/api/shared-library/github-access/connect": {
+      "post": {
+        "operationId": "postSharedLibraryGithubAccessConnect",
+        "tags": [
+          "Organization members"
+        ],
+        "summary": "Connects the open organization to a GitHub organization.",
+        "description": "You must be an owner of the GitHub organization, and the Threatlint app must be installed there. Every member of it then gets into the open organization without an invitation, with the role you choose.\n\nAsks GitHub and writes to the team library.",
+        "x-permission": "manageMembers",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "string",
+                    "description": "Id of the open organization.",
+                    "pattern": "^org_[A-Za-z0-9]{1,128}$"
+                  },
+                  "githubOrganization": {
+                    "type": "string",
+                    "description": "Name of the GitHub organization as it is in its address.",
+                    "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+                  },
+                  "role": {
+                    "type": "string",
+                    "description": "What its members get: `administrator`, `analyst` or `viewer`.",
+                    "enum": [
+                      "administrator",
+                      "analyst",
+                      "viewer"
+                    ]
+                  }
+                },
+                "required": [
+                  "organization",
+                  "githubOrganization",
+                  "role"
+                ]
+              },
+              "example": {
+                "organization": "org_EXAMPLE",
+                "githubOrganization": "acme-corp",
+                "role": "viewer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The connection as GET /api/shared-library/github-access answers it after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "available": {
+                      "type": "boolean",
+                      "description": "false: the library has no access through GitHub."
+                    },
+                    "link": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "githubOrganization": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "defaultRole": {
+                          "type": "string",
+                          "enum": [
+                            "administrator",
+                            "analyst",
+                            "viewer"
+                          ],
+                          "description": "The role of members who join from now on."
+                        },
+                        "linkedBy": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "githubId": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "linkedAt": {
+                          "type": "string"
+                        },
+                        "suspended": {
+                          "type": "boolean",
+                          "description": "The Threatlint app is suspended on GitHub, so nobody has access through it."
+                        },
+                        "refusedSince": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Since when GitHub does not let Threatlint read the members. Only for an administrator."
+                        }
+                      },
+                      "description": "null when no GitHub organization is connected."
+                    },
+                    "mayChange": {
+                      "type": "boolean",
+                      "description": "You may connect, change the role and disconnect: an administrator who was added directly."
+                    },
+                    "app": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "installUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "description": "The Threatlint app on GitHub. Only when you may connect and nothing is connected; null then means that GitHub could not be asked now."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_github_organization`, `invalid_role` or `invalid_organization`."
+          },
+          "403": {
+            "description": "`not_an_owner`: GitHub does not confirm that you are an owner, or the app is not installed there, is suspended or may not read the members. `forbidden`: the team library says that you are not an administrator. `not_lasting`: you are an administrator only through GitHub and cannot change this. `not_member`: you have no access to this organization."
+          },
+          "409": {
+            "description": "`already_connected`: this organization is connected already; `connected_elsewhere`: the GitHub organization is connected to another one; `limit`: a limit of the library is reached; `suspended`: the open organization is suspended; `github_access_off`: the library has no access through GitHub; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests. Wait before you try again."
+          },
+          "503": {
+            "description": "`github_unavailable`: GitHub could not be asked. `list_not_read`: the change was made and only the answer could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached."
+          }
+        }
+      }
+    },
+    "/api/shared-library/github-access/role": {
+      "post": {
+        "operationId": "postSharedLibraryGithubAccessRole",
+        "tags": [
+          "Organization members"
+        ],
+        "summary": "Changes the role of those who join through GitHub from now on.",
+        "description": "Members who are in already keep their role.\n\nWrites to the team library.",
+        "x-permission": "manageMembers",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "string",
+                    "description": "Id of the open organization.",
+                    "pattern": "^org_[A-Za-z0-9]{1,128}$"
+                  },
+                  "role": {
+                    "type": "string",
+                    "description": "`administrator`, `analyst` or `viewer`.",
+                    "enum": [
+                      "administrator",
+                      "analyst",
+                      "viewer"
+                    ]
+                  }
+                },
+                "required": [
+                  "organization",
+                  "role"
+                ]
+              },
+              "example": {
+                "organization": "org_EXAMPLE",
+                "role": "viewer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The connection as GET /api/shared-library/github-access answers it after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "available": {
+                      "type": "boolean",
+                      "description": "false: the library has no access through GitHub."
+                    },
+                    "link": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "githubOrganization": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "defaultRole": {
+                          "type": "string",
+                          "enum": [
+                            "administrator",
+                            "analyst",
+                            "viewer"
+                          ],
+                          "description": "The role of members who join from now on."
+                        },
+                        "linkedBy": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "githubId": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "linkedAt": {
+                          "type": "string"
+                        },
+                        "suspended": {
+                          "type": "boolean",
+                          "description": "The Threatlint app is suspended on GitHub, so nobody has access through it."
+                        },
+                        "refusedSince": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Since when GitHub does not let Threatlint read the members. Only for an administrator."
+                        }
+                      },
+                      "description": "null when no GitHub organization is connected."
+                    },
+                    "mayChange": {
+                      "type": "boolean",
+                      "description": "You may connect, change the role and disconnect: an administrator who was added directly."
+                    },
+                    "app": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "installUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "description": "The Threatlint app on GitHub. Only when you may connect and nothing is connected; null then means that GitHub could not be asked now."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_role` or `invalid_organization`."
+          },
+          "403": {
+            "description": "`forbidden`: the team library says that you are not an administrator. `not_lasting`: you are an administrator only through GitHub and cannot change this. `not_member`: you have no access to this organization."
+          },
+          "404": {
+            "description": "`not_found`: nothing is connected any more."
+          },
+          "409": {
+            "description": "`github_access_off`: the library has no access through GitHub; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests. Wait before you try again."
+          },
+          "503": {
+            "description": "`list_not_read`: the change was made and only the answer could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached."
+          }
+        }
+      }
+    },
+    "/api/shared-library/github-access/disconnect": {
+      "post": {
+        "operationId": "postSharedLibraryGithubAccessDisconnect",
+        "tags": [
+          "Organization members"
+        ],
+        "summary": "Ends the connection to the GitHub organization.",
+        "description": "Everyone who is in only through it loses access at once; there is no confirm field. Members who were added or invited stay.\n\nWrites to the team library.",
+        "x-permission": "manageMembers",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "string",
+                    "description": "Id of the open organization.",
+                    "pattern": "^org_[A-Za-z0-9]{1,128}$"
+                  }
+                },
+                "required": [
+                  "organization"
+                ]
+              },
+              "example": {
+                "organization": "org_EXAMPLE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The connection as GET /api/shared-library/github-access answers it after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "available": {
+                      "type": "boolean",
+                      "description": "false: the library has no access through GitHub."
+                    },
+                    "link": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "githubOrganization": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "defaultRole": {
+                          "type": "string",
+                          "enum": [
+                            "administrator",
+                            "analyst",
+                            "viewer"
+                          ],
+                          "description": "The role of members who join from now on."
+                        },
+                        "linkedBy": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "githubId": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "linkedAt": {
+                          "type": "string"
+                        },
+                        "suspended": {
+                          "type": "boolean",
+                          "description": "The Threatlint app is suspended on GitHub, so nobody has access through it."
+                        },
+                        "refusedSince": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Since when GitHub does not let Threatlint read the members. Only for an administrator."
+                        }
+                      },
+                      "description": "null when no GitHub organization is connected."
+                    },
+                    "mayChange": {
+                      "type": "boolean",
+                      "description": "You may connect, change the role and disconnect: an administrator who was added directly."
+                    },
+                    "app": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "installUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "description": "The Threatlint app on GitHub. Only when you may connect and nothing is connected; null then means that GitHub could not be asked now."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_organization`: this is not the id of an organization."
+          },
+          "403": {
+            "description": "`forbidden`: the team library says that you are not an administrator. `not_lasting`: you are an administrator only through GitHub and cannot change this. `not_member`: you have no access to this organization."
+          },
+          "404": {
+            "description": "`not_found`: nothing is connected any more."
+          },
+          "409": {
+            "description": "`github_access_off`: the library has no access through GitHub; `paused`: GitHub does not confirm now that you are a member; `organization_changed`: another organization is open, or none; `shared_library_off`: no team library is configured; `wrong_method`: the library signs in with an email code; `not_signed_in`; `no_organizations`: the library has none."
+          },
+          "429": {
+            "description": "`rate_limited`: too many requests. Wait before you try again."
+          },
+          "503": {
+            "description": "`list_not_read`: the change was made and only the answer could not be read again, so do not repeat it. `library_unavailable`: the team library could not be reached."
           }
         }
       }
@@ -34887,7 +36765,7 @@
             "description": "`not_member`: you have no access to this organization."
           },
           "409": {
-            "description": "`organization_changed`: the organization you named is not the open one."
+            "description": "`organization_changed`: the organization you named is not the open one. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`needs_connection`: the team library cannot be read now."
@@ -35024,7 +36902,7 @@
             "description": "No organization is open."
           },
           "409": {
-            "description": "`organization_changed`: the organization you named is not the open one."
+            "description": "`organization_changed`: the organization you named is not the open one. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`needs_connection`: the team library cannot be read now."
@@ -35296,7 +37174,7 @@
             "description": "No organization is open, or the report id is malformed."
           },
           "409": {
-            "description": "`organization_changed`: the organization you named is not the open one."
+            "description": "`organization_changed`: the organization you named is not the open one. `paused`: GitHub does not confirm now that you are a member."
           },
           "503": {
             "description": "`needs_connection`: the team library cannot be read now."

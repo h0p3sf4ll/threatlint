@@ -253,15 +253,15 @@ describe('Feature: access that is over, or cannot be confirmed', () => {
     await rejects(here.library.get(hers.id), 403, 'not_member', /no longer have access to Acme/);
   });
 
-  for (const [what, syncMe] of [
-    ['the sync is down', DOWN],
-    ['the sync still lists the person', null],
+  for (const [what, syncMe, said] of [
+    ['the sync is down', DOWN, /unavailable right now/],
+    ['the sync still lists the person', null, /^Your access was confirmed again just now\./],
   ])
     for (const [name, call, step] of [
       ['read', LIST, here => here.library.list({})],
       ['asked to delete', 'threatlint_delete_report', removeFromAcme],
     ])
-      it(`Scenario: Given not_member while ${what}, when the library is ${name}, then one sync is asked, it is 503, and the organization and the copy here stay`, async t => {
+      it(`Scenario: Given not_member while ${what}, when the library is ${name}, then one sync is asked, it is 503 with what that found, and the organization and the copy here stay`, async t => {
         const here = await workingInAcme(t);
         const report = await here.save('Mine');
         await here.published(here.acme, report);
@@ -269,7 +269,7 @@ describe('Feature: access that is over, or cannot be confirmed', () => {
         here.stub.failures[`POST /rest/v1/rpc/${call}`] = refuse(NOT_MEMBER);
         if (syncMe) here.stub.failures.sync_me = syncMe;
         const syncs = here.callsOf('sync_me').length;
-        await rejects(step(here, report.id), 503, 'library_unavailable');
+        await rejects(step(here, report.id), 503, 'library_unavailable', said);
         assert.equal(here.callsOf('sync_me').length, syncs + 1);
         assert.equal(here.block().active.id, here.acme.id);
         assert.equal(here.local.holds(report.id, { stamp: here.stampOf(report) }), true);

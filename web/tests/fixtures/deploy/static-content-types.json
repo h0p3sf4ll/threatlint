@@ -37,6 +37,7 @@
     "/management-access.js": "text/javascript; charset=utf-8",
     "/management-members.js": "text/javascript; charset=utf-8",
     "/management-organization.js": "text/javascript; charset=utf-8",
+    "/management-github-access.js": "text/javascript; charset=utf-8",
     "/management-models.js": "text/javascript; charset=utf-8",
     "/management-connections.js": "text/javascript; charset=utf-8",
     "/management-integrations.js": "text/javascript; charset=utf-8",

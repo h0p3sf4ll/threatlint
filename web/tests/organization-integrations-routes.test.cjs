@@ -7,7 +7,7 @@
  * it, no answer, log line or request to the project holds a typed secret, and no connection of this
  * computer or its environment stands in for the organization's.
  *
- * The project is the one in memory of helpers/supabase-orgs-fake.cjs (0004, 0005 and 0008); no scenario
+ * The project is the one in memory of helpers/supabase-orgs-fake.cjs (0004 to 0009); no scenario
  * reaches the network. What the project itself refuses is in organizations-conformance.cjs.
  */
 const assert = require('node:assert/strict');
@@ -310,7 +310,7 @@ describe('Feature: the model of the organization, as an administrator chooses it
     assert.deepEqual([body.connections.length, body.organizationModel], [3, first]);
   });
 
-  it('Scenario: Given a library without migration 0008, when it is read and saved to, then everything but the model works, and a choice names the library', async t => {
+  it('Scenario: Given a library without migration 0009, when it is read and saved to, then everything but the model works, and a choice names the library', async t => {
     const { saveModel, save, choose, api, project } = await inAcme(t);
     project.organizationModels = null;
     const saved = await saveModel();

@@ -1267,7 +1267,8 @@ declare
     'threatlint_private.finding_decision_evidence', 'threatlint_private.finding_decision_citations'
   ]::regclass[];
   -- Every function of threatlint_private that an API role may execute is one of 0004's policy
-  -- helpers; of the public ones, the desktop's are authenticated's and the gateway's its own.
+  -- helpers; of the public ones, the desktop's are authenticated's, and the gateway's and the
+  -- service's (threatlint_svc_*, made by 0008) their own.
   v_helpers oid[] := array[
     'threatlint_private.caller_github_id()'::regprocedure,
     'threatlint_private.my_org_ids()'::regprocedure,
@@ -1290,9 +1291,12 @@ begin
             and p.proname not like 'threatlint\_gateway\_%'))
         and has_function_privilege(v_role, p.oid, 'EXECUTE') <> (case
           when v_role = 'authenticated' then p.oid = any (v_helpers)
-            or (p.pronamespace = 'public'::regnamespace and p.proname not like 'threatlint\_gw\_%')
+            or (p.pronamespace = 'public'::regnamespace
+              and p.proname not like 'threatlint\_gw\_%' and p.proname not like 'threatlint\_svc\_%')
           when v_role = 'threatlint_gateway'
             then p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_gw\_%'
+          when v_role = 'service_role'
+            then p.pronamespace = 'public'::regnamespace and p.proname like 'threatlint\_svc\_%'
           else false
         end);
     if v_bad is not null then

@@ -6,9 +6,10 @@
  * (its sign-in, clock, stub.calls, stub.failures and stub.hold are used as they are). No test
  * reaches a real project.
  *
- * It copies deploy/supabase/migrations/0004_threatlint_organizations.sql: each function below names
- * the SQL function it follows and keeps the order of its checks, its codes, SQLSTATEs, texts, events
- * and answer keys. Change the two together. What PostgREST adds is copied too:
+ * It copies deploy/supabase/migrations/0004_threatlint_organizations.sql, with those of its functions
+ * that 0008_threatlint_github_access.sql replaces: each function below names the SQL function it
+ * follows and keeps the order of its checks, its codes, SQLSTATEs, texts, events and answer keys.
+ * Change the two together. What PostgREST adds is copied too:
  *
  *   refusals     { code: SQLSTATE, message: '<code>: <text>', details: null, hint: null }: 403 for
  *                42501 (not_signed_in, not_member, not_accepted, forbidden), 400 for P0001, 500 for
@@ -20,14 +21,20 @@
  *
  * It answers threatlint_sync_me, create_, accept_, decline_, open_, leave_ and delete_organization,
  * members, add_member, invite, revoke_invitation, set_role, remove_member, organization_state and
- * id_taken (false: the fake keeps no reports), and the functions of 0005 and 0008 (connections,
- * settings and the organization's model: helpers/supabase-orgs-data-fake.cjs) and 0006 (its decisions:
- * helpers/supabase-orgs-decisions-fake.cjs). A well-formed call of another library function is left to the next
- * stub.extend handler, or to the stub's 404. 0001's threatlint_members table is archived: 404 PGRST205.
+ * id_taken (false: the fake keeps no reports), and the functions of 0005 and 0009 (connections,
+ * settings and the organization's model: helpers/supabase-orgs-data-fake.cjs), 0006 (its decisions:
+ * helpers/supabase-orgs-decisions-fake.cjs) and 0008 (access through a GitHub organization:
+ * helpers/supabase-orgs-github-fake.cjs). Those of 0008 for the Edge Function (threatlint_svc_*) are
+ * asked with the project's secret key and no token, through stub.fetchImpl. A well-formed call of another
+ * library function is left to the next stub.extend handler, or to the stub's 404, but not one about an
+ * organization where the caller's membership is paused: that is not_member. 0001's threatlint_members
+ * table is archived: 404 PGRST205.
  *
  * stub.syncMe keeps its meaning. '0004' (the default) is this project; 'missing' is the project
  * before the migration (the organization functions are PGRST202 and the stub answers for 0001), so a
- * test migrates it by setting '0004'; 'two_identities', 'limit' and 'down' answer sync_me only.
+ * test migrates it by setting '0004'; 'two_identities', 'limit' and 'down' answer sync_me only. A
+ * project at 0007 is one with project.githubAccess = false (an option too): the functions of 0008 are
+ * PGRST202, and the answers lack its keys.
  *
  * Not copied: waits (a busy organization refuses at once, not after 3 s), the gateway's functions,
  * and stub.syncPerson (the person answered is the one recorded here).
@@ -40,6 +47,14 @@ const {
   MODEL_FUNCTIONS,
 } = require('./supabase-orgs-data-fake.cjs');
 const { organizationDecisions, DECISION_FUNCTIONS } = require('./supabase-orgs-decisions-fake.cjs');
+const {
+  organizationGithub,
+  GITHUB_FUNCTIONS,
+  SERVICE_FUNCTIONS,
+  GITHUB_EVENTS,
+  AUTOMATIC,
+  SECRET_KEY,
+} = require('./supabase-orgs-github-fake.cjs');
 
 const RPC_PATH = '/rest/v1/rpc/';
 const LOGIN = /^(?=.{1,39}$)[a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?$/;
@@ -87,6 +102,7 @@ const MEMBER_EVENTS = new Set([
   'member_removed',
   'invitation_dropped',
   'membership_dropped',
+  ...GITHUB_EVENTS,
 ]);
 
 /** The desktop functions this fake answers: their named arguments and types ('?': with a default). */
@@ -115,7 +131,11 @@ const FUNCTIONS = Object.freeze({
   ...DATA_FUNCTIONS,
   ...MODEL_FUNCTIONS,
   ...DECISION_FUNCTIONS,
+  ...GITHUB_FUNCTIONS,
+  ...SERVICE_FUNCTIONS,
 });
+/** Who asks with the project's secret key, in the place of an account. */
+const SERVICE_ROLE = Object.freeze({ role: 'service_role' });
 
 /** 0004's other library functions: only their argument names are checked here. */
 const LIBRARY_FUNCTIONS = Object.freeze({
@@ -162,6 +182,9 @@ const deny = (code, text) => {
 /** threatlint_private.refuse: P0001. */
 const refuse = (code, text) => {
   throw new SqlError(400, 'P0001', `${code}: ${text}`);
+};
+const lockTimeout = () => {
+  throw new SqlError(500, '55P03', 'canceling statement due to lock timeout');
 };
 const NOT_MEMBER = ['not_member', 'you are not a member of this organization'];
 const NOT_SIGNED_IN = ['not_signed_in', 'sign in to Threatlint with GitHub'];
@@ -212,6 +235,19 @@ function cast(value, type) {
     if (number > MAX_BIGINT || number < -MAX_BIGINT - 1n)
       throw new SqlError(400, '22003', `value "${text}" is out of range for type bigint`);
     return String(number);
+  }
+  if (type === 'boolean') {
+    if (!/^(true|false)$/.test(text)) bad();
+    return text === 'true';
+  }
+  if (type === 'timestamptz') {
+    if (!/^\d{4}-\d\d-\d\dT[\d:]{8}(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/.test(text) || !Date.parse(text))
+      throw new SqlError(
+        400,
+        '22007',
+        `invalid input syntax for type timestamp with time zone: "${text}"`,
+      );
+    return microsOf(text);
   }
   if (type === 'uuid') {
     const hex = text.replace(/^\{(.*)\}$/, '$1').replace(/-/g, '');
@@ -268,8 +304,8 @@ function claimsOf(account) {
 const callName = name => (name === 'threatlint_sync_me' ? 'sync_me' : `POST ${RPC_PATH}${name}`);
 
 /**
- * Starts the stub (options are startSupabaseAuthStub's, and settings: some of SETTINGS) and the
- * project behind it; t.after closes both. A person is a stub account ({ githubId, login, name,
+ * Starts the stub (options are startSupabaseAuthStub's, settings: some of SETTINGS, and githubAccess:
+ * false for a project without 0008) and the project behind it; t.after closes both. A person is a stub account ({ githubId, login, name,
  * email, userId }); an organization is what project.organization answered, or its id.
  *
  *   project.stub                    the stub: browse, calls, failures, hold, now, fetchImpl, env, …
@@ -287,6 +323,8 @@ const callName = name => (name === 'threatlint_sync_me' ? 'sync_me' : `POST ${RP
  *                                   as stub.browse does, and answers an access token
  *   project.call(person, name, args)   a function called on another device: { status, body }. It has
  *                                   its full effect and events, and is not in stub.calls
+ *   project.callAsService(name, args)   the same as service_role, as the Edge Function calls
+ *   project.time(ago)               now, or ago ms before it, as the project writes a time
  *   project.loseAnswer(name, { times, status })   the next HTTP calls of this function take effect,
  *                                   and answer status (504) instead of their result
  *
@@ -295,16 +333,26 @@ const callName = name => (name === 'threatlint_sync_me' ? 'sync_me' : `POST ${RP
  *
  *   project.organization({ name, slug, id, by, createdAt })   { id, slug, name }; by (Alice) is its
  *                                   accepted administrator. created_by is null: it counts for no creator
- *   project.member(org, person, role, { accepted, opened, addedBy })   adds an accepted analyst, or
- *                                   changes the current membership; opened also sets last_org_id.
- *                                   Answers the person's organization entry
+ *   project.member(org, person, role, { accepted, opened, addedBy, automatic })   adds an accepted
+ *                                   analyst, or changes the current membership; opened also sets
+ *                                   last_org_id; automatic adds them through the organization's link,
+ *                                   confirmed by GitHub now. Answers the person's organization entry
  *   project.invitation(org, login, role, { by, createdAt, expiresAt })   a login invitation; its id
  *   project.end(org, person, reason)   ends the membership (removed), as remove_member or leave does
  *   project.suspend(org, on), project.remove(org)   suspends or releases; soft delete
+ *   project.github.link(org, { id, login, installation, app, role, by })   links the organization to a
+ *                                   GitHub organization (acme-corp), by its administrator: the link's id
+ *   project.github.answered(org, person, member)   GitHub just said whether the person is a member; it
+ *                                   only changes what is known of them
+ *   project.github.age(ms)          what is known of GitHub is ms older: an hour pauses memberships
+ *   project.github.links, .checks, .scans   the rows (Maps)
  *   project.busy(org, held)         another transaction holds the organization: a sync leaves it for
  *                                   later (retrySoon) and a change of a member's answers 55P03
  */
-async function startOrganizationsProject(t, { settings = {}, ...options } = {}) {
+async function startOrganizationsProject(
+  t,
+  { settings = {}, githubAccess = true, ...options } = {},
+) {
   const stub = await startSupabaseAuthStub(t, options);
   const people = new Map();
   const organizations = new Map();
@@ -318,6 +366,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   const project = {
     stub,
     settings: { ...SETTINGS, ...settings },
+    githubAccess,
     people,
     organizations,
     memberships,
@@ -337,6 +386,8 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     last = Math.max(last + 1, Math.floor(stub.now()) * 1000);
     return last;
   }
+  /** now() for what only reads: no time passes by it. */
+  const clock = () => Math.max(last, Math.floor(stub.now()) * 1000);
   const startedAt = tick();
   const micros = (ms, fallback) => (ms === undefined ? fallback : Math.floor(ms) * 1000);
 
@@ -366,7 +417,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     );
   const otherAdministrator = (orgId, githubId) =>
     currentOf(orgId).some(
-      row => row.github_id !== githubId && row.role === 'administrator' && row.accepted_at !== null,
+      row => row.github_id !== githubId && isLastingAdministrator(orgId, row.github_id),
     );
   /** Whose grant a membership is: a pin's added_by, or its invitation's inviter. */
   const grantedBy = row => row.added_by ?? invitations.get(row.invitation_id)?.invited_by ?? null;
@@ -396,9 +447,8 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   /** member_role: lock is true where the SQL waits for the organization's row. */
   function memberRole(actor, orgId, { lock = false, accepted = true } = {}) {
     const row = isLive(orgId) ? current(orgId, actor) : null;
-    if (!row) deny(...NOT_MEMBER);
-    if (lock && held.has(orgId))
-      throw new SqlError(500, '55P03', 'canceling statement due to lock timeout');
+    if (!row || !isConfirmed(row)) deny(...NOT_MEMBER);
+    if (lock && held.has(orgId)) lockTimeout();
     if (accepted && row.accepted_at === null)
       deny('not_accepted', 'accept the invitation to this organization first');
     return row.role;
@@ -409,6 +459,9 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       deny('forbidden', 'only an administrator of this organization can do this');
   }
 
+  /** What 0008 adds to an answer; a project without it has no such keys. */
+  const since0008 = keys => (project.githubAccess ? keys : {});
+
   const personRef = githubId =>
     githubId === null
       ? null
@@ -417,7 +470,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   /** org_entry */
   function orgEntry(actor, orgId) {
     const row = isLive(orgId) ? current(orgId, actor) : null;
-    if (!row) return null;
+    if (!row || !isConfirmed(row)) return null;
     const organization = organizations.get(orgId);
     return {
       id: organization.id,
@@ -430,6 +483,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       addedBy: personRef(grantedBy(row)),
       addedAt: timestamp(row.added_at),
       createdAt: timestamp(organization.created_at),
+      ...since0008({ via: row.via, lasting: !isAutomatic(row) }),
     };
   }
 
@@ -449,6 +503,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       addedBy: personRef(grantedBy(row)),
       addedAt: timestamp(row.added_at),
       accepted,
+      ...since0008({ paused: administrator ? !isConfirmed(row) : null }),
     };
   }
 
@@ -608,6 +663,15 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     insertPerson(actor, { created_at: now });
   }
 
+  const github = organizationGithub(project, {
+    ...{ deny, refuse, lockTimeout, memberRole, requireAdministrator, current, currentOf },
+    ...{ bindingRefusal, registerPerson, checkRole, isOpen, insertMembership, endMembership },
+    ...{ dropGrantsOf, forgetLast, logEvent, personRef, timestamp, clock },
+    notSignedIn: () => deny(...NOT_SIGNED_IN),
+    isBusy: orgId => held.has(orgId),
+  });
+  const { isAutomatic, isConfirmed, isLastingAdministrator } = github;
+
   function checkLogin(login) {
     const value = login === null ? null : btrim(login).toLowerCase();
     if (value === null || !LOGIN.test(value)) refuse('invalid', 'that is not a GitHub username');
@@ -705,6 +769,12 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       if (!there.length) continue;
       const [chosen] = [...there].sort((a, b) => privilege(a) - privilege(b) || byAge(a, b));
       let membership = null;
+      // An invitation of someone else makes an automatic member a lasting one, who is in already.
+      const automatic =
+        chosen.invited_by !== actor && isAutomatic(current(orgId, actor))
+          ? current(orgId, actor)
+          : null;
+      if (automatic) github.endMemberships(context, orgId, null, [actor]);
       if (!current(orgId, actor)) {
         membership = insertMembership({
           org_id: orgId,
@@ -713,6 +783,8 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
           via: 'github_login',
           invitation_id: chosen.id,
           added_at: now,
+          accepted_at: automatic ? now : null,
+          opened_at: automatic?.opened_at ?? null,
         });
         logEvent(context, orgId, 'membership_bound', {
           subject_github_id: Number(chosen.invited_by),
@@ -746,19 +818,25 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     }
     logEvent(context, null, 'person_synced', { reason: 'desktop', count: deferred.length });
 
+    const byName = (a, b) =>
+      compare(a.name.toLowerCase(), b.name.toLowerCase()) || compare(a.id, b.id);
     const mine = rowsOf(
       memberships,
       row => row.github_id === actor && row.ended_at === null && isLive(row.org_id),
-    ).map(row => organizations.get(row.org_id));
-    const lastOrg = person.last_org_id;
-    const keepsLast = isLive(lastOrg) && (current(lastOrg, actor)?.accepted_at ?? null) !== null;
+    );
+    const organizationsOf = rows => rows.map(row => organizations.get(row.org_id)).sort(byName);
+    const last = isLive(person.last_org_id) ? current(person.last_org_id, actor) : null;
+    const keepsLast = last !== null && last.accepted_at !== null && isConfirmed(last);
     return {
       person: { githubId: Number(actor), login: person.login, name: person.display_name },
-      organizations: mine
-        .sort((a, b) => compare(a.name.toLowerCase(), b.name.toLowerCase()) || compare(a.id, b.id))
-        .map(row => orgEntry(actor, row.id)),
+      organizations: organizationsOf(mine.filter(isConfirmed)).map(row => orgEntry(actor, row.id)),
+      ...since0008({
+        paused: organizationsOf(mine.filter(row => !isConfirmed(row) && !github.isOver(row))).map(
+          ({ id, name }) => ({ id, name }),
+        ),
+      }),
       canCreate: canCreate(actor, now),
-      lastOrgId: keepsLast ? lastOrg : null,
+      lastOrgId: keepsLast ? person.last_org_id : null,
       minimumClient: project.settings.minimum_client,
       retrySoon: deferred.length > 0,
     };
@@ -870,7 +948,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   function leaveOrganization(context, { p_org: orgId }) {
     const { actor, now } = context;
     memberRole(actor, orgId, { lock: true, accepted: false });
-    if (isAdministrator(orgId, actor) && !otherAdministrator(orgId, actor))
+    if (isLastingAdministrator(orgId, actor) && !otherAdministrator(orgId, actor))
       refuse(
         'last_admin',
         'you are the only administrator: make someone else an administrator first, or delete the organization',
@@ -887,8 +965,9 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   /** op_delete_organization (the fake keeps no reports: count is 0) */
   function deleteOrganization(context, { p_org: orgId }) {
     const { actor, now } = context;
-    requireAdministrator(actor, orgId);
+    github.requireLastingAdministrator(actor, orgId);
     Object.assign(organizations.get(orgId), { deleted_at: now, deleted_by: actor });
+    github.endOrganizationLink(context, orgId);
     project.endOrganizationSecrets(context, orgId);
     for (const githubId of people.keys()) forgetLast(orgId, githubId);
     logEvent(context, orgId, 'organization_deleted', { count: 0 });
@@ -918,11 +997,16 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       refuse('invalid', 'the GitHub account number is missing');
     const login = checkLogin(args.p_login);
     checkRole(role);
+    github.requireRoleGrant(actor, orgId, role);
+    const existing = current(orgId, githubId);
+    // Someone else's automatic membership becomes a lasting one, in the place they have already.
+    const automatic = githubId !== actor && isAutomatic(existing) ? existing : null;
     const most = project.settings.members_per_org;
-    if (currentOf(orgId).length >= most)
+    if (currentOf(orgId).filter(row => row !== automatic).length >= most)
       refuse('limit', `this organization has ${most} members, the most it may have`);
     checkRecentAdds(orgId, now);
-    if (current(orgId, githubId)) refuse('conflict', `@${login} is a member already`);
+    if (existing && !automatic) refuse('conflict', `@${login} is a member already`);
+    if (automatic) github.endMemberships(context, orgId, null, [githubId]);
     const row = insertMembership({
       org_id: orgId,
       github_id: githubId,
@@ -931,6 +1015,8 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       pinned_login: login,
       added_by: actor,
       added_at: now,
+      accepted_at: automatic ? now : null,
+      opened_at: automatic?.opened_at ?? null,
     });
     logEvent(context, orgId, 'member_added', {
       subject_github_id: Number(githubId),
@@ -938,6 +1024,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       role,
       reason: 'github_account',
     });
+    if (automatic) return memberJson(row, true);
     return {
       githubId: Number(githubId),
       login,
@@ -949,6 +1036,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       addedBy: personRef(actor),
       addedAt: timestamp(now),
       accepted: false,
+      ...since0008({ paused: false }),
     };
   }
 
@@ -958,6 +1046,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     requireAdministrator(actor, orgId);
     const login = checkLogin(typed);
     checkRole(role);
+    github.requireRoleGrant(actor, orgId, role);
     const [existing] = rowsOf(
       invitations,
       row => row.org_id === orgId && row.login === login && row.status === 'pending',
@@ -1017,11 +1106,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     return row;
   }
   function keepAnotherAdministrator(orgId, row) {
-    if (
-      row.role === 'administrator' &&
-      row.accepted_at !== null &&
-      !otherAdministrator(orgId, row.github_id)
-    )
+    if (isLastingAdministrator(orgId, row.github_id) && !otherAdministrator(orgId, row.github_id))
       refuse(
         'last_admin',
         'this is the only administrator: make someone else an administrator first',
@@ -1034,6 +1119,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     requireAdministrator(actor, orgId);
     checkRole(role);
     const row = namedMember(orgId, githubId);
+    if (!isAutomatic(row)) github.requireRoleGrant(actor, orgId, role);
     if (role !== 'administrator') keepAnotherAdministrator(orgId, row);
     const previous = row.role;
     row.role = role;
@@ -1131,21 +1217,36 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       micros: event => microsOf(event.at),
     }),
     ...organizationDecisions(project, { deny, refuse, memberRole, personRef, timestamp }),
+    ...github.operations,
   };
 
   // ── PostgREST ──
 
+  /** Whether the caller's membership in this organization does not count now. */
+  function isPaused(account, orgId) {
+    const claims = claimsOf(account);
+    const row = claims && isLive(orgId) ? current(orgId, claims.githubId) : null;
+    return row !== null && !isConfirmed(row);
+  }
+
   /** One call as PostgREST answers it: { status, body }; null for a library function of 0004. */
   function perform(account, name, body) {
     const keys = Object.keys(body);
+    const isService = Object.hasOwn(SERVICE_FUNCTIONS, name);
     if (Object.hasOwn(LIBRARY_FUNCTIONS, name)) {
       const { required, optional } = LIBRARY_FUNCTIONS[name];
       const fits =
         required.every(key => keys.includes(key)) &&
         keys.every(key => required.includes(key) || optional.includes(key));
-      return fits ? null : noFunction(name, keys);
+      if (!fits) return noFunction(name, keys);
+      // The first check of each of them but this one, which needs no membership.
+      return name !== 'threatlint_stale_objects' && isPaused(account, body.p_org)
+        ? restError(403, '42501', NOT_MEMBER.join(': '))
+        : null;
     }
-    const types = Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name] : null;
+    const is0008 = isService || Object.hasOwn(GITHUB_FUNCTIONS, name);
+    const types =
+      Object.hasOwn(FUNCTIONS, name) && (project.githubAccess || !is0008) ? FUNCTIONS[name] : null;
     if (
       !types ||
       (project.organizationModels === null && Object.hasOwn(MODEL_FUNCTIONS, name)) ||
@@ -1153,19 +1254,30 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       !keys.every(key => Object.hasOwn(types, key))
     )
       return noFunction(name, keys);
+    if (isService !== (account === SERVICE_ROLE))
+      return restError(403, '42501', `permission denied for function ${name}`);
     try {
       const args = Object.fromEntries(
         keys.map(key => [key, cast(body[key], types[key].replace('?', ''))]),
       );
-      const claims = claimsOf(account);
-      if (!claims) deny(...NOT_SIGNED_IN);
-      const context = { actor: claims.githubId, now: tick(), claims, account };
+      const claims = isService ? null : claimsOf(account);
+      if (!isService && !claims) deny(...NOT_SIGNED_IN);
+      const context = { actor: claims?.githubId ?? null, now: tick(), claims, account };
       const answer = OPERATIONS[name](context, args);
       return answer === undefined ? { status: 204, body: null } : { status: 200, body: answer };
     } catch (error) {
       if (!(error instanceof SqlError)) throw error;
       return restError(error.status, error.code, error.message);
     }
+  }
+
+  /** perform, and then what project.loseAnswer says of its answer. */
+  function reply(account, name, body) {
+    const answer = perform(account, name, body);
+    const losing = lost.get(name);
+    if (!answer || !losing?.times) return answer;
+    losing.times--;
+    return { status: losing.status, body: { message: 'upstream request timeout' } };
   }
 
   stub.extend((call, account) => {
@@ -1186,15 +1298,38 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
       return restError(400, 'PGRST102', 'Empty or invalid json');
     if (name === 'threatlint_sync_me' && stub.syncMe !== '0004') return null;
     if (before)
-      return Object.hasOwn(body, 'p_org') || name === 'threatlint_create_organization'
+      return Object.hasOwn(body, 'p_org') ||
+        ['threatlint_create_organization', 'threatlint_github_caller'].includes(name)
         ? noFunction(name, Object.keys(body))
         : null;
-    const reply = perform(account, name, body);
-    const losing = lost.get(name);
-    if (!reply || !losing?.times) return reply;
-    losing.times--;
-    return { status: losing.status, body: { message: 'upstream request timeout' } };
+    return reply(account, name, body);
   });
+
+  // The stub knows the publishable key only, so a request with the secret one is answered here.
+  const { fetchImpl } = stub;
+  stub.fetchImpl = async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    const { pathname } = new URL(String(input));
+    if (
+      headers.get('apikey') !== SECRET_KEY ||
+      headers.has('authorization') ||
+      !pathname.startsWith(RPC_PATH)
+    )
+      return fetchImpl(input, init);
+    const rpc = pathname.slice(RPC_PATH.length);
+    const name = callName(rpc);
+    const body = JSON.parse(init.body);
+    const call = { name, method: init.method, path: pathname, query: {}, body };
+    stub.calls.push({ ...call, headers: Object.fromEntries(headers) });
+    if (Object.hasOwn(stub.holds, name)) await stub.holds[name].gate;
+    const answer =
+      stub.failures[name]?.(call) ||
+      (stub.syncMe === 'missing' ? null : reply(SERVICE_ROLE, rpc, body)) ||
+      noFunction(rpc, Object.keys(body));
+    return answer.status === 204
+      ? new Response(null, { status: 204 })
+      : Response.json(answer.body, { status: answer.status });
+  };
 
   // ── For tests ──
 
@@ -1206,10 +1341,12 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
   };
 
   project.call = (person, name, args = {}) => {
-    const reply = perform(person, name, args);
-    if (!reply) throw new TypeError(`${name} is not a function of this fake`);
-    return reply;
+    const answer = perform(person, name, args);
+    if (!answer) throw new TypeError(`${name} is not a function of this fake`);
+    return answer;
   };
+  project.callAsService = (name, args) => perform(SERVICE_ROLE, name, args);
+  project.time = (ago = 0) => timestamp(tick() - ago * 1000);
 
   project.loseAnswer = (name, { times = 1, status = 504 } = {}) => {
     if (!Object.hasOwn(FUNCTIONS, name)) throw new TypeError(`unknown function ${name}`);
@@ -1223,8 +1360,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     return row;
   }
   const administratorOf = orgId =>
-    currentOf(orgId).find(row => row.role === 'administrator' && row.accepted_at !== null)
-      ?.github_id;
+    currentOf(orgId).find(row => isLastingAdministrator(orgId, row.github_id))?.github_id;
   /** A person who signed in before this test began (a people row two days old). */
   function record(person) {
     const githubId = String(person.githubId);
@@ -1239,7 +1375,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     return people.get(githubId);
   }
   function keepAdministrators(orgId, githubId, what) {
-    if (isAdministrator(orgId, githubId) && !otherAdministrator(orgId, githubId))
+    if (isLastingAdministrator(orgId, githubId) && !otherAdministrator(orgId, githubId))
       throw new Error(`${what} would leave the organization without an administrator`);
   }
   function helperRole(role) {
@@ -1272,7 +1408,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     org,
     person,
     role = 'analyst',
-    { accepted = true, opened = false, addedBy } = {},
+    { accepted = true, opened = false, addedBy, automatic = false } = {},
   ) => {
     const orgId = rowOf(org).id;
     const githubId = String(person.githubId);
@@ -1285,6 +1421,11 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
         throw new TypeError('an accepted membership does not become unaccepted: end it first');
       if (role !== 'administrator') keepAdministrators(orgId, githubId, 'this role');
       row.role = role;
+    } else if (automatic) {
+      github.answered(orgId, person);
+      row = insertMembership({
+        ...{ org_id: orgId, github_id: githubId, role, via: AUTOMATIC, added_at: now },
+      });
     } else
       row = insertMembership({
         org_id: orgId,
@@ -1340,6 +1481,17 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     forgetLast(orgId, githubId);
   };
 
+  project.github = {
+    ...github.rows,
+    link(org, { by, ...more } = {}) {
+      const orgId = rowOf(org).id;
+      return github.link(orgId, by ? String(by.githubId) : administratorOf(orgId), more);
+    },
+    answered: (org, person, member) => github.answered(rowOf(org).id, person, member),
+    age: github.age,
+    isConfirmed: github.isConfirmed,
+  };
+
   project.suspend = (org, on = true) => {
     rowOf(org).suspended_at = on ? tick() : null;
   };
@@ -1348,6 +1500,7 @@ async function startOrganizationsProject(t, { settings = {}, ...options } = {}) 
     const row = rowOf(org);
     const context = { actor: administratorOf(row.id), now: tick() };
     Object.assign(row, { deleted_at: context.now, deleted_by: context.actor });
+    github.endOrganizationLink(context, row.id);
     project.endOrganizationSecrets(context, row.id);
     for (const githubId of people.keys()) forgetLast(row.id, githubId);
   };

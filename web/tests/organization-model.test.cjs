@@ -202,7 +202,7 @@ describe('Feature: the organization model fails closed', () => {
       /no model yet/,
     ],
     [
-      'a library without migration 0008',
+      'a library without migration 0009',
       {},
       here => {
         here.project.organizationModels = null;
