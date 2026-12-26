@@ -143,23 +143,22 @@ describe('Feature: the desktop page takes the role from the local server', () =>
     assert.equal(profile.permissions.review, false);
   });
 
-  it('Scenario: Given Acme open or no organization, when the page loads, then the repository dialog and Settings say that reports are saved for Acme, or as before on this computer', async () => {
-    const texts = async active => {
-      const nodes = Object.fromEntries(
-        ['repository-history-note', 'settings-report-history'].map(id => {
-          assert.ok(IDS.has(id), id);
-          return [id, { textContent: 'as before' }];
-        }),
+  it('Scenario: Given Acme open or no organization, when the page loads, then the repository dialog says that reports are saved for Acme, or as before on this computer', async () => {
+    assert.ok(IDS.has('repository-history-note'));
+    for (const [active, text] of [
+      [
+        { id: 'org_acme', name: 'Acme', role: 'analyst' },
+        'Reports are saved for Acme, and everyone in Acme sees them.',
+      ],
+      [null, 'as before'],
+    ]) {
+      const note = { textContent: 'as before' };
+      await profileOf(
+        { '/api/shared-library': status(active) },
+        { 'repository-history-note': note },
       );
-      await profileOf({ '/api/shared-library': status(active) }, nodes);
-      return Object.values(nodes).map(node => node.textContent);
-    };
-    const saved = 'Reports are saved for Acme, and everyone in Acme sees them.';
-    assert.deepEqual(await texts({ id: 'org_acme', name: 'Acme', role: 'analyst' }), [
-      saved,
-      `Non-secret preferences are stored locally. ${saved}`,
-    ]);
-    assert.deepEqual(await texts(null), ['as before', 'as before']);
+      assert.equal(note.textContent, text);
+    }
   });
 
   it('Scenario: Given Acme open or no organization, when a page asks why no tracker can be used, then it gets the words of the server’s refusal, or none', async () => {

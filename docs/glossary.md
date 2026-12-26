@@ -95,6 +95,8 @@ Short, plain explanations of terms used in these docs. If a page uses a word you
 
 **Model provider**: the company or app that runs the model: Anthropic, OpenAI, Google (Gemini), Amazon Bedrock, GitHub Copilot, Codex, or LM Studio on your own computer.
 
+**Organization model**: the model an administrator chose for an organization in **Settings → Integrations**. It runs with the organization's key, and each person can use a model of their own instead.
+
 **API key**: a secret string that lets a program use your account with a provider. Treat it like a password.
 
 **Agent / specialist**: an AI reviewer with a focused job, such as the authentication reviewer or the findings triage agent. Threatlint has 25.

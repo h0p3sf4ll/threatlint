@@ -2,8 +2,8 @@
 
 /**
  * A whole Workbench whose person is signed in with GitHub and has the organization Acme open, for
- * the tests of its connections and settings. The project is the one in memory of
- * supabase-orgs-fake.cjs (0004 to 0008) with the real credential service in front of it
+ * the tests of its connections and model. The project is the one in memory of
+ * supabase-orgs-fake.cjs (0004 to 0009) with the real credential service in front of it
  * (credential-service.cjs), and the real GitHub access service when Acme is linked to a GitHub
  * organization; nothing reaches the network. Every answer, log line and request to the
  * database is searched for MARKER, the secret these tests type.
@@ -29,6 +29,12 @@ const JIRA = Object.freeze({
 const ROW = Object.freeze({
   ...{ provider: 'jira', name: 'Jira', enabled: true, isDefault: true },
   fields: { baseUrl: JIRA.baseUrl, username: JIRA.username, project: 'SEC', issueType: 'Task' },
+});
+
+/** A model service with a key, and the model it runs. */
+const CLAUDE = Object.freeze({
+  ...{ provider: 'claude', kind: 'model', name: 'Anthropic key', enabled: true },
+  ...{ model: 'claude-opus-5-6', apiKey: MARKER },
 });
 
 /**
@@ -128,8 +134,10 @@ async function inAcme(
   };
   here.save = (form, org = acme.id) =>
     api(`${BASE}/connect?organization=${org}`, { ...JIRA, ...form });
-  here.set = (name, value, from = null) =>
-    api(`${BASE}/settings?organization=${acme.id}`, { name, value, from });
+  here.saveModel = form => api(`${BASE}/connect?organization=${acme.id}`, { ...CLAUDE, ...form });
+  here.choose = (integration, from = null) =>
+    api(`${BASE}/organization-model?organization=${acme.id}`, { integration, from });
+  here.models = form => api(`${BASE}/models?organization=${acme.id}`, form);
   here.setDefault = id => api(`${BASE}/${id}/default?organization=${acme.id}`, {});
   here.remove = id => api(`${BASE}/${id}?organization=${acme.id}`, undefined, 'DELETE');
   /** The functions the project was asked for since the last call of this. */
@@ -145,4 +153,4 @@ async function inAcme(
   return here;
 }
 
-module.exports = { BASE, MARKER, JIRA, ROW, inAcme };
+module.exports = { BASE, MARKER, JIRA, ROW, CLAUDE, inAcme };

@@ -234,8 +234,8 @@ async function unlinked(t, options = { migrations: MIGRATIONS }) {
 }
 
 /** The same with Acme linked, and the people of `joined` in it: { db, acme, beta, link }. */
-async function linked(t, { joined = [OCTOCAT], role } = {}) {
-  const project = await unlinked(t);
+async function linked(t, { joined = [OCTOCAT], role, later = true } = {}) {
+  const project = await unlinked(t, { migrations: MIGRATIONS, later });
   const { db, acme } = project;
   await connect(db, ALICE, acme, CORP, role);
   const link = await linkOf(db, acme);
@@ -1492,7 +1492,7 @@ describe('Feature: access through a GitHub organization (0008)', { skip: SKIP },
     });
 
     it('Scenario: Given a linked project with members, ends and an owner’s limit when 0005 to 0008 are applied again, alone or in order, then nothing changes', async t => {
-      const { db, acme, link } = await linked(t, { joined: [OCTOCAT, HUBOT] });
+      const { db, acme, link } = await linked(t, { joined: [OCTOCAT, HUBOT], later: false });
       await record(db, link, [no(HUBOT)]);
       await desk(db, ALICE, 'set_github_role', { p_org: acme, p_role: 'viewer' });
       await configure(db, 'github_links_per_person', 7);
@@ -1517,7 +1517,7 @@ describe('Feature: access through a GitHub organization (0008)', { skip: SKIP },
     });
 
     it('Scenario: Given a grant that should not be there when 0008 is applied again then its closing check takes it back or names it', async t => {
-      const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
+      const db = await supabaseDatabase(t, { migrations: MIGRATIONS, later: false });
       const RECORD = 'public.threatlint_svc_github_record(uuid, bigint, timestamptz, jsonb, jsonb)';
       await db.query(`GRANT EXECUTE ON FUNCTION ${RECORD} TO authenticated`);
       await db.query('GRANT SELECT ON threatlint_private.github_links TO authenticated');

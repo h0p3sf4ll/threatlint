@@ -193,7 +193,7 @@ Use `--model MODEL_ID`, `--base-url URL`, or `--output-dir ./reports` when neede
 
 ## Cloud providers
 
-Configure **Settings → Model provider** before starting a model review. Choose a provider approved for the source and evidence you will send. Native Claude Code, Codex, and Copilot CLI workflows use their own sign-ins; API providers use their configured keys. Follow [Model providers](model-providers.md).
+Choose your model under **Settings → General** before starting a model review. Choose a service approved for the source and evidence you will send. Native Claude Code, Codex, and Copilot CLI workflows use their own sign-ins; API providers use their configured keys. Follow [Model providers](model-providers.md).
 
 ## Models
 

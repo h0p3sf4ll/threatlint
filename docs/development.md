@@ -1989,7 +1989,7 @@ returns the parser's normalized href or `''`, and builds nothing.
 - A script binds what it uses once, as the first statement of its own
   function: `const { el } = window.ThreatlintKernel;`. A factory that takes
   its page as a first parameter named `env` and is the function the file
-  hands its IIFE (app.js's `createWorkbench`, the `workbench-*.js` modules)
+  hands its IIFE (app.js's `createWorkbench`, `model-settings.js`, the `workbench-*.js` modules)
   binds `env.window.ThreatlintKernel` instead, as its first statement. In app.js that happens only after the profile
   resolves: `boot()` awaits `ThreatlintProfile.ready`, checks that the kernel
   and the shell's modules loaded (the one place the kernel's name is written
@@ -2063,16 +2063,16 @@ tests only) app.js exports `{ createWorkbench, boot }` and starts nothing.
 names it at the call, after the profile's own transport), and so do
 `CustomEvent`, `Option`, `URL`, `Blob`, `TextEncoder` and `console`.
 
-The shell keeps `state` (with the session keys), the model settings and the
-provider maps, the views, the pipeline, presets, agents and skills,
+The shell keeps `state`, the views, the pipeline, presets, agents and skills,
 workspaces, `startRun`, the runner socket and `handleEvent`, the Finding
 triage form's start (`startAvitBatch`, beside `handleEvent`, which routes
 every review-set message to workbench-review-sets.js), and the listeners for
-other views' events. Five slices live in their own scripts, which index.html
+other views' events. Six slices live in their own scripts, which index.html
 loads in group 4, immediately before `/app.js`:
 
 | Module                              | Owns                                                                                                                                                                                                                                                                                                        | Receives from the shell                                                                                                                                                                                                                     | Gives back                                                                                                                         |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `model-settings.js`                 | Settings > General (the organization's model and the person's own, with its setup), the model preferences and session keys, and what every request says of its model                                                                                                                                        | `$`, `state`, `profile`, `desktop`, `request`, `toast`, `preferencesStorage`, `updateRunControls`, `showSettingsSection`                                                                                                                    | `runSettings`, `displayModel`, `cannotStart`, `cachePreferences`, `showModelSettings`, `wireModelSettings` and the other names app.js lists |
 | `workbench-integration-settings.js` | The ServiceNow, Semgrep, Azure DevOps and GitHub App forms of the Integrations connect sub-card, and their `threatlint:integration-status` and `threatlint:integration-connected` events                                                                                                                    | `$`, `state`, `request`, `toast`, `button`, `cachePreferences`                                                                                                                                                                              | the form loaders, `loadSavedServiceNow`, `servicenowReady`, `wireIntegrationSettings`                                              |
 | `workbench-false-positives.js`      | Scanner tuning and the false-positive action dialog                                                                                                                                                                                                                                                         | `$`, `state`, `request`, `toast`, `repoName`, `servicenowReady`                                                                                                                                                                             | `tuneSourceScanner`, `openFalsePositiveActions`, `wireFalsePositiveActions`                                                        |
 | `workbench-reports.js`              | The Findings page (findings across all reports, the Report library), the reader and its findings and handoffs, and the run view's list of this run's reports                                                                                                                                                | `$`, `state`, `profile`, `button`, `toast`, `request`, `agentById`, `showView`, `openSession`, `refreshSessions`, `setAttachment`, `choosePipeline`, `publishContext`, `FINDINGS_REVIEWER`, `tuneSourceScanner`, `openFalsePositiveActions` | `refreshReports`, `refreshLibrary`, `openReportUrl`, `openRequestedReport`, `showFindings`, `wireReportReader`, `renderRunResults` |
@@ -2083,13 +2083,14 @@ loads in group 4, immediately before `/app.js`:
   `(createX => { window.ThreatlintWorkbenchX = Object.freeze({ createX }); })(function createX(env, shell) { ... })`.
   The factory binds the kernel from `env.window.ThreatlintKernel`, takes
   page capabilities from `env` and everything else from `shell`, holds no
-  state of its own and never writes to `window`. The one exception to the
-  state rule is `workbench-review-sets.js`, whose sets, rows and selection
-  live in its closure because no other code reads them. app.js creates each
+  state of its own and never writes to `window`. The exceptions to the
+  state rule are `workbench-review-sets.js`, whose sets, rows and selection
+  live in its closure because no other code reads them, and `model-settings.js`,
+  which keeps the organization's model and the open setup the same way. app.js creates each
   module once, after its last constant, listing the shell names in the call.
 - The only global a module names is `window`, once, for its registration,
   plus `CustomEvent`, `URL` and `Blob`. The ESLint override for
-  `web/public/workbench-*.js` turns every other browser global off, so
+  `web/public/workbench-*.js` and `model-settings.js` turns every other browser global off, so
   `no-undef` proves each dependency list, and
   `web/tests/ui-workbench-architecture.test.cjs` checks the shape, the
   namespace, the free names and the load order.
@@ -2141,14 +2142,16 @@ and messages.
 
 ## The Management page and its parts
 
-index.html loads eight parts just before `/management.js`:
+index.html loads nine parts just before `/management.js`:
 `management-access.js` (the role and the page gating),
 `management-members.js` (the members and invitations of both apps, with one
 small adapter each for the web app and the open organization of a team library),
 `management-organization.js` (what the Integrations page adds while an
-organization is open: who changed what, its settings, a connection's history),
+organization is open: who changed what, a connection's history),
 `management-github-access.js` (the GitHub organization that the open
 organization is connected to, on Roles & access),
+`management-models.js` (the organization's model: its line, tag and button, and
+the model part of the connection dialog),
 `management-connections.js` (the saved connections and the connection
 dialog), `management-integrations.js` (the grouped Integrations rows, the
 connect sub-card and the Secret source controls), `management-tickets.js`
@@ -2156,7 +2159,7 @@ connect sub-card and the Secret source controls), `management-tickets.js`
 request on Issue inbox AVITs and its selection bar). Each assigns one factory
 on `window.ThreatlintManagement` (`createAccessPanel`,
 `createMembersPanel`, `createOrganizationPanel`,
-`createGithubAccessPanel`, `createConnections`,
+`createGithubAccessPanel`, `createModelPanel`, `createConnections`,
 `createIntegrations`, `createTicketDialogs`, `createPullRequests`) and names
 no browser global but
 `window` (the ESLint override for `web/public/management-*.js`):

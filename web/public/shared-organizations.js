@@ -98,6 +98,8 @@
   let typed = new Map();
   // Where the results of the review that runs in this window go: the line as it was at its start.
   let runningLine = '';
+  // The open organization while it is paused, or ''.
+  let pausedId = '';
   // The attempt to create an organization: the same request for the same name, so trying again
   // after a lost answer never makes a second one.
   let attempt = { name: '', request: '' };
@@ -616,6 +618,10 @@
     const stopped = open?.paused === true ? text(value.startRefused) : '';
     $('organization-paused').hidden = !stopped;
     write('organization-paused-text', stopped);
+    // Its model could not be read meanwhile (model-settings.js).
+    const resumed = Boolean(pausedId) && open?.id === pausedId && open.paused !== true;
+    pausedId = open?.paused === true ? open.id : '';
+    if (resumed) document.dispatchEvent(new CustomEvent('threatlint:organization-model'));
 
     $('organization-held').hidden = !held;
     write('organization-held-text', held ? heldLine(open) : '');

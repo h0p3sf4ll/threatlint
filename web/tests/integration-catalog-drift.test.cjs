@@ -247,29 +247,17 @@ describe('Feature: Workbench model provider copies match the integration catalog
       );
   });
 
-  // The app.js copy is compared by value in ui-shell-invariants.test.cjs (the #model-effort options).
+  // The page's copy is compared by value in ui-shell-invariants.test.cjs (the #model-effort options),
+  // which also reaches every model provider in Settings.
   it('Scenario: Given effort.cjs EFFORT_LEVELS, when compared with the catalog, then it is keyed by exactly the model providers', () => {
     assert.deepEqual(Object.keys(EFFORT_LEVELS).sort(), modelProviderIds(catalog).sort());
   });
 
-  it('Scenario: Given the app.js updateProviderDisplay label map, when compared with the catalog, then it is keyed by exactly the model providers', () => {
+  it('Scenario: Given the model-settings.js updateProviderDisplay label map, when compared with the catalog, then it is keyed by exactly the model providers', () => {
     assertModelProviderKeys(
-      'public/app.js',
-      /\$\('stat-provider'\)\.textContent =\s*\{([^}]*)\}/,
+      'public/model-settings.js',
+      /\$\('stat-provider'\)\.textContent = [^{]*\{([^}]*)\}/,
       'updateProviderDisplay label map',
-    );
-  });
-
-  it('Scenario: Given the index.html Settings provider radios, when compared with the catalog, then their values are exactly the model providers', () => {
-    const relative = 'public/index.html';
-    const values = [
-      ...read(relative).matchAll(/<input type="radio" name="provider" value="([^"]*)"/g),
-    ].map(match => match[1]);
-    assert.equal(new Set(values).size, values.length, `${relative}: duplicate provider radio`);
-    assert.deepEqual(
-      [...values].sort(),
-      modelProviderIds(catalog).sort(),
-      `${relative}: the provider radios must be exactly the catalog model providers`,
     );
   });
 });

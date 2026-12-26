@@ -46,6 +46,7 @@ const PARTS = [
   'createIntegrations',
   'createManagement',
   'createMembersPanel',
+  'createModelPanel',
   'createOrganizationPanel',
   'createPullRequests',
   'createTicketDialogs',
@@ -156,6 +157,7 @@ const envOf = globals => ({
   clearTimeout: globals.clearTimeout,
   node: globals.window.ThreatlintKernel.el,
   checkedHttpsUrl: globals.window.ThreatlintKernel.checkedHttpsUrl,
+  modelName: globals.window.ThreatlintKernel.modelName,
 });
 
 describe('Feature: management.js registers createManagement and freezes its namespace', () => {
@@ -502,6 +504,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
     'management-members.js': 'createMembersPanel',
     'management-organization.js': 'createOrganizationPanel',
     'management-github-access.js': 'createGithubAccessPanel',
+    'management-models.js': 'createModelPanel',
     'management-connections.js': 'createConnections',
     'management-integrations.js': 'createIntegrations',
     'management-tickets.js': 'createTicketDialogs',
@@ -772,7 +775,7 @@ describe('Feature: each Management part registers one factory and takes window a
 
   it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
-    assert.equal(parts.length, 8);
+    assert.equal(parts.length, 9);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
   });
 

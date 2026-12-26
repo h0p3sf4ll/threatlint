@@ -139,6 +139,13 @@ it('rejects secrets, consent, unknown providers and malformed values without rep
       { ...PREFERENCES, lmstudioUrl: 'https://example.test/v1#fragment' },
       { ...PREFERENCES, lmstudioUrl: 'http://remote.example/v1' },
       { ...PREFERENCES, lmstudioUrl: 'file:///tmp/model' },
+      ...[
+        ['org_a'],
+        { acme: 'own' },
+        { org_a: 'both' },
+        { org_a: true },
+        Object.fromEntries(Array.from({ length: 201 }, (_, n) => [`org_${n}`, 'own'])),
+      ].map(organizationChoices => ({ ...PREFERENCES, organizationChoices })),
       [],
       { provider: 'codex' },
     ];
@@ -235,6 +242,19 @@ it('preserves the prior file and removes temporary files when atomic replacement
   } finally {
     await fixture.workbench.close();
   }
+});
+
+it('keeps the choice between the organization model and an own one for each organization', t => {
+  const root = directory(t);
+  const value = { ...PREFERENCES, organizationChoices: { org_a: 'organization', org_b: 'own' } };
+  assert.deepEqual(createModelPreferences(root).save(value), value);
+  assert.deepEqual(createModelPreferences(root).read(), value);
+  const most = Object.fromEntries(
+    Array.from({ length: 200 }, (_, n) => [`org_${String(n).padStart(128, '0')}`, 'organization']),
+  );
+  const full = { ...PREFERENCES, organizationChoices: most };
+  createModelPreferences(root).save(full);
+  assert.deepEqual(createModelPreferences(root).read(), full);
 });
 
 describe('Feature: Model preferences accept exactly the fourteen model providers', () => {

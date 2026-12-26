@@ -754,7 +754,7 @@ async function selfTest(renderer, head) {
       ),
   );
   await mutated(
-    'Markdown keeps ids and names as written: the id the dialog footer uses and the name app.js looks up are seen',
+    'Markdown keeps ids and names as written: the id the dialog footer uses and the name model-settings.js looks up are seen',
     mutations.keepNamesAsWritten,
     ['local #skills detail'],
     ({ problems }) =>
@@ -762,7 +762,7 @@ async function selfTest(renderer, head) {
         problem =>
           problem.problem === 'untrusted markup rendered' &&
           problem.detail.includes('<span proof-row=id id=detail-footer>') &&
-          problem.detail.includes('<a proof-row=name name=provider>'),
+          problem.detail.includes('<a proof-row=name name=model-way>'),
       ),
   );
   await mutated(
