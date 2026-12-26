@@ -183,9 +183,23 @@ jobs:
           set -euo pipefail
           notes="ThreatLint desktop app built from ${SHA:0:7}. Installers are unsigned: see https://github.com/${REPO}/blob/main/docs/setup.md for the one-time prompt on each OS, and SHA256SUMS.txt to check a download."
           if gh release view desktop-latest --repo "$REPO" >/dev/null 2>&1; then
-            # The manifest goes last, so an app never reads checksums for files not uploaded yet.
-            find dist -type f ! -name desktop-latest.json -print0 | xargs -0 gh release upload desktop-latest --repo "$REPO" --clobber
-            gh release upload desktop-latest dist/desktop-latest.json --repo "$REPO" --clobber
+            # The upload takes minutes and --clobber deletes a file before it sends the new one, so the
+            # new files go up beside the live ones as next-<name> and are then renamed within seconds.
+            mkdir next
+            for file in dist/*; do ln "$file" "next/next-${file##*/}"; done
+            find next -type f -print0 | xargs -0 gh release upload desktop-latest --repo "$REPO" --clobber
+            assets="$(gh release view desktop-latest --repo "$REPO" --json assets --jq '.assets[] | "\(.name) \(.apiUrl)"')"
+            asset_url() { awk -v name="$1" '$1 == name { print $2 }' <<< "$assets"; }
+            remove() { local url; url="$(asset_url "$1")"; [ -z "$url" ] || gh api -X DELETE "$url"; }
+            rename() { gh api -X PATCH "$(asset_url "next-$1")" -f name="$1" >/dev/null; }
+            # The manifest goes first and comes back last: without one an app starts its installed build
+            # and says nothing, while with one it reports every file that is missing or does not match.
+            remove desktop-latest.json
+            for file in dist/Threatlint-* dist/SHA256SUMS.txt; do
+              remove "${file##*/}"
+              rename "${file##*/}"
+            done
+            rename desktop-latest.json
             # Drop assets this build no longer produces.
             gh release view desktop-latest --repo "$REPO" --json assets --jq '.assets[].name' | while read -r name; do
               [ -e "dist/$name" ] || gh release delete-asset desktop-latest "$name" --repo "$REPO" --yes
