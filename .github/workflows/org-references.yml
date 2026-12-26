@@ -3,7 +3,7 @@ name: Organization reference check
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 permissions:
   contents: read
 # A newer push to a pull request replaces its run. Each push to a branch keeps its own,
