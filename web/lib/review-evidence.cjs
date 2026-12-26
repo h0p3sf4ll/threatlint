@@ -135,6 +135,8 @@ function verifyEvidence(evidence, repoPath, ledger = { files: new Map(), bytes: 
           ledger.bytes + stats.size <= 32 * 1024 * 1024
         ) {
           ledger.bytes += stats.size;
+          // False positive: safeResolvePath answers no path outside the repository.
+          // nosemgrep: javascript.express.file.fs-express.fs-express
           lines = fs.readFileSync(resolved, 'utf8').replaceAll('\r\n', '\n').split('\n');
         }
         ledger.files.set(item.path, lines);

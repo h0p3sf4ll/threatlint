@@ -344,14 +344,18 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
     findings(query, which) {
       const filters = model.parseFindingFilters(query);
       const matching = [];
-      for (const { record } of entries(keeps(which)))
+      const records = entries(keeps(which)).map(entry => entry.record);
+      const foundCount = model.foundCounts(records);
+      for (const record of records)
         for (const finding of record.findings)
           if (model.findingMatches(finding, record, filters, null))
             matching.push({ finding, record });
       matching.sort(model.compareFindings);
       const { items, ...rest } = model.page(matching, filters);
       return {
-        findings: items.map(({ finding, record }) => model.findingDto(finding, record, null)),
+        findings: items.map(({ finding, record }) =>
+          model.findingDto(finding, record, null, foundCount(finding, record)),
+        ),
         ...rest,
       };
     },
@@ -562,6 +566,7 @@ function createLocalReportLibrary({ store, reports, scanImports = null }) {
 }
 
 module.exports = {
+  isAvit,
   createLocalReportLibrary,
   workspaceName,
   uploadOf,

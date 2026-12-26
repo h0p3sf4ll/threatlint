@@ -33,7 +33,7 @@ describe('Feature: the Findings page names the open organization', () => {
     assert.equal(summary(page), '2 findings in 2 reports that everyone in Acme sees.');
     assert.equal(shown(page, 'findings-owner-heading'), true);
     assert.deepEqual(
-      page.node('findings-rows').children.map(row => row.children[6].textContent),
+      page.node('findings-rows').children.map(row => row.children[7].textContent),
       ['The OctocatYours', 'Alice'],
     );
     assert.equal(deletes(page), 2);
@@ -414,7 +414,7 @@ describe('Feature: a report that waits to be delivered is shown as that', () => 
       answer: { organization: HERE(ACME), notice: 'Acme cannot be reached.' },
     });
     const [row] = page.node('findings-rows').children;
-    assert.equal(row.children[6].textContent, 'The OctocatYoursNot delivered yet');
+    assert.equal(row.children[7].textContent, 'The OctocatYoursNot delivered yet');
     assert.match(page.node('report-list').textContent, /Not delivered yet/);
     buttonIn(page.node('report-list'), 'Delete…').click();
     await page.flush();

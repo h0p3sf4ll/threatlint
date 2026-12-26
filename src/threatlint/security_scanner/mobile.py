@@ -217,10 +217,8 @@ def reviewed_exceptions(root: str) -> list[dict]:
 # ── Run and normalize ────────────────────────────────────────────────────────
 
 
-def run(root: str, profile: dict, runner) -> tuple[object, dict]:
+def run(root: str, profile: dict, runner, environment: dict) -> tuple[object, dict]:
     """Run mobsfscan on the snapshot directory with Threatlint's ruleset. `runner` is engines._run."""
-    from threatlint.tls import tool_env  # noqa: PLC0415
-
     executable = find_program("mobsfscan", shutil.which)
     if not executable:
         raise FileNotFoundError("mobsfscan")
@@ -246,7 +244,7 @@ def run(root: str, profile: dict, runner) -> tuple[object, dict]:
                 ".",
             ],
             root,
-            tool_env(),
+            environment,
         )
         completed.stdout = (
             output.read_text(encoding="utf-8", errors="replace")
@@ -255,7 +253,7 @@ def run(root: str, profile: dict, runner) -> tuple[object, dict]:
         )
     version = ""
     try:
-        meta = runner([executable, "--version"], root, tool_env())
+        meta = runner([executable, "--version"], root, environment)
         match = re.search(r"\d+(?:\.\d+){1,3}", meta.stdout or "")
         version = match.group(0) if match else ""
     except (OSError, ValueError):

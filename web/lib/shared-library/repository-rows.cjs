@@ -13,7 +13,7 @@
  *   sure?). Both read a SupabaseError (client.cjs); their rules are in the header of repository.cjs.
  */
 const model = require('../data/library-model.cjs');
-const { recordOf, findingOf } = require('../data/report-library-pg.cjs');
+const { recordOf, findingOf, foundCountOf } = require('../data/report-library-pg.cjs');
 const { SupabaseError } = require('./client.cjs');
 
 const VERSION = /^[0-9a-f]{24}$/;
@@ -226,6 +226,7 @@ module.exports = {
   recordFrom,
   findingRecord,
   findingFrom,
+  foundCountOf,
   pageOf,
   facetsFrom,
 };

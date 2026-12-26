@@ -75,6 +75,7 @@ describe('Feature: the gateway database on PostgreSQL', { skip: SKIP }, () => {
         'documents_imports',
         'library_artifacts',
         'library_findings',
+        'library_known_findings',
         'library_reports',
         'schema_migrations',
       ],

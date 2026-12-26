@@ -7,7 +7,8 @@
  *
  * It copies deploy/supabase/migrations/0004_threatlint_organizations.sql: each function below names
  * the SQL function it follows and keeps the order of its checks, its codes, SQLSTATEs and answer
- * keys. Change the two together. It is as strict and as silent as the project:
+ * keys. list_findings and metric_facts are those of 0007, whose count triggers it works out when it is
+ * asked. Change them together. It is as strict and as silent as the project:
  *
  *   publish      every check of op_publish_report in its order: membership, the person's publish
  *                lock, the organization's row, acceptance, role, suspension, the report's shape, its
@@ -768,7 +769,10 @@ async function startOrganizationsLibrary(t, options) {
     return pageOf(p, rows, listedReport);
   }
 
-  /** op_list_findings */
+  /** finding_keys of 0007, for the findings of a report's current version. */
+  const findingKeys = row => model.knownFindingKeys(currentOf(row));
+
+  /** op_list_findings (0007) */
   function listFindings({ actor }, { p_org: orgId, p }) {
     memberRole(actor, orgId);
     const q = String(p?.q ?? '').toLowerCase();
@@ -777,6 +781,8 @@ async function startOrganizationsLibrary(t, options) {
       (p.disposition === 'UNVERIFIED'
         ? finding.unverified && finding.disposition === 'TRUE POSITIVE'
         : finding.disposition === (p.disposition === 'NONE' ? '' : p.disposition));
+    const found = new Map();
+    for (const key of liveIn(orgId).flatMap(findingKeys)) found.set(key, (found.get(key) ?? 0) + 1);
     const rank = finding => SEVERITIES.indexOf(finding.severity);
     const idKey = finding => model.findingIdKey(finding.finding_id);
     const rows = liveIn(orgId)
@@ -809,6 +815,7 @@ async function startOrganizationsLibrary(t, options) {
       return {
         report_id: row.id,
         ...columns,
+        found_count: found.get(findingKeys(row)[finding.position]),
         id: row.id,
         report_title: currentOf(row).title,
         ...reportColumns(row),
@@ -887,7 +894,7 @@ async function startOrganizationsLibrary(t, options) {
     };
   }
 
-  /** op_metric_facts */
+  /** op_metric_facts (0007) */
   function metricFacts({ actor }, { p_org: orgId, p_reports: asked }) {
     memberRole(actor, orgId);
     if (
@@ -907,6 +914,7 @@ async function startOrganizationsLibrary(t, options) {
     let total = 0;
     for (const row of rows) {
       const { findings } = currentOf(row);
+      const keys = findingKeys(row);
       if (answer.left.length || total + findings.length > METRIC_PAGE) {
         answer.left.push(row.id);
         continue;
@@ -915,7 +923,7 @@ async function startOrganizationsLibrary(t, options) {
       answer.reports.push({
         id: row.id,
         version: row.version,
-        findings: findings.map(finding => ({
+        findings: findings.map((finding, index) => ({
           finding_id: finding.finding_id,
           title: finding.title,
           severity: finding.severity,
@@ -925,6 +933,7 @@ async function startOrganizationsLibrary(t, options) {
           cwe: finding.cwe,
           fingerprint: finding.fingerprint,
           has_evidence: finding.evidence.length > 0,
+          finding_key: keys[index],
         })),
       });
     }

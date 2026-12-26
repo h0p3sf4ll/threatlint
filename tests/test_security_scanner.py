@@ -860,3 +860,41 @@ def test_safe_writer_requires_all_used_filesystem_capabilities(monkeypatch, miss
     else:
         monkeypatch.delattr(fixes.os, missing, raising=False)
     assert fixes.supports_safe_replacement() is False
+
+
+def test_given_scan_evidence_when_written_as_sarif_then_each_engine_is_a_run_the_import_can_read(
+    tmp_path, monkeypatch
+):
+    script = Path(__file__).parents[1] / ".github/scripts/security_scanner_sarif.py"
+    spec = importlib.util.spec_from_file_location("security_scanner_sarif", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    finding = {
+        **{"source": "semgrep", "ruleId": "js.xss", "title": "Unescaped output"},
+        **{"severity": "HIGH", "path": "src/a.js", "line": 7, "cwe": ["CWE-79"]},
+        "fingerprint": "f" * 64,
+    }
+    package = {**finding, "source": "trivy", "severity": "UNKNOWN", "path": "", "cwe": []}
+    scan, output = tmp_path / "scan.json", tmp_path / "scan.sarif"
+    scan.write_text(json.dumps({"findings": [package, finding]}), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["sarif", "--scan", str(scan), "--output", str(output)])
+    module.main()
+    sarif = json.loads(output.read_text(encoding="utf-8"))
+    assert [run["tool"]["driver"]["name"] for run in sarif["runs"]] == ["semgrep", "trivy"]
+    [[first], [second]] = [run["results"] for run in sarif["runs"]]
+    assert first == {
+        "ruleId": "js.xss",
+        "level": "error",
+        "message": {"text": "Unescaped output"},
+        "locations": [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"uri": "src/a.js"},
+                    "region": {"startLine": 7},
+                }
+            }
+        ],
+        "partialFingerprints": {"threatlint/v1": "f" * 64},
+        "properties": {"security-severity": "8.0", "tags": ["CWE-79"]},
+    }
+    assert "locations" not in second and second["level"] == "note"

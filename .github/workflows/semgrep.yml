@@ -17,7 +17,8 @@ jobs:
   semgrep:
     name: Semgrep source scan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Semgrep Pro takes about 12 minutes, Community about 4.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,9 +28,30 @@ jobs:
           python-version: '3.12'
       - name: Install pinned scanner
         run: python -m pip install --disable-pip-version-check semgrep==1.186.0
+      - name: Choose the Semgrep engine
+        id: engine
+        # Pro when the Actions secret SEMGREP_APP_TOKEN is stored, else Community. GitHub gives a pull
+        # request from a fork or from Dependabot no secrets, so those always use Community.
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          engine=oss-only
+          if [ -z "$SEMGREP_APP_TOKEN" ]; then
+            echo "::notice::Semgrep Community Edition: no SEMGREP_APP_TOKEN secret is available to this run."
+          elif semgrep install-semgrep-pro; then
+            engine=pro
+            echo "::notice::Semgrep Pro: the engine was installed with SEMGREP_APP_TOKEN."
+          else
+            echo "::warning::Semgrep Community Edition: SEMGREP_APP_TOKEN is stored, but the Pro engine could not be installed. Check the token and its Pro access."
+          fi
+          echo "engine=$engine" >> "$GITHUB_OUTPUT"
       - name: Scan the full source tree
         # The scanner reads the checkout. No repository build or install script is executed.
-        run: semgrep scan --config p/ci --error --metrics off --json --output semgrep-results.json
+        # A Pro scan that fails is not repeated as Community: the check fails.
+        env:
+          SEMGREP_APP_TOKEN: ${{ steps.engine.outputs.engine == 'pro' && secrets.SEMGREP_APP_TOKEN || '' }}
+          SEMGREP_ENGINE: ${{ steps.engine.outputs.engine }}
+        run: semgrep scan "--$SEMGREP_ENGINE" --config p/ci --error --metrics off --json --output semgrep-results.json
       - name: Save scan evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

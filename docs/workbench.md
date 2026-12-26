@@ -213,7 +213,7 @@ When a source control connection is enabled under **Settings → Integrations**,
 
 ## Use findings and reports
 
-The **Findings** page lists every finding from every saved report, across all workspaces, most severe first. Filter by search text, severity, disposition (including **Unverified true positive** and **No disposition**), and source, and choose **Load more findings** for the next page. Select a finding to open its report at that finding. The navigation count is the number of findings.
+The **Findings** page lists every finding from every saved report, across all workspaces, most severe first. Filter by search text, severity, disposition (including **Unverified true positive** and **No disposition**), and source, and choose **Load more findings** for the next page. Select a finding to open its report at that finding. **Times found** says in how many saved reports a finding is, and **Found again** marks one that another report has too; see [Times found](reports.md#times-found). The navigation count is the number of findings.
 
 Below the findings, the **Report library** lists every saved report with its source, date, finding count, and ServiceNow upload status. Download **Markdown** or **PDF** (older reports offer **Word**) from each card, and, for a report with findings, its **One page** summary when it has one; choose **Read report ↗** to open it, **View findings** to filter the table to that report, or **Delete…** to remove it. ServiceNow AVIT review sets are not listed: their reports stay in ServiceNow. A run's own reports are also listed under [Reports from this run](#run-results) until the next run starts.
 

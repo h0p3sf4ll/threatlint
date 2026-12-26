@@ -121,6 +121,8 @@ Advanced automatic application is optional: its checkbox authorizes the three na
 
 ## GitHub review and rescan
 
+The GitHub workflow runs the baseline, Semgrep (Pro with a `SEMGREP_APP_TOKEN` secret, otherwise Community), Trivy, and MobSF for a mobile app. With a model provider it also reviews the findings for false positives. See [Set up GitHub Actions](github-actions.md).
+
 1. Read the [Security scanner workflow](https://github.com/h0p3sf4ll/threatlint/actions/workflows/security-scanner.yml) result and JSON evidence for the exact target revision.
 2. Review a native suggestion before using GitHub's **Commit suggestion** action. A new PR head triggers another scan. Same-repository PRs can receive comments; fork scans do not publish elevated comments. At most ten native suggestions are published per run.
 3. For a separate fix proposal, open [Apply security fix and rescan](https://github.com/h0p3sf4ll/threatlint/actions/workflows/appsec-auto-fix.yml). Supply the base branch and its full head SHA. Leave the finding ID blank to cover every eligible finding at that commit, or enter one ID from the run summary.

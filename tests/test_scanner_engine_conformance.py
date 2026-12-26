@@ -266,8 +266,6 @@ def test_given_each_adapter_when_any_of_its_processes_is_cancelled_then_cancella
 def test_given_a_resolved_credential_when_each_adapter_runs_then_only_its_owner_receives_it(
     boundary, name
 ):
-    # Credentials resolved by an adapter (not exported by the user) stay with their owner. An
-    # exported credential still reaches every engine: see the tool_env defect pin.
     spec = engines.ENGINES[name]
     process = boundary.install()
     spec.run(str(boundary.root), ENGINE_FIXTURES[name]["profile"])

@@ -43,6 +43,8 @@
     reports: 'Reports',
     riskScore: 'Risk score',
     uniqueFindings: 'Unique findings',
+    foundCount: 'Times found (most)',
+    foundAgain: 'Findings found again',
     evidenceCoverage: 'Evidence coverage %',
   };
 

@@ -8,6 +8,7 @@ Modes (--mode, or APPSEC_GATE_MODE; default: warn):
 
 A missing, unreadable or empty report warns in warn mode and fails (exit 2) in fail mode.
 A report with text but no finding headings passes.
+A finding that appsec-findings-reviewer proved to be a false positive does not count.
 Warnings use GitHub Actions (::warning::) or Azure Pipelines (##vso[...]) annotations when
 running on those platforms; Azure warn results mark the step SucceededWithIssues.
 
@@ -45,11 +46,30 @@ class Finding(NamedTuple):
     title: str
     severity: str
     confidence: str
+    false_positive: bool = False
 
 
 # Any agent prefix (TM, CR, SG, PD, DX, DELTA, ...), so newly added specialists gate too. The ID
 # form is the one the one-pager and the Workbench read: a capital letter, then capitals or digits.
 HEADING_RE = re.compile(r"(?m)^#{3,5}\s+\[([A-Z][A-Z0-9]*-\d+)\]\s+[—\-–]+\s+(.+)$")
+DISPOSITION_RE = re.compile(r"(?m)^\*\*Disposition\*\*:[ \t]*(.*?)[ \t]*$")
+SAFE_BEHAVIOR_RE = re.compile(
+    r"(?m)^ {0,3}(?:[-*+][ \t]+)?\*\*Verified Safe Behavior(?:\*\*:|:\*\*)"
+)
+
+
+def false_positive(finding_id, block):
+    """Whether appsec-findings-reviewer (FR-NNN) judged this finding a false positive and said why.
+
+    Only its one verdict line counts, with the proof its report format requires. A second verdict, one
+    in another agent's report, or one without the proof leaves the finding open. to_sarif.py and
+    create_issues.py run standalone and keep the same lines.
+    """
+    return (
+        finding_id.startswith("FR-")
+        and DISPOSITION_RE.findall(block) == ["FALSE POSITIVE"]
+        and SAFE_BEHAVIOR_RE.search(block) is not None
+    )
 
 
 def field_value(block, name, ranks):
@@ -82,6 +102,7 @@ def parse_findings(text):
                 title,
                 field_value(block, "Severity", SEVERITY_RANK),
                 field_value(block, "Confidence", CONFIDENCE_RANK),
+                false_positive(fid, block),
             )
         )
     return findings
@@ -227,7 +248,12 @@ def unreadable(findings, severity, confidence):
 
 def main(argv=None):
     args = parse_args(argv)
-    findings = parse_findings(read_report(args.report, args.mode))
+    reported = parse_findings(read_report(args.report, args.mode))
+    findings = [f for f in reported if not f.false_positive]
+    if len(findings) < len(reported):
+        print(
+            f"gate: {len(reported) - len(findings)} finding(s) reviewed as false positives do not count."
+        )
     threshold = f"{args.severity}/{args.confidence}"
     blocking = gated(findings, args.severity, args.confidence)
     unclear = unreadable(findings, args.severity, args.confidence)

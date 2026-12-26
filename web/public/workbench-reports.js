@@ -163,8 +163,8 @@
   // What tells a row of a list from its neighbours. A report is its id, which no other report has.
   // A finding's report and id are not enough (a report may repeat a finding id, and the library
   // lists both), so a finding is everything that names it: its report, id, title, severity, rule,
-  // CWE, scanner, location and fingerprint, but not its triage outcome, which may change while it
-  // is shown without moving it. Two findings may still match in all of these, so they never serve
+  // CWE, scanner, location and fingerprint, but not its triage outcome or how often it was found,
+  // which may change while it is shown without moving it. Two findings may still match in all of these, so they never serve
   // to drop a row as already shown.
   const findingIdentity = finding =>
     JSON.stringify([
@@ -999,6 +999,16 @@
     return details;
   }
 
+  /** In how many reports the finding is, as a cell: a known one that was found again says so. */
+  function foundCell(finding) {
+    const found = whole(finding?.foundCount);
+    const cell = el('td');
+    if (!found) cell.append(el('span', 'subtle', 'Not counted'));
+    else if (found === 1) cell.append('1');
+    else cell.append(el('span', 'disposition-badge', `Found again · ${found} times`));
+    return cell;
+  }
+
   function findingRow(finding) {
     const report = finding?.report && typeof finding.report === 'object' ? finding.report : {};
     const row = el('tr');
@@ -1035,6 +1045,7 @@
       what,
       severity,
       disposition,
+      foundCell(finding),
       el('td', '', sourceLabel(report)),
       el('td', 'library-wrap', reportTitle(report)),
     );

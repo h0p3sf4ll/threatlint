@@ -111,6 +111,7 @@ DevOps refuses a project with more than 10,000 work items. Narrow an oversized s
 | Reports & scans | Distinct local reports and runtime scans; tracker records are findings, not reports |
 | Findings by severity / over time | Severity distribution and report/scan dates—not verified remediation progress |
 | Risk by specialist or tracker / Repository risk | Weighted open findings grouped by specialist, tracker, or workspace label |
+| Times found by scanner rule / Findings by times found | How many reports a finding is in, at most for each rule, and how many findings were found once, twice and so on. [Which finding is the same one](reports.md#times-found) |
 | Finding types | Groups secrets, SQL injection, XSS, and other types from recorded CWE, rule, or title; unknowns remain unclassified |
 | Specialist / tracker × severity | Finding counts; darker cells mean more findings |
 
@@ -129,8 +130,8 @@ the local operating-system profile; the hosted app uses that signed-in profile's
 
 | Choice | Available values |
 | --- | --- |
-| Metric | `findings`, `riskScore`, `uniqueFindings` (fingerprint deduplication), `evidenceCoverage`, `reports` |
-| Group by | `severity`, `agent`, `category`, `workspace`, `day`, `week`, `disposition`, `confidence`, `source`, `rule`, `findingType` |
+| Metric | `findings`, `riskScore`, `uniqueFindings` (fingerprint deduplication), `foundCount` (the most reports one finding is in), `foundAgain` (findings that are in more than one report), `evidenceCoverage`, `reports` |
+| Group by | `severity`, `agent`, `category`, `workspace`, `day`, `week`, `disposition`, `confidence`, `source`, `rule`, `findingType`, `foundCount` |
 | Chart | Stat tile, column, bar, line, donut, table, heatmap |
 | Size | Small (¼ row), medium (½), full width |
 
@@ -144,6 +145,8 @@ Heatmaps always show **finding counts**. Severity colors are fixed; other entity
 | What did triage decide? | findings | disposition | Donut |
 | How much weighted risk did each specialist report? | riskScore | agent | Bar |
 | What was reported each week? | findings | week | Line |
+| Which rule keeps coming back? | foundCount | rule | Bar |
+| How many findings are known already? | foundAgain | none | Stat tile |
 | Which workspace/severity combinations dominate? | findings | workspace | Heatmap; columns = severity |
 
 ## Export and API
@@ -214,7 +217,9 @@ ServiceNow field permissions can leave some dimensions unavailable. Detailed tra
 requires read access and can fail if its scope, permissions, or pagination limits prevent a
 complete import. A failed refresh leaves the last completed summary or detail snapshot intact.
 `uniqueFindings` deduplicates
-fingerprints, not verified vulnerabilities. Report volume, scope, or model changes can move charts
+fingerprints, not verified vulnerabilities. `foundCount` counts all live reports, whatever time
+range or filter is chosen; tracker records, AVIT reviews and runtime scans have no found count,
+and an organization's findings have none until its library has migration 0007. Report volume, scope, or model changes can move charts
 without code changes. Calculations run in the Workbench backend for the current profile; reviews
 may send source to your selected model provider.
 

@@ -195,13 +195,19 @@ describe('Feature: migrations', () => {
       assert.doesNotMatch(migration.sql, /\bDROP\b|\bRENAME\b|ALTER\s+COLUMN|\bTRUNCATE\b/i);
     }
     const sql = MIGRATIONS.map(migration => migration.sql).join('\n');
-    for (const table of ['library_reports', 'library_artifacts', 'library_findings'])
+    for (const table of [
+      'library_reports',
+      'library_artifacts',
+      'library_findings',
+      'library_known_findings',
+    ])
       assert.match(
         sql,
         new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\(\\s*scope text NOT NULL,`),
       );
     assert.match(sql, /PRIMARY KEY \(scope, id\)/);
     assert.match(sql, /PRIMARY KEY \(scope, report_id, format\)/);
+    assert.match(sql, /found_count integer NOT NULL CHECK \(found_count >= 0\)/);
     assert.match(sql, /CREATE TABLE IF NOT EXISTS documents \(\s*name text NOT NULL,/);
   });
 });

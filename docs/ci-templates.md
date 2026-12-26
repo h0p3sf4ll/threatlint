@@ -348,6 +348,8 @@ For example, a **HIGH / PLAUSIBLE** finding at a `high` threshold warns in `warn
 mode and fails in `fail` mode. A **HIGH / THEORETICAL** finding stays in the report
 but does not hit this gate. A finding whose severity or confidence the gate cannot read
 hits the gate too ("severity unreadable"), unless the field it can read is below the threshold.
+A finding that `appsec-findings-reviewer` judged **FALSE POSITIVE**, with the safe behavior it
+verified, stays in the report and does not hit the gate, become a SARIF result or open an issue.
 A report that is empty or not UTF-8 text counts as no readable report, like a missing one. A report with text but no finding headings (`### [CR-001] — Title`; any capital-letter ID prefix, such as threat-delta's `DELTA-001`) passes;
 inspect report completeness before making the check required.
 Red-team and attack-tree reports have no gateable finding headings, so `fail-on` has no effect for

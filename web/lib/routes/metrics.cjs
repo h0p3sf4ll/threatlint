@@ -56,6 +56,7 @@ const CSV_COLUMNS = [
   'confidence',
   'disposition',
   'hasEvidence',
+  'foundCount',
 ];
 const TRACKER_SYNC_TIMEOUT_MS = 180_000;
 

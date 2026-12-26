@@ -2063,6 +2063,44 @@ DELTA_REPORT = (
 )
 
 
+REVIEWED = (
+    "#### [{id}] — Reviewed finding\n\n**Disposition**: {verdict}\n**Severity**: HIGH\n"
+    "**Confidence**: CONFIRMED\n{proof}"
+)
+PROOF = "\n- **Verified Safe Behavior**: the value is a constant.\n"
+
+
+@pytest.mark.parametrize(
+    "finding_id,verdict,proof,counts",
+    [
+        ("FR-001", "FALSE POSITIVE", PROOF, False),
+        ("FR-001", "TRUE POSITIVE", PROOF, True),
+        ("FR-001", "FALSE POSITIVE", "", True),
+        ("FR-001", "TRUE POSITIVE | FALSE POSITIVE", PROOF, True),
+        ("FR-001", "FALSE POSITIVE", PROOF + "**Disposition**: TRUE POSITIVE\n", True),
+        ("CR-001", "FALSE POSITIVE", PROOF, True),
+    ],
+    ids=["proven", "true", "no-proof", "both", "second-verdict", "another-agent"],
+)
+def test_given_a_reviewed_finding_when_it_is_gated_or_published_then_only_a_proven_fp_is_left_out(
+    tmp_path, monkeypatch, capsys, finding_id, verdict, proof, counts
+):
+    text = REVIEWED.format(id=finding_id, verdict=verdict, proof=proof)
+    report = tmp_path / "issues.md"
+    report.write_text(text, encoding="utf-8")
+    sarif = _load("to_sarif", MIRRORED / "to_sarif.py")
+    issues = _load("create_issues", MIRRORED / "create_issues.py")
+    gate = _load("gate_report", MIRRORED / "gate_report.py")
+
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == (1 if counts else 0)
+    assert ("1 finding(s) reviewed as false positives" in out) != counts
+    expected = [finding_id] if counts else []
+    assert [item["id"] for item in sarif.extract_findings(text)] == expected
+    assert [item["id"] for item in issues.extract_findings(str(report))] == expected
+
+
 def test_given_a_delta_finding_when_converted_to_sarif_then_it_is_a_result():
     module = _load("to_sarif", MIRRORED / "to_sarif.py")
     gate = _load("gate_report", MIRRORED / "gate_report.py")

@@ -1,6 +1,6 @@
-# Organizations in Supabase: the database contract (migrations 0004 to 0006)
+# Organizations in Supabase: the database contract (migrations 0004 to 0007)
 
-This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together. Section 11 is the same for `0005_threatlint_organization_data.sql` (connections and settings), which `web/tests/shared-library-org-data-rls.test.cjs` checks, and section 12 for `0006_threatlint_organization_decisions.sql` (triage decisions).
+This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together. Section 11 is the same for `0005_threatlint_organization_data.sql` (connections and settings), which `web/tests/shared-library-org-data-rls.test.cjs` checks, section 12 for `0006_threatlint_organization_decisions.sql` (triage decisions), and section 13 for `0007_threatlint_found_counts.sql` (found counts).
 
 It comes after `0001_threatlint_shared_library.sql` (the shared library it replaces) and `0002_threatlint_gateway_directory.sql` (the web gateway's invitation directory, which it leaves as it is).
 
@@ -103,7 +103,7 @@ Every table here has the no-delete triggers (§1). Foreign keys never cascade.
 
 - **`organization_changes(org_id, change_group, number)`**, pk `(org_id, change_group)`: a number for each group of an organization's data: `library`, `members`, `decisions`, `trackers`, `settings`, `team` and `work`. Every function that changes such data adds one (`record_change`) as the last step of its transaction, so a number that grew says that change is committed. An event's id would not do: it is given when the event is written, so a client could miss a change that commits late. No row reads as 0. 0004 writes `library` (a publish that changes the current version, and a delete) and `members` (every change of the list of members and invitations: an addition, invitation, binding, acceptance, decline, role, removal, leaving, revocation or drop; one operation may add more than one). `members` is written with the event of the change (`log_event`), under the organization's row lock that each such operation holds. It does not count a new GitHub username or name of a member, nor an invitation that expires: the next read of the list shows those. 0005 writes `settings` (§11). The other groups are written by nothing yet.
 - **`upload_totals(owner_id, org_id, objects, bytes)`**, pk `(owner_id, org_id)`, and **`upload_hours(hour, shard, bytes)`**, pk `(hour, shard)`: what the bucket holds by uploader and organization, and the bytes it took in each hour of the last two days, for the caps of §9. Three triggers on `storage.objects` (`threatlint_uploads_added`, `_changed`, `_removed`) keep them in the transaction that changes the objects, whoever changes them; they never refuse anything. `threatlint_private.recount_uploads()` counts the bucket again and corrects them: the migration runs it, and the project owner does after changing `storage.objects` with triggers off (a restore with `session_replication_role = replica`; a trigger on Supabase's table cannot be `ENABLE ALWAYS`).
-- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`, and `'0005'` once that is applied; 0004 then refuses to run. `'0006'` follows with section 12.
+- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`, and `'0005'` once that is applied; 0004 then refuses to run. `'0006'` follows with section 12, and `'0007'` with section 13.
 - **`archive_0001_members`, `archive_0001_reports`, `archive_0001_findings`**: 0001's library tables, moved here unchanged on the first application (§10). Nothing reads them; they keep 0001's rows.
 
 ## 5. Library tables (`public`)
@@ -155,13 +155,13 @@ Every RPC raises `not_signed_in` when `caller_github_id()` is NULL. Arguments ar
 - `threatlint_my_versions(p_org text)`: the caller's own reports there, `{ "<report id>": "<version>" | "deleted" }`
 - `threatlint_id_taken(p_org text, p_id text)`
 - `threatlint_list_reports(p_org text, p jsonb default '{}')`: `p` is 0003's (`q`, `source`, `agent`, `agents`, `mine`, `limit`, `offset`): `agents`, when an array, lists every stored id of one agent (its current id and its retired ids) and replaces `agent`
-- `threatlint_list_findings(p_org text, p jsonb default '{}')`
+- `threatlint_list_findings(p_org text, p jsonb default '{}')`; with 0007 each item also has `found_count` (§13)
 - `threatlint_facets(p_org text)`
 - `threatlint_get_report(p_org text, p_id text)`
 - `threatlint_stale_objects(p_org text, p_limit integer default 1000)`: needs no membership. It lists only the caller's own objects (`owner_id = auth.uid()`) under `<p_org>/` that are not published files and were last written more than an hour ago, as the storage policies let an uploader see and delete them (§9): an uploader removed from the organization, or whose organization was deleted, finds their stranded files there. It never lists anyone else's object, and answers `[]` for an organization where the caller has none.
 - `threatlint_organization_state(p_org text)`: `{ role, suspended, name, minimumClient, changes: { library, members, decisions, trackers, settings, team, work } }`. What a client asks every minute, and before it sends work it kept. `changes` holds the numbers of `organization_changes` (§4); a client reads again only the groups whose number changed
 - `threatlint_metric_reports(p_org text, p_after text default null)`: `{ change, reports: [{ id, version, agent_id, label, source_kind, workspace, created_at }], next }`, the live reports by `id` (byte order), 5,000 a page. `next` is the `p_after` of the next page, null on the last. `change` is the `library` number: a client that reads several pages starts again when it differs between them
-- `threatlint_metric_facts(p_org text, p_reports jsonb)`: `p_reports` is `[{ id, version }]`, 1 to 5,000 of them (else `invalid`). `{ reports: [{ id, version, findings: [{ finding_id, title, severity, confidence, disposition, rule, cwe, fingerprint, has_evidence }] }], left: [id] }`: whole reports in the order asked for, until the next one would take the answer past 5,000 findings; `left` names that one and the rest, to ask for again. A version that is no longer the current one of a live report is in neither list. It answers no finding's text and no evidence
+- `threatlint_metric_facts(p_org text, p_reports jsonb)`: `p_reports` is `[{ id, version }]`, 1 to 5,000 of them (else `invalid`). `{ reports: [{ id, version, findings: [{ finding_id, title, severity, confidence, disposition, rule, cwe, fingerprint, has_evidence }] }], left: [id] }`, and with 0007 `finding_key` in each finding (§13): whole reports in the order asked for, until the next one would take the answer past 5,000 findings; `left` names that one and the rest, to ask for again. A version that is no longer the current one of a live report is in neither list. It answers no finding's text and no evidence
 
 The last three write no event.
 
@@ -369,3 +369,16 @@ Besides the usual refusals: a viewer is `forbidden`; `suspended`; `limit` past a
 It refuses to run without 0005 and records `'0006'`. It can be applied again, and so can 0005 after it: 0005 changes and asserts nothing of 0006. Its closing block asserts for what it creates what that of 0005 does. A project without it answers no decisions, and the apps then say that the library has to be updated.
 
 The suite is `web/tests/shared-library-org-decisions-rls.test.cjs`.
+
+## 13. Found counts (migration 0007)
+
+`0007_threatlint_found_counts.sql` counts in how many live reports of an organization a finding is. It only counts: no finding is hidden, joined with another or decided by it.
+
+**Which finding is the same one** is decided by `known_finding`, alike in `web/lib/data/library-model.cjs` (`knownFindingsOf`): the report's workspace, the finding's rule (its title without a rule) and its file without the line, so a finding whose line moved is known again. An address (`https://…`) is kept whole. A second match of a rule in one file is a finding of its own. Its `finding_key` is the SHA-256 of these.
+
+- **`finding_keys(org_id, report_id, version, position, finding_key)`**: the key of each finding of each published version (→ `threatlint_findings`), written by a trigger when the findings are. No row changes (`append_only`).
+- **`found_findings(org_id, finding_key, found_count)`**, pk `(org_id, finding_key)`: a count kept in a column, unlike the counts §1 describes, because the owner asked for one. Only a deferred trigger on `threatlint_reports` changes it, in the transaction that publishes or deletes the report: one more for a finding that the report did not have, one less for one it no longer has or when it is deleted. Publishing a version again changes nothing. The organization's change number, which every publish and delete takes, puts them one after the other. A row stays at 0.
+
+`threatlint_list_findings` answers `found_count`, and `threatlint_metric_facts` answers `finding_key`; both also as `threatlint_gw_*`. There is no new function to call. A client without a count, in a project without 0007, says **Not counted**.
+
+It refuses to run without 0006 and records `'0007'`. It can be applied again, and so can 0005 and 0006 after it: it then counts everything again. Reports from before it are counted when it is applied. The suite is `web/tests/shared-library-org-found-counts-rls.test.cjs`, with the scenario about found counts in `web/tests/helpers/organizations-conformance.cjs`.
