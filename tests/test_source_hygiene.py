@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from helpers.tracked_files import tracked_files
+
 ROOT = Path(__file__).resolve().parents[1]
 # Anything but printable ASCII and the three layout controls is looked at one character at a time.
 CANDIDATE = re.compile(r"[^\t\n\r\x20-\x7e]")
@@ -75,21 +77,6 @@ def _unseen_in(text: str) -> list[tuple[int, str, str]]:
     return found
 
 
-def _tracked_files(root: Path = ROOT, run=subprocess.run) -> list[str]:
-    """The tracked file names. Skips only outside a git checkout (a source distribution); in a
-    checkout, a git that fails or cannot start fails the test with its message."""
-    if not (root / ".git").exists():
-        pytest.skip("the tracked files can only be listed in a git checkout")
-    try:
-        listing = run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
-    except subprocess.CalledProcessError as exc:
-        message = (exc.stderr or b"").decode("utf-8", "replace").strip()
-        pytest.fail(f"git ls-files failed in a git checkout: {message or exc}")
-    except OSError as exc:
-        pytest.fail(f"git ls-files could not start in a git checkout: {exc}")
-    return [name.decode("utf-8", "surrogateescape") for name in listing.split(b"\0") if name]
-
-
 # Tracked text files that are deliberately not UTF-8, and so are not checked, with the reason.
 NOT_UTF8 = {
     "tests/fixtures/py-agent-runners-reports/one-pager-content.golden": (
@@ -120,7 +107,7 @@ def _read_text(data: bytes, always_text: bool = False) -> str | None:
 
 def test_given_the_tracked_files_when_read_then_none_holds_a_character_a_reviewer_cannot_see():
     found = []
-    for name in _tracked_files():
+    for name in tracked_files():
         if name in NOT_UTF8:
             continue
         try:
@@ -267,7 +254,7 @@ def test_given_a_nul_byte_only_after_the_first_8000_bytes_when_read_then_the_fil
 
 
 def test_given_the_files_exempt_from_utf8_when_read_then_each_is_tracked_and_not_utf8():
-    tracked = set(_tracked_files())
+    tracked = set(tracked_files())
     for name in NOT_UTF8:
         assert name in tracked
         with pytest.raises(ValueError, match=NOT_UTF8_PROBLEM):
@@ -282,7 +269,7 @@ def test_given_a_folder_without_git_metadata_when_files_are_listed_then_the_chec
     tmp_path,
 ):
     with pytest.raises(pytest.skip.Exception):
-        _tracked_files(tmp_path, run=_git_must_not_run)
+        tracked_files(tmp_path, run=_git_must_not_run)
 
 
 def test_given_a_checkout_where_git_ls_files_fails_when_files_are_listed_then_it_fails_with_gits_message(
@@ -296,7 +283,7 @@ def test_given_a_checkout_where_git_ls_files_fails_when_files_are_listed_then_it
         )
 
     with pytest.raises(pytest.fail.Exception) as caught:
-        _tracked_files(tmp_path, run=failing)
+        tracked_files(tmp_path, run=failing)
     assert "fatal: synthetic index file is corrupt" in str(caught.value)
 
 
@@ -309,7 +296,7 @@ def test_given_a_checkout_where_git_cannot_start_when_files_are_listed_then_it_f
         raise FileNotFoundError("synthetic: git is not installed")
 
     with pytest.raises(pytest.fail.Exception) as caught:
-        _tracked_files(tmp_path, run=missing)
+        tracked_files(tmp_path, run=missing)
     assert "synthetic: git is not installed" in str(caught.value)
 
 
@@ -321,5 +308,5 @@ def test_given_a_checkout_when_files_are_listed_then_each_tracked_name_is_return
         seen.append((command, kwargs["cwd"]))
         return subprocess.CompletedProcess(command, 0, stdout=b"a.py\0docs/b.md\0", stderr=b"")
 
-    assert _tracked_files(tmp_path, run=listing) == ["a.py", "docs/b.md"]
+    assert tracked_files(tmp_path, run=listing) == ["a.py", "docs/b.md"]
     assert seen == [(["git", "ls-files", "-z"], tmp_path)]

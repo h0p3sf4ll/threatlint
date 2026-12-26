@@ -19,6 +19,7 @@ import pytest
 from threatlint.security_scanner import engines, mobile
 from threatlint.security_scanner import snapshot as snapshot_module
 from threatlint.security_scanner.snapshot import ScannerCancelled, ScannerError
+from helpers.tracked_files import tracked_files
 
 ROOT = Path(__file__).resolve().parents[1]
 PID = 4242
@@ -476,6 +477,20 @@ def test_given_a_byte_budget_when_a_file_overflows_it_then_later_smaller_files_s
     assert sorted(files) == ["a.py", "c.py"]
     assert coverage["bytes"] == 9
     assert coverage["skipped"]["budget"] == 1
+
+
+def test_given_this_repository_when_its_tracked_files_are_added_up_then_a_scan_skips_none_for_budget():
+    # By name and size only: a checkout can hold other worktrees, which CI does not scan.
+    sizes = [
+        size
+        for name in tracked_files(ROOT)
+        if snapshot_module.supported(ROOT / name)
+        and snapshot_module.SKIP_DIRS.isdisjoint(name.split("/")[:-1])
+        and (size := (ROOT / name).stat().st_size) <= snapshot_module.MAX_FILE_BYTES
+    ]
+    advice = "raise the limit in security_scanner/snapshot.py after checking its memory and time"
+    assert 0 < len(sizes) <= snapshot_module.MAX_FILES, advice
+    assert sum(sizes) <= snapshot_module.MAX_BYTES, advice
 
 
 def test_given_the_pr_workflow_when_read_then_its_trusted_scanner_probe_names_a_real_file():

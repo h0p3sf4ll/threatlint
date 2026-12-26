@@ -91,7 +91,7 @@ The engine card records the provider, the model and a `promptDigest`, so you can
 
 ## What Threatlint checks
 
-- **The file exists in the scan.** Each reported file must be in the bounded snapshot the security scanner also uses (supported text files up to 1 MB, at most 10,000 files and 30 MB) and inside the paths you asked for. Anything else is rejected as `outsideScope`.
+- **The file exists in the scan.** Each reported file must be in the bounded snapshot the security scanner also uses (supported text files up to 1 MB, at most 10,000 files and 100 MB) and inside the paths you asked for. Anything else is rejected as `outsideScope`.
 - **The quoted code exists.** Each finding must quote code from its file. The finding moves to the quoted line nearest the line the model gave. A quote that is not in the file rejects the finding as `quoteNotFound`. Entries that are not findings are rejected as `invalid`.
 - **Secrets stay redacted.** Snippets and text pass through the guard's secret patterns, and secret findings show no snippet.
 - **Labels stay honest.** Every finding is `MODEL_REPORTED`, with `deterministic: false`. `modelConfidence` keeps the model's own `CONFIRMED`, `PLAUSIBLE` or `THEORETICAL` label.

@@ -53,7 +53,7 @@ Trivy adds vulnerability-database, infrastructure, and secret checks. Its card r
 
 MobSF (mobsfscan) adds Android and iOS checks, such as insecure storage, weak cryptography, WebView and logging issues. Its card lists the detected platforms and how many reviewed exceptions were applied. It always uses Threatlint's reviewed ruleset, never a `.mobsf` file from the scanned repository. See [Scan mobile apps with MobSF](mobsf.md).
 
-Overall coverage remains **partial**, even when the selected engines complete. Scans exclude git history, generated/binary content, excluded directories, unsupported files, and files over 1 MB. The snapshot is limited to 10,000 files and 30 MB; at most 2,000 findings are retained. Engines have a five-minute/20 MB output budget. The result records skipped content and reached limits. Rule sources are recorded, but an immutable registry rule revision is not pinned.
+Overall coverage remains **partial**, even when the selected engines complete. Scans exclude git history, generated/binary content, excluded directories, unsupported files, and files over 1 MB. The snapshot is limited to 10,000 files and 100 MB, and is held in memory during the scan. Files past either limit are not scanned: `coverage.skipped.budget` counts them, and `coverage.skipped.large` counts files over 1 MB. Folders are read in alphabetical order, so a repository over a limit loses its last ones; scan a subfolder with `--repo` to cover them. At most 2,000 findings are retained. Engines have a five-minute/20 MB output budget. The result records skipped content and reached limits. Rule sources are recorded, but an immutable registry rule revision is not pinned.
 
 Zero findings means no matches in the checks that ran. It is not a security certification.
 

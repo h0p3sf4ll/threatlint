@@ -27,8 +27,11 @@ MOBILE_EXTENSIONS = frozenset(
     }
 )
 
+# Files past either limit are counted in the coverage as skipped for "budget". The walk is alphabetical, so a
+# repository over a limit loses its last folders, and other files with every change. The text is held in
+# memory, and each engine has five minutes for it (engines._run).
 MAX_FILES = 10000
-MAX_BYTES = 30_000_000
+MAX_BYTES = 100_000_000
 
 
 class ScannerError(ValueError):
@@ -63,6 +66,17 @@ def content_digest(files: dict[str, bytes]) -> str:
     return digest.hexdigest()
 
 
+def supported(file: Path) -> bool:
+    """Whether the snapshot captures files of this name and type."""
+    return (
+        _scannable(file)
+        or file.suffix.lower() in MOBILE_EXTENSIONS
+        or file.suffix == ".lock"
+        or file.name.startswith("Dockerfile")
+        or file.name in {"Gemfile", "go.mod", "go.sum", "Pipfile", "Podfile"}
+    )
+
+
 def snapshot(repository: str) -> tuple[dict, dict[str, bytes], dict]:
     root = Path(repository).resolve()
     if not root.is_dir():
@@ -85,13 +99,7 @@ def snapshot(repository: str) -> tuple[dict, dict[str, bytes], dict]:
             if file.is_symlink():
                 skipped["symlink"] += 1
                 continue
-            if not (
-                _scannable(file)
-                or file.suffix.lower() in MOBILE_EXTENSIONS
-                or file.suffix == ".lock"
-                or name.startswith("Dockerfile")
-                or name in {"Gemfile", "go.mod", "go.sum", "Pipfile", "Podfile"}
-            ):
+            if not supported(file):
                 skipped["unsupported"] += 1
                 continue
             try:
