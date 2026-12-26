@@ -36,7 +36,9 @@ jobs:
   gate:
     name: Security gate
     # A copy of this repository has no code scanning to read.
-    if: github.repository == 'Threatlint/threatlint'
+    # The ID of Threatlint/threatlint. A new name or owner would skip this job, and GitHub counts a
+    # skipped check as passed.
+    if: github.repository_id == '1437248528'
     runs-on: ubuntu-latest
     # The script itself stops waiting for CodeQL after 45 minutes.
     timeout-minutes: 60

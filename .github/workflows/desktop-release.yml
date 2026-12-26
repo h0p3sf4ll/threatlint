@@ -30,7 +30,9 @@ jobs:
   # Nothing is built or published while a critical, high or medium security alert is open on this
   # commit, or while that is not known: a job that needs a failed job does not run.
   gate:
-    if: github.repository == 'Threatlint/threatlint' && github.ref == 'refs/heads/main'
+    # The ID of Threatlint/threatlint. A new name or owner would skip this job, and GitHub counts a
+    # skipped check as passed.
+    if: github.repository_id == '1437248528' && github.ref == 'refs/heads/main'
     # A called workflow cannot ask for more than its caller grants, even in a job that is skipped.
     # The write scopes are those of its fix jobs, which never run in a called gate.
     permissions:
@@ -45,7 +47,7 @@ jobs:
     needs: gate
     # Only main of this repository publishes: every self-updating install takes desktop-latest at its
     # next launch, and workflow_dispatch can be run from any branch.
-    if: github.repository == 'Threatlint/threatlint' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1437248528' && github.ref == 'refs/heads/main'
     strategy:
       # Report every platform's result; publish still needs all of them to succeed.
       fail-fast: false
@@ -143,7 +145,7 @@ jobs:
   publish:
     needs: build
     # The same check as build's, so publishing never depends on build being skipped.
-    if: github.repository == 'Threatlint/threatlint' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1437248528' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
