@@ -27,6 +27,15 @@ if os.name == "nt":
 
 FROM_DEV = "Only dev merges into main"
 GITHUB_ACTIONS = 15368  # The app that reports the checks: no other app or person can.
+# CodeQL's default setup analyzes protected branches, and does not count a branch that has rules only.
+PROTECTED = {
+    "required_status_checks": None,
+    "enforce_admins": True,
+    "required_pull_request_reviews": {"required_approving_review_count": 0},
+    "restrictions": None,
+    "allow_force_pushes": False,
+    "allow_deletions": False,
+}
 
 
 def gh(endpoint, method="GET", body=None):
@@ -91,6 +100,7 @@ def protect(repository, checks, api=gh):
     if "refs/heads/dev" not in branches:
         main = api(f"{root}/git/ref/heads/main")["object"]["sha"]
         api(f"{root}/git/refs", "POST", {"ref": "refs/heads/dev", "sha": main})
+    api(f"{root}/branches/dev/protection", "PUT", PROTECTED)
     api(root, "PATCH", {"delete_branch_on_merge": True})
     present = {item["name"]: item["id"] for item in api(f"{root}/rulesets")}
     for rules in (

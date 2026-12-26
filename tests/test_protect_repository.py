@@ -44,6 +44,9 @@ def test_given_a_new_repository_when_protected_then_main_takes_only_an_approved_
     created = api.changes["POST", f"{REPOSITORY}/git/refs", ""]
     assert created == {"ref": "refs/heads/dev", "sha": "a" * 40}
     assert api.changes["PATCH", REPOSITORY, ""] == {"delete_branch_on_merge": True}
+    # The older protection only adds to the rules: CodeQL looks for it.
+    protected = api.changes["PUT", f"{REPOSITORY}/branches/dev/protection", ""]
+    assert protected["enforce_admins"] and not protected["allow_force_pushes"]
     checks = {}
     for branch, approvals in (("main", 1), ("dev", 0)):
         rules = rules_of(api, "POST", f"{REPOSITORY}/rulesets", branch)
