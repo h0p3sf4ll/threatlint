@@ -103,14 +103,6 @@ def find_projects(
     return {"results": results, "skipped": skipped}
 
 
-def csv_field(value: str) -> str:
-    """CSV cell safe from spreadsheet formula execution."""
-    value = str(value)
-    if value[:1] in ("=", "+", "-", "@", "\t"):
-        value = "'" + value
-    return '"' + value.replace('"', '""') + '"' if any(c in value for c in ',"\n') else value
-
-
 # ── Powered loadouts ──────────────────────────────────────────────────────────
 
 

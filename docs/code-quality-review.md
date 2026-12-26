@@ -7,7 +7,9 @@ of code smells or replace an architecture, complexity or security review.
 The earlier review log contained 163 Pyflakes diagnostics. A fresh scan of the
 working branch before this cleanup contained **162**; other branch work was
 already in progress. With Pyflakes **4.1.0**, Python **3.13.2**, running
-`python -m pyflakes src/threatlint` after this cleanup reports **149** diagnostics.
+`python -m pyflakes src/threatlint` after this cleanup reported **149** diagnostics.
+Eight came from the deprecated `threatlint.scanners` alias, removed on 2026-12-26;
+the table below lists the other 141. Import from `threatlint.integrations` instead.
 The bounded cleanup therefore removes **13** diagnostics from its measured
 starting state. The residual lint command exits nonzero; it is not advertised as
 a clean repository-wide lint pass.
@@ -34,15 +36,14 @@ facades remain in place. The concurrently owned `cli.py`, `inspection_batch.py`,
 | Historical facade imports | 85 | Retain imports exposed through ServiceNow, GitHub App, DAST, AVIT, runtime, SCTASK, CLI, integrations and PR-chat module surfaces. Some are directly exercised by callers/tests; others are conservatively retained for compatibility with external consumers. |
 | Guard package public exports | 27 | `guard/__init__.py` exposes the split package's models, scanners, CLI and output functions. Imports already express same-name reexports; deleting them would change its public API. |
 | Prompt facade exports | 28 | `_appsec_prompts.py` provides named prompt constants from specialist modules. Consumers import these constants from the facade. |
-| Deprecated wildcard adapter facades | 8 | Four `scanners/*` compatibility modules each produce an unused-star and an analysis-limit diagnostic. Their forwarding behavior remains available to legacy consumers. |
 | Explicit compatibility/parity import | 1 | `semgrep_platform.py` deliberately retains `base64` with its existing documented parity comment. |
-| **Total** | **149** | **Retained and explained; not silently suppressed.** |
+| **Total** | **141** | **Retained and explained; not silently suppressed.** |
 
 For example, tests use `servicenow.shutil` to inject tool discovery, and
 `tests/test_integrations.py` calls the historical `base.report_line` surface.
 Those imports appear unused when a linter examines only their defining module.
-This review therefore avoids blanket import deletion, broad alias churn and
-wildcard-facade redesign. A future deprecation change can replace those surfaces
+This review therefore avoids blanket import deletion and broad alias churn.
+A future deprecation change can replace those surfaces
 only with explicit consumer migration and compatibility tests.
 
 ## Validation

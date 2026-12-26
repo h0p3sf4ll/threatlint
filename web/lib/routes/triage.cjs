@@ -59,10 +59,6 @@ function avitFor(finding) {
   throw new HttpError(`${finding.id} does not reference an AVIT number`);
 }
 
-function closingNote() {
-  return servicenow.CLOSING_COMMENT;
-}
-
 /** `manualWrites` (manual-writes.cjs) is the Workbench's; without it the routes get a lane and claims of their own. */
 function registerTriageRoutes(
   app,
@@ -499,4 +495,4 @@ function registerTriageRoutes(
   );
 }
 
-module.exports = { registerTriageRoutes, avitFor, closingNote };
+module.exports = { registerTriageRoutes, avitFor };

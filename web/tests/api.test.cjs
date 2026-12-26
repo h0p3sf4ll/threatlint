@@ -6,7 +6,6 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const os = require('node:os');
-const path = require('node:path');
 
 const { server } = require('../server.js');
 const { AGENTS, publicAgent } = require('../lib/agents.cjs');

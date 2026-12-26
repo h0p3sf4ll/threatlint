@@ -8,19 +8,6 @@
 
 const markup = require('./markup.cjs');
 
-const SECTIONS = Object.freeze([
-  'assets',
-  'requests',
-  'socket',
-  'dom',
-  'text',
-  'styles',
-  'screenshot',
-  'pageErrors',
-  'revealed dom',
-  'revealed text',
-]);
-
 /** '+/x.js' allows head to add /x.js; '-/x.js' allows head to drop it. */
 function parseAllowAssets(entries = []) {
   const added = new Set();
@@ -469,7 +456,6 @@ function loneScreenshot(result, difference) {
 }
 
 module.exports = {
-  SECTIONS,
   loneScreenshot,
   setAsideRasterNoise,
   parseAllowAssets,

@@ -33,7 +33,7 @@ function loadMcpSdk() {
 function createMcpServer(dependencies) {
   const { McpServer, z } = loadMcpSdk();
   const { findingInWorkspace } = require('./finding-intelligence-scope.cjs');
-  const { store, intelligence, reports, workspaces, reviews, sources } = dependencies;
+  const { store, intelligence, reports, workspaces, sources } = dependencies;
   const activity = dependencies.mcpActivity || { active: 0 };
   // A server without a client's memory of its own (stdio) has one client.
   const seen =

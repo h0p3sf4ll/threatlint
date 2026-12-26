@@ -158,7 +158,6 @@ def required_workflows(mode):
 
 MAX_DIFF_CHARS = 80_000
 MAX_FILE_BYTES = 6_000
-MAX_CONTEXT_FILES = 6
 MAX_TOTAL_PARTS = 15
 # Local models often have smaller context windows; use a tighter cap by default.
 MAX_DIFF_CHARS_LOCAL = 40_000

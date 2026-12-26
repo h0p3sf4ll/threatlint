@@ -62,8 +62,6 @@ _SETUP_KEYS = {
 }
 _PY_PACKAGES = {"brotli": PYPI_BROTLI, "brotlicffi": PYPI_BROTLICFFI}
 
-RUNTIME_KEYS = frozenset(_DOCKER_IMAGES.values()) | {PYPI_BROTLI, PYPI_BROTLICFFI}
-
 
 def is_runtime_file(path: str) -> bool:
     name = basename(path)

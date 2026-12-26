@@ -183,9 +183,6 @@ function buildComposite(findings, input) {
     )
   )
     throw new Error('A chain cannot cross repository, branch, or revision boundaries');
-  const available = [
-    ...new Map(selected.flatMap(item => item.evidence).map(item => [item.id, item])).values(),
-  ];
   if (!Array.isArray(input.links) || !input.links.length || input.links.length > 100)
     throw new Error('Record prerequisite-to-effect evidence links');
   const ids = new Set(contributors.map(item => item.findingId));

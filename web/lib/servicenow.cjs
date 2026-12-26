@@ -40,8 +40,6 @@ const SEMGREP_INSTALL =
 // Work notes, exactly as src/threatlint/avit_resolve.py writes them.
 const CLOSING_COMMENT = 'Closed by Threatlint as a false positive, see attached report.';
 const TRUE_POSITIVE_COMMENT = 'True positive, see attached report.';
-const AMBIGUOUS_COMMENT =
-  'Ambiguous, see attached report. Left open pending the evidence the report names.';
 const UNREADABLE = 'AVIT not readable by the integration account';
 
 /** What every forwarder throws (status 500) when the module behind it cannot be loaded. */
@@ -96,6 +94,5 @@ module.exports = {
   METRICS_CREATION_LAG_MS,
   CLOSING_COMMENT,
   TRUE_POSITIVE_COMMENT,
-  AMBIGUOUS_COMMENT,
   UNREADABLE,
 };

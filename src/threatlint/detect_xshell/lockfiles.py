@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from posixpath import basename, dirname
+from posixpath import basename
 
 LOCKFILE_NAMES = (
     "package-lock.json",
@@ -166,7 +166,6 @@ def parse_bun_lock(text: str, file: str, watched: frozenset[str]) -> list[Resolv
 # and nothing is resolved from remote repositories.
 
 SPRING_BOOT_KEY = "org.springframework.boot:spring-boot"
-_COORD = re.compile(r"^[\w.-]+:[\w.-]+$")
 
 
 def _java_key(group: str, artifact: str) -> str:
@@ -364,7 +363,3 @@ def parse_manifest(path: str, text: str, watched: frozenset[str]) -> tuple[list[
                 line, _ = _line_of(text, json.dumps(name), cursor)
                 found.append(Declared(name, spec, path, line, field))
     return found, data
-
-
-def project_dir(path: str) -> str:
-    return dirname(path)
