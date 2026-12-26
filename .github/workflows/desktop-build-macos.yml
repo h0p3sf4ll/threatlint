@@ -1,0 +1,26 @@
+name: Desktop app build on macOS
+# The Mac part of desktop-build.yml for pull requests, in a run of its own: when GitHub finds no free
+# Mac it cancels the job, and cancelled-checks.yml then removes this run and leaves the results for
+# Windows and Linux. On main desktop-build.yml builds the Mac app itself, and desktop-release.yml
+# publishes nothing without it.
+on:
+  pull_request:
+    paths:
+      - 'web/**'
+      - 'src/threatlint/**'
+      - 'pyproject.toml'
+      - '.github/workflows/desktop-build.yml'
+      - '.github/workflows/desktop-build-macos.yml'
+permissions:
+  contents: read
+# A newer push to the pull request replaces its run. The called build has a group of its own, and would
+# wait for this run without end if it were the same one.
+concurrency:
+  group: desktop-build-macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: macOS
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      systems: '["macos-latest"]'

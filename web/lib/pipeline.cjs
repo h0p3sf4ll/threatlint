@@ -20,6 +20,11 @@ const tickets = require('./ticket-ingestion.cjs');
 const scanners = require('./scanners.cjs');
 const { configuredKey, copilotProtocol } = require('./model-catalog.cjs');
 const { HTTP_PROTOCOLS, modelProvider, modelRule } = require('./model-providers.cjs');
+const {
+  usesOrganizationModel,
+  requireOrganization,
+  NO_ORGANIZATION_MODEL,
+} = require('./organization-model.cjs');
 const { resolveModelRoute, NO_ADDRESS } = require('./model-route.cjs');
 const { defaultModel } = require('./model-policy.cjs');
 const { normalizeEffort } = require('./effort.cjs');
@@ -124,6 +129,42 @@ function providerRequest(message, purpose = 'review') {
   });
 }
 
+/** What stands for the organization's model until its run starts. No adapter runs it: runModel refuses it. */
+const ORGANIZATION_PENDING = Object.freeze({ provider: 'organization', key: null, model: '' });
+
+/**
+ * providerRequest() for a check that cannot wait. The organization's model is only known, and its key only
+ * asked for, when the run starts: runSettings() answers it then.
+ */
+const plannedSettings = (message, purpose) =>
+  usesOrganizationModel(message) ? ORGANIZATION_PENDING : providerRequest(message, purpose);
+
+/** What runModel takes for plannedSettings()'s answer; work is what the results are for (work-scope.cjs). */
+const runSettings = async (
+  planned,
+  { organizationModel = NO_ORGANIZATION_MODEL, purpose, work },
+) => (planned === ORGANIZATION_PENDING ? organizationModel.settings({ purpose, work }) : planned);
+
+/** The request of one participant of an independent review: only the first may be the organization's. */
+function participantSettings(message, index) {
+  if (index > 0 && usesOrganizationModel(message))
+    throw new HttpError('The organization model can only be the main model of a review');
+  return plannedSettings(message, 'review');
+}
+
+/** ensemble with the settings its participants run with. */
+async function runEnsemble(ensemble, options) {
+  const participants = await Promise.all(
+    ensemble.participants.map(async participant => {
+      const settings = await runSettings(participant.settings, options);
+      return { ...participant, settings, provider: settings.provider, model: settings.model };
+    }),
+  );
+  if (new Set(participants.map(({ provider }) => provider)).size !== participants.length)
+    throw new HttpError('Independent review requires distinct provider selections');
+  return { ...ensemble, participants };
+}
+
 /** One model run with read-only repository tools. `override` replaces the provider in tests and recordings. */
 function runModel({
   settings,
@@ -208,52 +249,58 @@ function runModel({
       return runner(args);
     },
     { signal },
-  ).catch(error => {
-    // A rejected run keeps its error object, name, status and code, and always rejects with that same error: no
-    // error raised while cleaning replaces it. Only text changes. util.inspect and most loggers print an error's
-    // cause chain and an AggregateError's errors, where an SDK keeps the provider's response.
-    // Cleaned: the message and stack of the rejection and of every error reachable from it through cause and
-    // errors, down to MAX_CAUSE_DEPTH levels below it, and each of those whose cause is a string, that string.
-    // Each is defined rather than assigned, since some errors (DOMException) inherit a getter-only message; the
-    // stack was captured when the error was built, so it still holds the original message. A seen-set visits
-    // each object once, so a cause chain that loops ends.
-    // Not cleaned, left as it is: any other property (a response body, headers, custom fields), a string entry of
-    // errors, an error deeper than MAX_CAUSE_DEPTH, a rejection that is not an object, a field that refuses the
-    // change (a frozen or non-configurable error, at any level) and whatever sits behind a getter that throws.
-    const clean = target => {
-      for (const field of ['message', 'stack', 'cause']) {
-        try {
-          const value = target[field];
-          if (typeof value !== 'string') continue;
-          const text = withoutCredentials(value);
-          if (text !== value)
-            Object.defineProperty(target, field, {
-              value: text,
-              writable: true,
-              configurable: true,
-            });
-        } catch {
-          // A getter that throws or a field that refuses the change is left as it is.
+  )
+    .then(output => {
+      settings.onOutcome?.(null);
+      return output;
+    })
+    .catch(error => {
+      settings.onOutcome?.(error);
+      // A rejected run keeps its error object, name, status and code, and always rejects with that same error: no
+      // error raised while cleaning replaces it. Only text changes. util.inspect and most loggers print an error's
+      // cause chain and an AggregateError's errors, where an SDK keeps the provider's response.
+      // Cleaned: the message and stack of the rejection and of every error reachable from it through cause and
+      // errors, down to MAX_CAUSE_DEPTH levels below it, and each of those whose cause is a string, that string.
+      // Each is defined rather than assigned, since some errors (DOMException) inherit a getter-only message; the
+      // stack was captured when the error was built, so it still holds the original message. A seen-set visits
+      // each object once, so a cause chain that loops ends.
+      // Not cleaned, left as it is: any other property (a response body, headers, custom fields), a string entry of
+      // errors, an error deeper than MAX_CAUSE_DEPTH, a rejection that is not an object, a field that refuses the
+      // change (a frozen or non-configurable error, at any level) and whatever sits behind a getter that throws.
+      const clean = target => {
+        for (const field of ['message', 'stack', 'cause']) {
+          try {
+            const value = target[field];
+            if (typeof value !== 'string') continue;
+            const text = withoutCredentials(value);
+            if (text !== value)
+              Object.defineProperty(target, field, {
+                value: text,
+                writable: true,
+                configurable: true,
+              });
+          } catch {
+            // A getter that throws or a field that refuses the change is left as it is.
+          }
         }
-      }
-    };
-    const seen = new Set();
-    const visit = (target, depth) => {
-      if (!target || typeof target !== 'object' || seen.has(target)) return;
-      seen.add(target);
-      clean(target);
-      if (depth >= MAX_CAUSE_DEPTH) return;
-      let nested;
-      try {
-        nested = [target.cause, ...(Array.isArray(target.errors) ? target.errors : [])];
-      } catch {
-        return; // A cause or errors getter that throws is left as it is.
-      }
-      for (const inner of nested) visit(inner, depth + 1);
-    };
-    visit(error, 0);
-    throw error;
-  });
+      };
+      const seen = new Set();
+      const visit = (target, depth) => {
+        if (!target || typeof target !== 'object' || seen.has(target)) return;
+        seen.add(target);
+        clean(target);
+        if (depth >= MAX_CAUSE_DEPTH) return;
+        let nested;
+        try {
+          nested = [target.cause, ...(Array.isArray(target.errors) ? target.errors : [])];
+        } catch {
+          return; // A cause or errors getter that throws is left as it is.
+        }
+        for (const inner of nested) visit(inner, depth + 1);
+      };
+      visit(error, 0);
+      throw error;
+    });
 }
 
 /** True when the request names ServiceNow AVITs (message.avits). */
@@ -374,7 +421,7 @@ const imageNote = provider => (index, image) =>
  * options.designInputs: the store from design-inputs.cjs (bundles uploaded before a run, referenced by id).
  * options.ownTrackers(): whether the issue trackers saved on this computer are used: not while an organization is
  * open, whose tickets are fetched with options.trackerConnections() instead (DefectDojo is a scanner's own settings
- * and stays).
+ * and stays). options.organizationModel (organization-model.cjs) answers a request with provider 'organization'.
  */
 function createPipeline({
   sessions,
@@ -386,6 +433,7 @@ function createPipeline({
   work = OWN_WORK,
   ownTrackers = () => true,
   trackerConnections,
+  organizationModel,
 }) {
   const active = new Map();
   const pending = new Set();
@@ -454,8 +502,12 @@ function createPipeline({
       throw new HttpError('Supporting design inputs are unavailable; upload them again');
     const design = message.designInputsId ? designInputs.get(message.designInputsId) : null;
     const plan = buildPlan(ids, message.execution);
-    const ensemble = ensembleRequest(message.ensemble, providerRequest);
-    const settings = ensemble ? null : providerRequest(message);
+    let participant = 0;
+    const ensemble = ensembleRequest(message.ensemble, request =>
+      participantSettings(request, participant++),
+    );
+    const settings = ensemble ? null : plannedSettings(message);
+    requireOrganization(ensemble?.participants[0] ?? message, organization);
     const scopes = prepareScopes(
       plan,
       session.repoPath,
@@ -642,10 +694,10 @@ function createPipeline({
       attachment: attached,
       avitRequest,
       ticketRequest,
-      settings,
+      settings: planned,
       design,
       plan,
-      ensemble,
+      ensemble: plannedEnsemble,
       scopes,
     } = validate(message, organization);
     active.set(session.id, controller);
@@ -663,6 +715,9 @@ function createPipeline({
       }
     };
     try {
+      const asked = { organizationModel, purpose: 'review', work: organization };
+      const settings = planned && (await runSettings(planned, asked));
+      const ensemble = plannedEnsemble && (await runEnsemble(plannedEnsemble, asked));
       const semgrep = await requireSemgrep(message.agentIds, controller.signal);
       checkAbort(controller.signal);
       if (avitRequest) {
@@ -813,6 +868,8 @@ module.exports = {
   createPipeline,
   runModel,
   providerRequest,
+  plannedSettings,
+  runSettings,
   validateAttachment,
   buildUserMessage,
   redact,

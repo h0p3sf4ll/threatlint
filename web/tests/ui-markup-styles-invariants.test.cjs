@@ -167,6 +167,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/poller-pager.js',
         '/platform-controls.js',
         '/organization-decisions.js',
+        '/model-settings.js',
         '/workbench-integration-settings.js',
         '/workbench-false-positives.js',
         '/workbench-reports.js',
@@ -183,6 +184,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/management-members.js',
         '/management-organization.js',
         '/management-github-access.js',
+        '/management-models.js',
         '/management-connections.js',
         '/management-integrations.js',
         '/management-tickets.js',
@@ -248,7 +250,8 @@ const CREDENTIAL_FIELDS = [
   ['ensemble second provider key', 'second', 'off', 'memory only; optional when configured'],
   ['ensemble third provider key', 'third', 'off', 'memory only'],
   ['scm-token', null, 'off', 'session memory only'],
-  ['api-key', null, 'off', 'session only'],
+  ['own-model-key-input', null, 'off', 'API key'],
+  ['api-key', null, 'off', 'this session only'],
   ['snow-client-secret', null, 'new-password', 'Leave it blank to keep the saved secret'],
   ['semgrep-token', null, 'new-password', 'Leave it blank to keep the saved token'],
   ['dojo-token', null, 'new-password', 'Leave it blank to keep the saved token'],
@@ -282,7 +285,7 @@ function credentialWording(input) {
 }
 
 describe('Feature: credential fields are masked and say how long they are kept', () => {
-  it('Scenario: Given index.html when password inputs are listed then they are exactly nine', () => {
+  it('Scenario: Given index.html when password inputs are listed then they are exactly ten', () => {
     const passwords = INDEX.elements.filter(element => attr(element, 'type') === 'password');
     const expected = CREDENTIAL_FIELDS.map(credentialElement);
     assert.equal(passwords.length, expected.length);
@@ -520,12 +523,10 @@ describe('Feature: static text that scripts read or overwrite keeps its shape', 
     return match[2];
   }
 
-  it('Scenario: Given #api-key-label and #onboarding-repo-description when their content is read then it starts with text, which app.js and web-profile.js overwrite through firstChild', () => {
+  it('Scenario: Given #onboarding-repo-description when its content is read then it starts with text, which web-profile.js overwrites through firstChild', () => {
     const html = readPublic('index.html');
-    for (const id of ['api-key-label', 'onboarding-repo-description']) {
-      assert.notEqual(contentAfter(html, id), '<', `${id} starts with text, not an element`);
-    }
-    assert.match(readPublic('app.js'), /\$\('api-key-label'\)\.firstChild\.textContent =/);
+    const id = 'onboarding-repo-description';
+    assert.notEqual(contentAfter(html, id), '<', `${id} starts with text, not an element`);
     assert.match(readPublic('web-profile.js'), /repoDescription\.firstChild\.textContent =/);
   });
 

@@ -181,7 +181,8 @@ async function openAiTurn({
       'The model provider rate-limited this request or the plan quota is used up (HTTP 429). Wait, or choose another model or provider.',
     );
   if (!response.ok)
-    throw new Error(
+    throw answered(
+      response.status,
       `Model request failed (HTTP ${response.status}). Check the model, credentials, and provider availability.`,
     );
   const decoder = new TextDecoder();
@@ -402,7 +403,10 @@ async function responsesTurn({
       'The model provider rate-limited this request or the plan quota is used up (HTTP 429). Wait, or choose another model or provider.',
     );
   if (!response.ok)
-    throw new Error(`Model request failed (HTTP ${response.status}). ${hints.request}`);
+    throw answered(
+      response.status,
+      `Model request failed (HTTP ${response.status}). ${hints.request}`,
+    );
   if (!response.body) throw new Error('The model returned no response stream');
   const decoder = new TextDecoder();
   let buffer = '',
@@ -587,6 +591,9 @@ function claudeParams({ model, systemPrompt, messages, effort, cache }) {
   };
 }
 
+/** An Error that keeps the HTTP status a provider answered, as upstreamStatus: its text is for a person. */
+const answered = (status, message) => Object.assign(new Error(message), { upstreamStatus: status });
+
 /** The error a failed Claude request surfaces. Provider error bodies may echo request headers or context. */
 function claudeFailure(error, signal) {
   if (signal?.aborted) return new Error('Cancelled');
@@ -595,7 +602,8 @@ function claudeFailure(error, signal) {
       'The model provider rate-limited this request or the plan quota is used up (HTTP 429). Wait, or choose another model or provider.',
     );
   const status = Number.isInteger(error?.status) ? ` (HTTP ${error.status})` : '';
-  return new Error(
+  return answered(
+    error?.status,
     `Model request failed${status}. Check the model, credentials, region, and provider availability.`,
   );
 }

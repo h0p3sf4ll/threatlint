@@ -74,9 +74,9 @@ const DATA_PROOF_ROWS = [
   '<p><span id="proof-row-class-chrome" class="button primary">Approve the fix</span></p>',
   // #detail-footer follows #detail-content, so as written this id would take the dialog's footer.
   '<p id="proof-row-id"><span id="detail-footer">A span that names the dialog footer.</span></p>',
-  // app.js looks up [name=provider]. DOMPurify's SANITIZE_DOM keeps this name (no document or form
+  // model-settings.js looks up [name=model-way]. DOMPurify's SANITIZE_DOM keeps this name (no document or form
   // property has it), so only SANITIZE_NAMED_PROPS stands between it and the page.
-  '<p><a id="proof-row-name" name="provider">A name the provider picker looks up.</a></p>',
+  '<p><a id="proof-row-name" name="model-way">A name the model setup looks up.</a></p>',
   // The same effects with no class: the hidden attribute, a popover nothing opens, an open dialog.
   '<p id="proof-row-attr-hidden" hidden>A sentence the hidden attribute removes.</p>',
   '<p><span id="proof-row-attr-popover" popover>A span no button can open.</span></p>',

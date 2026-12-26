@@ -58,7 +58,9 @@ jobs:
   postgres:
     name: PostgreSQL tests (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # More than its steps may take together, so a test that hangs fails its step. GitHub would cancel a job
+    # that ran out of time, and the check for all parts accepts a cancelled one.
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
@@ -92,6 +94,7 @@ jobs:
               tests/shared-library-org-decisions-rls.test.cjs
               tests/shared-library-org-found-counts-rls.test.cjs
               tests/shared-library-org-github-rls.test.cjs
+              tests/shared-library-org-model-rls.test.cjs
     services:
       postgres:
         image: postgres:17.6
@@ -106,14 +109,17 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        timeout-minutes: 3
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install the Workbench
+        timeout-minutes: 5
         run: npm --prefix web ci --ignore-scripts
       - name: PostgreSQL tests
         working-directory: web
@@ -124,8 +130,9 @@ jobs:
           node --require ./tests/helpers/no-network.cjs --require ./tests/helpers/no-child-process.cjs
           --test ${{ matrix.files }}
 
-  # One check for all parts, under the name the single job had. It always runs and fails unless every
-  # part passed: a job that is skipped would count as passed.
+  # One check for all parts, under the name the single job had. It always runs, because a job that is
+  # skipped would count as passed, and fails unless every part passed or was cancelled: a cancelled
+  # part does not fail a pull request (cancelled-checks.yml), and a failed one fails its own check too.
   postgres-result:
     name: PostgreSQL tests
     needs: postgres
@@ -134,10 +141,10 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Every part passed
+      - name: No part failed
         env:
           RESULT: ${{ needs.postgres.result }}
-        run: test "$RESULT" = success
+        run: test "$RESULT" = success || test "$RESULT" = cancelled
 
   smoke:
     name: Browser smoke tests

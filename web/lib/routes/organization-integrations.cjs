@@ -12,8 +12,15 @@
  *                                                    or null when they cannot be read
  *   GET    /api/management/connections/:id/history
  *   POST   /api/management/connections, .../connect  the form of a connection. It is saved without a
- *                                                    test: that needs its secret
- *   POST   /api/management/connections/settings      { name, value, from }
+ *                                                    test: that needs its secret. With
+ *                                                    useForOrganization and organizationModelFrom its
+ *                                                    model also becomes the organization's
+ *   POST   /api/management/connections/organization-model  { integration, from }: the connection whose
+ *                                                    model is the organization's, or null for none
+ *   POST   /api/management/connections/models        { id, provider, apiKey, family, ...address }: the
+ *                                                    models a key can use, asked of its service with
+ *                                                    the typed key, or the saved one of connection id.
+ *                                                    It changes nothing and is for an administrator
  *   POST   /api/management/connections/:id/default
  *   DELETE /api/management/connections/:id
  *   POST   /api/management/connections/:id/test      asks a tracker or source server with the saved secret
@@ -34,6 +41,7 @@ const express = require('express');
 const { HttpError } = require('../http.cjs');
 const { routeSteps } = require('../shared-library/route-step.cjs');
 const { activationInput, activationAuth } = require('../connection-activation.cjs');
+const { listModels } = require('../organization-data/model-services.cjs');
 const trackers = require('../issue-trackers.cjs');
 
 const refusal = (message, status, code) => Object.assign(new HttpError(message, status), { code });
@@ -103,8 +111,14 @@ function registerOrganizationIntegrationRoutes(
   routes.post('/connections', save);
   routes.post('/connections/connect', save);
   routes.post(
-    '/connections/settings',
-    change((org, { name, value, from }) => configuration.setSetting(org, { name, value, from })),
+    '/connections/organization-model',
+    change((org, { integration, from }) => configuration.chooseModel(org, { integration, from })),
+  );
+  routes.post(
+    '/connections/models',
+    step(async (form, req) =>
+      listModels(await configuration.modelConnection(namedBy(req), form), network),
+    ),
   );
   routes.post(
     '/connections/:id/default',

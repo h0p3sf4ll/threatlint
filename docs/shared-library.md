@@ -240,11 +240,11 @@ Administrators and analysts choose **Work on this report** in the report reader.
 
 Reports of the ServiceNow AVIT review are never shared, so there is nothing to work on.
 
-### Connections and settings of an organization
+### Connections of an organization {#connections-and-settings-of-an-organization}
 
-When the library has migration 0005, **Settings → Integrations** shows the connections and settings of the open organization. Every member sees the same.
+When the library has migration 0005, **Settings → Integrations** shows the connections of the open organization. Every member sees the same.
 
-- **Administrators** add, change and remove connections, choose the default of each provider, and change the settings. If somebody else changed a connection or a setting after you opened it, Threatlint saves nothing and says who changed it.
+- **Administrators** add, change and remove connections, choose the default of each provider, and choose the [organization model](#the-organization-model). If somebody else changed a connection or that choice after you opened it, Threatlint saves nothing and says who changed it.
 - **Analysts and viewers** see the same page, read-only: each connection's address and fields, who changed it and when, and its **History**.
 - **A token, password or key** is never shown to anyone. The page says who saved it and when. If the address or account it belongs to changes, it must be entered again.
 - **A tracker, source or model connection that somebody adds, or that goes to another address**, is announced to every other member the next time they open Threatlint, with the address and the name of the person who did it.
@@ -257,6 +257,26 @@ Threatlint uses the saved connections for source control, Jira, Azure Boards and
 - **When someone leaves or is made a viewer**, administrators see **Tokens to replace** on the same page, and under **Roles & access** right after the change: the tokens that person's computer received. Create a new one at the service and revoke the old one there, then save the new one here. An entry goes away when a new one is saved or the connection is removed, even if the old one still works at the service: removing a connection here does not revoke its token.
 
 **Company AWS sign-in**, under **On this computer**, is not part of the organization's configuration.
+
+### The organization model {#the-organization-model}
+
+An administrator can choose one model for the whole organization. Members then start reviews without a key of their own. The library needs [migration 0009](../deploy/supabase/README.md#the-organizations-model-migration-0009).
+
+**To choose it (administrators):**
+
+1. Open **Settings → Integrations** and go to **Model services**.
+2. Choose **Connect** on the service: Anthropic, OpenAI, Google Gemini, xAI Grok, Amazon Bedrock or Microsoft Foundry.
+3. Enter the API key, choose **Load models**, and pick a model. Every model the key can use is allowed. For Microsoft Foundry, and for Claude on Amazon Bedrock, type its name.
+4. Leave **Use as the organization model** ticked, and save.
+
+To choose another connection later, press **Use for the organization** on it. The line above the services names the current **Organization model**. If you remove or turn off its connection, or take away its model, the organization has no model until you choose another; Threatlint asks first.
+
+**What members see:** **Settings → General** shows the organization's model, whose key it runs with and where code is sent. Each person can [use their own model instead](model-providers.md#use-the-organization-model). Viewers see it too, but cannot start reviews.
+
+- **The computer of whoever starts a review receives the key**, as with every other connection: the library records it, and Threatlint does not show it or write it to disk. It is asked for again for each run. Limit and watch the key at its service, since all its use is paid there.
+- **Reviews, independent reviews (as the main model), chat, triage, scanner sets, imports and \*-Shell reviews** can run with it. Closing Semgrep findings as false positives works only with an Anthropic key without a gateway address.
+- **The CLI and Threatlint's MCP tools** do not use it; they keep their own provider.
+- **If the service refuses the key or the model**, the page says so, and nothing runs with another key.
 
 ### Switch organizations
 
@@ -313,8 +333,8 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 - The disposition filter of **Findings** uses what the reports say, not the shared decisions.
 - If the library does not have migration 0006, the pages say that it cannot keep shared decisions yet, and nothing can be decided while an organization is open.
 - **Metrics** of an organization does not count tracker findings or runtime scans yet, and dashboards of your own cannot be made there yet.
-- The settings of an organization are not in force yet, for example its allowed models: Threatlint shows them to every member and does not apply them.
-- Scanners and models still use the keys and sign-ins of this computer, also while an organization is open. Repositories do not: a review set reads them with the organization's connections only, and fails for a repository that none of them covers. The organization's saved connections for DefectDojo, SonarQube, Semgrep, ServiceNow and model providers are not used yet.
+- If the library does not have migration 0009, no organization model can be chosen, and each person uses a model of their own. The pages say so.
+- Scanners still use the keys and sign-ins of this computer, also while an organization is open, and so does a model of your own. Repositories do not: a review set reads them with the organization's connections only, and fails for a repository that none of them covers. The organization's saved connections for DefectDojo, SonarQube, Semgrep and ServiceNow are not used yet. A connection to a model service is used only as the organization model.
 - **History** is on the card of a connection, so the page does not show the history of one that was removed.
 - If the library does not have migration 0005, **Integrations** says so while an organization is open, and shows no connections.
 - **Findings** shows no tickets of an organization yet. **Issue management** and the ticket forms say so: neither the organization's trackers nor your own can be used there.

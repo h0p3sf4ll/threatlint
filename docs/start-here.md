@@ -176,12 +176,12 @@ An **API key** is a long secret string that lets Threatlint use your model accou
 
 **Connect it:**
 
-1. Open **Settings → Model provider**.
-2. Choose your provider.
-3. Paste the API key (or leave it empty for Claude Code and Codex).
-4. Choose **Load models**, pick a model, and choose **Save model settings**.
+1. Open **Settings → General**. If your organization has chosen a model, it is there with **In use**, and you are done.
+2. Otherwise choose **Set up my own**, then **My sign-in**, **My API key** or **On this computer**.
+3. Choose the service, and paste the API key if it asks for one.
+4. Choose **Load models** and pick a model (Codex needs no choice), then choose **Use** with the model's name.
 
-Saving does not send anything. Starting a review sends the relevant code and evidence to the provider you chose, so only use providers your organization allows. Details for each provider are in [Choose a model provider](model-providers.md).
+Setting it up does not send any code. Starting a review sends the relevant code and evidence to the service the card names, so only use providers your organization allows. Details for each provider are in [Choose a model provider](model-providers.md).
 
 **Try a review:** in **Review code**, choose **Add a specialist**, pick a reviewer, type a question such as "Is the password check in the login flow safe?", and choose **Run pipeline**. The result is saved in **Findings**.
 

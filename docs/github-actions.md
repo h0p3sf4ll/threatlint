@@ -101,6 +101,34 @@ current PR head. **Commit suggestion** changes the PR branch; the resulting
 `synchronize` event runs the scan again. Fork scans retain artifacts without an
 elevated comment-publishing step. See [Scanner coverage and remediation](security-scanner.md).
 
+### Cancelled checks of the Threatlint repository
+
+GitHub counts a cancelled check as a failed one, also when it cancelled the job itself because no
+machine was free, which happens most with Macs. A cancelled job does not fail a pull request here:
+[Cancelled checks](../.github/workflows/cancelled-checks.yml) looks at each run that ends cancelled
+or failed. When jobs were cancelled and none failed, it removes the run, with the results of its
+jobs that had passed, and puts a neutral check on the commit, such as **Tests (cancelled)**. To run
+the checks again, push, or close and reopen the pull request.
+
+These still count:
+
+- A run in which a job failed. Cancelling the repeat of a failed job does not hide the failure.
+- A job that ran out of time, because the change itself may make it hang.
+- **Security gate**, **Semgrep source scan** and **Only dev merges into main**, which `main` requires.
+  A cancelled one has found nothing out, so run it again.
+- Runs of `main`, and the [desktop release](../.github/workflows/desktop-release.yml), which
+  publishes nothing until the apps for macOS, Windows and Linux are built. Runs of `dev` are treated
+  like those of a pull request, because the pull request from `dev` into `main` shows them.
+
+On a pull request the Mac app is built by a
+[workflow of its own](../.github/workflows/desktop-build-macos.yml), so the results for Windows and
+Linux stay when no Mac was free. The macOS tests wait only a minute for one:
+[a second workflow](../.github/workflows/tests-macos-skip.yml) then removes them.
+
+A new workflow that runs for pull requests has to be added to the list in `cancelled-checks.yml`,
+which works only once it is on the default branch. `tests/test_ci_github_workflows_invariants.py`
+checks the list.
+
 ### The security gate of the Threatlint repository
 
 [Security gate](../.github/workflows/security-gate.yml) runs only in `Threatlint/threatlint`:

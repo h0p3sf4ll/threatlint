@@ -41,7 +41,8 @@
  * those modules. planBatch is used here and exported only for tests.
  */
 
-const { providerRequest } = require('./pipeline.cjs');
+const { plannedSettings, runSettings } = require('./pipeline.cjs');
+const { requireOrganization } = require('./organization-model.cjs');
 const servicenow = require('./servicenow.cjs');
 const { readServiceNow } = require('./threatlint-config.cjs');
 const { orgValue } = require('./org-config.cjs');
@@ -198,6 +199,7 @@ function createAvitBatch({
   claims = createClaims(),
   updateLane: writeback = createUpdateLane(),
   work = OWN_WORK,
+  organizationModel,
 }) {
   const cli = integrations.threatlintCli || runCli;
   const cleanup = require('./temp-cleanup.cjs').createTempCleanup({
@@ -246,7 +248,7 @@ function createAvitBatch({
       sctasks,
       issts,
       order,
-      settings: providerRequest(message),
+      settings: plannedSettings(message),
       execution: avitExecution(message.execution),
     };
   }
@@ -319,7 +321,8 @@ function createAvitBatch({
       else if (stamped.type === 'sctask_item')
         groupClaims.get(stamped.sctask)?.release(decided(stamped));
     };
-    const { sctasks, issts, order, settings, execution } = validate(message);
+    const { sctasks, issts, order, settings: planned, execution } = validate(message);
+    requireOrganization(message, organization);
     checkAbort(controller.signal);
     const { reviewOne } = loadReviewer();
     await retryCleanup();
@@ -339,6 +342,9 @@ function createAvitBatch({
         ),
         { code: 'setup_incomplete' },
       );
+    const settings = await runSettings(planned, {
+      ...{ organizationModel, purpose: 'review', work: organization },
+    });
     const profile = awsProfileArgs(message);
     // SCTASKs name their AVITs in the description; ISSTs identify theirs by repository and branch. Both expand to
     // AVITs, are reviewed the same way, and are finalized by their own CLI verb (sctask close vs isst summarize).

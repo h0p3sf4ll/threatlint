@@ -19,6 +19,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { providerRequest } = require('../pipeline.cjs');
+const { usesOrganizationModel, NO_ORGANIZATION_MODEL } = require('../organization-model.cjs');
+const { ANTHROPIC_API } = require('../model-catalog.cjs');
 const { HttpError } = require('../http.cjs');
 const servicenow = require('../servicenow.cjs');
 const { summaryRenderFailure } = require('../servicenow-client.cjs');
@@ -200,14 +202,46 @@ const FP_KEY_VARIABLES = Object.freeze(
   }),
 );
 
-async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integrations = {} }) {
-  const provider = body.provider || job.model?.provider;
+/**
+ * The model of the Semgrep bridge: { provider, settings }. A job that ran with the organization's model says so, and
+ * without another choice in body it is asked for again, for the organization of the job. Its key goes to the Python CLI,
+ * which sends an Anthropic key to Anthropic alone: a gateway address, and any other service, is refused.
+ */
+async function bridgeModel({ job, body, organizationModel, work }) {
+  if (usesOrganizationModel(body) || (!body.provider && job.model?.organization === true)) {
+    const refuse = () =>
+      fail(
+        'Semgrep false positives cannot be tuned with the organization model: that needs an Anthropic key without a gateway address. Choose your own Claude, Codex, or Copilot model for this.',
+        412,
+      );
+    if ((await organizationModel.chosen({ work })).provider !== 'claude') refuse();
+    const settings = await organizationModel.settings({ purpose: 'review', work });
+    if (settings.provider !== 'claude' || settings.baseUrl !== ANTHROPIC_API) refuse();
+    return { provider: settings.provider, settings };
+  }
+  // The organization's choice of a model says nothing about the person's own provider.
+  const kept = job.model?.organization === true ? null : job.model;
+  const provider = body.provider || kept?.provider;
   if (!['claude', 'claude-code', 'codex', 'copilot'].includes(provider))
     fail(
       'Semgrep false positives require a configured Claude, Codex, or Copilot provider for the shared Finding Review and rule-tuning workflow.',
       412,
     );
-  const settings = providerRequest({ ...job.model, ...body, provider });
+  return { provider, settings: providerRequest({ ...kept, ...body, provider }) };
+}
+
+async function reviewSemgrepAvit(
+  avit,
+  {
+    job = {},
+    body = {},
+    credentials,
+    integrations = {},
+    organizationModel = NO_ORGANIZATION_MODEL,
+    work = job.organization ?? null,
+  },
+) {
+  const { provider, settings } = await bridgeModel({ job, body, organizationModel, work });
   const env = {
     THREATLINT_SNOW_INSTANCE: credentials.instance,
     THREATLINT_SNOW_CLIENT_ID: credentials.clientId,
@@ -235,7 +269,10 @@ async function reviewSemgrepAvit(avit, { job = {}, body = {}, credentials, integ
     if (!/^[\w.@+][\w.@+-]{0,127}$/.test(body.awsProfile)) fail('Invalid AWS profile name');
     args.push('--aws-profile', body.awsProfile);
   }
-  const result = await (integrations.threatlintCli || runCli)(args, { env });
+  const printed = await (integrations.threatlintCli || runCli)(args, { env });
+  const clean = text =>
+    settings.key ? String(text ?? '').replaceAll(settings.key, '[REDACTED]') : text;
+  const result = { ...printed, stdout: clean(printed.stdout), stderr: clean(printed.stderr) };
   let summary;
   try {
     summary = JSON.parse(String(result.stdout).trim().split(/\r?\n/).at(-1));
@@ -416,7 +453,8 @@ function sonarReportLocation(reportUrl, title, document) {
  * createScanImports builds them once, with the first post: jobFor(id) returns the job or refuses with
  * 404, update(job, changes) persists the job and tells its listeners, reports finds the saved report,
  * integrations.fetchImpl is the tracker transport, and manualWrites (manual-writes.cjs) is the Workbench's; without
- * it the posts get a lane and claims of their own.
+ * it the posts get a lane and claims of their own. organizationModel (organization-model.cjs) is asked again when the
+ * job ran with it.
  */
 function createPosting({
   jobFor,
@@ -424,6 +462,7 @@ function createPosting({
   reports,
   integrations,
   manualWrites = createManualWrites(),
+  organizationModel,
 }) {
   /**
    * Attach the report after confirmation. AVITs retain the reviewed verdict workflow. Once the body is
@@ -534,7 +573,9 @@ function createPosting({
             fetchImpl: integrations.fetchImpl,
             source: job.source,
             reviewSemgrep: avit =>
-              reviewSemgrepAvit(avit, { job, body, credentials, integrations }),
+              reviewSemgrepAvit(avit, {
+                ...{ job, body, credentials, integrations, organizationModel },
+              }),
           },
         );
         const attached = result.attachments

@@ -1,8 +1,8 @@
 'use strict';
 
-// The architecture rule for the Workbench shell modules (web/public/workbench-*.js), which app.js
-// creates its slices from. A module is one IIFE that registers one frozen window namespace,
-// ThreatlintWorkbench<Name>, holding only its factory create<Name>(env, shell), which is handed
+// The architecture rule for the Workbench shell modules (web/public/workbench-*.js and
+// model-settings.js), which app.js creates its slices from. A module is one IIFE that registers one frozen window namespace,
+// ThreatlintWorkbench<Name> (ThreatlintModelSettings for model-settings.js), holding only its factory create<Name>(env, shell), which is handed
 // to the IIFE as its argument (app.js's own shape, so code moved out of app.js keeps the
 // indentation it had there) and the IIFE holds nothing but the registration. The factory takes
 // every page capability from env and every shell name from shell: the only global a module names
@@ -23,20 +23,22 @@ const { scriptsBeforeApp } = require('./helpers/shell-loader.cjs');
 
 const ROOT = path.join(__dirname, '..', '..');
 const PUBLIC = path.join(__dirname, '..', 'public');
-const MODULE = /^workbench-([a-z]+(?:-[a-z]+)*)\.js$/;
+const MODULE = /^(?:workbench-([a-z]+(?:-[a-z]+)*)|(model-settings))\.js$/;
 /** The globals a module body may name besides window (which only the registration names). */
 const DOM_GLOBALS = ['Blob', 'CustomEvent', 'URL'];
 
-const pascal = file =>
-  MODULE.exec(file)[1]
+/** { namespace, factory } a module file must define. */
+const namesFor = file => {
+  const [, slice, settings] = MODULE.exec(file);
+  const name = (slice || settings)
     .split('-')
     .map(part => part[0].toUpperCase() + part.slice(1))
     .join('');
-/** { namespace, factory } a module file must define. */
-const namesFor = file => ({
-  namespace: `ThreatlintWorkbench${pascal(file)}`,
-  factory: `create${pascal(file)}`,
-});
+  return {
+    namespace: `Threatlint${slice ? 'Workbench' : ''}${name}`,
+    factory: `create${name}`,
+  };
+};
 const modulesOnDisk = () =>
   fs
     .readdirSync(PUBLIC)

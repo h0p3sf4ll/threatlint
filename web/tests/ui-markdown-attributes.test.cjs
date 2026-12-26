@@ -1035,7 +1035,7 @@ const NAMED_ROWS = [
   ],
   ['a name that is a document property', '<a name="cookie">x</a>', 'name', null],
   ['a name that is a form property', '<a name="submit">x</a>', 'name', null],
-  ['a name a form control of index.html uses', '<a name="provider">x</a>', 'name', 'provider'],
+  ['a name a form control of index.html uses', '<a name="model-way">x</a>', 'name', 'model-way'],
 ];
 // What each row keeps: SANITIZE_NAMED_PROPS prefixes every id with user-content-, before the
 // SANITIZE_DOM check, which the prefixed value then passes. No name is kept at all: on details a
@@ -1046,7 +1046,7 @@ const NAMED_KEPT = {
   'detail-footer': 'user-content-detail-footer',
   cookie: null,
   submit: null,
-  provider: null,
+  'model-way': null,
 };
 
 describe('Feature: an id or a name carried by untrusted Markdown never takes one the page uses', () => {
@@ -1056,7 +1056,7 @@ describe('Feature: an id or a name carried by untrusted Markdown never takes one
       assert.match(html, new RegExp(`id="${value}"`), value);
     assert.ok(html.indexOf('id="report-markdown"') < html.indexOf('id="report-findings"'));
     assert.ok(html.indexOf('id="detail-content"') < html.indexOf('id="detail-footer"'));
-    assert.match(html, /name="provider"/);
+    assert.match(html, /name="model-way"/);
   });
 
   for (const entry of ENTRIES) {

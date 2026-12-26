@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { setUpModel, useModel } = require('./helpers/browser.cjs');
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-bedrock-browser-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'config');
@@ -109,44 +110,34 @@ async function filesBelow(directory) {
     await page.locator('#repo-path').fill(repo);
     await page.locator('#open-repository').click();
     await page.locator('#repository-dialog').waitFor({ state: 'hidden' });
-    await page.locator('#settings-button').click();
-    const claudeChoices = page.getByRole('group', { name: 'Claude', exact: true });
-    assert.equal(
-      await claudeChoices.isVisible(),
-      true,
-      'Claude connection methods are grouped in Settings',
-    );
+    const offered = name =>
+      page.locator(`input[name=${name}]`).evaluateAll(inputs => inputs.map(input => input.value));
+    await setUpModel(page, { way: 'key', connection: 'bedrock' });
+    assert.deepEqual(await offered('model-way'), ['signin', 'key', 'local']);
     assert.deepEqual(
-      await claudeChoices
-        .locator('input[name=provider]')
-        .evaluateAll(inputs => inputs.map(input => input.value)),
-      ['claude', 'claude-code', 'bedrock', 'foundry-claude'],
+      await offered('model-connection'),
+      ['claude-code', 'codex', 'copilot', 'anthropic', 'openai', 'gemini', 'grok'].concat([
+        'bedrock',
+        'foundry',
+      ]),
+      'every service is offered once',
     );
-    for (const label of ['Anthropic API', 'Claude Code', 'Amazon Bedrock', 'Microsoft Foundry']) {
-      assert.equal(
-        await claudeChoices.getByText(label, { exact: true }).isVisible(),
-        true,
-        `${label} is visible under Claude`,
-      );
-    }
-    await page.locator('input[name=provider][value=bedrock]').check();
     assert.equal(await page.locator('#bedrock-settings').isVisible(), true);
-    assert.equal(await page.locator('#model-picker').isVisible(), false);
     assert.equal(await page.locator('#model-id').isVisible(), true);
     assert.equal(
       await page.locator('#bedrock-region').inputValue(),
       '',
       'Blank region preserves server-side AWS configuration',
     );
-    await page.locator('#settings-form button[type=submit]').click();
-    assert.match(await page.locator('#settings-error').innerText(), /Bedrock model/);
+    await page.locator('#use-own-model').click();
+    assert.match(await page.locator('#settings-error').innerText(), /enter a model ID/);
     await page.locator('#model-id').fill(MODEL);
     await page.locator('#bedrock-region').fill('https://example.test');
-    await page.locator('#settings-form button[type=submit]').click();
+    await page.locator('#use-own-model').click();
     assert.match(await page.locator('#settings-error').innerText(), /AWS region/);
     await page.locator('#bedrock-region').fill('');
     await page.locator('#api-key').fill(BEDROCK_KEY);
-    await page.locator('#settings-form button[type=submit]').click();
+    await useModel(page);
     await page.locator('[data-view="workbench"]').click();
     await page.locator('#start-run').click();
     assert.equal(
@@ -169,9 +160,9 @@ async function filesBelow(directory) {
     for (const field of ['apiKey', 'openaiApiKey', 'copilotToken'])
       assert.equal(requests[0][field], undefined);
 
-    await page.locator('#settings-button').click();
+    await setUpModel(page, { way: 'key', connection: 'bedrock', model: MODEL });
     await page.locator('#bedrock-region').fill('us-west-2');
-    await page.locator('#settings-form button[type=submit]').click();
+    await useModel(page);
     await page.locator('[data-view="workbench"]').click();
     await page.locator('#start-run').click();
     await page.waitForFunction(() =>
@@ -183,20 +174,19 @@ async function filesBelow(directory) {
       'https://bedrock-runtime.us-west-2.amazonaws.com/anthropic',
     );
     assert.equal(requests.at(-1).bedrockRegion, 'us-west-2');
-    await page.locator('#settings-button').click();
-    await page.locator('input[name=provider][value=claude]').check();
+    await setUpModel(page, { way: 'key', connection: 'anthropic' });
     assert.equal(
       await page.locator('#api-key').inputValue(),
       '',
       'Bedrock keys do not populate Anthropic',
     );
     await page.locator('#api-key').fill(ANTHROPIC_KEY);
-    await page.locator('input[name=provider][value=claude-code]').check();
+    await setUpModel(page, { way: 'signin', connection: 'claude-code' });
     // Claude Code's field takes the optional token `claude setup-token` prints, never the Anthropic key.
     assert.match(
-      await page.locator('#api-key-label').innerText(),
-      /^Claude Code token \(optional\)/,
-      'Claude Code asks for its optional setup token, not an API key',
+      await page.locator('#api-key-label').textContent(),
+      /^Claude Code token$/,
+      'Claude Code asks for its setup token, not an API key',
     );
     assert.equal(
       await page.locator('#api-key').inputValue(),
@@ -204,10 +194,14 @@ async function filesBelow(directory) {
       'The Anthropic key does not populate the Claude Code token',
     );
     assert.equal(await page.locator('#bedrock-settings').isVisible(), false);
-    await page.locator('input[name=provider][value=bedrock]').check();
-    assert.equal(await page.locator('#api-key').inputValue(), BEDROCK_KEY);
+    await setUpModel(page, { way: 'key', connection: 'bedrock' });
+    assert.equal(await page.locator('#api-key').inputValue(), '', 'a kept key is not shown again');
+    assert.match(
+      await page.locator('#environment-key-note').innerText(),
+      /^The one you entered is used/,
+    );
     assert.equal(await page.locator('#model-id').inputValue(), MODEL);
-    await page.locator('#settings-form button[type=submit]').click();
+    await useModel(page);
     const preferences = await page.evaluate(() =>
       JSON.stringify(Object.fromEntries(Object.entries(localStorage))),
     );
@@ -221,7 +215,12 @@ async function filesBelow(directory) {
     await page.reload();
     await page.locator('#connection-status.online').waitFor();
     await page.locator('#settings-button').click();
-    assert.equal(await page.locator('input[name=provider][value=bedrock]').isChecked(), true);
+    await page.locator('#own-model-problem', { hasText: 'Needs your key' }).waitFor();
+    await page.locator('#own-model-change').click();
+    assert.equal(
+      await page.locator('input[name=model-connection][value=bedrock]').isChecked(),
+      true,
+    );
     assert.equal(await page.locator('#bedrock-region').inputValue(), 'us-west-2');
     assert.equal(await page.locator('#model-id').inputValue(), MODEL);
     assert.equal(
@@ -230,28 +229,18 @@ async function filesBelow(directory) {
       'Reload clears session credentials',
     );
     assert.equal(await page.locator('#cloud-consent').count(), 0);
-    const daybreakChoices = page.getByRole('group', { name: 'Daybreak Blue', exact: true });
-    assert.deepEqual(
-      await daybreakChoices
-        .locator('input[name=provider]')
-        .evaluateAll(inputs => inputs.map(input => input.value)),
-      ['daybreak', 'daybreak-bedrock'],
-    );
-    await page.locator('input[name=provider][value=daybreak]').check();
-    assert.equal(await page.locator('#model-id').inputValue(), 'gpt-6-sol');
+    await setUpModel(page, { way: 'key', connection: 'openai' });
+    await page.locator('#model-select').selectOption('daybreak');
+    const terms = page.locator('#model-terms');
     assert.match(
-      await page.locator('#environment-key-note').innerText(),
-      /Codex login \(ChatGPT\).*Daybreak Blue enabled/,
+      await terms.innerText(),
+      /Runs with your Codex sign-in\. Code is sent to OpenAI\./,
     );
-    assert.match(await page.locator('#environment-key-note').innerText(), /No API key is needed/);
     await page.locator('#api-key').fill('synthetic-openai-session-key');
-    assert.match(
-      await page.locator('#environment-key-note').innerText(),
-      /API key entered for this session/,
-    );
+    assert.match(await terms.innerText(), /Runs with your OpenAI key\./);
     await page.locator('#api-key').fill('');
-    assert.match(await page.locator('#environment-key-note').innerText(), /Codex login/);
-    await page.locator('#settings-form button[type=submit]').click();
+    assert.match(await terms.innerText(), /Codex sign-in/);
+    await useModel(page);
     await page.locator('[data-view="workbench"]').click();
     await page.locator('#start-run').click();
     await page.waitForFunction(() =>
@@ -263,11 +252,15 @@ async function filesBelow(directory) {
     assert.equal(observed.at(-1).model, 'gpt-6-sol');
     assert.equal(observed.at(-1).key, null);
     assert.equal(requests.at(-1).openaiApiKey, undefined);
-    await page.locator('#settings-button').click();
-    await page.locator('input[name=provider][value=daybreak-bedrock]').check();
-    assert.equal(await page.locator('#model-id').inputValue(), 'openai.gpt-daybreak-blue-5.6-sol');
-    assert.equal(await page.locator('#bedrock-region').inputValue(), 'us-east-2');
-    await page.locator('input[name=provider][value=codex]').check();
+    await setUpModel(page, { way: 'key', connection: 'bedrock' });
+    await page.locator('#model-select').selectOption('daybreak-bedrock');
+    assert.equal(
+      await page.locator('#bedrock-settings').isVisible(),
+      false,
+      'Daybreak Blue on Bedrock has one region',
+    );
+    await setUpModel(page, { way: 'signin', connection: 'codex' });
+    await page.locator('#model-more summary').click();
     assert.equal(
       await page.locator('#api-key').isVisible(),
       false,
@@ -279,12 +272,7 @@ async function filesBelow(directory) {
       '',
       'Codex can use its CLI default model',
     );
-    await page.locator('#settings-form button[type=submit]').click();
-    assert.equal(
-      await page.locator('#settings-error').innerText(),
-      '',
-      'Saving Codex with no model is valid',
-    );
+    await useModel(page);
     await page.locator('[data-view="workbench"]').click();
     await page.locator('#start-run').click();
     await page.waitForFunction(() =>
@@ -295,9 +283,10 @@ async function filesBelow(directory) {
     assert.equal(observed.at(-1).key, null);
     assert.equal(requests.at(-1).codexDaybreak, false);
     assert.equal(requests.at(-1).model, '');
-    await page.locator('#settings-button').click();
+    await setUpModel(page, { way: 'signin', connection: 'codex' });
+    await page.locator('#model-more summary').click();
     await page.locator('#codex-daybreak').check();
-    await page.locator('#settings-form button[type=submit]').click();
+    await useModel(page);
     await page.locator('[data-view="workbench"]').click();
     await page.locator('#start-run').click();
     await page.waitForFunction(() =>
@@ -307,30 +296,14 @@ async function filesBelow(directory) {
     assert.equal(observed.at(-1).model, 'gpt-6-sol');
     assert.equal(observed.at(-1).daybreakBlue, true);
     assert.equal(requests.at(-1).codexDaybreak, true);
-    await page.locator('#settings-button').click();
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(
-      await claudeChoices.isVisible(),
-      true,
-      'Claude connection methods remain visible on a phone',
-    );
-    for (const label of ['Anthropic API', 'Claude Code', 'Amazon Bedrock']) {
+    await setUpModel(page, { way: 'key', connection: 'bedrock' });
+    for (const label of ['Anthropic', 'OpenAI', 'Amazon Bedrock', 'Microsoft Foundry'])
       assert.equal(
-        await claudeChoices.getByText(label, { exact: true }).isVisible(),
+        await page.locator('#model-services').getByText(label, { exact: true }).isVisible(),
         true,
         `${label} is visible on a phone`,
       );
-    }
-    assert.equal(
-      await daybreakChoices.isVisible(),
-      true,
-      'Daybreak Blue methods remain visible on a phone',
-    );
-    assert.equal(
-      await page.locator('input[name=provider][value=codex]').isVisible(),
-      true,
-      'Codex remains visible on a phone',
-    );
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,

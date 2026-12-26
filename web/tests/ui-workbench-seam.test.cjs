@@ -24,7 +24,6 @@ const SESSIONS = [{ id: 's1', repoPath: '/repos/alpha', reportCount: 0 }];
 const RETURNED = [
   'handleEvent',
   'publishContext',
-  'saveSettings',
   'showView',
   'start',
   'startAvitBatch',

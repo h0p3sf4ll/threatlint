@@ -17,7 +17,7 @@ Finish a review or import a scan report. PDF export needs only Python 3 (no extr
 
 ## Choose a finding source
 
-Model reviews use the provider chosen under **Settings → Model provider**. Reading tickets, pulling an issue inbox, parsing an upload, and running the built-in source scanner do not by themselves establish a model-reviewed verdict.
+Model reviews use the model in use under **Settings → General**. Reading tickets, pulling an issue inbox, parsing an upload, and running the built-in source scanner do not by themselves establish a model-reviewed verdict.
 
 | Source | Where to start | Connection or input |
 | --- | --- | --- |

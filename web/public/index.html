@@ -35,7 +35,8 @@
     <script src="/poller-pager.js" defer></script>
     <script src="/platform-controls.js" defer></script>
     <script src="/organization-decisions.js" defer></script>
-    <!-- 4. The shell: its modules (workbench-*.js), then app.js, which creates them. -->
+    <!-- 4. The shell: its modules (model-settings.js and workbench-*.js), then app.js, which creates them. -->
+    <script src="/model-settings.js" defer></script>
     <script src="/workbench-integration-settings.js" defer></script>
     <script src="/workbench-false-positives.js" defer></script>
     <script src="/workbench-reports.js" defer></script>
@@ -53,6 +54,7 @@
     <script src="/management-members.js" defer></script>
     <script src="/management-organization.js" defer></script>
     <script src="/management-github-access.js" defer></script>
+    <script src="/management-models.js" defer></script>
     <script src="/management-connections.js" defer></script>
     <script src="/management-integrations.js" defer></script>
     <script src="/management-tickets.js" defer></script>
@@ -3872,12 +3874,7 @@
         >
           <div class="page-heading compact">
             <div>
-              <div class="eyebrow"><span class="tiny-line"></span>YOUR ORGANIZATION, CONNECTED</div>
               <h1 id="settings-title">Settings</h1>
-              <p class="page-description" id="settings-description">
-                Choose your models, connect the tools your organization uses, and manage access. Add
-                multiple issue trackers and source control accounts as your teams grow.
-              </p>
             </div>
           </div>
           <div class="settings-layout">
@@ -3888,13 +3885,13 @@
                 class="active"
                 aria-pressed="true"
               >
-                General<span>Models and preferences</span>
+                General<span>Your model and account</span>
               </button>
               <button type="button" data-settings-category="integrations" aria-pressed="false">
-                Integrations<span>Trackers, source control and scanners</span>
+                Integrations<span>Connected services</span>
               </button>
               <button type="button" data-settings-category="access" aria-pressed="false">
-                Access<span>Roles and organization members</span>
+                Access<span>Roles and members</span>
               </button>
             </nav>
             <div class="settings-sections">
@@ -3937,14 +3934,6 @@
                   <p class="subtle">Loading integrations…</p>
                 </div>
                 <p class="form-error" id="management-connections-error" role="alert"></p>
-                <section
-                  id="organization-settings"
-                  aria-labelledby="organization-settings-title"
-                  hidden
-                >
-                  <h3 id="organization-settings-title">Settings of the organization</h3>
-                  <div id="organization-settings-list"></div>
-                </section>
                 <h3 id="aws-company-title" hidden>On this computer</h3>
                 <details class="aws-company" id="aws-company" hidden>
                   <summary>Company AWS sign-in</summary>
@@ -4023,230 +4012,355 @@
                 ></section>
               </section>
 
-              <form
-                id="settings-form"
+              <section
+                class="model-choice"
                 data-settings-panel="general"
-                class="settings-card"
                 aria-labelledby="settings-model-title"
               >
                 <span id="settings-model" class="settings-anchor"></span>
-                <h2 id="settings-model-title">Model provider</h2>
-                <p class="subtle small" id="settings-provider-note">
-                  Choose a provider, then select or enter its model ID. Use a session key or a
-                  credential already configured on this machine.
-                </p>
-                <fieldset class="provider-group">
-                  <legend>Claude</legend>
-                  <div class="provider-options">
-                    <label
-                      ><input type="radio" name="provider" value="claude" /><span
-                        ><strong>Anthropic API</strong><small>Claude API key</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="claude-code" /><span
-                        ><strong>Claude Code</strong><small>Your Claude Code login</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="bedrock" /><span
-                        ><strong>Amazon Bedrock</strong><small>Bedrock API key</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="foundry-claude" /><span
-                        ><strong>Microsoft Foundry</strong
-                        ><small>Claude deployment · Foundry key</small></span
-                      ></label
-                    >
-                  </div>
-                </fieldset>
-                <fieldset class="provider-group daybreak-group">
-                  <legend>Daybreak Blue</legend>
-                  <div class="provider-options">
-                    <label
-                      ><input type="radio" name="provider" value="daybreak" /><span
-                        ><strong>OpenAI</strong><small>Codex login or API key</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="daybreak-bedrock" /><span
-                        ><strong>Amazon Bedrock</strong><small>Approved Bedrock model</small></span
-                      ></label
-                    >
-                  </div>
-                </fieldset>
-                <fieldset class="provider-group">
-                  <legend>Other providers</legend>
-                  <div class="provider-options">
-                    <label
-                      ><input type="radio" name="provider" value="lmstudio" /><span
-                        ><strong>LM Studio</strong><small>Local model server</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="openai" /><span
-                        ><strong>OpenAI</strong><small>OpenAI models</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="gemini" /><span
-                        ><strong>Gemini</strong><small>Google Gemini models</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="grok" /><span
-                        ><strong>Grok</strong><small>xAI Grok models</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="bedrock-models" /><span
-                        ><strong>Amazon Bedrock</strong><small>Any other Bedrock model</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="foundry" /><span
-                        ><strong>Microsoft Foundry</strong
-                        ><small>Any Foundry deployment</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="codex" /><span
-                        ><strong>Codex</strong><small>Your Codex login · no API key</small></span
-                      ></label
-                    >
-                    <label
-                      ><input type="radio" name="provider" value="copilot" /><span
-                        ><strong>Copilot</strong><small>GitHub Copilot models</small></span
-                      ></label
-                    >
-                  </div>
-                </fieldset>
-                <div id="local-settings">
-                  <label for="model-url">Model server URL</label
-                  ><input id="model-url" type="url" placeholder="http://localhost:1234/v1" />
-                  <div class="field-note small subtle" id="model-server-note">
-                    HTTP is accepted only for loopback. Remote model servers require HTTPS.
-                  </div>
-                </div>
-                <div id="bedrock-settings" class="hidden">
-                  <label for="bedrock-region">AWS region</label
-                  ><input
-                    id="bedrock-region"
-                    maxlength="40"
-                    placeholder="Configured AWS region, or us-east-1"
-                    autocomplete="off"
-                  />
-                  <p id="bedrock-region-note" class="field-note small subtle">
-                    Use the region where your Bedrock key was created. Leave empty to use your
-                    configured AWS region, or us-east-1 when none is configured.
-                  </p>
-                </div>
-                <div id="foundry-settings" class="hidden">
-                  <label for="foundry-resource">Foundry resource name</label
-                  ><input
-                    id="foundry-resource"
-                    maxlength="64"
-                    placeholder="my-foundry"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <p id="foundry-resource-note" class="field-note small subtle">
-                    The name of your Microsoft Foundry (Azure AI Foundry) resource, as in
-                    https://my-foundry.services.ai.azure.com. Leave empty to use
-                    AZURE_FOUNDRY_RESOURCE.
-                  </p>
-                </div>
-                <div id="model-picker">
-                  <label for="model-select">Model</label>
-                  <div class="input-row">
-                    <select id="model-select" aria-describedby="model-source">
-                      <option value="">Load models to choose</option></select
-                    ><button class="button secondary" id="discover-models" type="button">
-                      Load models
-                    </button>
-                  </div>
-                </div>
-                <p id="model-source" class="field-note small subtle" aria-live="polite"></p>
-                <p id="model-policy-note" class="field-note small subtle"></p>
-                <details class="model-manual">
-                  <summary class="small subtle">Enter a model ID manually</summary>
-                  <input
-                    id="model-id"
-                    placeholder="Exact provider model ID"
-                    autocomplete="off"
-                    aria-label="Model ID"
-                  />
-                </details>
-                <div id="effort-picker">
-                  <label for="model-effort">Effort</label
-                  ><select id="model-effort" aria-describedby="model-effort-note">
-                    <option value="">Provider default</option>
-                  </select>
-                  <p id="model-effort-note" class="field-note small subtle"></p>
-                </div>
-                <label class="checkbox-label hidden" id="codex-daybreak-label"
-                  ><input type="checkbox" id="codex-daybreak" /><span
-                    >Use Daybreak Blue for this Codex run (approved access required).</span
-                  ></label
+                <h2 id="settings-model-title">Which model runs your reviews?</h2>
+                <section
+                  class="settings-card model-card"
+                  id="organization-model-card"
+                  aria-labelledby="organization-model-title"
+                  tabindex="-1"
+                  hidden
                 >
-                <div id="codex-login" hidden>
-                  <p id="codex-login-status" class="field-note small subtle" aria-live="polite"></p>
-                  <p id="codex-login-error" class="form-error" role="alert"></p>
-                  <div id="codex-device" hidden>
-                    <p class="field-note small">
-                      1.
-                      <a id="codex-verification-url" target="_blank" rel="noopener noreferrer"
-                        >Open auth.openai.com/codex/device</a
-                      >
-                      and sign in with your ChatGPT account.
-                    </p>
-                    <p class="field-note small">
-                      2. Enter this one-time code:
-                      <strong><code id="codex-user-code"></code></strong>
-                    </p>
-                    <p class="field-note small subtle">
-                      This code was created for your Threatlint profile just now. Enter it only at
-                      auth.openai.com, and only while this page is waiting. If someone else gave you
-                      a code, cancel.
-                    </p>
+                  <div class="model-card-heading">
+                    <h3 id="organization-model-title">Organization model</h3>
+                    <span class="model-tag" id="organization-model-tag" hidden>In use</span>
                   </div>
-                  <div class="input-row">
-                    <button class="button secondary" id="codex-sign-in" type="button">
-                      Sign in to Codex
-                    </button>
-                    <button class="button secondary" id="codex-sign-in-cancel" type="button" hidden>
-                      Cancel sign-in
-                    </button>
-                  </div>
-                </div>
-                <div id="cloud-settings" class="hidden">
-                  <label for="api-key" id="api-key-label"
-                    >API key <span class="subtle">session only</span></label
-                  ><input
-                    id="api-key"
-                    type="password"
-                    autocomplete="off"
-                    placeholder="Leave empty to use the configured key"
-                  />
-                  <p id="environment-key-note" class="field-note small subtle"></p>
-                </div>
-                <div class="privacy-notice">
-                  <span>◇</span>
-                  <p id="settings-model-privacy">
-                    Credentials stay in memory and are never saved.
-                    <span id="settings-report-history"
-                      >Non-secret preferences and report history are stored locally.</span
+                  <p class="model-problem danger" id="organization-model-problem" hidden>
+                    <svg
+                      aria-hidden="true"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
                     >
-                    A remote provider receives prompts and the source inspected by its agents.
+                      <circle cx="8" cy="8" r="6.6"></circle>
+                      <path d="M8 4.4v4.4M8 11v.8"></path>
+                    </svg>
+                    <span>Reviews cannot run</span>
                   </p>
-                </div>
-                <p class="form-error" id="settings-error" role="alert"></p>
-                <div class="settings-actions">
-                  <span class="small subtle">No model requests are made until you start.</span
-                  ><button class="button primary" type="submit">Save model settings</button>
-                </div>
-              </form>
+                  <p class="model-name" id="organization-model-name"></p>
+                  <p class="model-line" id="organization-model-runs"></p>
+                  <p class="model-line" id="organization-model-sent"></p>
+                  <div class="model-actions">
+                    <button
+                      class="button secondary"
+                      id="organization-model-use"
+                      type="button"
+                      hidden
+                    >
+                      Use this model</button
+                    ><button
+                      class="text-button"
+                      id="organization-model-change"
+                      type="button"
+                      hidden
+                    >
+                      Change in Integrations</button
+                    ><button
+                      class="button secondary"
+                      id="organization-model-own"
+                      type="button"
+                      hidden
+                    >
+                      Use my own model</button
+                    ><button
+                      class="button secondary"
+                      id="organization-model-retry"
+                      type="button"
+                      hidden
+                    >
+                      Try again
+                    </button>
+                  </div>
+                </section>
+                <form
+                  id="settings-form"
+                  class="settings-card model-card"
+                  aria-labelledby="own-model-title"
+                >
+                  <div class="model-card-heading">
+                    <h3 id="own-model-title">My own model</h3>
+                    <span class="model-tag" id="own-model-tag" hidden>In use</span>
+                  </div>
+                  <div id="own-model-rest">
+                    <p class="model-problem" id="own-model-problem" hidden>
+                      <svg
+                        aria-hidden="true"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                      >
+                        <circle cx="8" cy="8" r="6.6"></circle>
+                        <path d="M8 4.4v4.4M8 11v.8"></path>
+                      </svg>
+                      <span id="own-model-problem-text">Needs your key</span>
+                    </p>
+                    <p class="model-name" id="own-model-name" hidden></p>
+                    <p class="model-line" id="own-model-runs"></p>
+                    <p class="model-line" id="own-model-sent" hidden></p>
+                    <div id="own-model-key" hidden>
+                      <label for="own-model-key-input" id="own-model-key-label">API key</label
+                      ><input id="own-model-key-input" type="password" autocomplete="off" />
+                      <div class="model-actions">
+                        <button class="button primary" id="own-model-key-use" type="submit">
+                          Use this model
+                        </button>
+                      </div>
+                    </div>
+                    <div class="model-actions">
+                      <button class="button secondary" id="own-model-use" type="button" hidden>
+                        Use this model</button
+                      ><button
+                        class="button secondary"
+                        id="own-model-organization"
+                        type="button"
+                        hidden
+                      >
+                        Use the organization model</button
+                      ><button class="button secondary" id="own-model-change" type="button">
+                        Set up my own
+                      </button>
+                    </div>
+                  </div>
+                  <div id="own-model-setup" hidden>
+                    <fieldset class="model-options" id="model-ways">
+                      <legend>How do you want to connect?</legend>
+                      <label class="model-option"
+                        ><input type="radio" name="model-way" value="signin" /><span
+                          ><span>My sign-in</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-way" value="key" /><span
+                          ><span>My API key</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-way" value="local" /><span
+                          ><span id="model-way-local">On this computer</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                    </fieldset>
+                    <fieldset class="model-options" id="model-signins" hidden>
+                      <legend>Which sign-in do you want to use?</legend>
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="claude-code" /><span
+                          ><span>Claude Code</span
+                          ><small id="sign-in-claude-code">Not signed in</small></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="codex" /><span
+                          ><span>Codex</span><small id="sign-in-codex">Not signed in</small></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="copilot" /><span
+                          ><span>GitHub Copilot</span
+                          ><small id="sign-in-copilot">Not signed in</small></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                    </fieldset>
+                    <fieldset class="model-options" id="model-services" hidden>
+                      <legend>Which service is your key from?</legend>
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="anthropic" /><span
+                          ><span>Anthropic</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="openai" /><span
+                          ><span>OpenAI</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="gemini" /><span
+                          ><span>Google Gemini</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="grok" /><span
+                          ><span>xAI Grok</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="bedrock" /><span
+                          ><span>Amazon Bedrock</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                      <label class="model-option"
+                        ><input type="radio" name="model-connection" value="foundry" /><span
+                          ><span>Microsoft Foundry</span></span
+                        ><small class="model-selected" aria-hidden="true">Selected</small></label
+                      >
+                    </fieldset>
+                    <div id="model-fields" hidden>
+                      <div id="local-settings" hidden>
+                        <label for="model-url">Model server URL</label
+                        ><input id="model-url" type="url" placeholder="http://localhost:1234/v1" />
+                        <p class="field-note small subtle" id="model-server-note">
+                          HTTP works only on this computer. Other servers need HTTPS.
+                        </p>
+                      </div>
+                      <div id="codex-login" hidden>
+                        <p
+                          id="codex-login-status"
+                          class="field-note small subtle"
+                          aria-live="polite"
+                        ></p>
+                        <p id="codex-login-error" class="form-error" role="alert"></p>
+                        <div id="codex-device" hidden>
+                          <p class="field-note small">
+                            1.
+                            <a id="codex-verification-url" target="_blank" rel="noopener noreferrer"
+                              >Open auth.openai.com/codex/device</a
+                            >
+                            and sign in with your ChatGPT account.
+                          </p>
+                          <p class="field-note small">
+                            2. Enter this one-time code:
+                            <strong><code id="codex-user-code"></code></strong>
+                          </p>
+                          <p class="field-note small subtle">
+                            This code was created for your Threatlint profile just now. Enter it
+                            only at auth.openai.com, and only while this page is waiting. If someone
+                            else gave you a code, cancel.
+                          </p>
+                        </div>
+                        <div class="input-row">
+                          <button class="button secondary" id="codex-sign-in" type="button">
+                            Sign in to Codex
+                          </button>
+                          <button
+                            class="button secondary"
+                            id="codex-sign-in-cancel"
+                            type="button"
+                            hidden
+                          >
+                            Cancel sign-in
+                          </button>
+                        </div>
+                      </div>
+                      <div id="model-key-place">
+                        <div id="cloud-settings">
+                          <label for="api-key" id="api-key-label">API key</label
+                          ><input
+                            id="api-key"
+                            type="password"
+                            autocomplete="off"
+                            aria-describedby="environment-key-note"
+                          />
+                          <p id="environment-key-note" class="field-note small subtle">
+                            Kept for this session only. Never saved.
+                          </p>
+                          <button class="text-button" id="forget-key" type="button" hidden>
+                            Forget the entered key
+                          </button>
+                        </div>
+                      </div>
+                      <div id="bedrock-settings" hidden>
+                        <label for="bedrock-region">AWS region</label
+                        ><input
+                          id="bedrock-region"
+                          maxlength="40"
+                          placeholder="us-east-1"
+                          autocomplete="off"
+                          aria-describedby="bedrock-region-note"
+                        />
+                        <p id="bedrock-region-note" class="field-note small subtle">
+                          The region your key was made in. Leave empty to use your configured
+                          region.
+                        </p>
+                      </div>
+                      <div id="foundry-settings" hidden>
+                        <label for="foundry-resource">Foundry resource name</label
+                        ><input
+                          id="foundry-resource"
+                          maxlength="64"
+                          placeholder="my-foundry"
+                          autocomplete="off"
+                          spellcheck="false"
+                          aria-describedby="foundry-resource-note"
+                        />
+                        <p id="foundry-resource-note" class="field-note small subtle">
+                          The first part of https://my-foundry.services.ai.azure.com. Leave empty to
+                          use AZURE_FOUNDRY_RESOURCE.
+                        </p>
+                      </div>
+                      <div id="model-picker">
+                        <label for="model-select">Model</label>
+                        <div class="input-row">
+                          <select id="model-select" aria-describedby="model-source">
+                            <option value="">Load models to choose</option></select
+                          ><button class="button secondary" id="discover-models" type="button">
+                            Load models
+                          </button>
+                        </div>
+                        <p id="model-source" class="field-note small subtle" aria-live="polite"></p>
+                      </div>
+                      <div id="model-manual-place"></div>
+                      <fieldset class="model-options" id="model-family" hidden>
+                        <legend>Is it a Claude model?</legend>
+                        <label class="model-option"
+                          ><input type="radio" name="model-family" value="yes" /><span
+                            ><span>Yes</span></span
+                          ><small class="model-selected" aria-hidden="true">Selected</small></label
+                        >
+                        <label class="model-option"
+                          ><input type="radio" name="model-family" value="no" /><span
+                            ><span>No</span></span
+                          ><small class="model-selected" aria-hidden="true">Selected</small></label
+                        >
+                      </fieldset>
+                      <details id="model-more">
+                        <summary>More options</summary>
+                        <div id="model-more-fields">
+                          <div id="model-manual">
+                            <label for="model-id" id="model-id-label">Model ID</label
+                            ><input
+                              id="model-id"
+                              maxlength="200"
+                              autocomplete="off"
+                              spellcheck="false"
+                            />
+                          </div>
+                          <label class="checkbox-label" id="codex-daybreak-label" hidden
+                            ><input type="checkbox" id="codex-daybreak" /><span
+                              >Use Daybreak Blue. Needs approved access.</span
+                            ></label
+                          >
+                        </div>
+                        <label for="model-effort">Effort</label
+                        ><select id="model-effort" aria-describedby="model-effort-note">
+                          <option value="">Default</option>
+                        </select>
+                        <p id="model-effort-note" class="field-note small subtle"></p>
+                      </details>
+                      <p class="model-line" id="model-terms"></p>
+                    </div>
+                    <div class="model-actions">
+                      <button class="button primary" id="use-own-model" type="submit" hidden>
+                        Use this model</button
+                      ><button class="button secondary" id="cancel-own-model" type="button">
+                        Cancel
+                      </button>
+                      <p class="model-line" id="until-then" hidden></p>
+                    </div>
+                  </div>
+                  <p class="form-error" id="settings-error" role="alert"></p>
+                </form>
+                <p class="model-status" id="model-status" role="status"></p>
+              </section>
               <form
                 id="shared-library-form"
                 data-settings-panel="general"
@@ -4598,6 +4712,64 @@
           </div>
         </div>
         <div id="management-connection-secrets"></div>
+        <div id="management-connection-model" hidden>
+          <div id="management-model-picker">
+            <label for="management-model">Model</label>
+            <div class="input-row">
+              <select id="management-model" aria-describedby="management-model-source"></select
+              ><button class="button secondary" id="management-model-load" type="button">
+                Load models
+              </button>
+            </div>
+            <p id="management-model-source" class="field-note small subtle" aria-live="polite"></p>
+          </div>
+          <div id="management-model-manual-place"></div>
+          <fieldset class="model-options" id="management-model-family" hidden>
+            <legend>Is it a Claude model?</legend>
+            <label class="model-option"
+              ><input type="radio" name="management-model-family" value="claude" /><span>Yes</span
+              ><small class="model-selected" aria-hidden="true">Selected</small></label
+            >
+            <label class="model-option"
+              ><input type="radio" name="management-model-family" value="other" /><span>No</span
+              ><small class="model-selected" aria-hidden="true">Selected</small></label
+            >
+          </fieldset>
+          <details id="management-model-more">
+            <summary>More options</summary>
+            <div id="management-model-more-fields">
+              <div id="management-model-manual">
+                <label for="management-model-id" id="management-model-id-label">Model ID</label
+                ><input
+                  id="management-model-id"
+                  maxlength="200"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </div>
+            </div>
+            <label for="management-model-effort">Effort</label
+            ><select
+              id="management-model-effort"
+              aria-describedby="management-model-effort-note"
+            ></select>
+            <p id="management-model-effort-note" class="field-note small subtle">
+              Higher is more thorough, slower and uses more tokens.
+            </p>
+          </details>
+          <label class="checkbox-label" id="management-model-use-label"
+            ><input
+              id="management-model-use"
+              type="checkbox"
+              aria-describedby="management-model-use-note"
+            /><span>Use as the organization model</span></label
+          >
+          <p id="management-model-use-note" class="field-note small subtle"></p>
+          <p class="field-note small subtle">
+            When an analyst or administrator starts a review, their computer receives this key.
+            Threatlint records it and never shows the key.
+          </p>
+        </div>
         <div class="management-connection-options">
           <label class="checkbox-label"
             ><input id="management-connection-enabled" type="checkbox" checked /><span

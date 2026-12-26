@@ -112,6 +112,7 @@ describe('Feature: before sign-in the gateway serves only the login page and its
     '/controls.css',
     '/index.html',
     '/web-profile.js',
+    '/model-settings.js',
     '/workbench-integration-settings.js',
     '/workbench-false-positives.js',
     '/workbench-reports.js',

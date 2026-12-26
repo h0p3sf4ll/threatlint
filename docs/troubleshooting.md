@@ -33,7 +33,14 @@ If you were invited but cannot open the organization:
 
 ## A model review cannot start
 
-Check the selected provider, model identifier, credentials, and any required region. Source-provider login and model-provider login can be separate steps. For a CLI-backed provider, confirm its executable is available to the app and its own authentication is complete.
+Open **Settings → General** and read the card marked **In use**, or the one with a warning:
+
+- **Needs your key** or **Needs your sign-in**: a typed key is kept for one session only. Enter it again, sign in again, or use the organization's model.
+- **Reviews cannot run**: the service refused the organization's key or model, or the key is missing or could not be read. An administrator fixes it under **Settings → Integrations**. Until then, use a model of your own.
+- **… has not chosen a model**: an administrator has not chosen an organization model yet. Set up your own.
+- **… cannot choose a model yet**: the team library needs [migration 0009](../deploy/supabase/README.md#the-organizations-model-migration-0009) from its owner.
+
+Threatlint never switches to another model or key by itself. For your own model, also check the model identifier and any required region. Source-provider login and model-provider login can be separate steps. For a CLI-backed provider, confirm its executable is available to the app and its own authentication is complete.
 
 You can still run supported source scans without a model. See [Model providers](model-providers.md).
 
@@ -50,10 +57,10 @@ claude update
 
 Claude Opus 5.6 and Sonnet 5.6 need Claude Code 2.1.354 or later. For **Codex**, update the Codex CLI the way you installed it.
 
-Then open **Settings → Model provider** and choose **Load models** again (Codex has no list). If the model is still not listed:
+Then open **Settings → General**, choose **Change** under **My own model**, and choose **Load models** again (Codex and Foundry have no list). If the model is still not listed:
 
 - Update Threatlint. Its list of Claude Code models comes with each release.
-- Open **Enter a model ID manually** (Codex, Bedrock and Foundry have their own name for this field) and type the exact ID, such as `claude-opus-5-6`. You do not have to wait for the list.
+- Type the exact ID in **Model ID** under **More options** (Bedrock and Foundry show the field at once), such as `claude-opus-5-6`. You do not have to wait for the list.
 - Check that your account or plan includes the model.
 
 In the web version, the CLI is part of the server. Ask your administrator to rebuild it from the current Threatlint web image.
@@ -95,7 +102,7 @@ Point `--scanner` at the folder that contains the scanner's `main.py`, and insta
 
 ## Gemini says the key is missing
 
-Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) to a Google AI Studio key in the terminal or environment Threatlint starts from, or paste the key in **Settings → Model provider**. See [Model providers](model-providers.md).
+Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) to a Google AI Studio key in the terminal or environment Threatlint starts from, or paste the key in **Settings → General** (**My API key**, **Google Gemini**). See [Model providers](model-providers.md).
 
 ## A scan returned no findings
 
