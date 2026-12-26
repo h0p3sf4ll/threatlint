@@ -27,6 +27,7 @@
     source: 'Source',
     rule: 'Scanner rule',
     findingType: 'Finding type',
+    foundCount: 'Times found',
   };
   const TRACKER_SETTINGS = {
     'servicenow-avit': 'servicenow',

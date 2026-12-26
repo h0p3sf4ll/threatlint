@@ -436,7 +436,18 @@ describe('Feature: a Claude Code token from claude setup-token signs the CLI in'
     );
     assert.deepEqual(seen, [{ token: TOKEN }]);
     assert.equal(result.source, 'session');
-    assert.ok(result.models.some(model => model.id === 'claude-opus-5-5'));
+    assert.deepEqual(
+      result.models.map(model => model.id),
+      [
+        'claude-opus-5-6',
+        'claude-sonnet-5-6',
+        'claude-haiku-5-5',
+        'claude-fable-5-2',
+        'claude-opus-5-5',
+        'claude-sonnet-5-5',
+        'claude-fable-5-1',
+      ],
+    );
   });
 
   it('Scenario: Given the web version and no token, when Load models runs for Claude Code, then the error says to paste a claude setup-token token, not to open a terminal', async () => {

@@ -178,7 +178,7 @@ alter table threatlint_private.settings
     check (changes_per_group >= 0);
 
 -- The connection an event is about; its reason holds the name of the secret or setting, or the
--- purpose of a use, and its count the revision a save made. The last seven kinds are written by 0007;
+-- purpose of a use, and its count the revision a save made. The last seven kinds are written by 0008;
 -- they are here because this check is set again whenever this migration is applied.
 alter table threatlint_private.events add column if not exists integration_id uuid;
 create index if not exists events_integration_at_idx
@@ -1652,7 +1652,7 @@ declare
   ]::regclass[];
   -- Every function of threatlint_private that an API role may execute is one of 0004's policy
   -- helpers; of the public ones, the desktop's are authenticated's, and the gateway's and the
-  -- service's (threatlint_svc_*, made by 0007) their own.
+  -- service's (threatlint_svc_*, made by 0008) their own.
   v_helpers oid[] := array[
     'threatlint_private.caller_github_id()'::regprocedure,
     'threatlint_private.my_org_ids()'::regprocedure,

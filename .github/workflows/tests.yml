@@ -90,6 +90,7 @@ jobs:
               tests/organization-metrics-conformance.test.cjs
               tests/shared-library-org-data-rls.test.cjs
               tests/shared-library-org-decisions-rls.test.cjs
+              tests/shared-library-org-found-counts-rls.test.cjs
               tests/shared-library-org-github-rls.test.cjs
     services:
       postgres:

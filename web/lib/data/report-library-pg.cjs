@@ -4,7 +4,8 @@
  * The report library on PostgreSQL (the gateway's database.cjs). Every statement takes its values as
  * parameters and every query is filtered by scope; the answers are those of report-library-file.cjs.
  *
- * An upsert holds a transaction-level advisory lock on its scope, so the quota check (library-model.cjs
+ * An upsert and a delete hold a transaction-level advisory lock on their scope, so the counts of known
+ * findings (library_known_findings) are right, and the quota check (library-model.cjs
  * QUOTAS: live reports; stored bytes, from library_artifacts.size plus the octet_length of the report
  * and finding text; and findings from finding_count, per owner and per scope; a new version of a held
  * report as quotaRefusal says for one) and the write happen one at a time per scope. A data error
@@ -16,10 +17,19 @@ const { HttpError } = require('../http.cjs');
 const model = require('./library-model.cjs');
 const { agentIdsMatching, canonicalAgentId } = require('../agents.cjs');
 
-/** Rows per multi-row INSERT of findings: 17 parameters each (plus 4 shared) stays far below PostgreSQL's 65535. */
+/** Rows per multi-row INSERT of findings: 18 parameters each (plus 4 shared) stays far below PostgreSQL's 65535. */
 const FINDING_BATCH = 500;
 const DEFAULT_MAX_ARTIFACT_BYTES = 32 * 1024 * 1024;
-/** The first key of the per-scope upsert lock (pg_advisory_xact_lock(int, int), its own key space). */
+/**
+ * Counts again in how many live reports of the scope ($1) each of these known findings ($2) is. A
+ * deleted report has no findings, and a report has a known finding once, so the rows are the reports.
+ */
+const COUNT_FOUND = `INSERT INTO library_known_findings (scope, finding_key, found_count)
+  SELECT $1, k.finding_key, (SELECT count(*) FROM library_findings f
+    WHERE f.scope = $1 AND f.known_key = k.finding_key)
+  FROM unnest($2::text[]) AS k (finding_key)
+  ON CONFLICT (scope, finding_key) DO UPDATE SET found_count = EXCLUDED.found_count`;
+/** The first key of the per-scope write lock (pg_advisory_xact_lock(int, int), its own key space). */
 const UPSERT_LOCK_CLASS = 724_301_912;
 
 /**
@@ -131,6 +141,10 @@ function findingOf(row) {
   };
 }
 
+/** The found_count of a finding row, or null when the library has none for it. */
+const foundCountOf = row =>
+  Number.isSafeInteger(row.found_count) && row.found_count > 0 ? row.found_count : null;
+
 /** The finding filter's WHERE clauses for findings f joined to reports r. */
 function findingConditions(params, filters, viewerId) {
   const where = ['f.scope = $1', 'r.deleted_at IS NULL'];
@@ -228,13 +242,31 @@ function createPgReportLibrary({
     }
   }
 
+  /** Writes of one scope run one at a time; the lock ends with the transaction. */
+  const lockScope = (client, scope) =>
+    client.query(`SELECT pg_advisory_xact_lock(${UPSERT_LOCK_CLASS}, hashtext($1))`, [scope]);
+
+  /** Deletes the findings of a report; answers the keys they were known by. */
+  async function dropFindings(client, scope, id) {
+    const dropped = await client.query(
+      'DELETE FROM library_findings WHERE scope = $1 AND report_id = $2 RETURNING known_key',
+      [scope, id],
+    );
+    return dropped.rows.map(row => row.known_key);
+  }
+
+  /** Updates found_count of the known findings that a write added to a report or took from it. */
+  async function countFound(client, scope, keys) {
+    const changed = [...new Set(keys)].filter(Boolean);
+    if (changed.length) await client.query(COUNT_FOUND, [scope, changed]);
+  }
+
   /**
    * One upsert inside its transaction: lock the scope, measure the usage (with the version it
    * replaces), write the row, check quotas, replace the rest.
    */
   async function write(client, scope, owner, published, files, at) {
-    // Quota checks and writes of one scope run one at a time; the lock ends with the transaction.
-    await client.query(`SELECT pg_advisory_xact_lock(${UPSERT_LOCK_CLASS}, hashtext($1))`, [scope]);
+    await lockScope(client, scope);
     // Measured before the row is written, so the version being replaced is still the stored one.
     const usage = (await client.query(USAGE_QUERY, [scope, owner.id, published.id])).rows[0];
     const saved = await client.query(
@@ -293,10 +325,8 @@ function createPgReportLibrary({
       heldOf(usage),
     );
     if (refusal) throw refusal;
-    await client.query('DELETE FROM library_findings WHERE scope = $1 AND report_id = $2', [
-      scope,
-      published.id,
-    ]);
+    const before = await dropFindings(client, scope, published.id);
+    const known = model.knownFindingKeys(published);
     await client.query('DELETE FROM library_artifacts WHERE scope = $1 AND report_id = $2', [
       scope,
       published.id,
@@ -325,6 +355,7 @@ function createPgReportLibrary({
               JSON.stringify(finding.evidence),
               finding.located,
               model.findingIdKey(finding.id),
+              known[finding.position],
             ]
               .map(value => params.add(value))
               .join(', ')}, $3, $4)`,
@@ -332,11 +363,12 @@ function createPgReportLibrary({
       await client.query(
         `INSERT INTO library_findings (scope, report_id, position, finding_id, title, severity,
            severity_rank, confidence, disposition, unverified, rule, cwe, scanner, location, fingerprint,
-           body, evidence, located, id_key, created_at, owner_id)
+           body, evidence, located, id_key, known_key, created_at, owner_id)
          VALUES ${rows.join(', ')}`,
         params.values,
       );
     }
+    await countFound(client, scope, [...before, ...known]);
     for (const [format, content] of Object.entries(files))
       await client.query(
         `INSERT INTO library_artifacts (scope, report_id, format, content, sha256, size, content_type)
@@ -400,9 +432,12 @@ function createPgReportLibrary({
     );
     const limit = params.add(filters.limit),
       offset = params.add(filters.offset);
+    // The count is one row by its key for each finding of the page, not a join of every finding.
     const rows = await db.query(
       `SELECT f.report_id, f.position, f.finding_id, f.title, f.severity, f.confidence, f.disposition,
          f.unverified, f.rule, f.cwe, f.scanner, f.location, f.fingerprint,
+         (SELECT k.found_count FROM library_known_findings k
+          WHERE k.scope = f.scope AND k.finding_key = f.known_key) AS found_count,
          r.id, r.title AS report_title, r.source_kind, r.source_label, r.created_at, r.owner_id,
          r.owner_name, r.local
        FROM ${from} WHERE ${where}
@@ -426,6 +461,7 @@ function createPgReportLibrary({
             local: row.local || null,
           },
           viewerId,
+          foundCountOf(row),
         ),
       ),
       total: number(total.rows[0]?.total),
@@ -536,6 +572,7 @@ function createPgReportLibrary({
     if (typeof actor?.id !== 'string' || !actor.id)
       throw new TypeError('A deleting member is required');
     return db.transaction(async client => {
+      await lockScope(client, scope);
       const found = await client.query(
         'SELECT owner_id FROM library_reports WHERE scope = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE',
         [scope, id],
@@ -551,10 +588,7 @@ function createPgReportLibrary({
           { code: 'library_delete_forbidden' },
         );
       const at = now();
-      await client.query('DELETE FROM library_findings WHERE scope = $1 AND report_id = $2', [
-        scope,
-        id,
-      ]);
+      await countFound(client, scope, await dropFindings(client, scope, id));
       await client.query('DELETE FROM library_artifacts WHERE scope = $1 AND report_id = $2', [
         scope,
         id,
@@ -592,4 +626,5 @@ module.exports = {
   // rows carry the same column names.
   recordOf,
   findingOf,
+  foundCountOf,
 };

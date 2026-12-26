@@ -37,11 +37,41 @@ Check the selected provider, model identifier, credentials, and any required reg
 
 You can still run supported source scans without a model. See [Model providers](model-providers.md).
 
+## The latest models are missing
+
+If a new model is not in the list, or a review with it fails to start, update the provider's command-line app (CLI) first. An older CLI does not know newer models.
+
+For **Claude Code**, in a terminal:
+
+```bash
+claude --version
+claude update
+```
+
+Claude Opus 5.6 and Sonnet 5.6 need Claude Code 2.1.354 or later. For **Codex**, update the Codex CLI the way you installed it.
+
+Then open **Settings → Model provider** and choose **Load models** again (Codex has no list). If the model is still not listed:
+
+- Update Threatlint. Its list of Claude Code models comes with each release.
+- Open **Enter a model ID manually** (Codex, Bedrock and Foundry have their own name for this field) and type the exact ID, such as `claude-opus-5-6`. You do not have to wait for the list.
+- Check that your account or plan includes the model.
+
+In the web version, the CLI is part of the server. Ask your administrator to rebuild it from the current Threatlint web image.
+
 ## Semgrep is unavailable on the desktop
 
 Install Semgrep using the supported setup, confirm `semgrep --version` works, then restart Threatlint so it receives the updated PATH. See [Semgrep on Windows desktop](security-scanner.md#semgrep-on-windows-desktop).
 
 Semgrep Community Edition source scans do not require a Semgrep login. If one engine completes while the overall job is **partial**, inspect the coverage summary for unavailable or unsupported engines. Partial coverage does not mean every configured scanner ran.
+
+## GitHub Actions uses Semgrep Community instead of Pro
+
+Read the notice or warning of the run's Semgrep step (**Choose the Semgrep engine** or **Install Semgrep Pro when a token is stored**):
+
+- **No `SEMGREP_APP_TOKEN` secret is available:** store it as a repository secret, not a variable. Pull requests from forks and from Dependabot never get it.
+- **The Pro engine could not be installed:** the token is stored, but it is wrong or expired, or its Semgrep organization has no Pro access.
+
+See [Semgrep Pro](github-actions.md#included-workflows).
 
 ## The desktop app will not open
 

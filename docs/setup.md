@@ -6,7 +6,7 @@ description: Choose the web app, desktop Workbench, or CLI and prepare your firs
 :::info At a glance
 - **What it's for:** Install Threatlint as the desktop app, the command line, or a local browser Workbench, and add it to Claude Code, Copilot or Codex.
 - **Who it's for:** People who want to work on their own computer or automate reviews.
-- **Before you start:** Git and Python 3.12+ for the CLI; Node.js 22.12+ for the local Workbench. New to terminals? Follow the [guided setup](start-here.md) instead.
+- **Before you start:** Git and Python 3.12+ for the CLI; Node.js 22.23.4+ for the local Workbench. New to terminals? Follow the [guided setup](start-here.md) instead.
 :::
 
 New to terminals or Python? The [guided setup](start-here.md) walks through every step and says what success looks like at each one. This page is the complete reference.
@@ -20,7 +20,7 @@ Use the interface that fits your work. You can inspect a sample report or run th
 | Hosted web app | A permitted sign-in account; organization membership for a company profile |
 | Desktop app | macOS 13+, Windows 10+ or a current Linux distribution; [download it below](#install-the-desktop-app). A GitHub account to sign in with. Python 3 only for PDF export |
 | CLI from source | Git and Python 3.12 or later |
-| Workbench from source | Node.js 22.12 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
+| Workbench from source | Node.js 22.23.4 or later and npm; Python 3.12 or later for CLI workflows and PDF export |
 
 The desktop app [requires a sign-in](profiles.md#sign-in-to-the-desktop-app). The Workbench you run from source with `npm start` does not. Model-provider and integration credentials are needed only for the services you choose.
 
@@ -178,6 +178,8 @@ Run client installers from the repository you want to review:
 | Codex | `threatlint install --codex --local -y`; start a new chat and request `$appsec-threat-modeler` |
 
 Omit `--local` for a user-level install. Copilot's user-level discovery depends on the client. Its installer copies agents and skills, not the checkout's optional prompt files. Re-run the installer rather than copying individual helper scripts. Remove a Codex installation with `threatlint uninstall --codex --local -y` from the same repository.
+
+These installers add instructions, agents and hooks. To let your AI tool open workspaces, run scans and read reports itself, also add the [Threatlint MCP server](mcp.md#install-and-connect-over-stdio), which needs a source checkout.
 
 For a terminal review with a running local model:
 

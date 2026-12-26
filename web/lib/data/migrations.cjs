@@ -137,6 +137,44 @@ CREATE TABLE IF NOT EXISTS documents_imports (
 ALTER TABLE documents_imports ADD COLUMN IF NOT EXISTS file_mtime_ns bigint;
 `,
   }),
+  Object.freeze({
+    id: '0006_library_found_counts',
+    sql: `
+-- In how many live reports of a library each known finding was found: 1 the first time, one more each
+-- time another report has it again. known_key says which finding it is (library-model.cjs
+-- knownFindingKeys). It is empty in a row that a release before this column wrote: no count is shown
+-- for that one until its report is published again. A row here stays when its count falls to 0.
+ALTER TABLE library_findings ADD COLUMN IF NOT EXISTS known_key text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS library_known_findings (
+  scope text NOT NULL,
+  finding_key text NOT NULL,
+  found_count integer NOT NULL CHECK (found_count >= 0),
+  PRIMARY KEY (scope, finding_key)
+);
+UPDATE library_findings f SET known_key = k.known_key
+FROM (
+  SELECT n.scope, n.report_id, n.position,
+    encode(sha256(convert_to(n.known || E'\\n' || (row_number() OVER (
+      PARTITION BY n.scope, n.report_id, n.known ORDER BY n.position
+    ))::text, 'UTF8')), 'hex') AS known_key
+  FROM (
+    SELECT g.scope, g.report_id, g.position, r.workspace || E'\\n'
+      || CASE WHEN g.rule = '' THEN g.title ELSE g.rule END || E'\\n'
+      || CASE WHEN strpos(g.location, '://') > 0 THEN g.location
+        ELSE regexp_replace(coalesce(g.location, ''), '(:[0-9]+(-[0-9]+)?){1,2}$', '') END AS known
+    FROM library_findings g
+      JOIN library_reports r ON r.scope = g.scope AND r.id = g.report_id
+  ) n
+) k
+WHERE f.scope = k.scope AND f.report_id = k.report_id AND f.position = k.position
+  AND f.known_key = '';
+CREATE INDEX IF NOT EXISTS library_findings_scope_known ON library_findings (scope, known_key);
+INSERT INTO library_known_findings (scope, finding_key, found_count)
+SELECT f.scope, f.known_key, count(*) FROM library_findings f
+WHERE f.known_key <> '' GROUP BY f.scope, f.known_key
+ON CONFLICT (scope, finding_key) DO UPDATE SET found_count = EXCLUDED.found_count;
+`,
+  }),
 ]);
 
 module.exports = { MIGRATIONS };

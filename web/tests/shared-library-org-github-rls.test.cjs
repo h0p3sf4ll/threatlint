@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * Access through a GitHub organization: migration 0007
- * (deploy/supabase/migrations/0007_threatlint_github_access.sql) over 0001 to 0006 on a real PostgreSQL
- * server, checked against deploy/supabase/organizations-contract.md, section 13. GitHub is never asked
+ * Access through a GitHub organization: migration 0008
+ * (deploy/supabase/migrations/0008_threatlint_github_access.sql) over 0001 to 0007 on a real PostgreSQL
+ * server, checked against deploy/supabase/organizations-contract.md, section 14. GitHub is never asked
  * here: the scenarios record its answers as the Edge Function threatlint-github does, as service_role.
  *
  * Alice is Acme's administrator, Bob an analyst and Carol a viewer, all lasting; Dave is Beta's
@@ -33,8 +33,8 @@ const {
   ANON_ROLE,
 } = require('./helpers/supabase-pg.cjs');
 
-const BEFORE = Object.freeze(['0001', '0002', '0003', '0004', '0005', '0006']);
-const MIGRATIONS = Object.freeze([...BEFORE, '0007']);
+const BEFORE = Object.freeze(['0001', '0002', '0003', '0004', '0005', '0006', '0007']);
+const MIGRATIONS = Object.freeze([...BEFORE, '0008']);
 const person = (n, githubId, login) =>
   Object.freeze({
     userId: `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`,
@@ -331,7 +331,7 @@ async function access(db, org, file, who) {
   };
 }
 
-describe('Feature: access through a GitHub organization (0007)', { skip: SKIP }, () => {
+describe('Feature: access through a GitHub organization (0008)', { skip: SKIP }, () => {
   describe('Rule: each function has its own entrance, and nobody reaches a table', () => {
     it('Scenario: Given the API roles when they reach for the tables, the private functions or the service’s entrance then permission is denied, and a stray grant opens it to nobody else', async t => {
       const { db, acme, link } = await linked(t);
@@ -1414,7 +1414,7 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
     });
   });
 
-  describe('Rule: 0007 builds on 0006 and can be applied again', () => {
+  describe('Rule: 0008 builds on 0007 and can be applied again', () => {
     /** What people read of a project at any of these versions. */
     async function answers(db, acme) {
       const said = {};
@@ -1446,7 +1446,7 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
            OR (p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'threatlint\\_%')
          ORDER BY 1`,
       );
-    /** An answer without the keys that 0007 adds. */
+    /** An answer without the keys that 0008 adds. */
     const without = value => {
       if (Array.isArray(value)) return value.map(without);
       if (!value || typeof value !== 'object') return value;
@@ -1459,7 +1459,7 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
       return Object.fromEntries(Object.entries(rest).map(([key, each]) => [key, without(each)]));
     };
 
-    it('Scenario: Given a project at 0006 with data when 0007 is applied then only the new keys are new, and every function of before is what it was', async t => {
+    it('Scenario: Given a project at 0007 with data when 0008 is applied then only the new keys are new, and every function of before is what it was', async t => {
       const { db, acme } = await unlinked(t, { migrations: BEFORE, later: false });
       await publish(db, BOB, acme);
       await desk(db, ALICE, 'add_member', pinning(acme, HUBOT, 'administrator'));
@@ -1469,7 +1469,7 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
       // Everybody's first sync is behind them.
       await answers(db, acme);
       const [said, had, kept] = [await answers(db, acme), await functions(db), await contents(db)];
-      await db.migrate('0007');
+      await db.migrate('0008');
       const has = new Map((await functions(db)).map(each => [each.name, each]));
       for (const each of had) assert.deepEqual(has.get(each.name), each);
       const { settings, ...rest } = await contents(db);
@@ -1491,13 +1491,13 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
       assert.deepEqual(after['alice sync'].paused, []);
     });
 
-    it('Scenario: Given a linked project with members, ends and an owner’s limit when 0005, 0006 and 0007 are applied again, alone or in order, then nothing changes', async t => {
+    it('Scenario: Given a linked project with members, ends and an owner’s limit when 0005 to 0008 are applied again, alone or in order, then nothing changes', async t => {
       const { db, acme, link } = await linked(t, { joined: [OCTOCAT, HUBOT] });
       await record(db, link, [no(HUBOT)]);
       await desk(db, ALICE, 'set_github_role', { p_org: acme, p_role: 'viewer' });
       await configure(db, 'github_links_per_person', 7);
       const [before, had] = [await contents(db), await functions(db)];
-      for (const migration of ['0007', '0005', '0006', '0007', '0006', '0005']) {
+      for (const migration of ['0008', '0005', '0006', '0007', '0008', '0007', '0006', '0005']) {
         await db.migrate(migration);
         assert.deepEqual(await contents(db), before, migration);
         assert.deepEqual(await functions(db), had, migration);
@@ -1506,11 +1506,11 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
       await assert.rejects(db.migrate('0004'), /which builds on 0004/);
     });
 
-    it('Scenario: Given a project without 0006 when 0007 is applied then it refuses and changes nothing', async t => {
-      const db = await supabaseDatabase(t, { migrations: BEFORE.slice(0, 5), later: false });
+    it('Scenario: Given a project without 0007 when 0008 is applied then it refuses and changes nothing', async t => {
+      const db = await supabaseDatabase(t, { migrations: BEFORE.slice(0, 6), later: false });
       await assert.rejects(
-        db.migrate('0007'),
-        /Apply 0006_threatlint_organization_decisions.sql first/,
+        db.migrate('0008'),
+        /Apply 0007_threatlint_found_counts.sql first/,
       );
       const { t: table } = await one(
         db,
@@ -1519,17 +1519,17 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
       assert.equal(table, null);
     });
 
-    it('Scenario: Given a grant that should not be there when 0007 is applied again then its closing check takes it back or names it', async t => {
+    it('Scenario: Given a grant that should not be there when 0008 is applied again then its closing check takes it back or names it', async t => {
       const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
       const RECORD = 'public.threatlint_svc_github_record(uuid, bigint, timestamptz, jsonb, jsonb)';
       await db.query(`GRANT EXECUTE ON FUNCTION ${RECORD} TO authenticated`);
       await db.query('GRANT SELECT ON threatlint_private.github_links TO authenticated');
-      // 0005 does not repair what 0007 made: it names it.
+      // 0005 does not repair what 0008 made: it names it.
       await assert.rejects(
         db.migrate('0005'),
         /authenticated must execute exactly its own functions.*svc_github_record/,
       );
-      await db.migrate('0007');
+      await db.migrate('0008');
       const held = await one(
         db,
         `SELECT has_function_privilege('authenticated', $1, 'EXECUTE') AS fn,
@@ -1541,7 +1541,7 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
         'GRANT EXECUTE ON FUNCTION threatlint_private.op_members(bigint, text) TO service_role',
       );
       await assert.rejects(
-        db.migrate('0007'),
+        db.migrate('0008'),
         /service_role must execute exactly its own functions.*op_members/,
       );
     });

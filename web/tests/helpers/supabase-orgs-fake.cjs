@@ -7,7 +7,7 @@
  * reaches a real project.
  *
  * It copies deploy/supabase/migrations/0004_threatlint_organizations.sql, with those of its functions
- * that 0007_threatlint_github_access.sql replaces: each function below names the SQL function it
+ * that 0008_threatlint_github_access.sql replaces: each function below names the SQL function it
  * follows and keeps the order of its checks, its codes, SQLSTATEs, texts, events and answer keys.
  * Change the two together. What PostgREST adds is copied too:
  *
@@ -23,8 +23,8 @@
  * members, add_member, invite, revoke_invitation, set_role, remove_member, organization_state and
  * id_taken (false: the fake keeps no reports), and the functions of 0005 (its connections and
  * settings: helpers/supabase-orgs-data-fake.cjs), 0006 (its decisions:
- * helpers/supabase-orgs-decisions-fake.cjs) and 0007 (access through a GitHub organization:
- * helpers/supabase-orgs-github-fake.cjs). Those of 0007 for the Edge Function (threatlint_svc_*) are
+ * helpers/supabase-orgs-decisions-fake.cjs) and 0008 (access through a GitHub organization:
+ * helpers/supabase-orgs-github-fake.cjs). Those of 0008 for the Edge Function (threatlint_svc_*) are
  * asked with the project's secret key and no token, through stub.fetchImpl. A well-formed call of another
  * library function is left to the next stub.extend handler, or to the stub's 404, but not one about an
  * organization where the caller's membership is paused: that is not_member. 0001's threatlint_members
@@ -33,7 +33,7 @@
  * stub.syncMe keeps its meaning. '0004' (the default) is this project; 'missing' is the project
  * before the migration (the organization functions are PGRST202 and the stub answers for 0001), so a
  * test migrates it by setting '0004'; 'two_identities', 'limit' and 'down' answer sync_me only. A
- * project at 0006 is one with project.githubAccess = false (an option too): the functions of 0007 are
+ * project at 0007 is one with project.githubAccess = false (an option too): the functions of 0008 are
  * PGRST202, and the answers lack its keys.
  *
  * Not copied: waits (a busy organization refuses at once, not after 3 s), the gateway's functions,
@@ -300,7 +300,7 @@ const callName = name => (name === 'threatlint_sync_me' ? 'sync_me' : `POST ${RP
 
 /**
  * Starts the stub (options are startSupabaseAuthStub's, settings: some of SETTINGS, and githubAccess:
- * false for a project without 0007) and the project behind it; t.after closes both. A person is a stub account ({ githubId, login, name,
+ * false for a project without 0008) and the project behind it; t.after closes both. A person is a stub account ({ githubId, login, name,
  * email, userId }); an organization is what project.organization answered, or its id.
  *
  *   project.stub                    the stub: browse, calls, failures, hold, now, fetchImpl, env, …
@@ -454,8 +454,8 @@ async function startOrganizationsProject(
       deny('forbidden', 'only an administrator of this organization can do this');
   }
 
-  /** What 0007 adds to an answer; a project without it has no such keys. */
-  const since0007 = keys => (project.githubAccess ? keys : {});
+  /** What 0008 adds to an answer; a project without it has no such keys. */
+  const since0008 = keys => (project.githubAccess ? keys : {});
 
   const personRef = githubId =>
     githubId === null
@@ -478,7 +478,7 @@ async function startOrganizationsProject(
       addedBy: personRef(grantedBy(row)),
       addedAt: timestamp(row.added_at),
       createdAt: timestamp(organization.created_at),
-      ...since0007({ via: row.via, lasting: !isAutomatic(row) }),
+      ...since0008({ via: row.via, lasting: !isAutomatic(row) }),
     };
   }
 
@@ -498,7 +498,7 @@ async function startOrganizationsProject(
       addedBy: personRef(grantedBy(row)),
       addedAt: timestamp(row.added_at),
       accepted,
-      ...since0007({ paused: administrator ? !isConfirmed(row) : null }),
+      ...since0008({ paused: administrator ? !isConfirmed(row) : null }),
     };
   }
 
@@ -825,7 +825,7 @@ async function startOrganizationsProject(
     return {
       person: { githubId: Number(actor), login: person.login, name: person.display_name },
       organizations: organizationsOf(mine.filter(isConfirmed)).map(row => orgEntry(actor, row.id)),
-      ...since0007({
+      ...since0008({
         paused: organizationsOf(mine.filter(row => !isConfirmed(row) && !github.isOver(row))).map(
           ({ id, name }) => ({ id, name }),
         ),
@@ -1031,7 +1031,7 @@ async function startOrganizationsProject(
       addedBy: personRef(actor),
       addedAt: timestamp(now),
       accepted: false,
-      ...since0007({ paused: false }),
+      ...since0008({ paused: false }),
     };
   }
 
@@ -1239,9 +1239,9 @@ async function startOrganizationsProject(
         ? restError(403, '42501', NOT_MEMBER.join(': '))
         : null;
     }
-    const is0007 = isService || Object.hasOwn(GITHUB_FUNCTIONS, name);
+    const is0008 = isService || Object.hasOwn(GITHUB_FUNCTIONS, name);
     const types =
-      Object.hasOwn(FUNCTIONS, name) && (project.githubAccess || !is0007) ? FUNCTIONS[name] : null;
+      Object.hasOwn(FUNCTIONS, name) && (project.githubAccess || !is0008) ? FUNCTIONS[name] : null;
     if (
       !types ||
       !Object.keys(types).every(key => keys.includes(key) || types[key].endsWith('?')) ||

@@ -214,6 +214,53 @@ function runLibraryConformance({ describe, it, create }) {
       assert.equal((await library.versions(ACME, ALICE.id)).get(report.id), 'v2');
     });
 
+    it('Scenario: Given findings that other reports have again, moved, twice in a file or elsewhere, when reports are published, changed and deleted, then each finding is counted once per live report that has it', async t => {
+      const library = await create(t);
+      const at = (id, location, overrides) =>
+        finding(id, { rule: 'js.xss', evidence: [], location, ...overrides });
+      const counts = async () =>
+        Object.fromEntries(
+          (await library.findings(ACME, ALICE.id, NO_FINDING_FILTERS)).findings.map(row => [
+            row.id,
+            row.foundCount,
+          ]),
+        );
+      const first = publishedReport({
+        findings: [at('A-1', 'src/a.js:10'), at('A-2', 'src/a.js:20'), at('A-3', 'src/b.js:1')],
+      });
+      await library.upsert(ACME, ALICE, first, files());
+      assert.deepEqual(await counts(), { 'A-1': 1, 'A-2': 1, 'A-3': 1 });
+      // Another member's report: the first match again with its line moved, a rule of its own, a title
+      // in place of a rule, and a workspace of its own.
+      const again = publishedReport({
+        findings: [
+          at('B-1', 'src/a.js:12-14:3'),
+          at('B-2', 'src/a.js:20', { rule: 'js.sqli' }),
+          at('B-3', 'https://shop.example.test:8443', { rule: '', title: 'Weak TLS' }),
+        ],
+      });
+      const elsewhere = publishedReport({
+        workspace: 'other-service',
+        findings: [at('C-1', 'src/a.js:10')],
+      });
+      await library.upsert(ACME, BOB, again, files());
+      await library.upsert(ACME, BOB, elsewhere, files());
+      await library.upsert(BETA, CAROL, publishedReport({ findings: first.findings }), files());
+      const both = { 'A-1': 2, 'A-2': 1, 'A-3': 1, 'B-1': 2, 'B-2': 1, 'B-3': 1, 'C-1': 1 };
+      assert.deepEqual(await counts(), both);
+      // A new version of a report that had it already does not count again; what it no longer has does not count.
+      await library.upsert(
+        ACME,
+        BOB,
+        { ...again, version: 'v2', findings: [again.findings[0], at('B-4', 'src/b.js:9')] },
+        files(),
+      );
+      const changed = { 'A-1': 2, 'A-2': 1, 'A-3': 2, 'B-1': 2, 'B-4': 2, 'C-1': 1 };
+      assert.deepEqual(await counts(), changed);
+      await library.remove(ACME, first.id, { id: ALICE.id });
+      assert.deepEqual(await counts(), { 'B-1': 1, 'B-4': 1, 'C-1': 1 });
+    });
+
     it("Scenario: Given Alice's report when Bob's worker publishes a report with the same id then it is refused and Alice's report is unchanged", async t => {
       const library = await create(t);
       const report = publishedReport();

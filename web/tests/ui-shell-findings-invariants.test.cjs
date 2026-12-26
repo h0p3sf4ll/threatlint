@@ -70,6 +70,7 @@ function libraryFinding(report, overrides = {}) {
     scanner: '',
     location: 'src/refunds.js:41',
     fingerprint: 'f1',
+    foundCount: 1,
     report: {
       id: report.id,
       title: report.title,
@@ -137,8 +138,8 @@ function deferred() {
 describe('Feature: the findings table lists every finding of the library', () => {
   it(
     'Scenario: Given library findings on the desktop, when the Findings page opens, then each ' +
-      'row shows ID, finding and location, severity, disposition, source, report and date, ' +
-      'with no Owner column, and the status counts them',
+      'row shows ID, finding and location, severity, disposition, how often it was found, source, ' +
+      'report and date, with no Owner column, and the status counts them',
     async () => {
       const unverified = libraryFinding(MINE, {
         id: 'TM-002',
@@ -146,8 +147,14 @@ describe('Feature: the findings table lists every finding of the library', () =>
         severity: 'odd',
         unverified: true,
         location: null,
+        foundCount: 3,
       });
-      const none = libraryFinding(MINE, { id: 'TM-003', title: '', disposition: '' });
+      const none = libraryFinding(MINE, {
+        id: 'TM-003',
+        title: '',
+        disposition: '',
+        foundCount: null,
+      });
       const f = await bootFindings({
         reports: [MINE],
         findings: [libraryFinding(MINE), unverified, none],
@@ -162,6 +169,7 @@ describe('Feature: the findings table lists every finding of the library', () =>
           'Unauthenticated refund endpointsrc/refunds.js:41',
           'HIGH',
           'TRUE POSITIVE',
+          '1',
           'Threat model',
           'Payments threat model',
           day(CREATED),
@@ -171,6 +179,7 @@ describe('Feature: the findings table lists every finding of the library', () =>
           'Weak session secret',
           'odd',
           'TRUE POSITIVE · UNVERIFIED',
+          'Found again · 3 times',
           'Threat model',
           'Payments threat model',
           day(CREATED),
@@ -180,6 +189,7 @@ describe('Feature: the findings table lists every finding of the library', () =>
           'TM-003src/refunds.js:41',
           'HIGH',
           'None',
+          'Not counted',
           'Threat model',
           'Payments threat model',
           day(CREATED),
@@ -219,7 +229,7 @@ describe('Feature: the findings table lists every finding of the library', () =>
       assert.equal(f.node('findings-owner-heading').hidden, false);
       assert.equal(f.node('findings-mine-filter').hidden, false);
       assert.equal(f.node('library-mine-filter').hidden, false);
-      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+      const owners = f.node('findings-rows').children.map(row => row.children[7].textContent);
       // The viewer's own report with no owner named reads "You", never "Unknown owner".
       assert.deepEqual(owners, ['YouYours', 'Dana Example']);
       assert.equal(
@@ -2046,7 +2056,7 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
       assert.equal(f.node('findings-owner-heading').hidden, false);
       assert.equal(f.node('findings-mine-filter').hidden, false);
       assert.equal(f.node('library-mine-filter').hidden, false);
-      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+      const owners = f.node('findings-rows').children.map(row => row.children[7].textContent);
       assert.deepEqual(owners, ['AliceYours', 'Bob']);
       assert.equal(
         f.node('reports-workspace').textContent,
@@ -2360,7 +2370,7 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
         return undefined;
       };
       const f = await bootFindings({ reports: [local] }, { ...MEMBER, route });
-      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+      const owners = f.node('findings-rows').children.map(row => row.children[7].textContent);
       assert.deepEqual(owners, ['AliceYours']);
       assert.match(f.node('report-list').textContent, /AliceYours/);
       assert.doesNotMatch(
@@ -2393,7 +2403,7 @@ describe('Feature: a desktop signed in to a team library shows the library as sh
           },
         },
       );
-      const owners = f.node('findings-rows').children.map(row => row.children[6].textContent);
+      const owners = f.node('findings-rows').children.map(row => row.children[7].textContent);
       assert.deepEqual(owners, ['YouYours', 'Unknown owner']);
     },
   );

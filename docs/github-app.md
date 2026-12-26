@@ -19,7 +19,7 @@ the actions you intend to use.
 This App is for repositories. Letting the members of a GitHub organization into a Threatlint
 organization uses another App: the project's owner registers it once, it reads members only, and its
 key never reaches a member's computer. See
-[Members of a GitHub organization](../deploy/supabase/README.md#members-of-a-github-organization-migration-0007).
+[Members of a GitHub organization](../deploy/supabase/README.md#members-of-a-github-organization-migration-0008).
 
 ## First successful connection
 

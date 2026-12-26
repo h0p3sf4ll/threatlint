@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * Access through a GitHub organization, of a project with migration 0007, in memory: a part of
+ * Access through a GitHub organization, of a project with migration 0008, in memory: a part of
  * helpers/supabase-orgs-fake.cjs, whose people, organizations, memberships and events it uses. No test
  * reaches a real project.
  *
- * It copies deploy/supabase/migrations/0007_threatlint_github_access.sql: each function below names the
+ * It copies deploy/supabase/migrations/0008_threatlint_github_access.sql: each function below names the
  * SQL function it follows and keeps the order of its checks, its codes, texts, events and answer keys.
  * Change the two together; helpers/organizations-conformance.cjs runs both. The functions of 0004 that
- * 0007 replaces are in supabase-orgs-fake.cjs. Not copied: waits (a busy organization refuses at once).
+ * 0008 replaces are in supabase-orgs-fake.cjs. Not copied: waits (a busy organization refuses at once).
  *
  * startGithubAccess(project) puts the real Edge Function threatlint-github, with GitHub in memory
  * (github-app-stub.cjs), in front of the project:
@@ -31,13 +31,13 @@ const SECOND = 1_000_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-/** The settings 0007 adds, with their defaults. */
+/** The settings 0008 adds, with their defaults. */
 const GITHUB_SETTINGS = Object.freeze({
   github_links_per_project: 200,
   github_links_per_person: 3,
   daily_new_github_links: 20,
 });
-/** The desktop functions of 0007: their named arguments and types; '?' marks one with a default. */
+/** The desktop functions of 0008: their named arguments and types; '?' marks one with a default. */
 const GITHUB_FUNCTIONS = Object.freeze({
   threatlint_github_link: { p_org: 'text' },
   threatlint_set_github_role: { p_org: 'text', p_role: 'text' },
@@ -65,7 +65,7 @@ const SERVICE_FUNCTIONS = Object.freeze({
     p_role: 'text',
   },
 });
-/** The events of 0007, which add one to the number of 'members'. */
+/** The events of 0008, which add one to the number of 'members'. */
 const GITHUB_EVENTS = Object.freeze([
   ...['github_linked', 'github_unlinked', 'github_link_suspended', 'github_link_resumed'],
   ...['github_role_set', 'member_joined', 'member_left_github'],
@@ -115,7 +115,7 @@ function sentChecks(checks, refuse) {
   return [...sent.values()].sort((a, b) => byNumber(a.githubId, b.githubId));
 }
 
-/** The operations of 0007 on a fake project; tools are the helpers of 0004's SQL that it has. */
+/** The operations of 0008 on a fake project; tools are the helpers of 0004's SQL that it has. */
 function organizationGithub(project, tools) {
   const { deny, refuse, notSignedIn, lockTimeout, memberRole, requireAdministrator } = tools;
   const { current, currentOf, bindingRefusal, registerPerson, checkRole, isOpen, isBusy } = tools;
@@ -745,7 +745,7 @@ function organizationGithub(project, tools) {
 }
 
 /**
- * The real Edge Function in front of any project with 0007 and this secret key, over a GitHub in
+ * The real Edge Function in front of any project with 0008 and this secret key, over a GitHub in
  * memory: { github, app, handle, ask(token, body) }. now is the project's clock.
  */
 async function githubFunction({ url, key, fetchImpl, now }) {

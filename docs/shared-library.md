@@ -181,7 +181,7 @@ The role applies in Threatlint Desktop as in the browser, while the organization
 
 ### Members of a GitHub organization
 
-An organization can be connected to one GitHub organization. Its members then get in without an invitation. This works in the desktop app and with `npm start`, once the library owner has set it up ([Members of a GitHub organization](../deploy/supabase/README.md#members-of-a-github-organization-migration-0007)). Until then nothing of it shows.
+An organization can be connected to one GitHub organization. Its members then get in without an invitation. This works in the desktop app and with `npm start`, once the library owner has set it up ([Members of a GitHub organization](../deploy/supabase/README.md#members-of-a-github-organization-migration-0008)). Until then nothing of it shows.
 
 **If you are a member of the GitHub organization**, sign in to Threatlint with GitHub. The organization is in your list, and there is nothing to accept. If someone has already invited you, you answer that invitation instead.
 
@@ -285,6 +285,7 @@ With an organization open, **Metrics** counts every report in its library, whoev
 - When newer numbers cannot be read, the last complete ones stay, with their time. Without any, the page says why. It never shows a part of the numbers.
 - **Export CSV** downloads the findings of the organization, whose name is in the file name.
 - The numbers use the organization's latest decisions. Without migration 0006 they use what each report says.
+- [Times found](reports.md#times-found) counts the reports of every member. Without migration 0007 it says **Not counted**, and the metrics for it are empty.
 - Findings synced from defect trackers, runtime scans, repository risk over time and dashboards of your own are marked as not yet available. What you have of these stays on this computer, and is there with no organization open.
 
 The numbers are kept in memory only. Threatlint drops them when you open another organization, sign out, or lose access.

@@ -18,7 +18,7 @@
  *     .budget                         how many of 5000 requests are left; a function of a call says it
  *                                     for each credential
  *     .fetchImpl
- *   createGithubDatabase({ clock })   the database functions that the service calls (0007), as far as it
+ *   createGithubDatabase({ clock })   the database functions that the service calls (0008), as far as it
  *                                     sees them; the SQL tests test the functions themselves
  *     .links                          the links that candidates hands out (linkOf makes one)
  *     .rpc[name] = (args, call) =>    answers instead: a body, or refusal(status, code, message)

@@ -40,6 +40,8 @@ On Windows use `py -3 -m pip install mobsfscan`. Restart Threatlint afterwards s
 threatlint security-scanner scan --repo /path/to/your-app --engine mobsf
 ```
 
+**GitHub Actions:** the [Security scanner workflow](github-actions.md) installs mobsfscan and runs it only when the repository is a mobile app.
+
 To review a full MobSF server report instead (for example from an APK analysis), upload its JSON or PDF in **Finding triage**. See [Reports](reports.md#supported-uploaded-reports).
 
 ## Tune the ruleset

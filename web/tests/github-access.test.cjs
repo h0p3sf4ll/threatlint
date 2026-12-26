@@ -508,9 +508,9 @@ describe('Feature: a project without access through GitHub works as before', () 
   for (const [what, options, service] of [
     ['no such function', {}, GONE],
     ['a function without its GitHub App', {}, refusing(503, 'P0001', 'not_configured: no App')],
-    ['no migration 0007 and no function', { githubAccess: false }, GONE],
-    ['the function, but no migration 0007', { githubAccess: false }, null],
-    ['a function that fails, and no migration 0007', { githubAccess: false }, DOWN],
+    ['no migration 0008 and no function', { githubAccess: false }, GONE],
+    ['the function, but no migration 0008', { githubAccess: false }, null],
+    ['a function that fails, and no migration 0008', { githubAccess: false }, DOWN],
   ])
     it(`Scenario: Given ${what}, when a person signs in and works, then nothing is said of GitHub, and it is not asked again for 10 minutes`, async t => {
       const context = await setup(t, options);

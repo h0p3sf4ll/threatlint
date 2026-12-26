@@ -208,7 +208,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
     );
   });
 
-  for (const name of ['index.html', 'login.html']) {
+  for (const name of ['index.html', 'login.html', 'api-explorer.html']) {
     it(`Scenario: Given ${name} when its scripts are read then each is an empty, deferred (all but desktop-start.js), not async tag loading a root-relative same-origin file`, () => {
       const scripts = page(name).elements.filter(element => element.name === 'script');
       assert.ok(scripts.length > 0);

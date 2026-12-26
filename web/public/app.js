@@ -2851,6 +2851,16 @@
       publishContext();
     });
     document.addEventListener('threatlint:request-context', publishContext);
+    // The explorer replaces this page, and with it the connection of a review or an answer under way. It
+    // opens in this tab because only this tab has the launch secret.
+    $('open-api-explorer').addEventListener('click', event => {
+      if (!state.running && $('chat-stop').hidden) return;
+      event.preventDefault();
+      toast(
+        'Wait for the review or answer to finish, or stop it, then open the API explorer.',
+        true,
+      );
+    });
     window.addEventListener('beforeunload', () => {
       state.intentionalClose = true;
       if (state.running && state.ws?.readyState === 1)

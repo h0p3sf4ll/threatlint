@@ -358,6 +358,8 @@ function registerAccountRoutes(
     const session = activeSession(req);
     if (session?.user.company?.organizationId !== company.organizationId)
       return res.sendFile(path.join(PUBLIC, 'login.html'), SEND_FILE);
+    // False positive: a path of this site, with the saved slug that validSlug (companies.cjs) checked.
+    // nosemgrep: javascript.express.web.tainted-redirect-express.tainted-redirect-express
     if (req.path.endsWith('/login')) return res.redirect(`/c/${company.slug}/`);
     req.workbenchPath = '/';
     next();

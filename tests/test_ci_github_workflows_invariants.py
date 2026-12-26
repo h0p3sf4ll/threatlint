@@ -137,7 +137,9 @@ def test_given_the_pr_scanner_when_read_then_trusted_code_and_target_data_are_sp
 
 
 def _python_steps(job):
-    return [step for step in steps(job) if "python3" in (value(step, "run", 8) or "")]
+    """The steps that run Threatlint; the install steps only make a venv with python3."""
+    runs = {step: value(step, "run", 8) or "" for step in steps(job)}
+    return [step for step, run in runs.items() if "python3" in run.replace("python3 -m venv", "")]
 
 
 @pytest.mark.parametrize("name,job_name", [(SCANNER, "scan"), (FIXER, "reviewed-fix")])
@@ -151,12 +153,254 @@ def test_given_a_trusted_tool_job_when_code_runs_then_it_comes_from_the_trusted_
     assert runs
     for step in runs:
         env = mapping(value(step, "env", 8))
-        assert env["PYTHONPATH"] == "${{ github.workspace }}/scanner-tool/src"
-        tool = env.get("SCAN_TOOL", "${{ github.workspace }}/scanner-tool/")
-        assert tool.startswith("${{ github.workspace }}/scanner-tool/")
+        # A step runs the package, a script of the trusted checkout, or both.
+        tools = [env[key] for key in ("PYTHONPATH", "SCAN_TOOL", "SARIF_TOOL") if key in env]
+        assert tools
+        assert all(tool.startswith("${{ github.workspace }}/scanner-tool/") for tool in tools)
+        assert env.get("PYTHONPATH", tools[0]) == tools[0]
         assert value(step, "working-directory", 8) == "${{ runner.temp }}"
         assert "${{" not in value(step, "run", 8)
-    assert not re.search(r"pip install|npm (ci|install)|scanner-target/", text)
+    assert not re.search(r"npm (ci|install)|scanner-target/", text)
+    # What is installed is an exact version of a scanner, never something the target names.
+    installs = re.findall(r"pip install(.*)", text)
+    pins = [re.sub(r"--[a-z-]+", "", install).split() for install in installs]
+    expected = [["semgrep==1.186.0"], ["mobsfscan==1.2.0"]] if name == SCANNER else []
+    assert pins == expected
+    assert "pip install" not in text.replace("-m pip install", "")
+
+
+SEMGREP_TOKEN = "${{ secrets.SEMGREP_APP_TOKEN }}"
+
+
+def test_given_the_scanner_steps_when_read_then_only_semgrep_steps_get_its_token():
+    job = jobs(read(SCANNER))["scan"]
+    holders = [value(step, "name", 8) for step in steps(job) if SEMGREP_TOKEN in step]
+
+    assert holders == [
+        "Install Semgrep Pro when a token is stored",
+        "Run the scanner engines without executing target code",
+    ]
+    # GitHub masks a secret in the log; a repository variable is readable and shown.
+    assert "vars.SEMGREP" not in read(SCANNER) + read("semgrep.yml")
+
+
+def test_given_semgrep_exceptions_when_listed_then_each_is_reviewed_and_names_its_rule_and_reason():
+    # The Semgrep check is silent on these lines: a new exception needs a review, and a row here.
+    traversal = "javascript.express.file.fs-express.fs-express"
+    redirect = "javascript.express.web.tainted-redirect-express.tainted-redirect-express"
+    reviewed = [
+        (
+            "web/lib/gateway/account-routes.cjs",
+            redirect,
+            "return res.redirect(`/c/${company.slug}/`)",
+        ),
+        ("web/lib/review-evidence.cjs", traversal, "fs.readFileSync(resolved, 'utf8')"),
+        ("web/lib/tools.cjs", traversal, "target = fs.readlinkSync(next);"),
+        ("web/lib/tools.cjs", traversal, "target = fs.readlinkSync(next);"),
+        ("web/lib/tools.cjs", traversal, "return fs.readdirSync(folder).some(isWindowsDevice);"),
+        ("web/lib/tools.cjs", traversal, "target = fs.readlinkSync(next).replace("),
+    ]
+    command = ["git", "-C", str(ROOT), "grep", "-lE", r"(//|#|/\*|<!--) *nosem"]
+    paths = [":!tests", ":!web/tests", ":!*.md"]
+    listed = subprocess.run([*command, "--", ".", *paths], capture_output=True, text=True)
+    found = []
+    for name in listed.stdout.split():
+        lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines):
+            if re.search(r"(//|#|/\*|<!--) *nosem", line):
+                assert "// False positive: " in lines[number - 1], (name, number + 1)
+                rule = line.strip().removeprefix("// nosemgrep: ")
+                found.append((name, rule, lines[number + 1]))
+
+    assert [entry[:2] for entry in found] == [entry[:2] for entry in reviewed]
+    assert all(code in entry[2] for entry, (_, _, code) in zip(found, reviewed))
+
+
+def test_given_the_trivy_download_when_read_then_its_checksum_is_checked_before_it_is_unpacked():
+    step = step_named(read(SCANNER), "scan", "Install pinned Semgrep and Trivy")
+    run = value(step, "run", 8)
+
+    assert re.fullmatch(r"[0-9a-f]{64}", value(step, "TRIVY_SHA256", 10))
+    assert run.index("sha256sum --check --strict") < run.index("tar -xzf")
+    assert "set -euo pipefail" in run
+
+
+def _semgrep_step(tmp_path, workflow, job, name, semgrep_exit, **variables):
+    """Run one step with a fake semgrep; (its result, what it was called with, its outputs)."""
+    log, output = tmp_path / "calls.txt", tmp_path / "output.txt"
+    output.touch()
+    body = f'echo "$*" >> "$CALLS"\nexit {semgrep_exit}\n'
+    fakes = fake_bin(tmp_path, "semgrep", body)
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    shutil.copy2(fakes / "semgrep", tmp_path / "bin" / "semgrep")
+    env = shell_env(
+        tmp_path,
+        fakes,
+        CALLS=log.as_posix(),
+        GITHUB_OUTPUT=output.as_posix(),
+        TOOLS=tmp_path.as_posix(),
+        **variables,
+    )
+    result = run_shell(value(step_named(read(workflow), job, name), "run", 8), tmp_path, env)
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return result, calls, output.read_text(encoding="utf-8")
+
+
+@POSIX_SHELL
+@pytest.mark.parametrize(
+    "token,installs,engine,notice",
+    [
+        ("", 0, "oss-only", "::notice::Semgrep Community Edition"),
+        ("synthetic", 0, "pro", "::notice::Semgrep Pro"),
+        ("synthetic", 2, "oss-only", "::warning::Semgrep Community Edition"),
+    ],
+    ids=["no-token", "pro", "pro-not-available"],
+)
+def test_given_a_semgrep_token_or_none_when_the_engine_is_chosen_then_pro_needs_both(
+    tmp_path, token, installs, engine, notice
+):
+    choice = ("semgrep.yml", "semgrep", "Choose the Semgrep engine")
+    result, calls, output = _semgrep_step(tmp_path, *choice, installs, SEMGREP_APP_TOKEN=token)
+
+    assert result.returncode == 0, result.stderr
+    assert calls == (["install-semgrep-pro"] if token else [])
+    assert output == f"engine={engine}\n"
+    assert notice in result.stdout
+
+    install = (SCANNER, "scan", "Install Semgrep Pro")
+    (tmp_path / "calls.txt").unlink(missing_ok=True)
+    result, calls, _ = _semgrep_step(tmp_path, *install, installs, SEMGREP_APP_TOKEN=token)
+    assert result.returncode == 0, result.stderr
+    assert calls == (["install-semgrep-pro"] if token else [])
+    assert ("::warning::" in result.stdout) == bool(token and installs)
+
+
+@POSIX_SHELL
+@pytest.mark.parametrize("engine", ["pro", "oss-only"])
+def test_given_the_chosen_engine_when_the_source_scan_fails_then_the_required_check_fails(
+    tmp_path, engine
+):
+    scan = ("semgrep.yml", "semgrep", "Scan the full source tree")
+    result, calls, _ = _semgrep_step(tmp_path, *scan, 1, SEMGREP_ENGINE=engine)
+
+    assert result.returncode == 1
+    assert calls == [
+        f"scan --{engine} --config p/ci --error --metrics off --json --output semgrep-results.json"
+    ]
+
+
+JQ = pytest.mark.skipif(not shutil.which("jq"), reason="Runs the step's jq program")
+
+
+@POSIX_SHELL
+@JQ
+@pytest.mark.parametrize("status,installed", [("not_applicable", False), ("unavailable", True)])
+def test_given_the_baseline_when_mobsf_is_installed_then_the_target_is_a_mobile_app(
+    tmp_path, status, installed
+):
+    baseline = tmp_path / "baseline.json"
+    engines = [{"id": "trivy", "status": "unavailable"}, {"id": "mobsf", "status": status}]
+    baseline.write_text(json.dumps({"engines": engines}), encoding="utf-8")
+    # The fake python3 makes a venv whose python only records what it was asked to install.
+    fakes = fake_bin(
+        tmp_path,
+        "python3",
+        'mkdir -p "$3/bin"\nprintf \'#!/bin/sh\\necho "$*" >> "$CALLS"\\n\' > "$3/bin/python"\n'
+        'chmod +x "$3/bin/python"\n',
+    )
+    (tmp_path / "bin").mkdir()
+    log = tmp_path / "calls.txt"
+    env = shell_env(
+        tmp_path,
+        fakes,
+        CALLS=log.as_posix(),
+        TOOLS=tmp_path.as_posix(),
+        BASELINE=baseline.as_posix(),
+    )
+    step = step_named(read(SCANNER), "scan", "Install pinned MobSF")
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    assert log.exists() == installed
+    assert (tmp_path / "bin" / "mobsfscan").is_symlink() == installed
+
+
+def test_given_the_finding_review_when_read_then_it_is_trusted_and_only_judges_findings():
+    text = read(SCANNER)
+    configuration, review = jobs(text)["configuration"], jobs(text)["review"]
+    target, trusted = _checkouts(review)
+
+    condition = flat(value(configuration, "if", 4))
+    assert "needs.scan.outputs.findings != '0'" in condition
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in condition
+    assert value(review, "if", 4) == "needs.configuration.outputs.enabled == 'true'"
+    assert value(target, "ref", 10) == "${{ github.event.pull_request.head.sha || github.sha }}"
+    # The reviewer's definition and the gate come from the base, not from the change under review.
+    assert value(trusted, "ref", 10) == (
+        "${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}"
+    )
+    assert value(trusted, "path", 10) == ".threatlint"
+    assert mapping(value(review, "permissions", 4)) == {
+        "actions": "read",
+        "contents": "read",
+        "pull-requests": "write",
+        "id-token": "write",
+    }
+    step = step_named(text, "review", "Review the findings")
+    assert value(step, "uses", 8) == "./.threatlint/.github/actions/threatlint"
+    options = mapping(value(step, "with", 8))
+    assert options["agent"] == "appsec-findings-reviewer"
+    assert options["findings-file"] == "${{ runner.temp }}/findings-to-review.json"
+    assert options["upload-sarif"] == "'false'"
+    assert "SEMGREP_APP_TOKEN" not in review
+
+
+@POSIX_SHELL
+@JQ
+def test_given_many_findings_when_some_are_chosen_for_review_then_changed_files_and_severe_ones_come_first(
+    tmp_path,
+):
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    findings = [{"id": n, "path": f"src/{n}.py", "severity": "LOW"} for n in range(50)]
+    findings[48]["severity"] = "CRITICAL"
+    scan = {"schemaVersion": 1, "binding": {}, "engines": [], "findings": findings}
+    (evidence / "security-scanner.json").write_text(json.dumps(scan), encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    env = shell_env(
+        tmp_path,
+        fake_bin(tmp_path, "git", "echo src/49.py\n"),
+        RUNNER_TEMP=tmp_path.as_posix(),
+        GITHUB_STEP_SUMMARY=summary.as_posix(),
+        BASE_SHA="a" * 40,
+        HEAD_SHA="b" * 40,
+    )
+    step = step_named(read(SCANNER), "review", "Choose the findings")
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    chosen = json.loads((tmp_path / "findings-to-review.json").read_text(encoding="utf-8"))
+    assert [item["id"] for item in chosen["findings"]] == [49, 48, *range(38)]
+    assert "::warning::10 scanner findings were not reviewed" in result.stdout
+    assert chosen["totalFindings"] == 50
+    assert "Reviewing 40 of 50" in summary.read_text(encoding="utf-8")
+
+
+@POSIX_SHELL
+@pytest.mark.parametrize("deployed", [True, False])
+def test_given_the_trusted_checkout_when_sarif_is_written_then_a_base_without_the_script_is_no_error(
+    tmp_path, deployed
+):
+    tool = tmp_path / "sarif.py"
+    if deployed:
+        tool.write_text("import sys\nprint('ran', *sys.argv[1:])\n", encoding="utf-8")
+    env = shell_env(tmp_path, SARIF_TOOL=str(tool), SCAN_OUTPUT="scan", SARIF_OUTPUT="sarif")
+    step = step_named(read(SCANNER), "scan", "Write the findings for an import")
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    expected = "ran --scan scan --output sarif" if deployed else "::notice::No SARIF"
+    assert result.stdout.startswith(expected)
 
 
 def test_given_the_scanner_when_it_posts_then_only_same_repository_pull_requests_get_a_comment():
@@ -174,6 +418,7 @@ def test_given_the_fixer_when_read_then_it_is_dispatch_only_and_runs_from_the_de
     tool, target = _checkouts(job)
 
     assert triggers(text) == {"workflow_dispatch"}
+    assert re.search(r"finding_id:\n +description: .+\n +required: false\n +default: ''\n", text)
     assert value(job, "environment", 4) == "security-fixes"
     assert value(tool, "ref", 10) == "${{ github.event.repository.default_branch }}"
     assert value(tool, "path", 10) == "scanner-tool"
@@ -218,10 +463,15 @@ def _fixer_arguments(tmp_path, **inputs):
 
 
 @POSIX_SHELL
-def test_given_default_fixer_inputs_when_the_step_runs_then_nothing_is_applied(tmp_path):
-    arguments = _fixer_arguments(tmp_path)
+@pytest.mark.parametrize("finding_id", ["TL-1", ""])
+def test_given_default_fixer_inputs_when_the_step_runs_then_nothing_is_applied(
+    tmp_path, finding_id
+):
+    arguments = _fixer_arguments(tmp_path, FINDING_ID=finding_id)
 
     assert arguments[0] == "trusted/fix.py"
+    # A blank ID arrives as an empty argument, which the script reads as every finding.
+    assert arguments[arguments.index("--finding-id") + 1] == finding_id
     assert "--apply" not in arguments
     assert "--auto-apply-debug" not in arguments
     assert "--auto-apply-rule" not in arguments
@@ -1011,6 +1261,17 @@ def test_given_a_cross_platform_job_when_read_then_its_systems_run_without_fail_
         assert mapping(job) == {"os": "${{ matrix.os }}"}
     else:
         assert value(job, "runs-on", 4) == "${{ matrix.os }}"
+
+
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_given_a_workbench_install_with_scripts_when_read_then_scarf_may_not_report_it(name):
+    # swagger-ui-dist, a dependency of the Workbench only, brings the reporting install script.
+    for job in jobs(read(name)).values():
+        for step in steps(job):
+            if re.search(
+                r"\bnpm\b(?! --prefix docs-site).* ci\b(?!.*--ignore-scripts)", _code(step)
+            ):
+                assert "SCARF_ANALYTICS: 'false'" in _code(step)
 
 
 OPTIONAL_MAC = "tests-macos.yml"

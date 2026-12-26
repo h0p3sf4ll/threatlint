@@ -16,9 +16,12 @@
  *   the viewer's own; a shared report is the viewer's own when its owner is the viewer;
  * - the quotas both gateway repositories enforce (reports, stored bytes and findings per owner and per
  *   scope) and the refusal of a report that would exceed one;
+ * - which findings of different reports are the same known finding (knownFindingKeys), and in how many
+ *   reports of a library each one was found;
  * - the browser query filters, matching, order, paging, facets, download names and the
  *   LibraryReport / LibraryFinding / reader answers.
  */
+const crypto = require('node:crypto');
 const { HttpError } = require('../http.cjs');
 const { canonicalAgentId } = require('../agents.cjs');
 
@@ -700,6 +703,50 @@ function libraryRecord(published, { ownerId = null, ownerName = '', formats = {}
   };
 }
 
+// ── Known findings ───────────────────────────────────────────────────────────
+
+/** The line, line range and column at the end of a location such as src/a.js:10-12. */
+const PLACE_IN_FILE = /(?::[0-9]+(?:-[0-9]+)?){1,2}$/;
+
+/**
+ * What tells one known finding from another across the reports of a library, for each finding of a
+ * shaped report in order: the workspace, the rule (the title of a finding without one), the file
+ * without its line, and which one of these it is in its report. So the same finding is known again in a
+ * later report also when its line moved, and a second match of a rule in one file is a finding of its
+ * own. Letter case counts. Migration 0006 of migrations.cjs and Supabase migration 0007 work out the
+ * same in SQL: change all three together.
+ */
+function knownFindingsOf({ workspace, findings }) {
+  const seen = new Map();
+  return findings.map(({ rule, title, location }) => {
+    const place = location || '';
+    const file = place.includes('://') ? place : place.replace(PLACE_IN_FILE, '');
+    const known = [workspace, rule || title, file].join('\n');
+    const nth = (seen.get(known) || 0) + 1;
+    seen.set(known, nth);
+    return `${known}\n${nth}`;
+  });
+}
+
+/** knownFindingsOf as the sha256 keys the database keeps (library_findings.known_key). */
+const knownFindingKeys = report =>
+  knownFindingsOf(report).map(known => crypto.createHash('sha256').update(known).digest('hex'));
+
+/**
+ * (finding, record) => in how many of these live records the finding was found, 1 the first time: the
+ * found_count of the libraries that keep it in a database.
+ */
+function foundCounts(records) {
+  const counts = new Map();
+  for (const record of records)
+    for (const known of knownFindingsOf(record)) counts.set(known, (counts.get(known) || 0) + 1);
+  const asked = new Map();
+  return (finding, record) => {
+    if (!asked.has(record)) asked.set(record, knownFindingsOf(record));
+    return counts.get(asked.get(record)[record.findings.indexOf(finding)]) ?? null;
+  };
+}
+
 /** A local report (no owner) is always the viewer's own; a shared one is when the viewer owns it. */
 function isMine(record, viewerId) {
   return !record.ownerId || record.ownerId === viewerId;
@@ -1000,8 +1047,11 @@ function reportDto(record, viewerId) {
   };
 }
 
-/** The LibraryFinding answer for one finding of a library record, as seen by viewerId. */
-function findingDto(finding, record, viewerId) {
+/**
+ * The LibraryFinding answer for one finding of a library record, as seen by viewerId. foundCount is in
+ * how many reports of the library it was found, null when the library does not know.
+ */
+function findingDto(finding, record, viewerId, foundCount = null) {
   return {
     reportId: record.id,
     id: finding.id,
@@ -1015,6 +1065,7 @@ function findingDto(finding, record, viewerId) {
     scanner: finding.scanner,
     location: finding.location || null,
     fingerprint: finding.fingerprint,
+    foundCount,
     report: {
       id: record.id,
       title: record.title,
@@ -1110,6 +1161,10 @@ module.exports = {
   severityCounts,
   countsOf,
   libraryRecord,
+  normalizeFinding,
+  knownFindingsOf,
+  knownFindingKeys,
+  foundCounts,
   isMine,
   parseReportFilters,
   parseFindingFilters,

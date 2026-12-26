@@ -8,7 +8,7 @@ const sidebar = [
   category('Core workflows', ['workbench', 'security-scanner', 'code-scanning', 'mobsf', 'detect-xshell', 'bom', 'threat-modeling', 'finding-intelligence', 'reports', 'dashboards', 'sidekick']),
   category('Integrations', ['integrations', 'github-app', 'bitbucket', 'gitlab', 'aws-parameters', 'shared-library', 'aws-ip-ranges', 'avit-integration', 'integrations/defectdojo', 'integrations/sonarqube', 'integrations/codesonar', 'integrations/datadog-saist', 'integrations/owasp-abap', 'teams', 'mcp']),
   category('Automation', ['ide', 'github-actions', 'ci-templates', 'review-orchestration', 'avit-orchestrator']),
-  category('Reference', ['mcp-tools', 'agents', 'runtime-redteam', 'assurance', 'semgrep-policies', 'integrations/README', 'integrations/authoring', 'web-app']),
+  category('Reference', ['mcp-tools', 'http-api', 'websocket', 'agents', 'runtime-redteam', 'assurance', 'semgrep-policies', 'integrations/README', 'integrations/authoring', 'web-app']),
 ];
 const publishedIds = sidebar.flatMap(item => typeof item === 'string' ? [item] : item.items);
 const retired = [

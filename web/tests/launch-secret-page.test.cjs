@@ -781,7 +781,9 @@ describe('Feature: every /api/ navigation and download carries the secret', () =
       pinned,
       'a navigation or download call site was added or removed: pin it here with its URLs',
     );
-    const links = [...read('index.html').matchAll(/href="(\/api[^"]*)"/gi)].map(match => match[1]);
+    const links = [...read('index.html').matchAll(/href="(\/api\/[^"]*)"/gi)].map(
+      match => match[1],
+    );
     assert.deepEqual(links, STATIC_LINKS);
   });
 

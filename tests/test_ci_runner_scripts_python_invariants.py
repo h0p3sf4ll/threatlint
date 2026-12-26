@@ -165,6 +165,7 @@ UNGUARDED_PACKAGE_IMPORTS = {
     ("security_scanner_fix.py", "main", "threatlint.security_scanner.scan"),
     ("security_scanner_fix.py", "main", "threatlint.security_scanner.fixes"),
     ("security_scanner_fix.py", "main", "threatlint.security_scanner.snapshot"),
+    ("security_scanner_fix.py", "table", "threatlint.security_scanner.github"),
     ("security_scanner_pr.py", "main", "threatlint.security_scanner.github"),
     ("security_scanner_pr.py", "publish", "threatlint.security_scanner.github"),
     ("security_scanner_pr.py", "publish", "threatlint.security_scanner.fixes"),
@@ -915,26 +916,53 @@ def fix_publisher(monkeypatch, tmp_path):
         head=SHA,
         status="",
         changed="app.py",
+        staged=None,
         remote=f"{SHA}\trefs/heads/main",
     )
 
+    def plan(finding, path="app.py"):
+        return {
+            "findingId": finding,
+            "path": path,
+            "line": 1,
+            "ruleId": "TL-DEBUG-ENABLED",
+            "after": "DEBUG = False",
+        }
+
+    state.plans = [plan(FINDING_ID)]
+    state.skipped = []
+
     def scan_repository(root):
         state.calls.append(("scan", root))
-        return {"findings": []}
+        return {"findings": [], "binding": {"commit": SHA}}
 
     def propose_fix(report, finding):
-        return {"path": "app.py", "ruleId": "TL-DEBUG-ENABLED"}
+        if finding not in [item["findingId"] for item in state.plans]:
+            raise ValueError("no eligible deterministic fix")
+        return plan(finding)
 
     def apply_fix(plan, confirm, policy):
         state.calls.append(("apply",))
         return {"ok": True}
+
+    def apply_fixes(plans, confirm, policy):
+        state.calls.append(("apply-all", confirm, policy))
+        applied = [item for item in plans if item["findingId"] not in state.skipped]
+        skipped = [
+            {**item, "reason": "The edit does not clear the finding"}
+            for item in plans
+            if item not in applied
+        ]
+        return {"applied": applied, "skipped": skipped}
 
     scan = types.ModuleType("threatlint.security_scanner.scan")
     scan.scan_repository = scan_repository
     fixes = types.ModuleType("threatlint.security_scanner.fixes")
     fixes.RULES = {"TL-DEBUG-ENABLED": None}
     fixes.propose_fix = propose_fix
+    fixes.propose_fixes = lambda report: state.plans
     fixes.apply_fix = apply_fix
+    fixes.apply_fixes = apply_fixes
     snapshot = types.ModuleType("threatlint.security_scanner.snapshot")
 
     def git(root, *args):
@@ -948,7 +976,7 @@ def fix_publisher(monkeypatch, tmp_path):
     def run(args, *, cwd, env=None):
         state.calls.append(("run", list(args), env))
         if args[:2] == ["git", "diff"]:
-            return state.changed
+            return state.changed if state.staged is None or "--cached" not in args else state.staged
         if "ls-remote" in args:
             return state.remote
         return ""
@@ -956,6 +984,9 @@ def fix_publisher(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "run", run)
     monkeypatch.setenv("GITHUB_RUN_ID", "77")
     monkeypatch.delenv("GITHUB_SERVER_URL", raising=False)
+    state.summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(state.summary))
+    state.plan = plan
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     state.checkout = checkout
@@ -996,7 +1027,7 @@ def test_given_an_output_dir_in_the_checkout_when_the_fix_runs_then_it_refuses_b
 
 
 @pytest.mark.parametrize(
-    "changed", ["", "app.py\nsettings.py", "settings.py", "settings.py\napp.py"]
+    "changed", ["", "app.py\0settings.py\0", "settings.py\0", "settings.py\0app.py\0"]
 )
 def test_given_other_changed_paths_when_the_fix_is_applied_then_nothing_is_committed(
     fix_publisher, changed
@@ -1006,8 +1037,19 @@ def test_given_other_changed_paths_when_the_fix_is_applied_then_nothing_is_commi
     with pytest.raises(ValueError, match="Unexpected changed paths; refusing to commit"):
         fix_publisher.main(fix_publisher.argv)
 
-    assert fix_publisher.commands()[-1] == ["git", "diff", "--name-only"]
+    assert fix_publisher.commands()[-1] == ["git", "diff", "--name-only", "-z"]
     assert (fix_publisher.output / "rescan.json").exists()
+
+
+def test_given_a_validated_path_git_did_not_stage_when_published_then_nothing_is_committed(
+    fix_publisher,
+):
+    fix_publisher.staged = ""
+
+    with pytest.raises(ValueError, match="Unexpected changed paths; refusing to commit"):
+        fix_publisher.main(fix_publisher.argv)
+
+    assert not [command for command in fix_publisher.commands() if "commit" in command]
 
 
 def test_given_a_clean_single_path_fix_when_published_then_hooks_are_off_and_the_base_is_rechecked(
@@ -1019,17 +1061,18 @@ def test_given_a_clean_single_path_fix_when_published_then_hooks_are_off_and_the
     no_hooks = ["git", "-c", "core.hooksPath=/dev/null"]
     remote = "https://github.com/fixture/repo.git"
     assert commands[0] == ["git", "check-ref-format", "--branch", "main"]
-    assert commands[1] == ["git", "diff", "--name-only"]
+    assert commands[1] == ["git", "diff", "--name-only", "-z"]
     assert commands[2] == no_hooks + ["checkout", "-b", "security-fix/77"]
     # Exactly the validated path is staged: never "add -A" or ".".
-    assert commands[3] == ["git", "add", "--", "app.py"]
-    assert commands[4][:3] == no_hooks
-    assert "commit" in commands[4]
-    assert commands[5] == ["git", "ls-remote", remote, "refs/heads/main"]
-    assert commands[6] == ["git", "push", remote, "HEAD:refs/heads/security-fix/77"]
-    assert commands[7][:4] == ["gh", "pr", "create", "--repo"]
-    assert "--draft" in commands[7]
-    assert len(commands) == 8
+    assert commands[3] == ["git", "--literal-pathspecs", "add", "--", "app.py"]
+    assert commands[4] == ["git", "diff", "--cached", "--name-only", "-z"]
+    assert commands[5][:3] == no_hooks
+    assert "commit" in commands[5]
+    assert commands[6] == ["git", "ls-remote", remote, "refs/heads/main"]
+    assert commands[7] == ["git", "push", remote, "HEAD:refs/heads/security-fix/77"]
+    assert commands[8][:4] == ["gh", "pr", "create", "--repo"]
+    assert "--draft" in commands[8]
+    assert len(commands) == 9
     remote_envs = [call[2] for call in fix_publisher.calls if call[0] == "run" and call[2]]
     assert len(remote_envs) == 2
     for env in remote_envs:
@@ -1038,6 +1081,74 @@ def test_given_a_clean_single_path_fix_when_published_then_hooks_are_off_and_the
         assert env["GIT_CONFIG_KEY_0"] == "credential.helper"
         assert env["GIT_CONFIG_VALUE_0"] == ""
         assert env["GIT_CONFIG_VALUE_1"] == "!gh auth git-credential"
+
+
+SECOND_ID = FINDING_ID[::-1]
+
+
+def test_given_no_finding_id_when_published_then_one_draft_holds_every_validated_fix(
+    fix_publisher,
+):
+    third = "f" * 24
+    fix_publisher.plans = [
+        fix_publisher.plan(FINDING_ID, "b|`x`.py"),
+        fix_publisher.plan(SECOND_ID, "app.py"),
+        fix_publisher.plan(third, "left.py"),
+    ]
+    fix_publisher.skipped = [third]
+    fix_publisher.changed = "app.py\0b|`x`.py\0"
+
+    assert fix_publisher.main(_with(fix_publisher.argv, "--finding-id", "")) == 0
+
+    assert ("apply-all", True, None) in fix_publisher.calls
+    commands = fix_publisher.commands()
+    assert ["git", "--literal-pathspecs", "add", "--", "app.py", "b|`x`.py"] in commands
+    (created,) = [command for command in commands if command[0] == "gh"]
+    title = created[created.index("--title") + 1]
+    assert title == "fix(security): apply 2 security scanner corrections"
+    body = (fix_publisher.output / "pull-request.md").read_text(encoding="utf-8")
+    fixed, left = body.split("## Not fixed")
+    assert f"| `{FINDING_ID}` | `TL-DEBUG-ENABLED` | `b¦ˋxˋ.py:1` |" in fixed
+    assert SECOND_ID in fixed and third not in fixed
+    assert third in left and "The edit does not clear the finding" in left
+    assert third in fix_publisher.summary.read_text(encoding="utf-8").split("## Not fixed")[1]
+
+
+@pytest.mark.parametrize(
+    "case, message",
+    [("none eligible", "::notice::No finding"), ("all skipped", "::warning::No eligible fix")],
+)
+def test_given_no_finding_id_and_nothing_to_fix_when_the_fix_runs_then_no_branch_is_made(
+    fix_publisher, capsys, case, message
+):
+    if case == "none eligible":
+        fix_publisher.plans = []
+    else:
+        fix_publisher.skipped = [FINDING_ID]
+
+    assert fix_publisher.main(_with(fix_publisher.argv, "--finding-id", "")) == 0
+
+    assert message in capsys.readouterr().out
+    assert fix_publisher.commands() == [["git", "check-ref-format", "--branch", "main"]]
+    assert (fix_publisher.output / "proposals.json").exists()
+
+
+def test_given_an_id_that_is_not_eligible_when_the_fix_runs_then_the_summary_lists_the_right_ids(
+    fix_publisher,
+):
+    fix_publisher.plans = [
+        fix_publisher.plan(f"{number:024x}") for number in range(fix_publisher.module.MAX_ROWS + 1)
+    ]
+
+    with pytest.raises(ValueError, match="no eligible deterministic fix"):
+        fix_publisher.main(fix_publisher.argv)
+
+    summary = fix_publisher.summary.read_text(encoding="utf-8")
+    assert f"| `{0:024x}` | `TL-DEBUG-ENABLED` | `app.py:1` | `DEBUG = False` |" in summary
+    assert "Showing 50 of 51; the evidence artifact has the rest." in summary
+    evidence = json.loads((fix_publisher.output / "proposals.json").read_text(encoding="utf-8"))
+    assert len(evidence["proposals"]) == 51
+    assert not [call for call in fix_publisher.calls if call[0].startswith("apply")]
 
 
 @pytest.mark.parametrize("remote", ["", f"{OTHER_SHA}\trefs/heads/main"])
@@ -1094,6 +1205,7 @@ def test_given_no_trusted_run_id_when_the_fix_is_published_then_no_branch_is_cre
         ("--expected-sha", SHA[:39], "full commit SHA"),
         ("--finding-id", FINDING_ID[:-1], "exact normalized finding ID"),
         ("--finding-id", FINDING_ID.upper(), "exact normalized finding ID"),
+        ("--finding-id", " ", "exact normalized finding ID"),
         ("--repository", "fixture/repo/extra", "Invalid repository"),
         ("--repository", "fixture/re po", "Invalid repository"),
     ],
@@ -1109,7 +1221,10 @@ def test_given_an_invalid_fix_argument_when_main_runs_then_it_refuses_before_git
 
 @pytest.mark.parametrize(
     "head, status, message",
-    [(OTHER_SHA, "", "Branch head changed"), (SHA, " M app.py", "requires a clean checkout")],
+    [
+        (OTHER_SHA, "", f"another branch: main is at {OTHER_SHA}"),
+        (SHA, " M app.py", "requires a clean checkout"),
+    ],
 )
 def test_given_a_moved_or_dirty_checkout_when_the_fix_runs_then_it_refuses_before_writing(
     fix_publisher, head, status, message
@@ -1946,6 +2061,44 @@ DELTA_REPORT = (
     "#### [DELTA-001] — Token leak returns\n**Severity**: HIGH\n**Confidence**: CONFIRMED\n\n"
     "#### [TM-002] — Prior finding\n**Severity**: LOW\n**Confidence**: PLAUSIBLE\n"
 )
+
+
+REVIEWED = (
+    "#### [{id}] — Reviewed finding\n\n**Disposition**: {verdict}\n**Severity**: HIGH\n"
+    "**Confidence**: CONFIRMED\n{proof}"
+)
+PROOF = "\n- **Verified Safe Behavior**: the value is a constant.\n"
+
+
+@pytest.mark.parametrize(
+    "finding_id,verdict,proof,counts",
+    [
+        ("FR-001", "FALSE POSITIVE", PROOF, False),
+        ("FR-001", "TRUE POSITIVE", PROOF, True),
+        ("FR-001", "FALSE POSITIVE", "", True),
+        ("FR-001", "TRUE POSITIVE | FALSE POSITIVE", PROOF, True),
+        ("FR-001", "FALSE POSITIVE", PROOF + "**Disposition**: TRUE POSITIVE\n", True),
+        ("CR-001", "FALSE POSITIVE", PROOF, True),
+    ],
+    ids=["proven", "true", "no-proof", "both", "second-verdict", "another-agent"],
+)
+def test_given_a_reviewed_finding_when_it_is_gated_or_published_then_only_a_proven_fp_is_left_out(
+    tmp_path, monkeypatch, capsys, finding_id, verdict, proof, counts
+):
+    text = REVIEWED.format(id=finding_id, verdict=verdict, proof=proof)
+    report = tmp_path / "issues.md"
+    report.write_text(text, encoding="utf-8")
+    sarif = _load("to_sarif", MIRRORED / "to_sarif.py")
+    issues = _load("create_issues", MIRRORED / "create_issues.py")
+    gate = _load("gate_report", MIRRORED / "gate_report.py")
+
+    code, out = _gate_exit(gate, tmp_path, monkeypatch, capsys, text)
+
+    assert code == (1 if counts else 0)
+    assert ("1 finding(s) reviewed as false positives" in out) != counts
+    expected = [finding_id] if counts else []
+    assert [item["id"] for item in sarif.extract_findings(text)] == expected
+    assert [item["id"] for item in issues.extract_findings(str(report))] == expected
 
 
 def test_given_a_delta_finding_when_converted_to_sarif_then_it_is_a_result():

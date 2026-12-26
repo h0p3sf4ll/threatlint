@@ -64,7 +64,7 @@ const PEM =
   /^-----BEGIN (RSA )?PRIVATE KEY-----([A-Za-z0-9+/=\s]+)-----END (?:RSA )?PRIVATE KEY-----$/;
 const ROLES = ['administrator', 'analyst', 'viewer'];
 const REFUSED = ['full', 'limit', 'invited'];
-/** A refusal of 0007, or a wait that ran out: the person who connects is told it as it is. */
+/** A refusal of 0008, or a wait that ran out: the person who connects is told it as it is. */
 const isTold = ({ code, message }) =>
   (['P0001', '42501'].includes(code) && /^[a-z_]+: /.test(message)) ||
   ['55P03', '57014'].includes(code);

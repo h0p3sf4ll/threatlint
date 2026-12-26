@@ -154,6 +154,7 @@ GITHUB_OWN_SCRIPTS = frozenset(
         "create_issues.py",
         "post_pr_comment.py",
         "security_gate.py",
+        "security_scanner_sarif.py",
         "to_sarif.py",
     }
 )

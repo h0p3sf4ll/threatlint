@@ -264,6 +264,8 @@ function followLinks(budget, root, folder, names) {
     lookUp(budget, 1, next);
     let target;
     try {
+      // False positive: this walk is the check. It reads links inside the root and refuses to leave it.
+      // nosemgrep: javascript.express.file.fs-express.fs-express
       target = fs.readlinkSync(next);
     } catch {
       return;
@@ -335,6 +337,8 @@ function countRealpath(budget, file, root) {
     lookUp(budget, 1, next);
     let target;
     try {
+      // False positive: this walk is the check, as in followLinks.
+      // nosemgrep: javascript.express.file.fs-express.fs-express
       target = fs.readlinkSync(next);
     } catch {
       return;
@@ -880,6 +884,8 @@ const WINDOWS_LINK_HOPS = 32;
 function holdsDeviceName(budget, folder) {
   lookUp(budget, 1, folder);
   try {
+    // False positive: part of the check. It is asked only of a folder in the root (above).
+    // nosemgrep: javascript.express.file.fs-express.fs-express
     return fs.readdirSync(folder).some(isWindowsDevice);
   } catch {
     return false;
@@ -1027,6 +1033,8 @@ function shareWalk(root, from, names, passed, budget, asTheNamesLead) {
     lookUp(budget, 1, next);
     let target;
     try {
+      // False positive: this walk is the check. It reads where a link leads so that a share is refused.
+      // nosemgrep: javascript.express.file.fs-express.fs-express
       target = fs.readlinkSync(next).replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
     } catch {
       return false;

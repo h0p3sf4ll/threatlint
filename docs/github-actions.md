@@ -57,7 +57,42 @@ The separate [Security scanner workflow](../.github/workflows/security-scanner.y
 provides a bounded, model-free baseline on PR open, reopen, synchronize, and
 ready-for-review events, or manual dispatch. It records SAST, dependency hygiene,
 secret, and selected infrastructure findings with explicit coverage limits. It
-does not install optional scanner engines or claim complete detection.
+then installs pinned versions of Semgrep and Trivy and runs them on the same revision,
+and installs and runs [MobSF](mobsf.md) only when the repository is an Android or iOS app.
+The run summary lists which engines ran. It does not claim complete detection.
+
+**Semgrep Pro.** Store a [Semgrep](https://semgrep.dev) token as the repository secret
+`SEMGREP_APP_TOKEN`, and this workflow and the
+[Semgrep workflow](../.github/workflows/semgrep.yml) use Semgrep Pro. Use a secret, not a
+variable: everyone who can read the settings can read a variable. The command asks for the
+token, so it does not stay in your shell history:
+
+```bash
+gh secret set SEMGREP_APP_TOKEN
+```
+
+Without the token, or when it has no Pro access, they use Semgrep Community and the run says
+so. GitHub gives pull requests from forks and from Dependabot no such secrets, so those also
+use Community.
+
+**False positives.** When [AppSec reviews are on](#2-configure-automatic-model-reviews) with a model provider,
+`appsec-findings-reviewer` judges the scanner's findings against the source. A finding it proves
+false stays in the report with the reason and does not count for the gate; one it cannot
+disprove stays open. One run reviews up to 40 findings, those in the files the pull request
+changes first, then the most severe, and warns when some were left. This uses your model
+provider and can cost money. Without one, the findings are saved unreviewed. The separate
+Semgrep workflow is not reviewed by a model: it fails on any finding and saves
+`semgrep-results.json` in its artifact for 14 days. Pro follows data between files, so it can
+report findings that Community did not. Fix a real one. For one you proved false, put the reason
+and `// nosemgrep: <full rule id>` on the lines above it: that rule is then silent there, also
+after the code changes. In this repository a test lists every such exception.
+
+**Found again.** The `security-scanner-<run id>` artifact holds `security-scanner.sarif`.
+Upload it, or the Semgrep workflow's `semgrep-results.json`, under **Finding triage → Scan
+report upload** to add the findings to your library: one
+that another report has already is shown as **Found again**, and its count goes up by one. The
+workflow cannot do this itself, as it has no access to your library. See
+[Times found](reports.md#times-found).
 
 It checks out the trusted tool revision separately from the PR revision and treats
 target code as data. Same-repository PRs receive a compact severity-sorted summary
@@ -307,6 +342,7 @@ the API provider uses `appsec_api.py` and its sibling modules.
 - Severity at or above the configured threshold (default: HIGH)
 - THEORETICAL skipped unless `--include-theoretical` is passed. The script does
   not reject UNKNOWN confidence, so check report fields before trusting issue counts.
+- Not judged a **FALSE POSITIVE** by `appsec-findings-reviewer` with the safe behavior it verified
 - No existing open issue with the same finding ID in its title
 
 It creates missing `security` and `severity:<level>` labels
@@ -430,23 +466,35 @@ trigger edits. The compact scanner comment links to this workflow for supported
 fixes that cannot be offered as a native diff suggestion.
 
 1. Open **Actions → Apply security fix and rescan → Run workflow**.
-2. Enter `base_branch`, the full `expected_sha`, and the exact `finding_id` from
-   the Security scanner JSON artifact.
-3. Leave both application checkboxes off and `auto_apply_rule` at `none` to prepare
+2. Enter `base_branch` and the full `expected_sha`, which must be the current head
+   of that branch.
+3. Leave `finding_id` blank to cover every eligible finding at that commit, or enter
+   one ID to cover only that finding. Each run lists the first 50 eligible IDs, with
+   the proposed line for each, on its summary page; `proposals.json` in the evidence
+   artifact holds all of them. GitHub fixes a form's choices in the
+   workflow file, so the form cannot list the findings of the commit you enter.
+4. Leave both application checkboxes off and `auto_apply_rule` at `none` to prepare
    a proposal artifact only. After reviewing it, `apply_reviewed_fix` authorizes
-   that edit. Alternatively, select one supported rule in `auto_apply_rule`:
+   every edit the run covers. Alternatively, select one supported rule in
+   `auto_apply_rule`, which leaves the findings of other rules alone:
    `TL-DEBUG-ENABLED`, `TL-PY-YAML`, or `TL-TLS-VERIFY-OFF`. That selection explicitly
    authorizes the corresponding narrow transformation without per-edit approval;
    review its [compatibility limits](security-scanner.md#review-and-apply) first.
    The older `auto_apply_debug_policy` checkbox remains a DEBUG-only option.
    Application checkboxes default to `false`; the rule selector defaults to `none`.
-4. Review the draft PR and run application checks before merging. The workflow
+5. Review the draft PR and run application checks before merging. The workflow
    never merges automatically.
 
+With a blank `finding_id`, all the edits go into one draft PR after one rescan. A
+finding whose edit would not clear it is left unchanged and listed under **Not
+fixed** in the draft PR and the run summary. If the rescan does not validate the
+rest, every file is restored and nothing is published. An ID that is mistyped or
+not eligible stops the run; it never widens to all findings.
+
 The trusted implementation rechecks repository/branch/commit/current content,
-rejects protected and symlink paths, parses Python syntax, applies the single
-allowlisted edit, rescans, and checks the remote base head again before pushing.
-Only the validated file enters the commit. Application tests are **not run**.
+rejects protected and symlink paths, parses Python syntax, applies only allowlisted
+edits, rescans, and checks the remote base head again before pushing. Only the
+validated files enter the commit. Application tests are **not run**.
 Configure required reviewers on the `security-fixes` environment and protect the
 destination branch. A draft PR opened with `GITHUB_TOKEN` may not start unrelated
 CI workflows automatically; use your approved CI trigger/token configuration

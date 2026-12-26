@@ -59,9 +59,28 @@ CLASSIFICATION_PATTERN = re.compile(r"^[ \t]*\*\*Classification(?:\*\*:|:\*\*)(.
 CLASSIFICATION_OWASP = re.compile(r"\bOWASP\s+([^;\n]+)")
 CLASSIFICATION_CWE = re.compile(r"\b(CWE-\d+)", re.IGNORECASE)
 
+DISPOSITION_RE = re.compile(r"(?m)^\*\*Disposition\*\*:[ \t]*(.*?)[ \t]*$")
+SAFE_BEHAVIOR_RE = re.compile(
+    r"(?m)^ {0,3}(?:[-*+][ \t]+)?\*\*Verified Safe Behavior(?:\*\*:|:\*\*)"
+)
+
+
+def false_positive(finding_id, block):
+    """Whether appsec-findings-reviewer (FR-NNN) judged this finding a false positive and said why.
+
+    Only its one verdict line counts, with the proof its report format requires. A second verdict, one
+    in another agent's report, or one without the proof leaves the finding open. gate_report.py has
+    the same lines.
+    """
+    return (
+        finding_id.startswith("FR-")
+        and DISPOSITION_RE.findall(block) == ["FALSE POSITIVE"]
+        and SAFE_BEHAVIOR_RE.search(block) is not None
+    )
+
 
 def extract_findings(report_text):
-    """Extract structured finding data from a threatlint Markdown report."""
+    """Extract the finding data of a threatlint Markdown report, without reviewed false positives."""
     findings = []
     # Split on finding headers
     sections = re.split(rf"(?=^#### \[(?:{PREFIXES})-\d+\])", report_text, flags=re.MULTILINE)
@@ -73,6 +92,8 @@ def extract_findings(report_text):
 
         finding_id = m.group(1)
         title = m.group(2).strip()
+        if false_positive(finding_id, section):
+            continue
 
         sev_m = SEVERITY_PATTERN.search(section)
         severity = sev_m.group(1).upper() if sev_m else "MEDIUM"

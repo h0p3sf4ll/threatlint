@@ -111,6 +111,7 @@ DevOps refuses a project with more than 10,000 work items. Narrow an oversized s
 | Reports & scans | Distinct local reports and runtime scans; tracker records are findings, not reports |
 | Findings by severity / over time | Severity distribution and report/scan dates—not verified remediation progress |
 | Risk by specialist or tracker / Repository risk | Weighted open findings grouped by specialist, tracker, or workspace label |
+| Times found by scanner rule / Findings by times found | How many reports a finding is in, at most for each rule, and how many findings were found once, twice and so on. [Which finding is the same one](reports.md#times-found) |
 | Finding types | Groups secrets, SQL injection, XSS, and other types from recorded CWE, rule, or title; unknowns remain unclassified |
 | Specialist / tracker × severity | Finding counts; darker cells mean more findings |
 
@@ -129,8 +130,8 @@ the local operating-system profile; the hosted app uses that signed-in profile's
 
 | Choice | Available values |
 | --- | --- |
-| Metric | `findings`, `riskScore`, `uniqueFindings` (fingerprint deduplication), `evidenceCoverage`, `reports` |
-| Group by | `severity`, `agent`, `category`, `workspace`, `day`, `week`, `disposition`, `confidence`, `source`, `rule`, `findingType` |
+| Metric | `findings`, `riskScore`, `uniqueFindings` (fingerprint deduplication), `foundCount` (the most reports one finding is in), `foundAgain` (findings that are in more than one report), `evidenceCoverage`, `reports` |
+| Group by | `severity`, `agent`, `category`, `workspace`, `day`, `week`, `disposition`, `confidence`, `source`, `rule`, `findingType`, `foundCount` |
 | Chart | Stat tile, column, bar, line, donut, table, heatmap |
 | Size | Small (¼ row), medium (½), full width |
 
@@ -144,6 +145,8 @@ Heatmaps always show **finding counts**. Severity colors are fixed; other entity
 | What did triage decide? | findings | disposition | Donut |
 | How much weighted risk did each specialist report? | riskScore | agent | Bar |
 | What was reported each week? | findings | week | Line |
+| Which rule keeps coming back? | foundCount | rule | Bar |
+| How many findings are known already? | foundAgain | none | Stat tile |
 | Which workspace/severity combinations dominate? | findings | workspace | Heatmap; columns = severity |
 
 ## Export and API
@@ -152,31 +155,37 @@ Heatmaps always show **finding counts**. Severity colors are fixed; other entity
 workspace, agent/category, ID, title, severity, confidence, disposition, and evidence flag.
 Formula-like prefixes are escaped. Treat exports as sensitive.
 
-For a local Workbench started with `npm start` on its default port, send this launch's secret
+For a local Workbench started with `npm start`, send this launch's secret
 in the `X-Threatlint-Launch` header. `npm start` writes it to `launch-secret` in its data folder
 (`$THREATLINT_STATE_DIR`, or `~/.threatlint/workbench`), readable only by you, with the port it
 listens on in `launch-port` beside it, and removes both when it stops; each start makes a new
 secret, so read the file again after a restart. On Windows, when the data folder is outside your
 user profile or reached by a link, both files are in a folder of your profile that `npm start` names
 (see [A data folder outside your Windows profile](workbench.md#a-data-folder-outside-your-windows-profile)).
-Send the secret only to that port:
+Send the secret only to that port. The [HTTP API reference](http-api.md) lists every endpoint:
 
 ```bash
-LAUNCH="X-Threatlint-Launch: $(cat ~/.threatlint/workbench/launch-secret)"
-curl -s http://127.0.0.1:3000/api/metrics/overview -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/metrics/schema -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/metrics/sources -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/trackers -H "$LAUNCH"
-curl -s http://127.0.0.1:3000/api/metrics/query -H "$LAUNCH" -H 'Content-Type: application/json' \
+DIR=~/.threatlint/workbench
+API="http://127.0.0.1:$(cat "$DIR/launch-port")/api"
+workbench() { printf 'X-Threatlint-Launch: %s\n' "$(cat "$DIR/launch-secret")" | curl -s -H @- "$@"; }
+workbench "$API/metrics/overview"
+workbench "$API/metrics/schema"
+workbench "$API/metrics/sources"
+workbench "$API/trackers"
+workbench "$API/metrics/query" -H 'Content-Type: application/json' \
   -d '{"metric":"riskScore","groupBy":"workspace","filters":{"severity":"HIGH","source":"report"}}'
 ```
+
+The `workbench` function gives curl the secret through a pipe, so it does not show in the computer's list of running programs.
 
 In PowerShell:
 
 ```powershell
-$launch = @{ 'X-Threatlint-Launch' = Get-Content -Raw "$HOME\.threatlint\workbench\launch-secret" }
-Invoke-RestMethod http://127.0.0.1:3000/api/metrics/overview -Headers $launch
-Invoke-RestMethod http://127.0.0.1:3000/api/metrics/query -Method Post -Headers $launch `
+$dir = "$HOME\.threatlint\workbench"
+$api = "http://127.0.0.1:$(Get-Content -Raw "$dir\launch-port")/api"
+$launch = @{ 'X-Threatlint-Launch' = Get-Content -Raw "$dir\launch-secret" }
+Invoke-RestMethod "$api/metrics/overview" -Headers $launch
+Invoke-RestMethod "$api/metrics/query" -Method Post -Headers $launch `
   -ContentType 'application/json' `
   -Body '{"metric":"riskScore","groupBy":"workspace","filters":{"severity":"HIGH","source":"report"}}'
 ```
@@ -208,7 +217,9 @@ ServiceNow field permissions can leave some dimensions unavailable. Detailed tra
 requires read access and can fail if its scope, permissions, or pagination limits prevent a
 complete import. A failed refresh leaves the last completed summary or detail snapshot intact.
 `uniqueFindings` deduplicates
-fingerprints, not verified vulnerabilities. Report volume, scope, or model changes can move charts
+fingerprints, not verified vulnerabilities. `foundCount` counts all live reports, whatever time
+range or filter is chosen; tracker records, AVIT reviews and runtime scans have no found count,
+and an organization's findings have none until its library has migration 0007. Report volume, scope, or model changes can move charts
 without code changes. Calculations run in the Workbench backend for the current profile; reviews
 may send source to your selected model provider.
 

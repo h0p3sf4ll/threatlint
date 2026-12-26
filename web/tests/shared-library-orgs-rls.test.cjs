@@ -5,7 +5,7 @@
  * checked against migration 0004 (deploy/supabase/migrations/0004_threatlint_organizations.sql)
  * applied over 0001 (the shared library it replaces), 0002 (the web gateway's directory, which it
  * leaves as it is) and 0003 (the report list's agent aliases, which it does not require) on a real
- * PostgreSQL server. The projects have the later migrations too, as 0007 replaces some of its
+ * PostgreSQL server. The projects have the later migrations too, as 0008 replaces some of its
  * functions; the scenarios about 0004 itself (its catalog, grants and settings, and applying it
  * again, which 0005 ends) stop at it. The parts of Supabase it relies on are stubbed
  * (helpers/supabase-pg.cjs): the API roles anon, authenticated and service_role with Supabase's

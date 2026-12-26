@@ -4,7 +4,7 @@
  * The fake 0004 project (helpers/supabase-orgs-fake.cjs) checked against what
  * deploy/supabase/migrations/0004_threatlint_organizations.sql says, for the behaviour a wrong fake
  * would hide from the Workbench's organization tests, and its helpers for access through a GitHub
- * organization (0007), whose rules are in helpers/organizations-conformance.cjs. Calls go over HTTP, as the Workbench's do,
+ * organization (0008), whose rules are in helpers/organizations-conformance.cjs. Calls go over HTTP, as the Workbench's do,
  * unless a scenario is about another device.
  */
 const { describe, it } = require('node:test');
@@ -554,7 +554,7 @@ describe('Feature: The fake 0004 project answers as the migration does', () => {
 });
 
 describe('Feature: The fake project is linked to a GitHub organization', () => {
-  it('Scenario: Given a project without 0007, when it is asked about a link, then the functions are not there, for the desktop and the Edge Function, and no answer has the new keys', async t => {
+  it('Scenario: Given a project without 0008, when it is asked about a link, then the functions are not there, for the desktop and the Edge Function, and no answer has the new keys', async t => {
     const project = await startOrganizationsProject(t, { githubAccess: false });
     const acme = project.organization();
     project.member(acme, OCTOCAT, 'administrator');

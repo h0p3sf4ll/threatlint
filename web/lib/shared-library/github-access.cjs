@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Access through a GitHub organization, on a project with migration 0007 and the Edge Function
+ * Access through a GitHub organization, on a project with migration 0008 and the Edge Function
  * threatlint-github (deploy/supabase/organizations-contract.md §13). The members of the GitHub
  * organization that an organization is linked to get into it without an invitation. Two parts:
  *
@@ -11,7 +11,7 @@
  *     GitHub answered: nothing is decided here.
  *     state(pin) is how the last look in this launch went for that sign-in: 'ok', 'unavailable' (GitHub
  *     or the function gave no answer, or not about everything asked), 'absent' (the project has no such
- *     function, or not migration 0007), or null before the first one. The status passes it on as
+ *     function, or not migration 0008), or null before the first one. The status passes it on as
  *     organization.githubAccess, beside organization.paused, each entry's lasting and paused
  *     (organizations.cjs), and each member's via and paused (organization-members.cjs).
  *     refused(pin) lists why the project let the person in nowhere new although GitHub said yes, as the
@@ -37,7 +37,7 @@
  * - After 'unavailable' there is no check for retryMs, after 'absent' for absentMs, unless the person
  *   asks themselves. absentMs is much shorter than the hour that a confirmation lasts, so a function that
  *   is missing for a moment, as while its key is changed, pauses nobody. 'absent' is no failure and is not logged. The sync's answer tells it too, as only a
- *   project with 0007 names the paused memberships.
+ *   project with 0008 names the paused memberships.
  *
  * Every call of the second part answers, also after a change:
  *
@@ -79,7 +79,7 @@ const TIMINGS = Object.freeze({
 });
 /** Why the project let the person in nowhere new, although GitHub said yes. */
 const REFUSED = new Set(['full', 'limit', 'invited']);
-/** As the function and 0007 check the name of a GitHub organization. */
+/** As the function and 0008 check the name of a GitHub organization. */
 const GITHUB_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const INSTALL_URL =
   /^https:\/\/github\.com\/apps\/[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?\/installations\/new$/;
@@ -93,7 +93,7 @@ const reasonOf = error => [error?.kind, error?.code].filter(Boolean).join(' ') |
 const badAnswer = what =>
   new SupabaseError('unavailable', 'bad_answer', `The project answered no ${what}`);
 
-/** Whether the project lacks the function that was called: the Edge Function, its App, or 0007's. */
+/** Whether the project lacks the function that was called: the Edge Function, its App, or 0008's. */
 const isAbsent = error => isServiceMissing(error) || error?.code === 'PGRST202';
 
 // ── The project's answers ───────────────────────────────────────────────────────────────────────
@@ -391,7 +391,7 @@ function createGithubAccess({
     return { organization, available, link, mayChange: available && mayChange, app };
   }
 
-  /** The error of a change on a project that has no migration 0007 is a refusal that says so. */
+  /** The error of a change on a project that has no migration 0008 is a refusal that says so. */
   const orNoAccess = error => {
     throw error?.code === 'PGRST202' ? noAccess() : error;
   };

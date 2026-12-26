@@ -3,7 +3,7 @@
 /**
  * A whole Workbench whose person is signed in with GitHub and has the organization Acme open, for
  * the tests of its connections and settings. The project is the one in memory of
- * supabase-orgs-fake.cjs (0004 to 0007) with the real credential service in front of it
+ * supabase-orgs-fake.cjs (0004 to 0008) with the real credential service in front of it
  * (credential-service.cjs), and the real GitHub access service when Acme is linked to a GitHub
  * organization; nothing reaches the network. Every answer, log line and request to the
  * database is searched for MARKER, the secret these tests type.
@@ -39,7 +39,7 @@ const ROW = Object.freeze({
  * linked: Acme is linked to the GitHub organization acme-corp, which Alice owns, and who joins gets
  * role; automatic: linked, and the octocat is a member through it. Then here.access is
  * startGithubAccess's (supabase-orgs-github-fake.cjs) and here.corp the GitHub organization. Without
- * them the project has 0007, but no such Edge Function.
+ * them the project has 0008, but no such Edge Function.
  */
 async function inAcme(
   t,

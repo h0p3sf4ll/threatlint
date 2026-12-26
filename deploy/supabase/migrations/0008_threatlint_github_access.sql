@@ -1,16 +1,16 @@
 -- Access through a GitHub organization, in a Supabase project (the contract:
--- deploy/supabase/organizations-contract.md, section 13): the members of a GitHub organization that
+-- deploy/supabase/organizations-contract.md, section 14): the members of a GitHub organization that
 -- installed the project's Threatlint GitHub App get into the one organization linked to it, without an
 -- invitation, and lose that access when they leave the GitHub organization.
 --
--- Apply it as the project's postgres role, after 0006 and in the same way: in the Dashboard SQL
+-- Apply it as the project's postgres role, after 0007 and in the same way: in the Dashboard SQL
 -- editor, or with the Supabase MCP apply_migration (each runs it as one transaction). With psql, run
 -- it as one transaction that stops at the first error:
 -- psql --single-transaction -v ON_ERROR_STOP=1 -f <file>.
 -- It can be applied again: tables, columns and indexes are created only when missing, a check is
 -- replaced only when it lacks what this migration needs, functions are replaced, triggers are dropped
 -- and created again, and the grants are applied again. The owner's limits in
--- threatlint_private.settings stay as they are. 0005 and 0006 can still be applied again after it.
+-- threatlint_private.settings stay as they are. 0005 to 0007 can still be applied again after it.
 --
 -- A membership of this kind is automatic (via 'github_organization'); every other one is lasting. An
 -- automatic membership counts only while GitHub confirms it (is_confirmed): without a confirmation it
@@ -22,7 +22,7 @@
 --
 -- The database never asks GitHub. The Edge Function threatlint-github does, and records the answers
 -- through public.threatlint_svc_* (EXECUTE for service_role alone, and refused in any other session).
--- The rest follows 0004 to 0006: a person is their GitHub number; every rule is written once as
+-- The rest follows 0004 to 0007: a person is their GitHub number; every rule is written once as
 -- threatlint_private.op_*(p_actor bigint, ...), with a wrapper public.threatlint_* for the desktop
 -- (EXECUTE for authenticated); no API role reads a table; nothing is deleted; a refusal is raised as
 -- '<code>: <text>' with 0004's codes. The web gateway has no entrance to the link, but its twins of
@@ -45,11 +45,11 @@ declare
   v_ready boolean := false;
 begin
   if to_regclass('threatlint_private.schema_version') is not null then
-    select exists (select 1 from threatlint_private.schema_version v where v.version = '0006')
+    select exists (select 1 from threatlint_private.schema_version v where v.version = '0007')
       into v_ready;
   end if;
   if not v_ready then
-    raise exception 'Apply 0006_threatlint_organization_decisions.sql first. Nothing was changed';
+    raise exception 'Apply 0007_threatlint_found_counts.sql first. Nothing was changed';
   end if;
   if not exists (
     select 1 from pg_roles where rolname = current_user and (rolsuper or rolbypassrls)
@@ -66,7 +66,7 @@ $$;
 
 -- ── Tables ───────────────────────────────────────────────────────────────────
 
--- The limits of this migration, beside those of 0004 to 0006: the live links of the project and of the
+-- The limits of this migration, beside those of 0004 to 0007: the live links of the project and of the
 -- person who made them, and the links made in a day.
 alter table threatlint_private.settings
   add column if not exists github_links_per_project integer not null default 200
@@ -2535,7 +2535,7 @@ $$;
 -- ── Grants ───────────────────────────────────────────────────────────────────
 --
 -- Supabase and PostgreSQL grant every new table and function to the API roles and to PUBLIC, so what
--- this migration made is revoked here and then granted explicitly. The grants of 0004 to 0006 stay as
+-- this migration made is revoked here and then granted explicitly. The grants of 0004 to 0007 stay as
 -- they are, those of the replaced functions included.
 
 do $$
@@ -2577,12 +2577,12 @@ grant execute on function public.threatlint_svc_github_candidates(bigint, text),
   public.threatlint_svc_github_connect(bigint, text, bigint, bigint, bigint, text, text)
   to service_role;
 
-insert into threatlint_private.schema_version (version) values ('0007')
+insert into threatlint_private.schema_version (version) values ('0008')
 on conflict (version) do nothing;
 
 -- ── Verification ─────────────────────────────────────────────────────────────
 --
--- Fails the migration (and so undoes it) unless what 0004 to 0006 assert of their own functions and
+-- Fails the migration (and so undoes it) unless what 0004 to 0007 assert of their own functions and
 -- tables also holds with those of this migration: who may execute what, no grant on a private table,
 -- security definer with a fixed search_path, the triggers, and no foreign key that cascades.
 

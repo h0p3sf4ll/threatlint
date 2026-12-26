@@ -225,6 +225,7 @@ describe('Feature: with a launch secret, the Workbench answers only requests tha
       ['GET', '/app.js'],
       ['GET', '/launch-secret.js'],
       ['GET', '/vendor/marked.js'],
+      ['GET', '/api-explorer.html'],
       ['GET', '/settings'],
     ]) {
       const answer = await raw(base, method, route);

@@ -70,7 +70,7 @@ database sit on the gateway's side of that boundary:
 | --- | --- | --- |
 | Browser → gateway | Every `/api/library/*` request | Answered by the gateway itself after its session and role checks (read to list, read and download; review to delete), never forwarded to a worker. Scope is `org:<organizationId>` for a company profile or `personal:<userId>`, and the viewer is the verified session user; no request field selects either. |
 | Gateway → worker | The gateway pulls each running worker's manifest, changed reports and their files | Over the private loopback transport with the per-launch worker token; workers cannot call the gateway. A worker is never started to sync. Answers are size- and time-bounded, artifact bytes must match the size and SHA-256 the worker described, and every field is bounded, typed and stripped of local paths by the shared library model. The owner and scope come from the gateway's session user, never from the worker; a report id another member owns is refused. AVIT batch reports are never published. |
-| Gateway → PostgreSQL | Shared reports, findings, files, and the gateway's records (identities, organizations, company access, integration settings) | Only the gateway connects: `THREATLINT_DATABASE_URL` is removed from its environment at startup and never reaches a worker. Every statement is parameterized and every library query is filtered by scope. Migrations only add. Integration-settings encryption keys stay in gateway files, not in the database. Without a database the same data stays in gateway state files. |
+| Gateway → PostgreSQL | Shared reports, findings, files, and the gateway's records (identities, organizations, company access, integration settings) | Only the gateway connects: `THREATLINT_DATABASE_URL` is removed from its environment at startup and never reaches a worker. Every statement is parameterized and every library query is filtered by scope. How many reports have a finding is a column (`found_count`), counted again in the transaction that publishes or deletes a report. Migrations only add. Integration-settings encryption keys stay in gateway files, not in the database. Without a database the same data stays in gateway state files. |
 | Library → browser | Lists, reader payloads and downloads | Other members' reports open read-only from the library copy; actions that need the report in a Workbench stay with the owner. Downloads use the library's own content types and sanitized file names. Deletion is limited to the owner (with review rights) and members who manage findings, and is a tombstone that a later sync cannot undo. |
 
 The local Workbench (`npm start`, and the desktop app with no organization open) serves the same
@@ -79,7 +79,8 @@ own. The desktop app requires a sign-in: while nobody is signed in, its local se
 or change work over HTTP, the WebSocket and MCP
 ([desktop-access.cjs](../web/lib/desktop-access.cjs)); `npm start` does not ask for one. One module,
 [library-model.cjs](../web/lib/data/library-model.cjs), holds the filters, order, paging, facets,
-download names and answers for both, so the desktop and web libraries answer alike.
+download names and answers for both, and which finding is the same one in another report
+(`knownFindingsOf`), so the desktop and web libraries answer alike.
 
 ## Components and source of truth
 
@@ -138,7 +139,8 @@ Catalogues are data files that the code reads, or that tests compare the code wi
 | [agent-skills.json](../src/threatlint/data/agent-skills.json), [agent-contracts.json](../src/threatlint/data/agent-contracts.json) | [skills.py](../src/threatlint/skills.py), [installation.py](../src/threatlint/installation.py), [agents.cjs](../web/lib/agents.cjs) and the CI script [appsec_api.py](../src/threatlint/data/scripts/appsec_api.py) | The Workbench refuses to start unless the contracts name exactly the agents in agent-skills.json; [test_skills.py](../tests/test_skills.py) |
 | [agent-roles.json](../src/threatlint/data/agent-roles.json) | [agents.cjs](../web/lib/agents.cjs) only | The same Workbench start-up check; [test_agents_skills_commands_invariants.py](../tests/test_agents_skills_commands_invariants.py) |
 | The mirrors under `.claude/`, `.agents/`, `.codex/` and `.github/` | The assistants and CI jobs of this checkout | `python3 scripts/agent_mirrors.py --check` ([agent_mirrors.py](../scripts/agent_mirrors.py)) |
-| [mcp-tools.md](mcp-tools.md) | Readers of the MCP tool reference | `npm --prefix web run docs:mcp:check` |
+| [mcp-tools.md](mcp-tools.md) and the API explorer's `web/public/mcp-openapi.json` | Readers of the MCP tool reference | `npm --prefix web run docs:mcp:check` |
+| [http-api.md](http-api.md), its endpoint part made from `web/public/openapi.json` | Readers of the HTTP API reference | `web/tests/permission-routes.test.cjs` |
 
 ## Execution controls
 

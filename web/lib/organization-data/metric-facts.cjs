@@ -31,7 +31,7 @@
  *   The one being read is always kept whole, as nothing less gives a number (the project caps it).
  */
 const { AGENTS } = require('../agents.cjs');
-const { reportFacts } = require('../metrics.cjs');
+const { reportFacts, withFoundCounts } = require('../metrics.cjs');
 const { NOT_A_MEMBER } = require('./refusals.cjs');
 
 /** About 100 MB. */
@@ -60,6 +60,8 @@ function factsOf(row, findings) {
       ...finding,
       id: finding.finding_id,
       evidence: finding.has_evidence ? ['kept in the library'] : [],
+      // Not sent by a project without migration 0007: how often it was found is not known then.
+      knownKey: finding.finding_key,
     })),
   };
   return reportFacts(report, { workspace: row.workspace, agents: AGENTS });
@@ -163,7 +165,7 @@ function createMetricFacts({
       // Another reader's reading has brought a later state meanwhile: that one stays.
       if (entry.change !== before && entry.change >= list.change) return;
       entry.versions = new Map(list.reports.map(row => [keyOf(row), versions.get(keyOf(row))]));
-      entry.facts = [...entry.versions.values()].flat();
+      entry.facts = withFoundCounts([...entry.versions.values()].flat());
       entry.counted = new Map(list.reports.map(({ id, version }) => [id, version]));
       entry.change = list.change;
       makeRoomFor(place.org);
