@@ -43,7 +43,7 @@ const { createPreviewServer } = require('../../docs-site/scripts/preview.cjs');
     await page.keyboard.press('/');
     const search = page.getByRole('dialog', { name: 'Search the docs' });
     await search.getByRole('searchbox').fill('start_scan');
-    await search.getByRole('link', { name: /^start_scan/ }).waitFor();
+    await search.locator('a[href$="/docs/mcp-tools/#start_scan"]').waitFor();
     await page.keyboard.press('Enter');
     await page.waitForURL(/\/docs\/mcp-tools\/#start_scan$/);
     assert.equal(await search.isVisible(), false);

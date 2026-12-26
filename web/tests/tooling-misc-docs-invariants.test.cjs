@@ -604,7 +604,11 @@ describe('Feature: the documentation search index', () => {
     '---',
     'title: Connect',
     '---',
+    '<!-- Generated: do not edit. -->',
     '# Connect a client',
+    '<!-- A note',
+    '## Not a heading',
+    'for writers -->',
     ':::info At a glance',
     '- **What:** see [`threatlint install`](setup.md) &lt;here&gt;',
     ':::',
@@ -617,13 +621,15 @@ describe('Feature: the documentation search index', () => {
     '```bash',
     '# not a heading',
     'claude update',
+    '<!-- kept -->',
     '```',
     '```json',
     '{"left":"out"}',
     '```',
+    'Replies start with `<!-- report` or `<!-- chat -->`.',
   ].join('\r\n');
 
-  it('Scenario: Given a page, when it is indexed, then each section has its own link and plain text, with commands and without JSON', t => {
+  it('Scenario: Given a page, when it is indexed, then each section has its own link and plain text, with commands and without JSON or comments', t => {
     const { base, write, load, marketing } = site(t);
     const file = write('docs/connect.md', PAGE);
     write('marketing/docs/connect/index.html', '<h1>Connect a client</h1><h2 id="start">');
@@ -645,7 +651,7 @@ describe('Feature: the documentation search index', () => {
         url: '/docs/connect#start',
         page: 'Connect a client',
         heading: '1. Start it',
-        text: 'Tool Use start_scan Runs a scan # not a heading claude update',
+        text: 'Tool Use start_scan Runs a scan # not a heading claude update <!-- kept --> Replies start with <!-- report or <!-- chat -->.',
       },
     ]);
   });

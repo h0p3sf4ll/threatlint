@@ -37,17 +37,20 @@ function plainText(markdown) {
  * schemas are left out: they are long, and the text around them names what they are about.
  */
 function sections(markdown, { slugger, headingId }) {
-  const body = markdown
-    .replace(/\r\n/g, '\n')
-    .replace(/^---\n[\s\S]*?\n---\n/, '')
-    .replace(/<!--[\s\S]*?-->/g, '');
+  const body = markdown.replace(/\r\n/g, '\n').replace(/^---\n[\s\S]*?\n---\n/, '');
   const found = [{ heading: '', anchor: '', lines: [] }];
-  let fence = null;
+  let fence = null,
+    comment = false;
   for (const line of body.split('\n')) {
     const mark = /^\s*(`{3,}|~{3,})(\w*)/.exec(line);
     if (fence) {
       if (mark && !mark[2] && mark[1].startsWith(fence.mark)) fence = null;
       else if (!fence.skip) found.at(-1).lines.push(line);
+      continue;
+    }
+    // A comment starts a line and ends with the line that closes it; one shown as code is text.
+    if (comment || line.trimStart().startsWith('<!--')) {
+      comment = !line.includes('-->');
       continue;
     }
     if (mark) {
