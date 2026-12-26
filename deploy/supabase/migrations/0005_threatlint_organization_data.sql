@@ -1121,9 +1121,10 @@ begin
 end
 $$;
 
--- What the computers of people who are no longer members received and is still saved: {people:
--- [{person, endedAt, secrets: [{integration, name, provider, secret, receivedAt}]}]}, the last to leave
--- first. Administrators only. Each of these secrets has to be replaced at its service; saving the new
+-- What the computers of people who may no longer use a connection received and is still saved: {people:
+-- [{person, role, endedAt, secrets: [{integration, name, provider, secret, receivedAt}]}]}, the last to
+-- lose it first. role is 'viewer' for a member who is one now, null for someone who is no longer a
+-- member. Administrators only. Each of these secrets has to be replaced at its service; saving the new
 -- one here ends the old one, and it leaves the list.
 create or replace function threatlint_private.op_received_secrets(p_actor bigint, p_org text)
 returns jsonb
@@ -1142,14 +1143,24 @@ begin
   return jsonb_build_object('people', (
     select coalesce(jsonb_agg(jsonb_build_object(
         'person', threatlint_private.person_ref(r.github_id),
+        'role', r.role,
         'endedAt', r.ended_at,
         'secrets', r.secrets
       ) order by r.ended_at desc, r.github_id), '[]'::jsonb)
     from (
-      select c.github_id,
-        (
-          select max(m.ended_at) from threatlint_private.memberships m
-          where m.org_id = p_org and m.github_id = c.github_id
+      select c.github_id, m.role,
+        -- When they left, or were made a viewer (role_set: reason is the role before), whichever is
+        -- later.
+        greatest(
+          (
+            select max(b.ended_at) from threatlint_private.memberships b
+            where b.org_id = p_org and b.github_id = c.github_id
+          ),
+          (
+            select max(e.at) from threatlint_private.events e
+            where e.org_id = p_org and e.kind = 'role_set' and e.membership_id = m.id
+              and e.role = 'viewer' and e.reason <> 'viewer'
+          )
         ) as ended_at,
         jsonb_agg(jsonb_build_object(
           'integration', i.id,
@@ -1164,12 +1175,11 @@ begin
         join threatlint_private.integrations i on i.id = s.integration_id and i.org_id = p_org
         join threatlint_private.integration_revisions v
           on v.integration_id = i.id and v.revision = i.revision
-      where not exists (
-        select 1 from threatlint_private.memberships m
-        where m.org_id = p_org and m.github_id = c.github_id and m.ended_at is null
-          and m.accepted_at is not null
-      )
-      group by c.github_id
+        left join threatlint_private.memberships m
+          on m.org_id = p_org and m.github_id = c.github_id and m.ended_at is null
+            and m.accepted_at is not null
+      where m.id is null or m.role = 'viewer'
+      group by c.github_id, m.id, m.role
     ) r
   ));
 end

@@ -221,7 +221,7 @@ Threatlint uses the saved connections for source control, Jira, Azure Boards and
 
 - **Tokens are encrypted by the library's credential service**, which the library owner sets up ([Saved tokens](../deploy/supabase/README.md#saved-tokens-the-credential-service)). Until then, a connection can be saved without its token.
 - **When you use a connection, your computer receives its token**, also when **Connect source** connects the organization's sources as it opens. Threatlint does not show it or write it to disk, and keeps it in memory for as long as the source is connected, but somebody who controls the computer could read it.
-- **When someone leaves**, administrators see **Tokens to replace** on the same page, and under **Roles & access** right after a removal: the tokens that person's computer received. Create a new one at the service and revoke the old one there, then save the new one here. An entry goes away when a new one is saved or the connection is removed, even if the old one still works at the service: removing a connection here does not revoke its token.
+- **When someone leaves or is made a viewer**, administrators see **Tokens to replace** on the same page, and under **Roles & access** right after the change: the tokens that person's computer received. Create a new one at the service and revoke the old one there, then save the new one here. An entry goes away when a new one is saved or the connection is removed, even if the old one still works at the service: removing a connection here does not revoke its token.
 
 **Company AWS sign-in**, under **On this computer**, is not part of the organization's configuration.
 

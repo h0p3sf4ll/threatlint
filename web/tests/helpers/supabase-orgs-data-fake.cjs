@@ -472,12 +472,13 @@ function organizationData(project, tools) {
       [...project.memberships.values()].filter(
         row => row.org_id === orgId && row.github_id === person,
       );
+    const memberNow = person =>
+      of(person).find(each => each.ended_at === null && each.accepted_at !== null);
     const people = new Map();
     for (const row of [...integrations.values()].filter(each => each.org_id === orgId))
       for (const secret of liveSecrets(row))
         for (const [person, at] of secret.received_by) {
-          if (of(person).some(each => each.ended_at === null && each.accepted_at !== null))
-            continue;
+          if (![undefined, 'viewer'].includes(memberNow(person)?.role)) continue;
           const { name } = currentOf(row);
           people.set(person, [
             ...(people.get(person) ?? []),
@@ -487,13 +488,30 @@ function organizationData(project, tools) {
             },
           ]);
         }
-    const left = person => Math.max(...of(person).map(each => each.ended_at ?? 0));
+    /** When they left or were made a viewer, whichever is later. */
+    const endedAt = person => {
+      const id = memberNow(person)?.id;
+      const isDemotion = each =>
+        each.kind === 'role_set' &&
+        each.membership_id === id &&
+        each.role === 'viewer' &&
+        each.reason !== 'viewer';
+      return [
+        ...of(person)
+          .filter(each => each.ended_at !== null)
+          .map(each => timestamp(each.ended_at)),
+        ...project.events.filter(isDemotion).map(({ at }) => at),
+      ]
+        .sort(compare)
+        .at(-1);
+    };
     return {
       people: [...people.keys()]
-        .sort((a, b) => left(b) - left(a) || Number(a) - Number(b))
+        .sort((a, b) => compare(endedAt(b), endedAt(a)) || Number(a) - Number(b))
         .map(person => ({
           person: personRef(person),
-          endedAt: timestamp(left(person)),
+          role: memberNow(person)?.role ?? null,
+          endedAt: endedAt(person),
           secrets: people
             .get(person)
             .sort(

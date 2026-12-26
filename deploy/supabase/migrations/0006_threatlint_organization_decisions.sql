@@ -25,9 +25,9 @@
 -- The reasons and the evidence are stored as they are, like the findings they are about, because the
 -- members' apps read them directly. They may hold source code.
 --
--- What it creates, all in threatlint_private: finding_decisions, finding_decision_findings,
--- finding_decision_basis, finding_decision_evidence, finding_decision_citations. It adds four columns
--- to settings (limits).
+-- What it creates, all in threatlint_private: finding_decisions, finding_decision_words,
+-- finding_decision_findings, finding_decision_basis, finding_decision_evidence,
+-- finding_decision_citations. It adds four columns to settings (limits).
 
 -- ── Preconditions ────────────────────────────────────────────────────────────
 
@@ -86,7 +86,8 @@ create table if not exists threatlint_private.finding_decisions (
   constraint finding_decisions_org_key unique (org_id, id)
 );
 -- What it counts toward the limits, given when it is made: the bytes of the decision as it was sent,
--- which no other column keeps, and 512 for each row it adds to these tables. So it is more than the
+-- which no other column keeps, and 512 for each row it may add to these tables: two for a finding, its
+-- own and that of its digest, which only its first decision adds. So it is more than the
 -- decision takes, stored or in an answer, and the limits bound the rows too. 0: made before the limits.
 alter table threatlint_private.finding_decisions
   add column if not exists bytes integer not null default 0 check (bytes >= 0);
@@ -94,6 +95,22 @@ create index if not exists finding_decisions_org_at_idx
   on threatlint_private.finding_decisions (org_id, decided_at);
 create index if not exists finding_decisions_person_idx
   on threatlint_private.finding_decisions (decided_by);
+
+-- The digest (finding_words) of each finding that has a decision, kept from its first decision on: so
+-- reading decisions does not read the texts of every version that was ever decided again, however long
+-- they are. It depends on the finding alone, which never changes. A migration that changes
+-- finding_words(), or adds a column to threatlint_findings, has to work these out again, or the
+-- decisions made before it no longer apply.
+create table if not exists threatlint_private.finding_decision_words (
+  org_id text not null,
+  report_id text not null,
+  version text not null,
+  position integer not null,
+  words bytea not null check (octet_length(words) = 32),
+  constraint finding_decision_words_pkey primary key (org_id, report_id, version, position),
+  constraint finding_decision_words_finding_fkey foreign key (org_id, report_id, version, position)
+    references public.threatlint_findings (org_id, report_id, version, position)
+);
 
 -- The findings a decision is about, each as the version that was current then says it. The decision
 -- alone gives org_id, and with the report version, so both depend on a part of the key. They are here
@@ -176,8 +193,8 @@ declare
   v_table text;
 begin
   foreach v_table in array array[
-    'finding_decisions', 'finding_decision_findings', 'finding_decision_basis',
-    'finding_decision_evidence', 'finding_decision_citations'
+    'finding_decisions', 'finding_decision_words', 'finding_decision_findings',
+    'finding_decision_basis', 'finding_decision_evidence', 'finding_decision_citations'
   ] loop
     execute format('alter table threatlint_private.%I enable row level security', v_table);
     execute format('drop trigger if exists %I on threatlint_private.%I',
@@ -227,44 +244,97 @@ as $$
   ))
 $$;
 
+-- The digests of the findings that were decided before this migration kept them. Every decided finding
+-- has one: without it its decisions would no longer apply, so the key below refuses that. (A decision
+-- that an earlier form of op_record_decision is recording waits for this migration, and is refused.)
+insert into threatlint_private.finding_decision_words (org_id, report_id, version, position, words)
+select f.org_id, f.report_id, f.version, f.position, threatlint_private.finding_words(f)
+from public.threatlint_findings f
+where (f.org_id, f.report_id, f.version, f.position) in (
+    select n.org_id, n.report_id, n.version, n.position
+    from threatlint_private.finding_decision_findings n
+    where not exists (
+      select 1 from threatlint_private.finding_decision_words w
+      where w.org_id = n.org_id and w.report_id = n.report_id and w.version = n.version
+        and w.position = n.position
+    )
+  );
+-- The first reads after this know how many there are, instead of guessing until autovacuum has looked.
+analyze threatlint_private.finding_decision_words;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint c
+    where c.conrelid = 'threatlint_private.finding_decision_findings'::regclass
+      and c.conname = 'finding_decision_findings_words_fkey'
+  ) then
+    alter table threatlint_private.finding_decision_findings
+      add constraint finding_decision_findings_words_fkey
+        foreign key (org_id, report_id, version, position)
+        references threatlint_private.finding_decision_words (org_id, report_id, version, position);
+  end if;
+end
+$$;
+
+-- What earlier forms of this migration had in place of the functions below.
+drop function if exists threatlint_private.decided_findings(text, text);
+drop function if exists threatlint_private.decided_findings(text, text, integer);
+drop function if exists threatlint_private.known_findings(text, text);
+drop function if exists threatlint_private.same_finding(
+  public.threatlint_findings, public.threatlint_findings
+);
+
 -- The findings that decisions are about, in live report p_report: each finding that a decision names
 -- (current false), and each finding of the current version that may be the same as one of those
--- (current true). finding_words() alone says what is the same. Each finding is read once, however many
--- decisions there are and however many findings look alike.
-create or replace function threatlint_private.known_findings(p_org text, p_report text)
+-- (current true), or only those of them at p_positions. finding_words() alone says what is the same.
+-- The texts of a finding are read only when it has no digest yet: one of the current version, once,
+-- however many decisions there are and however many findings look alike. They are read by a query of
+-- their own, as a row that is carried along whole is read in full whether it is used or not.
+create or replace function threatlint_private.known_findings(
+  p_org text,
+  p_report text,
+  p_positions integer[] default null
+)
 returns table (version text, "position" integer, current boolean, words bytea)
 language sql
 stable
 security definer
 set search_path = pg_catalog, pg_temp
 as $$
-  with places as materialized (
-    select n.version, n.position
-    from threatlint_private.finding_decision_findings n
-    where n.org_id = p_org and n.report_id = p_report
-    group by n.version, n.position
-  ), named as materialized (
-    select f.version, f.position, f.finding_id, f.fingerprint,
-      threatlint_private.finding_words(f) as words
-    from places p
+  with named as materialized (
+    select w.version, w.position, f.finding_id, f.fingerprint, w.words
+    from threatlint_private.finding_decision_words w
       join public.threatlint_findings f
-        on f.org_id = p_org and f.report_id = p_report and f.version = p.version
-          and f.position = p.position
+        on f.org_id = p_org and f.report_id = p_report and f.version = w.version
+          and f.position = w.position
+    where w.org_id = p_org and w.report_id = p_report
   )
   select n.version, n.position, false, n.words from named n
   union all
-  select f.version, f.position, true, threatlint_private.finding_words(f)
+  select f.version, f.position, true, coalesce(w.words, (
+      select threatlint_private.finding_words(t) from public.threatlint_findings t
+      where t.org_id = p_org and t.report_id = p_report and t.version = f.version
+        and t.position = f.position
+    ))
   from public.threatlint_reports r
     join public.threatlint_findings f
       on f.org_id = p_org and f.report_id = p_report and f.version = r.version
+    left join threatlint_private.finding_decision_words w
+      on w.org_id = p_org and w.report_id = p_report and w.version = f.version
+        and w.position = f.position
   where r.org_id = p_org and r.id = p_report and r.deleted_at is null
+    and (p_positions is null or f.position = any (p_positions))
     and (f.finding_id, f.fingerprint) in (select n.finding_id, n.fingerprint from named n)
 $$;
 
 -- The findings of the current version of live report p_report that have decisions: one row for all that
 -- are the same, with their positions, and their decisions from the oldest to the newest. So findings
--- that look alike do not multiply the decisions.
-create or replace function threatlint_private.decided_findings(p_org text, p_report text)
+-- that look alike do not multiply the decisions. With p_positions, only the findings there.
+create or replace function threatlint_private.decided_findings(
+  p_org text,
+  p_report text,
+  p_positions integer[] default null
+)
 returns table (positions integer[], decisions bigint[])
 language sql
 stable
@@ -273,7 +343,7 @@ set search_path = pg_catalog, pg_temp
 as $$
   with known as materialized (
     select k.version, k.position, k.current, k.words
-    from threatlint_private.known_findings(p_org, p_report) k
+    from threatlint_private.known_findings(p_org, p_report, p_positions) k
   ), said as materialized (
     select k.words, array_agg(distinct n.decision_id order by n.decision_id) as decisions
     from known k
@@ -288,12 +358,6 @@ as $$
   where k.current
   group by k.words, s.decisions
 $$;
-
--- What earlier forms of this migration had in their place.
-drop function if exists threatlint_private.decided_findings(text, text, integer);
-drop function if exists threatlint_private.same_finding(
-  public.threatlint_findings, public.threatlint_findings
-);
 
 -- ── Reading what was sent ────────────────────────────────────────────────────
 
@@ -815,6 +879,13 @@ declare
   v_id bigint;
 begin
   perform threatlint_private.check_actor(p_actor);
+  -- One decision at a time per person, across their organizations: so their own limits below hold
+  -- exactly, and a change of the members waits for one decision of theirs, however many they send at
+  -- once. As in op_publish_report, this lock is taken before the organization's row, and nothing that
+  -- holds an organization's row waits for it, so the two never wait for each other in a cycle. A wait
+  -- ends after 3 s, as 55P03.
+  perform set_config('lock_timeout', '3s', true);
+  perform pg_advisory_xact_lock(hashtext('threatlint_decide'), hashtext(p_actor::text));
   if threatlint_private.member_role(p_actor, p_org, 'share') = 'viewer' then
     perform threatlint_private.deny('forbidden', 'a viewer cannot record a decision');
   end if;
@@ -853,8 +924,9 @@ begin
   end if;
 
   v_settings := threatlint_private.settings_row();
+  -- A finding counts as two rows, its own and its digest's, also when its digest is there already.
   v_bytes := octet_length(p_decision::text) + c_row_bytes * (
-    1 + jsonb_array_length(p_findings) + jsonb_array_length(p_decision -> 'basis')
+    1 + 2 * jsonb_array_length(p_findings) + jsonb_array_length(p_decision -> 'basis')
       + jsonb_array_length(p_decision -> 'evidence')
       + (select count(*) from threatlint_private.sent_citations(p_decision))
   );
@@ -893,6 +965,24 @@ begin
     end if;
   end loop;
 
+  -- The digests first, so the texts of these findings are read once and no others are (each by a query
+  -- of its own, as in known_findings). A finding that is not there gets none, and is refused below.
+  insert into threatlint_private.finding_decision_words (org_id, report_id, version, position, words)
+  select f.org_id, f.report_id, f.version, f.position, (
+        select threatlint_private.finding_words(t) from public.threatlint_findings t
+        where t.org_id = f.org_id and t.report_id = f.report_id and t.version = f.version
+          and t.position = f.position
+      )
+    from jsonb_array_elements(p_findings) i(item)
+      join public.threatlint_findings f
+        on f.org_id = p_org and f.report_id = i.item ->> 'report'
+          and f.version = i.item ->> 'version' and f.position = (i.item ->> 'position')::integer
+    where not exists (
+      select 1 from threatlint_private.finding_decision_words w
+      where w.org_id = f.org_id and w.report_id = f.report_id and w.version = f.version
+        and w.position = f.position
+    );
+
   for v_item in
     with items as materialized (
       select f.item ->> 'report' as report_id, f.item ->> 'version' as version,
@@ -900,8 +990,10 @@ begin
       from jsonb_array_elements(p_findings) f(item)
     ), histories as materialized (
       select r.report_id, d.positions, d.decisions
-      from (select distinct i.report_id from items i) r
-        cross join lateral threatlint_private.decided_findings(p_org, r.report_id) d
+      from (
+          select i.report_id, array_agg(i.place) as places from items i group by i.report_id
+        ) r
+        cross join lateral threatlint_private.decided_findings(p_org, r.report_id, r.places) d
     )
     select i.*, coalesce(h.decisions, array[]::bigint[]) as history
     from items i left join histories h on h.report_id = i.report_id and i.place = any (h.positions)
@@ -943,9 +1035,8 @@ begin
     end if;
   end loop;
 
-  -- What all of a person's and of an organization's decisions share is counted last, for one decision
-  -- at a time, always in this order: so the limits hold exactly, and nobody waits for the work above.
-  perform pg_advisory_xact_lock(hashtext('threatlint_decide'), hashtext(p_actor::text));
+  -- What all decisions of an organization share is counted last, for one decision at a time: so its
+  -- limits hold exactly, and nobody else waits for the work above.
   perform pg_advisory_xact_lock(hashtext('threatlint_decisions'), hashtext(p_org));
   select count(*) as total, count(*) filter (where d.decided_by = p_actor) as by_actor,
       count(*) filter (where d.decided_at > now() - interval '1 day') as today,
@@ -1134,8 +1225,8 @@ begin
     execute format('revoke all on function %s from %s', v_name, v_roles);
   end loop;
   foreach v_name in array array[
-    'finding_decisions', 'finding_decision_findings', 'finding_decision_basis',
-    'finding_decision_evidence', 'finding_decision_citations'
+    'finding_decisions', 'finding_decision_words', 'finding_decision_findings',
+    'finding_decision_basis', 'finding_decision_evidence', 'finding_decision_citations'
   ] loop
     execute format('revoke all on table threatlint_private.%I from %s', v_name, v_roles);
   end loop;
@@ -1171,9 +1262,9 @@ declare
   v_bad text;
   v_no_delete oid := 'threatlint_private.no_delete()'::regprocedure;
   v_tables regclass[] := array[
-    'threatlint_private.finding_decisions', 'threatlint_private.finding_decision_findings',
-    'threatlint_private.finding_decision_basis', 'threatlint_private.finding_decision_evidence',
-    'threatlint_private.finding_decision_citations'
+    'threatlint_private.finding_decisions', 'threatlint_private.finding_decision_words',
+    'threatlint_private.finding_decision_findings', 'threatlint_private.finding_decision_basis',
+    'threatlint_private.finding_decision_evidence', 'threatlint_private.finding_decision_citations'
   ]::regclass[];
   -- Every function of threatlint_private that an API role may execute is one of 0004's policy
   -- helpers; of the public ones, the desktop's are authenticated's and the gateway's its own.

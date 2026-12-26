@@ -11,8 +11,9 @@
 // passes, by name, every page global and helper these functions use; no browser global but window
 // is defined here (see eslint.config.cjs). Every name comes from other people and is written as text.
 //
-// Who was removed from an open organization is announced as threatlint:member-removed on document, with
-// { organization, member: { githubId, login } }, for what goes into #organization-access-received.
+// Who was removed from an open organization, or got another role there, is announced as
+// threatlint:member-changed on document, with { organization, member: { githubId, login, role } } (role
+// null for someone removed), for what goes into #organization-access-received.
 (window.ThreatlintManagement ||= {}).createMembersPanel = function createMembersPanel({
   $,
   document,
@@ -436,7 +437,9 @@
             ? `Change your own role to ${chosen}? Only another administrator can change it back.`
             : '',
         run: async chosen => {
-          await send('role', { member: target, role: chosen }, 'Member role updated.');
+          const isChanged = !you && accepted && chosen !== role;
+          const changed = () => isChanged && announce({ githubId, login, role: chosen });
+          await send('role', { member: target, role: chosen }, 'Member role updated.', changed);
           // The page loads again with what the new role allows.
           if (you) await readStatus();
         },
@@ -448,7 +451,7 @@
           // Without a list the server only says that the change was made: that is sure for a number.
           const removed = list => {
             if (list ? !list.some(item => isEntry(item, member)) : githubId)
-              announce({ githubId, login });
+              announce({ githubId, login, role: null });
           };
           await send('remove', { member: target }, 'Organization access removed.', removed);
         },
@@ -470,7 +473,7 @@
     }
     function announce(member) {
       document.dispatchEvent(
-        new CustomEvent('threatlint:member-removed', { detail: { organization, member } }),
+        new CustomEvent('threatlint:member-changed', { detail: { organization, member } }),
       );
     }
     const revoke = (invitation, handle) => ({

@@ -350,9 +350,10 @@ function organizationDecisions(project, tools) {
       refuse('invalid', 'name each finding once');
     const problem = decisionProblem(decision);
     if (problem) refuse('invalid', problem);
+    // Each finding adds its own row and that of its digest.
     const rows =
       1 +
-      findings.length +
+      2 * findings.length +
       decision.evidence.length +
       decision.basis.reduce((sum, { evidence }) => sum + 1 + evidence.length, 0);
     const bytes = bytesOf(decision) + ROW_BYTES * rows;

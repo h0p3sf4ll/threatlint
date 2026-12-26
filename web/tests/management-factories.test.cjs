@@ -184,7 +184,7 @@ describe('Feature: createManagement builds the page without side effects', () =>
     assert.equal(page.clones.length, 0);
     assert.deepEqual(Object.keys(handle), HANDLE);
     assert.deepEqual(page.listeners.slice(before), [
-      'threatlint:member-removed',
+      'threatlint:member-changed',
       'threatlint:view',
       'threatlint:signed-in',
       'threatlint:settings-section',

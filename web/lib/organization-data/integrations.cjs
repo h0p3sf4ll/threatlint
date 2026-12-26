@@ -30,11 +30,13 @@
  *   moved       [{ id, at, text }]: model, tracker and source connections that go to a new place since
  *               the person joined, because someone else added them or changed their address. The page
  *               shows each once
- *   received    [{ login, leftAt, secrets: [{ id, name, label, receivedAt }] }]: the people who are no
- *               longer members, and the secrets still saved here that their computer received (id and
- *               name are the connection's). They have to be replaced at the service. For an
- *               administrator; empty for the others. null when the project cannot say, because it
- *               took 0005 before that list was part of it
+ *   received    [{ login, role, endedAt, secrets: [{ id, name, label, receivedAt }] }]: the people who
+ *               may no longer use a connection since endedAt, and the secrets still saved here that
+ *               their computer received (id and name are the connection's). role is 'viewer' for a
+ *               member who is one now, null for someone who left. The secrets have to be replaced at
+ *               the service. For an administrator; empty for the others. null when the project cannot
+ *               say, because it took 0005 before that list was part of it. An earlier form of the list
+ *               names only people who left, and no role
  *   setting     a row of ORGANIZATION_SETTINGS (settings.cjs) and { id, value, setBy, setAt }
  *
  * form is what the connection dialog sends (integration-providers.cjs checkedConnection()), with the id
@@ -275,8 +277,8 @@ function createOrganizationIntegrations() {
     const call = (called, args) => told(place.call(called, args));
 
     /**
-     * The people who left and what their computers received, or null from a project with an earlier
-     * 0005, which has all the rest: its connections and settings stay readable.
+     * The people who may no longer use a connection and what their computers received, or null from a
+     * project with an earlier 0005, which has all the rest: its connections and settings stay readable.
      */
     async function receivers() {
       if (!canChange) return [];
@@ -297,10 +299,11 @@ function createOrganizationIntegrations() {
       return { integrations, memberSince, settings, people, savesSecrets };
     }
 
-    /** One person who left, and what their computer received that is still saved here. */
-    const shownReceiver = ({ person, endedAt, secrets }) => ({
+    /** One such person, and what their computer received that is still saved here. */
+    const shownReceiver = ({ person, role: roleNow = null, endedAt, secrets }) => ({
       login: loginOf(person),
-      leftAt: endedAt,
+      role: roleNow,
+      endedAt,
       secrets: secrets.map(({ integration, name: called, provider, secret, receivedAt }) => ({
         id: integration,
         name: called,

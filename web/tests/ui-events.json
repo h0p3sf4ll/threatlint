@@ -266,13 +266,13 @@
       "note": "The dispatch side is not pinned.",
       "pinnedBy": ["finding-intelligence-ui.test.cjs"]
     },
-    "threatlint:member-removed": {
+    "threatlint:member-changed": {
       "kind": "notice",
-      "summary": "An administrator removed someone from the open organization of the team library on Settings > Roles & access. Also sent when the removal was made and only the list could not be read again. Not sent by the web app, whose members have no GitHub account number.",
+      "summary": "An administrator removed someone from the open organization of the team library, or gave a member another role, on Settings > Roles & access. Also sent when the change was made and only the list could not be read again. Not sent by the web app, whose members have no GitHub account number.",
       "dispatchers": ["management-members.js"],
       "listeners": ["management.js"],
       "detail": {
-        "member": "Who was removed: { githubId, login }. githubId is null for someone who had not accepted yet.",
+        "member": "Who it is: { githubId, login, role }. role is null for someone who was removed. githubId is null for someone who had not accepted yet.",
         "organization": "The organization's id."
       },
       "bubbles": false,

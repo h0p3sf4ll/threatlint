@@ -214,7 +214,7 @@
     $('organization-moved').hidden = true;
   });
 
-  // ── What the computers of people who left received ───────────────────────────────────────────
+  // ── What the computers of people who may no longer use a connection received ─────────────────
 
   function secretsReceived(secrets) {
     const list = node('ul');
@@ -223,10 +223,10 @@
     return list;
   }
   const CANNOT_LIST =
-    'This library cannot list the tokens that the computers of former members received. The library owner has to update it.';
+    'This library cannot list the tokens that the computers of people who left or were made a viewer received. The library owner has to update it.';
   /** The library's migration 0005 is older than this list: the server answers null then. */
   const cannotList = () => current()?.received === null;
-  /** For administrators: each saved secret that somebody who is no longer a member received. */
+  /** For administrators: each saved secret that somebody who left, or is a viewer now, received. */
   function renderReceived() {
     const people = current()?.received || [];
     $('organization-received').hidden = !people.length && !cannotList();
@@ -234,27 +234,33 @@
     $('organization-received-unknown').hidden = !cannotList();
     $('organization-received-unknown').textContent = cannotList() ? CANNOT_LIST : '';
     $('organization-received-list').replaceChildren(
-      ...people.map(({ login, leftAt, secrets }) => {
+      ...people.map(({ login, role, endedAt, secrets }) => {
         const entry = node('li');
-        const who = login ? `@${login}` : 'A former member';
-        entry.append(node('strong', '', `${who} left${dayOf(leftAt)}`), secretsReceived(secrets));
+        const isViewer = role === 'viewer';
+        const who = login ? `@${login}` : isViewer ? 'A member' : 'A former member';
+        const what = isViewer ? 'is a viewer now' : `left${dayOf(endedAt)}`;
+        entry.append(node('strong', '', `${who} ${what}`), secretsReceived(secrets));
         return entry;
       }),
     );
   }
-  /** The same for the person just removed under Roles & access (management-members.js), where that was done. */
-  let removals = 0;
+  /**
+   * The same for the person just removed or made a viewer under Roles & access (management-members.js),
+   * where that was done. Any other role uses the connections, so nothing has to be replaced.
+   */
+  let changes = 0;
   async function showReceivedBy({ detail }) {
     const { organization, member } = detail;
     const place = $('organization-access-received');
-    const removal = ++removals;
+    const change = ++changes;
     const show = (...parts) => {
-      if (removal !== removals) return;
+      if (change !== changes) return;
       place.hidden = !parts.length;
       place.replaceChildren(...parts);
     };
     show();
-    if (organization !== current()?.id || !member.login) return;
+    const usesConnections = member.role !== null && member.role !== 'viewer';
+    if (organization !== current()?.id || !member.login || usesConnections) return;
     const who = `@${member.login}`;
     let answer;
     try {
@@ -276,15 +282,15 @@
       show(node('p', '', CANNOT_LIST));
       return;
     }
-    const left = current().received?.find(({ login }) => login === member.login);
-    if (left)
+    const receiver = current().received?.find(({ login }) => login === member.login);
+    if (receiver)
       show(
         node(
           'p',
           '',
           `The computer of ${who} received these tokens. Replace them at their services; Settings → Integrations lists them until you do.`,
         ),
-        secretsReceived(left.secrets),
+        secretsReceived(receiver.secrets),
       );
   }
 
