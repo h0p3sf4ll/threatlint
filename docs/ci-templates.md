@@ -499,19 +499,26 @@ Comments by the build service, system comments, and Threatlint's own replies are
 - Generic analysis checkouts disable credential persistence. Their third-party
   GitHub actions use full commit SHA pins.
 - Before the Claude provider starts Claude Code, it removes the workspace's `.claude/` directory
-  and `.mcp.json`, then rebuilds `.claude/` holding only Threatlint's canonical agent and
-  `threatlint-*` skill files. The checkout is the change under review: an agent or skill it
-  defines (Claude Code goes by the frontmatter `name:`, so any file name counts) could otherwise
-  replace the reviewer and decide its own gate verdict, and its `.claude/settings.json`,
-  `.claude/settings.local.json`, hooks or MCP servers could run its own commands with the model key
-  in their environment. A `.claude` committed as a symlink is removed as a link: nothing outside
-  the checkout is written or deleted. So the run uses none of the checkout's own agents, skills,
-  commands or settings, and while it runs the working tree has no `.claude/` of the checkout's
-  (the agent still sees changes to it through `git diff`). Claude Code still reads the checkout's
+  and `.mcp.json`. Claude Code then finds only Threatlint's canonical agent and `threatlint-*`
+  skill files: in a rebuilt `.claude/` on GitLab, Bitbucket, Jenkins and Azure, and in a folder
+  outside the workspace with the GitHub composite action and reusable workflow. The checkout is
+  the change under review: an agent or skill it defines (Claude Code goes by the frontmatter
+  `name:`, so any file name counts) could otherwise replace the reviewer and decide its own gate
+  verdict, and its `.claude/settings.json`, `.claude/settings.local.json`, hooks or MCP servers
+  could run its own commands with the model key in their environment. A `.claude` committed as a
+  symlink is removed as a link: nothing outside the checkout is written or deleted. So the run
+  uses none of the checkout's own agents, skills, commands or settings, and while it runs the
+  working tree has no `.claude/` of the checkout's (the agent still sees changes to it through
+  `git diff`). With the GitHub composite action and reusable workflow, Claude Code reads no
+  project configuration at all: on a pull request the Claude action puts a trusted branch's
+  `.claude/`, `.mcp.json` and `CLAUDE.md` (normally the base branch's) back into the workspace,
+  and the run loads none of them. It does not read the runner account's `~/.claude` either, so
+  set limits such as deny rules in managed settings or on the job and runner, and variables such
+  as `ANTHROPIC_BASE_URL` in the job's `env`. On the other systems it still reads the checkout's
   `CLAUDE.md` files, and may load a skill from a `.claude/skills` folder in a subdirectory it
-  works in, so with `fail` gating on untrusted changes treat the verdict as advisory unless your
-  CI also controls those files. The setup writes runner-local support files, not source fixes;
-  persistent/self-hosted workspaces need their own cleanup and isolation policy.
+  works in, so there, with `fail` gating on untrusted changes, treat the verdict as advisory
+  unless your CI also controls those files. The setup writes runner-local support files, not
+  source fixes; persistent/self-hosted workspaces need their own cleanup and isolation policy.
 - GitLab, Bitbucket and Jenkins remove a `threatlint-reports/` folder the checkout commits
   before they fetch Threatlint, and the shared runner removes its report and SARIF paths before
   any step that can fail on the checkout's content. A report the change under review plants is

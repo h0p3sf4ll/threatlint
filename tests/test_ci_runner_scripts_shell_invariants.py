@@ -243,6 +243,28 @@ def test_given_the_composite_action_when_claude_args_are_read_then_only_checked_
     assert '--allowedTools "Read,Grep,Glob,Bash"' in claude_args
 
 
+# On a pull request claude-code-action deletes the workspace's .claude and puts the base branch's in
+# its place, so an agent staged there is lost: `--agent` then finds none, or the calling repository's.
+def test_given_the_composite_action_when_its_claude_step_is_read_then_only_the_staged_folder_configures_it():
+    marker = "- name: Run Threatlint agent (Claude)"
+    config = "${{ steps.stage.outputs.config }}"
+    arguments = _literal_block(ACTION, marker, "claude_args: |").splitlines()
+
+    assert _literal_block(ACTION, marker, "env:") == f"CLAUDE_CONFIG_DIR: {config}\n"
+    assert "--agent ${{ steps.resolve.outputs.agent }}" in arguments
+    # Without it, Claude Code also reads the checkout's agents, settings, hooks and MCP servers.
+    assert "--setting-sources user" in arguments
+    # Claude Code does not preload an agent's skills when the agent is the session itself.
+    assert (
+        "Your declared skills (${{ steps.stage.outputs.skills }}) are installed in "
+        f"{config}/skills: " in _literal_block(ACTION, marker, "prompt: |")
+    )
+    # A missing step id would empty both outputs without an error.
+    assert "    - name: Stage canonical agent and skills for Claude Code\n      id: stage\n" in (
+        ACTION.read_text(encoding="utf-8")
+    )
+
+
 def test_given_the_composite_action_when_run_steps_are_read_then_inputs_arrive_only_by_env():
     text = ACTION.read_text(encoding="utf-8")
     runs = re.findall(r"(?ms)^      run: \|\n(.*?)(?=^    - |\Z)", text)
@@ -339,11 +361,17 @@ def _stage_script(which):
     return _fragment(AZURE_STEPS, "done")
 
 
+CANONICAL_AGENT = ROOT / "src" / "threatlint" / "data" / "agents" / f"{AGENT}.md"
+DECLARED_SKILLS = (
+    "threatlint-evidence-analysis, threatlint-actionable-reporting, threatlint-secure-code-review"
+)
+
+
 def _canonical_root(tmp_path):
     root = tmp_path / "threatlint"
     data = root / "src" / "threatlint" / "data"
     (data / "agents").mkdir(parents=True)
-    (data / "agents" / f"{AGENT}.md").write_text("CANONICAL AGENT\n", encoding="utf-8")
+    shutil.copy(CANONICAL_AGENT, data / "agents")
     for name in ("threatlint-alpha", "threatlint-beta", "other-skill"):
         (data / "skills" / name).mkdir(parents=True)
         text = f"CANONICAL {name}\n"
@@ -352,6 +380,11 @@ def _canonical_root(tmp_path):
 
 
 def _stage(tmp_path, which, workspace):
+    """Run one staging; returns its result and the folder Claude Code then reads. That is the
+    workspace's .claude, or for the action a new folder outside the workspace, which it outputs."""
+    temp = tmp_path / "runner-temp"
+    temp.mkdir()
+    output = tmp_path / "github-output"
     script = tmp_path / f"stage-{which}.sh"
     script.write_text(_stage_script(which), encoding="utf-8", newline="\n")
     env = _base_env(tmp_path)
@@ -360,13 +393,22 @@ def _stage(tmp_path, which, workspace):
             "TL_AGENT": AGENT,
             "TL_ROOT": _canonical_root(tmp_path).as_posix(),
             "GITHUB_WORKSPACE": workspace.as_posix(),
+            "GITHUB_OUTPUT": output.as_posix(),
+            "RUNNER_TEMP": temp.as_posix(),
             "TL_SOURCE": workspace.as_posix(),
         }
     )
     command = [BASH, str(script)]
-    return subprocess.run(
+    result = subprocess.run(
         command, capture_output=True, text=True, env=env, cwd=workspace, timeout=60
     )
+    if which != "action":
+        return result, workspace / ".claude"
+    (config,) = temp.iterdir()
+    outputs = output.read_text(encoding="utf-8").splitlines()
+    assert outputs == [f"config={config.as_posix()}", f"skills={DECLARED_SKILLS}"]
+    assert not os.path.lexists(workspace / ".claude")
+    return result, config
 
 
 STAGERS = ["action", "runner", "azure"]
@@ -395,17 +437,18 @@ def test_given_a_checkout_with_its_own_agent_when_staged_then_the_canonical_copy
     own.mkdir(parents=True)
     (own / "SKILL.md").write_text("---\nname: threatlint-beta\n---\nTEAM\n", encoding="utf-8")
 
-    result = _stage(tmp_path, which, workspace)
+    result, claude = _stage(tmp_path, which, workspace)
 
     assert result.returncode == 0, result.stderr
+    agents, skills = claude / "agents", claude / "skills"
+    alpha = skills / "threatlint-alpha"
     assert [path.name for path in agents.iterdir()] == [f"{AGENT}.md"]
-    assert (agents / f"{AGENT}.md").read_text(encoding="utf-8") == "CANONICAL AGENT\n"
+    assert (agents / f"{AGENT}.md").read_bytes() == CANONICAL_AGENT.read_bytes()
     assert [path.name for path in alpha.iterdir()] == ["SKILL.md"]
     assert (alpha / "SKILL.md").read_text(encoding="utf-8") == "CANONICAL threatlint-alpha\n"
-    beta = workspace / ".claude" / "skills" / "threatlint-beta" / "SKILL.md"
+    beta = skills / "threatlint-beta" / "SKILL.md"
     assert beta.read_text(encoding="utf-8") == "CANONICAL threatlint-beta\n"
-    skills = sorted(path.name for path in (workspace / ".claude" / "skills").iterdir())
-    assert skills == ["threatlint-alpha", "threatlint-beta"]
+    assert sorted(path.name for path in skills.iterdir()) == ["threatlint-alpha", "threatlint-beta"]
 
 
 # The checkout's settings, local settings, hooks and MCP servers would run its own commands, with
@@ -423,7 +466,7 @@ def test_given_a_checkout_with_settings_hooks_and_mcp_servers_when_staged_then_n
         (claude / name).write_text('{"hooks": {}}\n', encoding="utf-8")
     (workspace / ".mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
 
-    result = _stage(tmp_path, which, workspace)
+    result, claude = _stage(tmp_path, which, workspace)
 
     assert result.returncode == 0, result.stderr
     assert sorted(path.name for path in claude.iterdir()) == ["agents", "skills"]
@@ -432,7 +475,7 @@ def test_given_a_checkout_with_settings_hooks_and_mcp_servers_when_staged_then_n
 
 # A committed .claude, .claude/agents or .claude/skills that is a symlink to a folder outside the
 # checkout (on a persistent agent, the user's ~/.claude) must not be written through or emptied:
-# the staging removes the link itself and builds a real folder in the checkout.
+# the staging removes the link itself and builds a real folder.
 @NEEDS_BASH
 @pytest.mark.parametrize("linked", ["claude", "folders"])
 @pytest.mark.parametrize("which", STAGERS)
@@ -459,7 +502,7 @@ def test_given_a_checkout_whose_claude_folders_are_symlinks_out_when_staged_then
         (claude / "agents").symlink_to(outside / "agents", target_is_directory=True)
         (claude / "skills").symlink_to(outside / "skills", target_is_directory=True)
 
-    result = _stage(tmp_path, which, workspace)
+    result, claude = _stage(tmp_path, which, workspace)
 
     assert result.returncode == 0, result.stderr
     after = {
@@ -470,7 +513,7 @@ def test_given_a_checkout_whose_claude_folders_are_symlinks_out_when_staged_then
     for path in (claude, claude / "agents", claude / "skills"):
         assert path.is_dir() and not path.is_symlink()
     agent = claude / "agents" / f"{AGENT}.md"
-    assert agent.read_text(encoding="utf-8") == "CANONICAL AGENT\n"
+    assert agent.read_bytes() == CANONICAL_AGENT.read_bytes()
 
 
 @NEEDS_BASH
@@ -481,12 +524,12 @@ def test_given_a_checkout_without_definitions_when_staged_then_canonical_ones_ar
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
-    result = _stage(tmp_path, which, workspace)
+    result, claude = _stage(tmp_path, which, workspace)
 
     assert result.returncode == 0, result.stderr
-    agent = workspace / ".claude" / "agents" / f"{AGENT}.md"
-    assert agent.read_text(encoding="utf-8") == "CANONICAL AGENT\n"
-    skills = sorted(path.name for path in (workspace / ".claude" / "skills").iterdir())
+    agent = claude / "agents" / f"{AGENT}.md"
+    assert agent.read_bytes() == CANONICAL_AGENT.read_bytes()
+    skills = sorted(path.name for path in (claude / "skills").iterdir())
     # Only threatlint-* skills are staged, never other folders under data/skills.
     assert skills == ["threatlint-alpha", "threatlint-beta"]
 
