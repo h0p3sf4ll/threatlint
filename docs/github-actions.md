@@ -430,23 +430,35 @@ trigger edits. The compact scanner comment links to this workflow for supported
 fixes that cannot be offered as a native diff suggestion.
 
 1. Open **Actions → Apply security fix and rescan → Run workflow**.
-2. Enter `base_branch`, the full `expected_sha`, and the exact `finding_id` from
-   the Security scanner JSON artifact.
-3. Leave both application checkboxes off and `auto_apply_rule` at `none` to prepare
+2. Enter `base_branch` and the full `expected_sha`, which must be the current head
+   of that branch.
+3. Leave `finding_id` blank to cover every eligible finding at that commit, or enter
+   one ID to cover only that finding. Each run lists the first 50 eligible IDs, with
+   the proposed line for each, on its summary page; `proposals.json` in the evidence
+   artifact holds all of them. GitHub fixes a form's choices in the
+   workflow file, so the form cannot list the findings of the commit you enter.
+4. Leave both application checkboxes off and `auto_apply_rule` at `none` to prepare
    a proposal artifact only. After reviewing it, `apply_reviewed_fix` authorizes
-   that edit. Alternatively, select one supported rule in `auto_apply_rule`:
+   every edit the run covers. Alternatively, select one supported rule in
+   `auto_apply_rule`, which leaves the findings of other rules alone:
    `TL-DEBUG-ENABLED`, `TL-PY-YAML`, or `TL-TLS-VERIFY-OFF`. That selection explicitly
    authorizes the corresponding narrow transformation without per-edit approval;
    review its [compatibility limits](security-scanner.md#review-and-apply) first.
    The older `auto_apply_debug_policy` checkbox remains a DEBUG-only option.
    Application checkboxes default to `false`; the rule selector defaults to `none`.
-4. Review the draft PR and run application checks before merging. The workflow
+5. Review the draft PR and run application checks before merging. The workflow
    never merges automatically.
 
+With a blank `finding_id`, all the edits go into one draft PR after one rescan. A
+finding whose edit would not clear it is left unchanged and listed under **Not
+fixed** in the draft PR and the run summary. If the rescan does not validate the
+rest, every file is restored and nothing is published. An ID that is mistyped or
+not eligible stops the run; it never widens to all findings.
+
 The trusted implementation rechecks repository/branch/commit/current content,
-rejects protected and symlink paths, parses Python syntax, applies the single
-allowlisted edit, rescans, and checks the remote base head again before pushing.
-Only the validated file enters the commit. Application tests are **not run**.
+rejects protected and symlink paths, parses Python syntax, applies only allowlisted
+edits, rescans, and checks the remote base head again before pushing. Only the
+validated files enter the commit. Application tests are **not run**.
 Configure required reviewers on the `security-fixes` environment and protect the
 destination branch. A draft PR opened with `GITHUB_TOKEN` may not start unrelated
 CI workflows automatically; use your approved CI trigger/token configuration

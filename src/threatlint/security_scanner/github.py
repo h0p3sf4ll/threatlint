@@ -8,14 +8,27 @@ import re
 from .normalize import sort_findings, redacted
 
 
+# Control characters and every character Markdown may read as a line ending: a name can hold them.
+_BREAKS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
 def _cell(value, limit=240):
     return (
-        html.escape(redacted(value))
+        html.escape(_BREAKS.sub(" ", redacted(value)))
         .replace("@", "@\u200b")
         .replace("|", "\\|")
-        .replace("`", "ˋ")
-        .replace("\n", " ")[:limit]
+        .replace("`", "ˋ")[:limit]
     )
+
+
+def code_cell(value, limit=300):
+    """Repository text as a code span in a table cell; a long text loses its middle, not its end."""
+    # A code span shows entities as they are written, so nothing is HTML-escaped. Without a
+    # backtick, a pipe or a line ending, the text cannot leave the span.
+    text = _BREAKS.sub(" ", redacted(value)).replace("`", "ˋ").replace("|", "¦")
+    if len(text) > limit:
+        text = text[: limit // 2] + "…" + text[-(limit // 2) :]
+    return f"`{text}`"
 
 
 def build_comment(scan: dict, action_url: str = "") -> str:
@@ -66,7 +79,7 @@ def build_comment(scan: dict, action_url: str = "") -> str:
         lines += [
             "",
             f"[Apply fix and rescan — open the reviewed workflow]({action_url})",
-            "Provide this exact revision in the workflow. Eligible edits open a draft PR; human review is required.",
+            "Provide this exact revision in the workflow; a blank finding ID covers every eligible finding. Eligible edits open a draft PR; human review is required.",
         ]
     return "\n".join(lines)
 

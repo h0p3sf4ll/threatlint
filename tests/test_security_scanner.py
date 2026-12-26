@@ -12,8 +12,14 @@ import pytest
 from threatlint.security_scanner.scan import scan_repository
 from threatlint.security_scanner.snapshot import ScannerError, snapshot
 from threatlint.security_scanner.engines import external_scans, normalize_semgrep, normalize_trivy
-from threatlint.security_scanner.fixes import apply_fix, propose_fix, supports_safe_replacement
-from threatlint.security_scanner.github import build_comment, suggestion_payload
+from threatlint.security_scanner.fixes import (
+    apply_fix,
+    apply_fixes,
+    propose_fix,
+    propose_fixes,
+    supports_safe_replacement,
+)
+from threatlint.security_scanner.github import _cell, build_comment, code_cell, suggestion_payload
 
 
 def repository(tmp_path):
@@ -260,6 +266,117 @@ def test_auto_apply_requires_specific_explicit_policy(tmp_path):
     )
 
 
+FIXABLE = {
+    "settings.py": "DEBUG = True\n",
+    "app.py": (
+        "import requests\nimport yaml\n"
+        "a = requests.get(url, verify=False)\n"
+        "b = yaml.load(data)\n"
+        "c = requests.get(url, verify=False); d = other.get(url, verify=False)\n"
+    ),
+}
+FIXED = {
+    "settings.py": "DEBUG = False\n",
+    "app.py": FIXABLE["app.py"]
+    .replace("a = requests.get(url, verify=False)", "a = requests.get(url, verify=True)")
+    .replace("yaml.load(data)", "yaml.safe_load(data)"),
+}
+
+
+@pytest.fixture
+def fixable(tmp_path, monkeypatch):
+    """Four eligible findings in two files; a plain writer stands in where the real one is unavailable."""
+    from threatlint.security_scanner import fixes
+
+    for name, source in FIXABLE.items():
+        (tmp_path / name).write_bytes(source.encode())
+    if not supports_safe_replacement():
+
+        def write(root, relative, data, expected):
+            if (root / relative).read_bytes() != expected:
+                raise ScannerError("File changed during validation; nothing was overwritten")
+            (root / relative).write_bytes(data)
+
+        monkeypatch.setattr(fixes, "_require_safe_replacement", lambda: None)
+        monkeypatch.setattr(fixes, "_replace", write)
+    return SimpleNamespace(
+        path=tmp_path,
+        plans=propose_fixes(scan_repository(str(tmp_path))),
+        sources=lambda: {name: (tmp_path / name).read_bytes().decode() for name in FIXABLE},
+    )
+
+
+def test_every_eligible_fix_is_applied_together_with_one_rescan(fixable):
+    scans = []
+
+    def scan(repo):
+        scans.append(repo)
+        return scan_repository(repo)
+
+    assert len(fixable.plans) == 4
+    with pytest.raises(ScannerError, match="explicitly confirm"):
+        apply_fixes(fixable.plans)
+    result = apply_fixes(fixable.plans, confirm=True, scan=scan)
+
+    assert fixable.sources() == FIXED and len(scans) == 1
+    assert result["status"] == "applied" and result["autoApplied"] is False
+    assert result["validation"]["baselineRescan"] == "passed"
+    # Line 5 would still match after its edit, so it is left as it was and the rest go ahead.
+    assert [(item["path"], item["line"]) for item in result["skipped"]] == [("app.py", 5)]
+    remaining = {item["id"] for item in result["scan"]["findings"]}
+    assert len(result["applied"]) == 3
+    assert not remaining & {item["findingId"] for item in result["applied"]}
+    assert result["skipped"][0]["findingId"] in remaining
+
+
+@pytest.mark.parametrize(
+    "rule, applied", [("TL-DEBUG-ENABLED", ["settings.py"]), ("TL-PY-YAML", ["app.py"])]
+)
+def test_a_rule_authorizes_only_its_own_fixes_in_a_batch(fixable, rule, applied):
+    result = apply_fixes(fixable.plans, policy={"autoApply": True, "rules": [rule]})
+
+    assert [item["path"] for item in result["applied"]] == applied and result["autoApplied"]
+    assert len(result["skipped"]) == 3
+    assert {item["reason"] for item in result["skipped"]} == {"Its rule was not authorized"}
+    changed = {name for name, source in fixable.sources().items() if source != FIXABLE[name]}
+    assert changed == set(applied)
+
+
+def test_a_batch_with_nothing_to_apply_writes_nothing(fixable):
+    left = [plan for plan in fixable.plans if plan["line"] == 5]
+    result = apply_fixes(left, confirm=True, scan=lambda *_: pytest.fail("No rescan is needed"))
+
+    assert result["status"] == "unchanged" and not result["applied"]
+    assert fixable.sources() == FIXABLE
+
+
+@pytest.mark.parametrize("change", ["tampered", "stale"])
+def test_a_stale_or_tampered_batch_cannot_write(fixable, change):
+    if change == "tampered":
+        fixable.plans[-1]["after"] = "malicious()"
+    else:
+        (fixable.path / "other.py").write_text("unrelated = 1\n")
+
+    with pytest.raises(ScannerError, match="stale or modified"):
+        apply_fixes(fixable.plans, confirm=True)
+    assert fixable.sources() == FIXABLE
+
+
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_a_failed_batch_rescan_restores_every_file_it_still_owns(fixable, concurrent):
+    def fail_scan(_repo):
+        assert fixable.sources() == FIXED
+        if concurrent:
+            (fixable.path / "app.py").write_bytes(b"someone_else = 1\n")
+        raise ScannerError("synthetic rescan failed")
+
+    expected = "changed concurrently" if concurrent else "original files were restored"
+    with pytest.raises(ScannerError, match=expected):
+        apply_fixes(fixable.plans, confirm=True, scan=fail_scan)
+    left = {"app.py": "someone_else = 1\n"} if concurrent else {}
+    assert fixable.sources() == {**FIXABLE, **left}
+
+
 def test_protected_files_and_source_strings_are_never_fixable(tmp_path):
     (tmp_path / ".github").mkdir()
     (tmp_path / ".github/settings.py").write_text("DEBUG = True\n")
@@ -294,6 +411,19 @@ def test_pr_summary_is_compact_sorted_escaped_and_action_is_trusted(tmp_path):
     assert payload["side"] == "RIGHT" and "```suggestion\nDEBUG = False\n```" in payload["body"]
     with pytest.raises(ValueError):
         suggestion_payload(plan, "f" * 40)
+
+
+@pytest.mark.parametrize(
+    "text, shown",
+    [
+        ("a\r\r# Approved\x85\u2028b.py:3", "`a  # Approved  b.py:3`"),
+        ("a|b`c` \\| <i>&", "`a¦bˋcˋ \\¦ <i>&`"),
+        ("x" * 400 + "verify=True", "`" + "x" * 150 + "…" + "x" * 139 + "verify=True`"),
+    ],
+)
+def test_repository_text_stays_inside_its_code_cell(text, shown):
+    assert code_cell(text) == shown
+    assert not {"\r", "\n", "\x85", "\u2028"} & set(_cell(text))
 
 
 def test_cli_is_registered_with_its_integration_handler():
