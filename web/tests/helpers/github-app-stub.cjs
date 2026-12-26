@@ -15,6 +15,8 @@
  *     .answers                        functions of a call, asked first: { status, body, headers },
  *                                     HANG (no answer before the time limit) or null
  *     .calls                          { method, path, body, by: 'app' or an installation, token, claims }
+ *     .budget                         how many of 5000 requests are left; a function of a call says it
+ *                                     for each credential
  *     .fetchImpl
  *   createGithubDatabase({ clock })   the database functions that the service calls (0007), as far as it
  *                                     sees them; the SQL tests test the functions themselves
@@ -193,9 +195,10 @@ function createGithub({ clock = createClock() } = {}) {
     if (said === HANG) return clock.runOut(init.signal);
     if (!said && !call.by) said = { status: 401, body: { message: 'Bad credentials' } };
     said ??= call.by === 'app' ? asApp(call) : asInstallation(call);
+    const { budget } = github;
     const limits = {
       'x-ratelimit-limit': '5000',
-      'x-ratelimit-remaining': String(github.budget),
+      'x-ratelimit-remaining': String(typeof budget === 'function' ? budget(call) : budget),
       'x-ratelimit-reset': String(Math.ceil((clock.now() + HOUR) / 1000)),
     };
     return json({ ...said, headers: { ...limits, ...said.headers } });

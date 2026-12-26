@@ -29,6 +29,7 @@ const USER = /^\/user\//;
 const LIST = /^\/app\/installations\?/;
 const ALONE = /^\/app\/installations\/\d+$/;
 const TOKENS = /access_tokens$/;
+const INSTALLED = /^\/orgs\/[^/]+\/installation$/;
 const ORG = 'org_acme';
 const base64 = text => Buffer.from(text).toString('base64');
 const codeOf = ({ status, body }) => [status, /^(\w+): /.exec(body.message)?.[1] ?? body.code];
@@ -410,19 +411,76 @@ describe('Feature: how an answer of GitHub counts', () => {
     }
   });
 
-  it('Scenario: Given a GitHub organization that refuses the service, when its members are checked, then the link says so, unless the App was suspended or removed meanwhile', async () => {
-    const message = 'the `acme` organization has an IP allow list enabled';
-    for (const [change, installation, checks] of [
-      [() => {}, { state: 'active', login: 'acme', refused: true }, 1],
-      [({ acme }) => (acme.suspended = true), { state: 'suspended', login: 'acme' }, 0],
-      [({ acme }) => (acme.installation = null), { state: 'gone', login: null }, 0],
+  const ALLOW_LIST = {
+    status: 403,
+    body: { message: 'the `acme` organization has an IP allow list enabled' },
+  };
+  it('Scenario: Given a GitHub organization that refuses the service, when its members are checked, then the link says so, whichever question it refused, unless the App was suspended or removed meanwhile', async () => {
+    const refused = [{ state: 'active', login: 'acme', refused: true }, { [ME]: null }];
+    // Without a state that was read after the refusal, as a suspended App is refused too.
+    const unsure = [{ state: null, login: null, refused: true }, { [ME]: null }];
+    const suspend = ({ acme }) => (acme.suspended = true);
+    const uninstall = ({ acme }) => (acme.installation = null);
+    const alice = Number(ALICE_GITHUB.githubId);
+    const aliceToo = ({ github, acme, link, answer }) => {
+      github.member(acme, ALICE_GITHUB);
+      link.people.push(alice);
+      answer(new RegExp(`/memberships/${ALICE_GITHUB.login}$`), ALLOW_LIST);
+    };
+    for (const [patterns, change, expected] of [
+      [[MEMBERSHIP], null, refused],
+      [[TOKENS], null, refused],
+      [[TOKENS, ALONE], null, unsure],
+      [[ALONE], ({ acme }) => acme.members.clear(), unsure],
+      [
+        [ALONE],
+        aliceToo,
+        [
+          { state: 'active', login: 'acme' },
+          { [ME]: true, [alice]: null },
+        ],
+      ],
+      ...[{ status: 500 }, { status: 429 }, HANG].map(said => [
+        [TOKENS],
+        here => (suspend(here), here.answer(ALONE, said)),
+        unsure,
+      ]),
+      ...[MEMBERSHIP, TOKENS].flatMap(pattern => [
+        [[pattern], suspend, [{ state: 'suspended', login: 'acme' }, {}]],
+        [[pattern], uninstall, [{ state: 'gone', login: null }, {}]],
+      ]),
     ]) {
       const here = await acmeProject();
-      here.answer(MEMBERSHIP, () => (change(here), { status: 403, body: { message } }));
+      // The list of installations is some minutes old, and there is no token yet.
+      here.link.people = [];
       await here.project.check();
-      const [record] = here.recorded();
-      assert.deepEqual([record.p_installation, record.p_checks.length], [installation, checks]);
+      here.clock.at += 3 * MINUTE;
+      here.link.people = [ME];
+      change?.(here);
+      for (const pattern of patterns) here.answer(pattern, ALLOW_LIST);
+      const asked = here.clock.now();
+      await here.project.check();
+      const { p_installation: installation, ...record } = here.recorded()[1];
+      assert.deepEqual([installation, membersIn(record)], expected, String(patterns));
+      assert.equal(Date.parse(record.p_as_of), asked);
     }
+  });
+
+  it('Scenario: Given one organization for which GitHub refuses the whole list of installations, when all links are checked, then each is asked for alone, and only that one stays unanswered', async () => {
+    const { project, acme, link, github, database, answer, recorded } = await acmeProject();
+    const beta = github.organization({ login: 'beta' });
+    github.member(beta, OCTOCAT);
+    const other = linkOf(beta, OCTOCAT);
+    database.links = [link, other];
+    answer(LIST, ALLOW_LIST);
+    answer(new RegExp(`^/app/installations/${acme.installation}$`), ALLOW_LIST);
+    const { body } = await project.check('all');
+    assert.deepEqual([body.joined, body.complete, body.more], [1, false, false]);
+    const said = Object.fromEntries(recorded().map(each => [each.p_link, membersIn(each)]));
+    assert.deepEqual(said, { [link.id]: { [ME]: null }, [other.id]: { [ME]: true } });
+    const { p_installation: installation } = recorded().find(each => each.p_link === link.id);
+    assert.deepEqual(installation, { state: null, login: null, refused: true });
+    assert.equal(database.argsOf('svc_github_scanned').length, 1);
   });
 });
 
@@ -442,6 +500,42 @@ describe('Feature: what the service keeps and how much it asks', () => {
     assert.deepEqual(counts(), [3, 2]);
     const [{ body }] = github.calls.filter(({ path }) => TOKENS.test(path));
     assert.deepEqual(body, { permissions: { members: 'read' } });
+  });
+
+  it('Scenario: Given a list of installations that GitHub refuses, when one check follows the other, then the list and each installation are asked for once in five minutes, and an old refusal is recorded with its own time', async () => {
+    const { project, github, acme, link, database, clock, answer, recorded } = await acmeProject();
+    const beta = github.organization({ login: 'beta', suspended: true });
+    database.links = [link, linkOf(beta)];
+    answer(/^\/app\/installations\?|^\/app\/installations\/\d+$/, ({ path }) =>
+      path.endsWith(`/${beta.installation}`) ? null : { status: 403 },
+    );
+    const counts = () => [github.count('GET', LIST), github.count('GET', ALONE)];
+    const started = clock.now();
+    await Promise.all(Array.from({ length: 10 }, () => project.check()));
+    clock.at += 4 * MINUTE;
+    for (let n = 0; n < 10; n += 1) await project.check();
+    assert.deepEqual(counts(), [1, 2]);
+    const said = recorded().map(({ p_link: id, p_installation: { state }, p_as_of: at }) =>
+      JSON.stringify([id, state, Date.parse(at) - started]),
+    );
+    const [, other] = database.links;
+    assert.equal(said.length, 40);
+    assert.deepEqual(
+      new Set(said),
+      new Set(
+        [
+          [link.id, null, 0],
+          [other.id, 'suspended', 0],
+        ].map(each => JSON.stringify(each)),
+      ),
+    );
+    clock.at += 2 * MINUTE;
+    // Then only the link with somebody to ask about is worth a request of the App.
+    github.budget = 2499;
+    await project.check();
+    assert.deepEqual(counts(), [2, 3]);
+    assert.equal(recorded().length, 41);
+    assert.ok(acme.installation);
   });
 
   it('Scenario: Given a kept token that GitHub no longer takes, when people are checked, then one new token is made for all of them, and a new one that is refused too is not replaced again', async () => {
@@ -532,19 +626,87 @@ describe('Feature: what the service keeps and how much it asks', () => {
     }
   });
 
-  it('Scenario: Given an organization with less than half of its requests left, when it is checked, then its members are asked about and someone who may be new is not', async () => {
-    const { project, github, acme, link, recorded } = await acmeProject();
-    github.member(acme, ALICE_GITHUB, { role: 'admin' });
-    link.people.push(Number(ALICE_GITHUB.githubId));
-    github.budget = 2499;
-    await project.check();
-    assert.deepEqual(Object.values(membersIn(recorded()[0])), [true, true]);
+  it('Scenario: Given an App or an organization with less than half of its requests left, when links are checked, then members are asked about, the caller included, and who may join is not, and connecting says the same of every name', async () => {
+    for (const [isLow, refused] of [
+      [({ by }) => by === 'app', [503, 'unavailable']],
+      [({ by }) => by !== 'app', [403, 'forbidden']],
+    ]) {
+      const { project, github, acme, link, database, recorded } = await acmeProject();
+      const alice = Number(ALICE_GITHUB.githubId);
+      github.member(acme, ALICE_GITHUB, { role: 'admin' });
+      link.people.push(alice);
+      const beta = github.organization({ login: 'beta' });
+      github.member(beta, OCTOCAT);
+      const other = linkOf(beta, OCTOCAT);
+      database.links = [link, other];
+      github.budget = call => (isLow(call) ? 2499 : 5000);
+      await project.check();
+      assert.equal(recorded().length, 2);
+      other.join = true;
+      const { body } = await project.check('all');
+      const said = recorded().slice(2);
+      assert.deepEqual(
+        said.map(each => [each.p_link, membersIn(each)]),
+        [[link.id, { [ME]: true, [alice]: true }]],
+      );
+      assert.equal(body.complete, false);
+      for (const githubOrganization of ['acme', 'nobody']) {
+        const connect = { action: 'connect', organization: ORG, githubOrganization };
+        const answer = await project.ask(connect, { person: ALICE_GITHUB });
+        assert.deepEqual(codeOf(answer), refused, githubOrganization);
+      }
+    }
+  });
+
+  it('Scenario: Given 25 links that someone may join and is a member of none, when all are checked, then no installation is read again for them, nobody is recorded, and the check is complete', async () => {
+    const { project, github, database, recorded } = await acmeProject();
+    database.links = Array.from({ length: 25 }, (_, at) => ({
+      ...linkOf(github.organization({ login: `org-${at}` }), OCTOCAT),
+      join: true,
+    }));
     const { body } = await project.check('all');
-    assert.deepEqual(membersIn(recorded()[1]), { [ALICE_GITHUB.githubId]: true });
-    assert.equal(body.complete, false);
-    const connect = { action: 'connect', organization: ORG, githubOrganization: 'acme' };
-    const answer = await project.ask(connect, { person: ALICE_GITHUB });
-    assert.deepEqual(codeOf(answer), [503, 'unavailable']);
+    assert.deepEqual([body.joined, body.ended, body.complete], [0, 0, true]);
+    assert.deepEqual([github.count('GET', MEMBERSHIP), github.count('GET', ALONE)], [25, 0]);
+    assert.deepEqual(
+      recorded().flatMap(each => each.p_checks),
+      [],
+    );
+  });
+
+  it('Scenario: Given many calls at the same moment, when nothing is kept yet, then they share one list of installations, one token and one answer about the App', async () => {
+    const { project, github } = await acmeProject();
+    const many = work => Promise.all(Array.from({ length: 20 }, work));
+    const checks = await many(() => project.check());
+    assert.ok(checks.every(({ body }) => body.joined === 1 && body.complete));
+    assert.deepEqual([github.count('GET', LIST), github.count('POST', TOKENS)], [1, 1]);
+    const said = await many(() => project.ask({ action: 'status' }));
+    assert.ok(said.every(({ body }) => body.ready));
+    assert.equal(github.count('GET', /^\/app$/), 1);
+  });
+
+  it('Scenario: Given a call that waits for the list another one asked for, when that one runs out of time, then neither counts its links as asked about', async () => {
+    const { project, clock, answer, recorded, database, github } = await acmeProject();
+    // The first call has little time left when it asks for the list; the second has just begun.
+    const slow = [5000, 0];
+    database.rpc.threatlint_github_caller = () => {
+      clock.at += slow.shift();
+      return { githubId: ME };
+    };
+    let second;
+    answer(
+      LIST,
+      async () => {
+        second = project.check('all');
+        while (database.argsOf('svc_github_candidates').length < 2) await new Promise(setImmediate);
+        await new Promise(setImmediate);
+        return HANG;
+      },
+      1,
+    );
+    for (const { body } of [await project.check('all'), await second])
+      assert.deepEqual([body.complete, body.more], [false, true]);
+    assert.equal(github.count('GET', LIST), 1);
+    assert.deepEqual([recorded(), database.argsOf('svc_github_scanned')], [[], []]);
   });
 
   it('Scenario: Given a GitHub that does not answer, when a check runs, then it ends within twelve seconds, and what it cut short itself leaves no mark', async () => {
@@ -694,8 +856,16 @@ describe('Feature: connecting a GitHub organization', () => {
     assert.deepEqual(database.argsOf('github_caller')[0], { p_org: ORG });
   });
 
-  it('Scenario: Given every reason why someone is not known as an owner, when they connect, then all get the same refusal and nothing is recorded', async () => {
+  it('Scenario: Given every reason why someone is not known as an owner, a GitHub that gives no usable answer included, when they connect, then all get the same refusal and nothing is recorded', async () => {
     const answers = [];
+    const unusable = [
+      [INSTALLED, { status: 500 }],
+      [INSTALLED, { body: {} }],
+      [TOKENS, { status: 500 }],
+      [USER, { status: 429 }],
+      [MEMBERSHIP, HANG],
+      [MEMBERSHIP, { status: 401 }],
+    ];
     for (const change of [
       ({ github }) => github.organizations.pop(),
       ({ acme }) => (acme.installation = null),
@@ -713,9 +883,14 @@ describe('Feature: connecting a GitHub organization', () => {
           body: { state: 'active', role: 'admin', user: { id: 7 }, organization: { id: 1 } },
         }),
       ({ answer, acme }) =>
-        answer(/^\/orgs\/acme\/installation$/, {
+        answer(INSTALLED, {
           body: { id: 5, account: { id: acme.id, login: 'other', type: 'Organization' } },
         }),
+      ...unusable.map(
+        ([pattern, said]) =>
+          ({ answer }) =>
+            answer(pattern, said),
+      ),
     ]) {
       const here = await ownedProject();
       change(here);
@@ -726,20 +901,16 @@ describe('Feature: connecting a GitHub organization', () => {
     for (const answer of answers) assert.deepEqual(answer, answers[0]);
   });
 
-  it('Scenario: Given a GitHub that gives no usable answer, when an owner connects, then it is unavailable, whichever question it was', async () => {
-    for (const [pattern, said] of [
-      [/^\/orgs\/acme\/installation$/, { status: 500 }],
-      [/^\/orgs\/acme\/installation$/, { body: {} }],
-      [TOKENS, { status: 500 }],
-      [USER, { status: 429 }],
-      [MEMBERSHIP, HANG],
-      [MEMBERSHIP, { status: 401 }],
+  it('Scenario: Given an App that may not ask at all, for now or with this key, when someone connects, then they are told so, the same for every name', async () => {
+    for (const [status, expected] of [
+      [429, [503, 'unavailable']],
+      [401, [503, 'not_configured']],
     ]) {
-      const { project, answer, database } = await ownedProject();
-      answer(pattern, said);
-      const { status, body } = await connect(project);
-      assert.deepEqual([status, body.message], [503, 'unavailable: GitHub did not answer']);
-      assert.deepEqual(database.argsOf('svc_github_connect'), []);
+      const { project, answer } = await ownedProject();
+      answer(/^\/(app|orgs\/[^/]+\/installation)$/, { status });
+      await project.ask({ action: 'status' });
+      for (const githubOrganization of ['acme', 'nobody'])
+        assert.deepEqual(codeOf(await connect(project, { githubOrganization })), expected);
     }
   });
 

@@ -2694,13 +2694,17 @@ given(
     assert.equal(JSON.stringify(said).includes('Acme'), false);
     refused(await connect(side, ALICE_GITHUB, beta, CORP, { p_app: 5 }), 'conflict');
     refused(await connect(side, ALICE_GITHUB, acme, LABS), 'conflict');
-    for (const [limit, most] of [
-      ['github_links_per_person', 3],
-      ['github_links_per_project', 200],
-      ['daily_new_github_links', 20],
+    for (const [limit, value, most] of [
+      ['github_links_per_person', 1, 3],
+      ['github_links_per_project', 1, 200],
+      ['daily_new_github_links', 1, 20],
+      // One person's share of this is a third.
+      ['daily_new_github_links', 3, 20],
     ]) {
-      await side.settings({ [limit]: 1 });
-      refused(await connect(side, ALICE_GITHUB, beta, LABS), 'limit');
+      await side.settings({ [limit]: value });
+      const limited = await connect(side, ALICE_GITHUB, beta, LABS);
+      refused(limited, 'limit');
+      assert.doesNotMatch(limited.body.message, /connected 1 GitHub organizations in/);
       await side.settings({ [limit]: most });
     }
 
@@ -2935,11 +2939,31 @@ given(
     assert.deepEqual(await standing(octocat), over);
     assert.equal((await alice.ask('members', place)).members.length, 2);
     assert.deepEqual(await record(side, link, [[OCTOCAT, false]]), { ...NOTHING, ended: [583231] });
+
+    // A suspension does too, and an answer that was read before it does not undo it.
+    const yes = [[OCTOCAT, true]];
+    await record(side, link, yes);
+    await side.later(2 * MINUTE);
+    const heldAgain = await side.busy(acme);
+    const suspended = { state: 'suspended' };
+    assert.deepEqual(await record(side, link, [], suspended), { ...NOTHING, busy: true });
+    // Seen suspended again later: what was read between the two does not count either.
+    await side.later(2 * MINUTE);
+    assert.deepEqual(await record(side, link, [], suspended), { ...NOTHING, busy: true });
+    await heldAgain.end();
+    assert.deepEqual(await record(side, link, yes, { ago: MINUTE }), NOTHING);
+    const unsure = { state: null, login: null, refused: true };
+    assert.deepEqual(await record(side, link, [[OCTOCAT, null]], unsure), NOTHING);
+    assert.deepEqual(await standing(octocat), paused);
+    // But a no from before it is kept, also when the App is used again.
+    assert.deepEqual(await record(side, link, [[OCTOCAT, false]], { ago: MINUTE }), NOTHING);
+    assert.deepEqual(await standing(octocat), over);
+    assert.deepEqual(await record(side, link, [], suspended), { ...NOTHING, ended: [583231] });
   },
 );
 
 given(
-  'answers that are malformed, late or of another App, when they are recorded, then they are refused or change nothing',
+  'answers that are malformed, late or of another App, when they are recorded, then they are refused or change nothing, but a late one counts for who has no newer answer',
   async side => {
     const { alice, link, place } = await linkedWith(side);
     const good = await recording(side, link, [[OCTOCAT, false]]);
@@ -2948,9 +2972,17 @@ given(
     for (const change of [
       ...[{ p_as_of: null }, { p_as_of: await side.time(-HOUR) }, { p_installation: null }],
       ...[{ p_as_of: await side.time(11 * MINUTE) }, { p_installation: {} }, { p_checks: null }],
-      ...[{ state: 'off' }, { login: 5 }, { login: 'a_b' }, { refused: 'yes' }].map(more => ({
-        p_installation: { ...good.p_installation, ...more },
-      })),
+      ...[
+        ...[{ state: 'off' }, { login: 5 }, { login: 'a_b' }, { refused: 'yes' }],
+        ...[
+          { state: null, login: null },
+          { state: null, login: null, refused: false },
+        ],
+        ...[
+          { state: null, refused: true },
+          { state: null, login: null, refused: true },
+        ],
+      ].map(more => ({ p_installation: { ...good.p_installation, ...more } })),
       ...[{}, [null], [check, check], Array(51).fill(check)].map(p_checks => ({ p_checks })),
       ...[
         ...[{ githubId: '583231' }, { githubId: 0 }, { member: 'no' }, { member: undefined }],
@@ -2964,7 +2996,8 @@ given(
     );
     const no = [[OCTOCAT, false]];
     assert.deepEqual(await record(side, link, no, { app: 5, state: 'gone' }), NOTHING);
-    assert.deepEqual(await record(side, link, no, { ago: 9 * MINUTE }), NOTHING);
+    for (const state of ['active', 'suspended', 'gone'])
+      assert.deepEqual(await record(side, link, no, { state, ago: 9 * MINUTE }), NOTHING);
     assert.deepEqual(await side.snapshot(), before);
 
     // One without the state of the installation notes only that nobody answered.
@@ -2973,6 +3006,12 @@ given(
       (await side.service('svc_github_record', { ...unknown, p_installation: null })).body,
       NOTHING,
     );
+    const shown = await alice.ask('github_link', place);
+    const late = { ago: 9 * MINUTE, login: 'Acme-Before', refused: true };
+    assert.deepEqual(await record(side, link, [[BOB_GITHUB, true]], late), {
+      ...{ ...NOTHING, joined: [1000002] },
+    });
+    assert.deepEqual(await alice.ask('github_link', place), shown);
     await alice.ask('unlink_github', place);
     assert.deepEqual(await record(side, link, [[OCTOCAT, true]]), NOTHING);
   },
@@ -2988,17 +3027,27 @@ given(
       const { link: now } = await actor.ask('github_link', place);
       return now && [now.githubOrganization.login, now.suspended, now.refusedSince !== null];
     };
-    await record(side, link, [[OCTOCAT, null]], { refused: true });
-    assert.deepEqual(await read(alice), ['acme-corp', false, true]);
-    assert.deepEqual(await read(octocat), ['acme-corp', false, false], 'for administrators only');
+    const unsure = { state: null, login: null, refused: true };
+    for (const refusal of [unsure, { refused: true }]) {
+      await record(side, link, yes);
+      await record(side, link, [[OCTOCAT, null]], { ...refusal, ago: MINUTE });
+      await record(side, link, [[OCTOCAT, null]], { ...refusal, app: 5 });
+      assert.deepEqual(await read(alice), ['acme-corp', false, false], 'late, or of another App');
+      await record(side, link, [[OCTOCAT, null]], refusal);
+      assert.deepEqual(await read(alice), ['acme-corp', false, true]);
+      assert.deepEqual(await read(octocat), ['acme-corp', false, false], 'for administrators only');
+    }
     await record(side, link, [], { login: 'Acme-Group' });
     assert.deepEqual(await read(alice), ['Acme-Group', false, true]);
     await record(side, link, yes);
     assert.deepEqual(await read(alice), ['acme-corp', false, false]);
 
+    // GitHub refuses a suspended App too: the suspension takes the place of the refusal.
+    await record(side, link, [[OCTOCAT, null]], unsure);
     const ended = { ...NOTHING, ended: [583231] };
     assert.deepEqual(await record(side, link, yes, { state: 'suspended' }), ended);
     assert.deepEqual(await record(side, link, [], { state: 'suspended' }), NOTHING);
+    assert.deepEqual(await record(side, link, [[OCTOCAT, null]], unsure), NOTHING);
     assert.deepEqual(await read(alice), ['acme-corp', true, false]);
     assert.deepEqual(await record(side, link, yes), { ...NOTHING, joined: [583231] });
     assert.deepEqual(await record(side, link, [], { state: 'gone', login: null }), ended);
@@ -3060,7 +3109,15 @@ given(
     });
     assert.deepEqual(await people(OCTOCAT), [[]], 'claimed; the installation is due');
     await side.later(5 * MINUTE);
-    assert.deepEqual(await people(OCTOCAT), [[583231, 1000002]]);
+    const { links } = await candidates(OCTOCAT, 'all', { note: false });
+    assert.deepEqual(
+      links.map(each => [each.people, each.join]),
+      [
+        [[583231, 1000002], undefined],
+        [[583231], true],
+      ],
+      'their own link, and one they may join',
+    );
     await record(side, link, [
       [OCTOCAT, true],
       [BOB_GITHUB, true],

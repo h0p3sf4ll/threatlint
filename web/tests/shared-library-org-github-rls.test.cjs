@@ -786,8 +786,12 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
       const { db, acme, link } = await linked(t);
       const before = await contents(db);
       const old = await ago(db, '5 minutes');
-      for (const state of ['active', 'suspended', 'gone'])
-        for (const answer of [yes(HUBOT), no(OCTOCAT), silent(OCTOCAT)])
+      for (const [state, ...answers] of [
+        ['active', no(OCTOCAT), silent(OCTOCAT)],
+        ['suspended', yes(HUBOT), no(OCTOCAT)],
+        ['gone', yes(HUBOT), no(OCTOCAT)],
+      ])
+        for (const answer of answers)
           assert.deepEqual(await record(db, link, [answer], { state, at: old }), NOTHING, state);
       assert.deepEqual(await contents(db), before);
       // An answer newer than the installation's, but older than the person's.
@@ -806,6 +810,24 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
         [old],
       );
       assert.equal(at, true, 'the time is the question’s');
+    });
+
+    it('Scenario: Given two checks at the same time when the later one is recorded first then the earlier one still counts for its people, and moves nothing of the link back', async t => {
+      const { db, acme, link } = await linked(t, { joined: [OCTOCAT, HUBOT] });
+      await later(db, '6 minutes');
+      const asking = (who, scope) =>
+        service(db, 'candidates', { p_actor: who.githubId, p_scope: scope });
+      const first = await asking(MONA, 'all');
+      const second = await asking(OCTOCAT, 'mine');
+      assert.ok(second.asOf > first.asOf);
+      const renamed = { at: second.asOf, login: 'acme-renamed', refused: true };
+      await record(db, link, [yes(OCTOCAT)], renamed);
+      const before = await contents(db, ['github_links']);
+      assert.deepEqual(await record(db, link, [yes(MONA), no(HUBOT)], { at: first.asOf }), {
+        ...{ ...NOTHING, joined: [MONA.githubId], ended: [HUBOT.githubId] },
+      });
+      assert.deepEqual(await contents(db, ['github_links']), before);
+      assert.equal(await standing(db, acme, MONA), 'administrator github_organization');
     });
 
     it('Scenario: Given a link that has ended, or answers of another App, when they are recorded then nothing changes', async t => {
@@ -1096,6 +1118,19 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
         await connect(db, DAVE, beta, LABS);
       });
 
+    it('Scenario: Given someone who connected and disconnected a third of the day’s links when they connect again then it is a limit for them alone', async t => {
+      const { db, acme, beta } = await unlinked(t);
+      await configure(db, 'daily_new_github_links', 4);
+      for (let n = 0; n < 2; n += 1) {
+        await connect(db, ALICE, acme);
+        await desk(db, ALICE, 'unlink_github', { p_org: acme });
+      }
+      await assert.rejects(connect(db, ALICE, acme), LIMIT);
+      await connect(db, DAVE, beta);
+      await later(db, '1 day');
+      await connect(db, ALICE, acme, LABS);
+    });
+
     it('Scenario: Given someone who tries to connect again and again when the tries are counted then one in 5 seconds and 10 in an hour are let through, and the service’s own step costs none', async t => {
       const { db, acme } = await unlinked(t);
       const attempt = () => desk(db, ALICE, 'github_caller', { p_org: acme });
@@ -1244,8 +1279,8 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
       await desk(db, ALICE, 'add_member', pinning(acme, MONA, 'viewer'));
       const { links, throttled } = await ask(db, MONA, 'all');
       assert.deepEqual(
-        [links.map(({ githubOrgId }) => githubOrgId), throttled],
-        [[LABS.id], false],
+        [links.map(({ githubOrgId, join }) => [githubOrgId, join]), throttled],
+        [[[LABS.id, true]], false],
       );
     });
   });
@@ -1360,6 +1395,10 @@ describe('Feature: access through a GitHub organization (0007)', { skip: SKIP },
         await assert.rejects(desk(db, who, 'organization_state', { p_org: org }), NOT_MEMBER);
         assert.equal(await standing(db, org, who), 'administrator github_organization');
       }
+      // Read before the suspension, and recorded after it.
+      const late = { login: LABS.login, at: await ago(db, '1 minute') };
+      assert.deepEqual(await record(db, labs, [yes(MONA), yes(HUBOT)], late), NOTHING);
+      await assert.rejects(desk(db, MONA, 'organization_state', { p_org: beta }), NOT_MEMBER);
       await desk(db, HUBOT, 'organization_state', { p_org: acme });
       const { links } = await asking();
       assert.deepEqual(

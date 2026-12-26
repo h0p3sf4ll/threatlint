@@ -1750,17 +1750,18 @@ end
 $$;
 
 -- What the Edge Function is to ask GitHub about, for a signed-in person: {asOf, throttled, more,
--- position, links: [{id, appId, installationId, githubOrgId, people: [githubId]}]}. asOf goes back with
--- the answers.
+-- position, links: [{id, appId, installationId, githubOrgId, people: [githubId], join}]}. asOf goes back
+-- with the answers.
 -- p_scope 'mine': the links of the organizations where the actor is an accepted member, paused ones
 -- included, with the people due there (claim_github_people); a link with nobody due only when the App
 -- is suspended there or its installation was not looked at for 5 minutes.
--- p_scope 'all': also the links through which the actor may join, with the actor alone. They come in id
--- order, 25 a call, as a pass that goes on from call to call: position is the last one handed out, null
--- without any, and more says that the pass is not finished. Who asked about a batch says so
--- (op_github_scanned); then the pass goes on 2 seconds after the batch was handed out, else that batch
--- is handed out again after 15 seconds. The next pass may begin 5 minutes after the last was finished,
--- or at once when a link was made since that one began. When it is too early: throttled, and only 'mine'.
+-- p_scope 'all': also the links through which the actor may join, with the actor alone and join: true,
+-- so that the service asks for those who are members already first. They come in id order, 25 a call,
+-- as a pass that goes on from call to call: position is the last one handed out, null without any, and
+-- more says that the pass is not finished. Who asked about a batch says so (op_github_scanned); then
+-- the pass goes on 2 seconds after the batch was handed out, else that batch is handed out again after
+-- 15 seconds. The next pass may begin 5 minutes after the last was finished, or at once when a link was
+-- made since that one began. When it is too early: throttled, and only 'mine'.
 create or replace function threatlint_private.op_github_candidates(p_actor bigint, p_scope text)
 returns jsonb
 language plpgsql
@@ -1869,7 +1870,7 @@ begin
     'links', v_links || coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', l.id, 'appId', l.app_id, 'installationId', l.installation_id,
-        'githubOrgId', l.github_org_id, 'people', jsonb_build_array(p_actor)
+        'githubOrgId', l.github_org_id, 'people', jsonb_build_array(p_actor), 'join', true
       ) order by l.id)
       from threatlint_private.github_links l
       where l.id = any (v_batch)
@@ -1957,6 +1958,28 @@ begin
     (select jsonb_agg(c.value order by c.key::bigint) from jsonb_each(v_checks) c), '[]'::jsonb
   );
 end
+$$;
+
+-- Whether an answer read at p_as_of about a link counts at all. What is said of the installation counts
+-- only when nothing newer is known of it: looked_at, or a suspension that was recorded while the
+-- organization was busy (greatest() leaves a null out). What is said of people has its own time for each
+-- of them (github_checks.checked_at), so an older answer still counts for them while the App is active
+-- there: somebody else's later check, recorded first, does not take it away.
+create or replace function threatlint_private.github_answer_counts(
+  p_link threatlint_private.github_links,
+  p_as_of timestamptz,
+  p_state text
+)
+returns boolean
+language sql
+immutable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select p_link.ended_at is null and (
+    p_as_of >= greatest(p_link.looked_at, p_link.suspended_at)
+    or (p_link.suspended_at is null and coalesce(p_state, 'active') = 'active')
+  )
 $$;
 
 -- Whether these answers (sent_checks) about a live link, read at p_as_of, change more than
@@ -2064,16 +2087,20 @@ $$;
 --                   its answers change nothing
 --   p_installation  {state, login, refused}: 'active', 'suspended' (ends the automatic memberships) or
 --                   'gone' (ends the link too); login is the GitHub organization's name now, and
---                   refused says that GitHub did not let the App read the members. Null when its state
---                   is not known: then p_checks holds only questions without an answer
+--                   refused says that GitHub did not let the App read the members. The state is null
+--                   when it is not known, with refused, or p_installation is null: then p_checks holds
+--                   only questions without an answer, and a refusal is noted while the link is not
+--                   suspended, as GitHub refuses a suspended App too
 --   p_checks        [{githubId, member, login}], at most 50: true confirms, or joins who may join; false
 --                   ends an automatic membership; null notes that GitHub was asked and did not answer
--- An answer older than the newest one about the installation, or about a link that has ended, changes
--- nothing at all, and one older than the last about a person nothing of theirs. A lasting membership is
--- never touched. What only confirms does not take the organization's row. When that row is needed and
--- another transaction holds it for 3 seconds, the answers are still kept, so a no and a suspension
--- take the access away at once, and busy says that the memberships are to be ended, or joined, by the
--- next call. A limit refuses the one person only.
+-- An answer about a link that has ended changes nothing. One older than the newest about the
+-- installation changes nothing of the link, and counts for people only while the App is active there
+-- (github_answer_counts). Only a no from before a suspension is kept, so that whom it names does not
+-- have the access again once the App is resumed. One older than the last about a person changes nothing
+-- of theirs. A lasting membership is never touched. What only confirms does not take the organization's
+-- row. When that row is needed and another transaction holds it for 3 seconds, the answers are still
+-- kept, so a no and a suspension take the access away at once, and busy says that the memberships are
+-- to be ended, or joined, by the next call. A limit refuses the one person only.
 create or replace function threatlint_private.op_github_record(
   p_link uuid,
   p_app bigint,
@@ -2107,11 +2134,14 @@ begin
     perform threatlint_private.refuse('invalid', 'these answers are not of the last 10 minutes');
   end if;
   if coalesce(jsonb_typeof(p_installation), 'null') <> 'null' and (
-      v_state is null or v_state not in ('active', 'suspended', 'gone')
+      v_state not in ('active', 'suspended', 'gone')
+      or (v_state is null
+        and (v_login is not null or p_installation -> 'refused' is distinct from 'true'::jsonb))
       or coalesce(jsonb_typeof(p_installation -> 'login'), 'null') not in ('string', 'null')
       or v_login !~ '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$'
       or coalesce(jsonb_typeof(p_installation -> 'refused'), 'null') not in ('boolean', 'null')) then
-    perform threatlint_private.refuse('invalid', 'the installation is active, suspended or gone');
+    perform threatlint_private.refuse('invalid',
+      'the installation is active, suspended or gone, or refused without a state');
   end if;
   if v_state is null and exists (
     select 1 from jsonb_to_recordset(v_checks) as a(member boolean) where a.member is not null
@@ -2126,12 +2156,13 @@ begin
   end if;
   if v_link.app_id is distinct from p_app then
     v_state := null;
+    v_refused_reading := false;
     v_checks := '[]'::jsonb;
   end if;
 
   -- The organization's row first, when the answers seem to need it, else never.
   perform set_config('lock_timeout', '3s', true);
-  if v_link.ended_at is null and p_as_of >= v_link.looked_at
+  if threatlint_private.github_answer_counts(v_link, p_as_of, v_state)
       and threatlint_private.github_answer_changes(v_link, p_as_of, v_state, v_checks) then
     begin
       perform 1 from threatlint_private.organizations o where o.id = v_link.org_id for update;
@@ -2141,20 +2172,24 @@ begin
     end;
   end if;
   select * into v_link from threatlint_private.github_links l where l.id = p_link for update;
-  if v_link.ended_at is null and p_as_of >= v_link.looked_at then
+  if threatlint_private.github_answer_counts(v_link, p_as_of, v_state) then
     v_busy := not v_held
       and threatlint_private.github_answer_changes(v_link, p_as_of, v_state, v_checks);
 
     if v_busy and v_state in ('suspended', 'gone') then
-      -- Later than looked_at until the memberships are ended.
-      update threatlint_private.github_links l set suspended_at = coalesce(l.suspended_at, p_as_of)
+      -- Later than looked_at until the memberships are ended, and the time of the newest such answer,
+      -- so that none from before it counts. It also explains a refusal to read the members.
+      update threatlint_private.github_links l
+        set suspended_at = case when l.suspended_at <= l.looked_at then l.suspended_at
+              else greatest(l.suspended_at, p_as_of) end,
+          refused_since = null
         where l.id = v_link.id;
     elsif v_state = 'gone' then
       v_ended := threatlint_private.end_github_link(v_link.id, v_link.org_id, 'uninstalled', null);
     elsif v_state = 'suspended' then
       update threatlint_private.github_links l
         set suspended_at = coalesce(l.suspended_at, p_as_of), looked_at = p_as_of,
-          login = coalesce(v_login, l.login)
+          refused_since = null, login = coalesce(v_login, l.login)
         where l.id = v_link.id;
       if v_held then
         if v_link.suspended_at is null or v_link.suspended_at > v_link.looked_at then
@@ -2163,7 +2198,7 @@ begin
         v_ended := threatlint_private.end_github_memberships(v_link.org_id, 'suspended');
       end if;
     else
-      if v_state = 'active' and not v_busy then
+      if v_state = 'active' and not v_busy and p_as_of >= v_link.looked_at then
         update threatlint_private.github_links l set
             suspended_at = null,
             looked_at = p_as_of,
@@ -2180,6 +2215,10 @@ begin
         if v_link.suspended_at <= v_link.looked_at then
           perform threatlint_private.log_event(null, v_link.org_id, 'github_link_resumed');
         end if;
+      elsif v_state is null and v_refused_reading then
+        update threatlint_private.github_links l
+          set refused_since = coalesce(l.refused_since, p_as_of)
+          where l.id = v_link.id and l.suspended_at is null and p_as_of >= l.looked_at;
       end if;
 
       for v_check in
@@ -2250,6 +2289,11 @@ begin
         end loop;
       end if;
     end if;
+  elsif v_link.ended_at is null and v_state = 'active' then
+    update threatlint_private.github_checks c set is_member = false, checked_at = p_as_of
+      from jsonb_to_recordset(v_checks) as a(github_id bigint, member boolean)
+      where a.member is false and c.link_id = v_link.id and c.github_id = a.github_id
+        and (c.checked_at is null or c.checked_at <= p_as_of);
   end if;
   return jsonb_build_object(
     'joined', to_jsonb(v_joined), 'ended', to_jsonb(v_ended), 'refused', v_refused, 'busy', v_busy
@@ -2326,8 +2370,7 @@ begin
   if (select count(*) from threatlint_private.github_links l
       where l.ended_at is null and l.linked_by = p_actor) >= v_settings.github_links_per_person then
     perform threatlint_private.refuse('limit',
-      'you connected ' || v_settings.github_links_per_person
-        || ' GitHub organizations, the most one person may have; disconnect one first');
+      'you have the most connections to GitHub organizations that one person may; disconnect one first');
   end if;
   if (select count(*) from threatlint_private.github_links l where l.ended_at is null)
       >= v_settings.github_links_per_project then
@@ -2340,6 +2383,13 @@ begin
     perform threatlint_private.refuse(
       'limit', 'Threatlint takes no more connections to GitHub organizations today; try again tomorrow'
     );
+  end if;
+  -- Ended links count too, or one person could use up the day of everybody by disconnecting again.
+  if (select count(*) from threatlint_private.github_links l
+      where l.linked_by = p_actor and l.linked_at > now() - interval '1 day') * 3
+      >= v_settings.daily_new_github_links then
+    perform threatlint_private.refuse('limit',
+      'you made the most connections to GitHub organizations that one person may in a day; try again tomorrow');
   end if;
   begin
     insert into threatlint_private.github_links (
@@ -2499,9 +2549,9 @@ begin
         'svc_session', 'is_confirmed', 'is_lasting_administrator', 'require_lasting_administrator',
         'require_role_grant', 'may_join_through_github', 'end_github_memberships', 'end_github_link',
         'end_organization_link', 'require_github_link', 'require_linkable', 'claim_github_people',
-        'sent_checks', 'github_answer_changes', 'join_github_member', 'op_github_link',
-        'op_set_github_role', 'op_unlink_github', 'op_github_caller', 'op_github_candidates',
-        'op_github_scanned', 'op_github_record', 'op_github_connect'
+        'sent_checks', 'github_answer_counts', 'github_answer_changes', 'join_github_member',
+        'op_github_link', 'op_set_github_role', 'op_unlink_github', 'op_github_caller',
+        'op_github_candidates', 'op_github_scanned', 'op_github_record', 'op_github_connect'
       ))
       or (p.pronamespace = 'public'::regnamespace
         and p.proname ~ '^threatlint_(github_(link|caller)|set_github_role|unlink_github|svc_github_(candidates|scanned|record|connect))$')

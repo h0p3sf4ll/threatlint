@@ -328,6 +328,8 @@ Until this is set up, an organization can save its connections but no tokens, pa
    supabase functions deploy threatlint-credentials --remote=<ref> --workdir deploy --use-api
    ```
 
+   Each command names the project and asks before it changes anything: answer `y`, as Enter alone means no. Go on only when both have reported success.
+
    `--use-api` bundles the function at Supabase, so you need no Docker. These are the options of CLI 3.8; an older CLI without `--remote` takes `--project-ref <ref>` instead.
 
 4. Keep the key in your password manager and delete the file. Without the key, every saved token has to be entered again.
@@ -385,7 +387,7 @@ It has three parts: migration 0007, a GitHub App that you register once for the 
 
 **Apply the migration.** Apply it after 0006, as the `postgres` role, the same way: paste [0007_threatlint_github_access.sql](migrations/0007_threatlint_github_access.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0007_threatlint_github_access.sql`. Without 0006 it refuses and changes nothing, and so it does after 5 seconds when the project is too busy: apply it again. `schema_version` then has a row `0007`. Use 0005 and 0006 from the same version of this repository when you apply them again: earlier copies refuse to run after 0007. Until the function below is set up too, members notice nothing.
 
-**Register the App.** On GitHub, as an owner of the organization that is to own the App:
+**Register the App.** On GitHub, as an owner of the organization that is to own the App. Choose one without an IP allow list (see **IP allow lists** below):
 
 1. Click your profile picture, **Your organizations**, then **Settings** next to that organization, and in the sidebar **Developer settings → GitHub Apps → New GitHub App**.
 2. Fill in the form:
@@ -419,6 +421,8 @@ It has three parts: migration 0007, a GitHub App that you register once for the 
    supabase functions deploy threatlint-github --remote=<ref> --workdir deploy --use-api
    ```
 
+   Each command names the project and asks before it changes anything: answer `y`, as Enter alone means no. Go on only when both have reported success.
+
 3. Delete `threatlint-github.env` and the `.pem` file. You need no copy: if the key is ever lost, make a new one.
 
 Leave the function's JWT verification on, which is the default. The function takes the project's address and secret key from Supabase itself; you set neither.
@@ -434,7 +438,7 @@ order by id desc limit 50;
 
 If the block does not appear, the function or the migration is missing, or the function cannot use its settings: an App ID that is not a number, a key that is not a whole PEM file, or a key that GitHub no longer takes. What the function itself writes to its log (**Edge Functions → threatlint-github → Logs**) names no person, token or key, so it does not say which of these it is.
 
-The repository's tests run the function against a GitHub and a database in memory. These steps cannot be tested there and have not been run on a real project yet: registering and installing the App, `supabase secrets set`, the deployment, JWT verification in front of the function, and the answers of the real GitHub. Try them on a throwaway project with a GitHub organization of your own before you use this one.
+The repository's tests run the function against a GitHub and a database in memory. These steps cannot be tested there and have not been run on a real project yet: registering and installing the App, `supabase secrets set`, the deployment, JWT verification in front of the function, and the answers of the real GitHub. Try them on a throwaway project with a GitHub organization of your own before you use this one. If one of your organizations has an IP allow list, try that too, beside one without: install the App in both and see that the members of the other one still get in.
 
 **What members notice.**
 
@@ -449,17 +453,19 @@ The repository's tests run the function against a GitHub and a database in memor
 
 **IP allow lists.** An organization on GitHub that has an IP allow list refuses requests from other addresses, also those of an installed App. Supabase Edge Functions have no fixed addresses by default, so such an organization cannot be connected, and one that turns the list on later has its automatic memberships paused. **Settings → Roles & access** then says that GitHub does not let Threatlint read the members. Invite the people of such an organization instead; do not ask its owners to open the list for all addresses.
 
+The organization that owns the App should have no IP allow list either: GitHub can then refuse the list of the App's installations, for which the function asks as the App. The function asks for each connected organization's installation alone in that case, at most once in 5 minutes for each running copy of the function, or again when GitHub refuses a question about its members. That takes more requests; when less than half of the App's are left, they are kept for the organizations with members to check. The members of an organization whose own installation GitHub refuses too are paused after a while, and its administrators see that GitHub does not let Threatlint read the members.
+
 **Change the key.** Do this after a leak at once, and whenever you like: GitHub's keys do not expire, and an App can have several.
 
 1. Make a new key on the App's page, as above, and leave the old one there.
-2. Write the file again with the new key and run the `supabase secrets set` command above. The function needs no new deployment.
+2. Write the file again with the new key and run the `supabase secrets set` command above. Answer `y` when it asks, as Enter alone means no, and go on only when it has reported success. The function needs no new deployment.
 3. After a few minutes, check that **Settings → Roles & access** still shows the block, and that **Check for invitations** in the organization's menu finishes without a message that GitHub could not be asked. Then delete the old key on the App's page, and the two files.
 
 After a leak, delete the old key right after step 1 (GitHub does not delete an App's only key). Until the new one is stored, nobody new gets in and nobody is removed.
 
 **Another App.** Keep the App you have. A connection belongs to the App it was made with: if you set the ID of another one, the function no longer asks about the connections made before, the memberships they gave pause, and each organization has to disconnect and connect again.
 
-**Turn it off.** For one organization, an administrator who did not join through GitHub disconnects it in **Settings → Roles & access**, or an owner on GitHub uninstalls the App. For the whole project, delete the function in the Dashboard (**Edge Functions → threatlint-github**), then the App's key on GitHub. From then on nobody joins through GitHub, and within an hour the memberships that came from it pause. Nobody is removed, and people who were added or invited notice nothing. The connections stay recorded: deploy the function again with a new key, and the memberships continue. Leave migration 0007 applied. Do not delete the App itself on GitHub unless this is to end for good, as a new App means connecting every organization again.
+**Turn it off.** For one organization, an administrator who did not join through GitHub disconnects it in **Settings → Roles & access**, or an owner on GitHub uninstalls the App. For the whole project, delete the function in the Dashboard (**Edge Functions → threatlint-github**), then remove the stored values: `supabase secrets unset THREATLINT_GITHUB_APP_ID THREATLINT_GITHUB_APP_PRIVATE_KEY --remote=<ref>`. GitHub does not delete an App's only key: to make it useless, make a new one there, delete the old one, and delete the downloaded file. From then on nobody joins through GitHub, and within an hour the memberships that came from it pause. Nobody is removed, and people who were added or invited notice nothing. The connections stay recorded: deploy the function again with a new key, and the memberships continue. Leave migration 0007 applied. Do not delete the App itself on GitHub unless this is to end for good, as a new App means connecting every organization again.
 
 ### Sign-in with GitHub only
 
@@ -550,7 +556,7 @@ The limits live in one row of `threatlint_private.settings`. The defaults: 200 r
 update threatlint_private.settings set members_per_org = 1000;
 ```
 
-Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings) and `changes_per_group` (100,000 such changes in all, as each keeps a row). Migration 0006 adds `decisions_per_org_per_day` (5,000 triage decisions), and `changes_per_group` bounds all decisions of an organization too; one person may record a third of either. It also limits the room that decisions take, as none is ever deleted: `decision_bytes_per_org` (500 MiB), `decision_bytes_per_person` (100 MiB in all organizations together) and `decision_bytes_per_report` (48 MiB, of which one person may use a third). A usual decision counts 3 to 5 KiB: its bytes, and 512 for each row it may add, two for each finding. Nothing frees this room, so raise a limit when somebody who triages a lot reaches it. A decision that the first form of 0006 recorded, before these limits, counts nothing. Migration 0007 adds `github_links_per_project` (200 connected GitHub organizations), `github_links_per_person` (3 made by one person) and `daily_new_github_links` (20 new ones a day across the project).
+Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings) and `changes_per_group` (100,000 such changes in all, as each keeps a row). Migration 0006 adds `decisions_per_org_per_day` (5,000 triage decisions), and `changes_per_group` bounds all decisions of an organization too; one person may record a third of either. It also limits the room that decisions take, as none is ever deleted: `decision_bytes_per_org` (500 MiB), `decision_bytes_per_person` (100 MiB in all organizations together) and `decision_bytes_per_report` (48 MiB, of which one person may use a third). A usual decision counts 3 to 5 KiB: its bytes, and 512 for each row it may add, two for each finding. Nothing frees this room, so raise a limit when somebody who triages a lot reaches it. A decision that the first form of 0006 recorded, before these limits, counts nothing. Migration 0007 adds `github_links_per_project` (200 connected GitHub organizations), `github_links_per_person` (3 made by one person) and `daily_new_github_links` (20 new ones a day across the project, of which one person may make a third; those disconnected again count too).
 
 To stop people creating organizations, set `organizations_enabled = false`. Existing organizations keep working.
 

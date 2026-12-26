@@ -423,7 +423,7 @@ function organizationGithub(project, tools) {
       position: batch.at(-1)?.id ?? null,
       links: [
         ...asked.map(({ link, people }) => handedOut(link, people)),
-        ...batch.map(link => handedOut(link, [Number(actor)])),
+        ...batch.map(link => ({ ...handedOut(link, [Number(actor)]), join: true })),
       ],
     };
   }
@@ -445,6 +445,12 @@ function organizationGithub(project, tools) {
     const left = liveLinks().some(link => link.id > scan.position && mayJoin(link.org_id, actor));
     if (done && !left) scan.scanned_at = now;
   }
+
+  /** github_answer_counts */
+  const answerCounts = (link, asOf, state) =>
+    link.ended_at === null &&
+    (asOf >= greatest(link.looked_at, link.suspended_at) ||
+      (link.suspended_at === null && (state ?? 'active') === 'active'));
 
   /** github_answer_changes */
   function answerChanges(link, asOf, state, sent) {
@@ -506,17 +512,26 @@ function organizationGithub(project, tools) {
     return null;
   }
 
-  /** The installation as op_github_record takes it: { state, login, refused }, all null when unknown. */
+  /** The installation as op_github_record takes it: { state, login, refused }, state null when unknown. */
   function sentInstallation(installation) {
     if (installation === null) return { state: null, login: null, refused: false };
-    const { state, login = null, refused = null } = isObject(installation) ? installation : {};
+    const {
+      state = null,
+      login = null,
+      refused = null,
+    } = isObject(installation) ? installation : {};
     if (
-      !['active', 'suspended', 'gone'].includes(state) ||
+      !(state === null
+        ? login === null && refused === true
+        : ['active', 'suspended', 'gone'].includes(state)) ||
       !['string', 'null'].includes(typeOf(login)) ||
       (login !== null && !GITHUB_NAME.test(login)) ||
       !['boolean', 'null'].includes(typeOf(refused))
     )
-      refuse('invalid', 'the installation is active, suspended or gone');
+      refuse(
+        'invalid',
+        'the installation is active, suspended or gone, or refused without a state',
+      );
     return { state, login, refused: refused === true };
   }
 
@@ -533,19 +548,31 @@ function organizationGithub(project, tools) {
     const link = links.get(args.p_link) ?? refuse('not_found', 'there is no such link');
     if (link.app_id !== args.p_app) {
       state = null;
+      installation.refused = false;
       sent = [];
     }
 
     const { org_id: orgId } = link;
     const said = { joined: [], ended: [], refused: [], busy: false };
-    if (link.ended_at !== null || asOf < link.looked_at) return said;
+    if (!answerCounts(link, asOf, state)) {
+      // A no from before a suspension is kept.
+      if (link.ended_at === null && state === 'active')
+        for (const { githubId, member } of sent) {
+          const check = member === false ? checkOf(link, githubId) : null;
+          if (check && (check.checked_at ?? 0) <= asOf)
+            Object.assign(check, { is_member: false, checked_at: asOf });
+        }
+      return said;
+    }
     const context = { actor: null, now };
     const held = answerChanges(link, asOf, state, sent) && !isBusy(orgId);
     said.busy = !held && answerChanges(link, asOf, state, sent);
     const before = { ...link };
     if (said.busy && ['suspended', 'gone'].includes(state)) {
-      // Later than looked_at until the memberships are ended.
-      link.suspended_at ??= asOf;
+      // Later than looked_at until the memberships are ended, and the time of the newest such answer.
+      if (link.suspended_at === null || link.suspended_at > link.looked_at)
+        link.suspended_at = greatest(link.suspended_at, asOf);
+      link.refused_since = null;
       return said;
     }
     if (state === 'gone') {
@@ -554,7 +581,10 @@ function organizationGithub(project, tools) {
     }
     if (state === 'suspended') {
       link.suspended_at ??= asOf;
-      Object.assign(link, { looked_at: asOf, login: installation.login ?? link.login });
+      Object.assign(link, {
+        ...{ looked_at: asOf, refused_since: null },
+        login: installation.login ?? link.login,
+      });
       if (held) {
         if (before.suspended_at === null || before.suspended_at > before.looked_at)
           logEvent(context, orgId, 'github_link_suspended');
@@ -563,7 +593,7 @@ function organizationGithub(project, tools) {
       return said;
     }
 
-    if (state === 'active' && !said.busy) {
+    if (state === 'active' && !said.busy && asOf >= link.looked_at) {
       const answered = sent.some(({ member }) => member !== null);
       Object.assign(link, {
         ...{ suspended_at: null, looked_at: asOf, login: installation.login ?? link.login },
@@ -576,6 +606,8 @@ function organizationGithub(project, tools) {
       // A suspension that was not recorded in full had no event either.
       if (before.suspended_at !== null && before.suspended_at <= before.looked_at)
         logEvent(context, orgId, 'github_link_resumed');
+    } else if (state === null && installation.refused) {
+      if (link.suspended_at === null && asOf >= link.looked_at) link.refused_since ??= asOf;
     }
     const late = new Set();
     const leavers = [];
@@ -637,15 +669,21 @@ function organizationGithub(project, tools) {
     if (live.filter(link => link.linked_by === actor).length >= limits.github_links_per_person)
       refuse(
         'limit',
-        `you connected ${limits.github_links_per_person} GitHub organizations, the most one person may have; disconnect one first`,
+        'you have the most connections to GitHub organizations that one person may; disconnect one first',
       );
     if (live.length >= limits.github_links_per_project)
       refuse('limit', 'Threatlint takes no more connections to GitHub organizations at the moment');
-    const today = [...links.values()].filter(link => link.linked_at > now - DAY).length;
-    if (today >= limits.daily_new_github_links)
+    const today = [...links.values()].filter(link => link.linked_at > now - DAY);
+    if (today.length >= limits.daily_new_github_links)
       refuse(
         'limit',
         'Threatlint takes no more connections to GitHub organizations today; try again tomorrow',
+      );
+    const own = today.filter(link => link.linked_by === actor).length;
+    if (own * 3 >= limits.daily_new_github_links)
+      refuse(
+        'limit',
+        'you made the most connections to GitHub organizations that one person may in a day; try again tomorrow',
       );
     if (holder) endLink({ actor: null, now }, holder, 'uninstalled');
     insertLink({

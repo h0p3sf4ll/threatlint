@@ -87,10 +87,14 @@ const refuse = (code, text, status = 400) =>
 const invalid = text => refuse('invalid', text);
 const forbidden = text => new Refusal(403, { code: '42501', message: `forbidden: ${text}` });
 const unavailable = who => refuse('unavailable', `${who} did not answer`, 503);
-/** One text for every reason, so that it tells nobody but an owner which one it is. */
+/**
+ * One text for every reason once GitHub was asked about the organization, so that nobody but an owner
+ * learns that the App is installed there. How long the answer takes still differs; the database's
+ * limit of 10 tries an hour bounds that.
+ */
 const notAnOwner = () =>
   forbidden(
-    'Threatlint could not confirm that you are an owner of this GitHub organization. Check that the name is right and belongs to an organization, not a personal account, that you are one of its owners, and that the Threatlint app is installed there, is not suspended, may read the members and is not kept out by an IP allow list',
+    'Threatlint could not confirm that you are an owner of this GitHub organization. Check that the name is right and belongs to an organization, not a personal account, that you are one of its owners, and that the Threatlint app is installed there, is not suspended, may read the members and is not kept out by an IP allow list, or GitHub did not answer; try again later',
   );
 
 const answer = (status, body) =>
@@ -212,7 +216,8 @@ function batchIn(body) {
     [link.appId, link.installationId, link.githubOrgId].every(isNumber) &&
     Array.isArray(link.people) &&
     link.people.length <= MAX_PEOPLE &&
-    link.people.every(isNumber);
+    link.people.every(isNumber) &&
+    ['undefined', 'boolean'].includes(typeof link.join);
   const usable =
     !Number.isNaN(Date.parse(body?.asOf)) && Array.isArray(body.links) && body.links.every(isLink);
   return usable ? body : null;
@@ -261,7 +266,11 @@ export function createGithubService({
   let appToken = null;
   let app = null;
   let installations = null;
+  /** What GitHub said of single installations, by number: used where the list says nothing of them. */
+  const alone = new Map();
   const tokens = new Map();
+  /** What is being asked of GitHub for everybody: calls at the same moment share the one answer. */
+  const underway = new Map();
   /** Until when a credential is not used, after GitHub said that it asked too much. */
   const stops = new Map();
   /** Whether less than half of a credential's requests is left, and until when that holds. */
@@ -420,17 +429,37 @@ export function createGithubService({
     return askGithub(call, APP, appToken.value, path, options);
   }
 
+  /** The answer of read(), or of the one that another call began for the same key. */
+  async function shared(call, key, read) {
+    if (!underway.has(key))
+      underway.set(
+        key,
+        read().finally(() => underway.delete(key)),
+      );
+    const found = await underway.get(key);
+    // Cut short by the time of the call that began it: this one has no answer either.
+    if ((found?.said ?? found)?.asked === false) call.cut = true;
+    return found;
+  }
+
   /** A token of the installation that reads members and nothing else: { value, kept } or { said }. */
   async function tokenOf(call, installation) {
     const known = tokens.get(installation);
     if (known && known.until > now()) return { value: known.value, kept: true };
+    return shared(call, installation, () => readToken(call, installation));
+  }
+  /** Without a token, said has status 0, and refused when GitHub did not let the App have one. */
+  async function readToken(call, installation) {
     const said = await askAsApp(call, `/app/installations/${installation}/access_tokens`, {
       method: 'POST',
       body: { permissions: { members: 'read' } },
     });
     const { token, expires_at: expiresAt } = isObject(said.body) ? said.body : {};
-    if (said.status !== 201 || !TOKEN.test(String(token ?? '')) || !Date.parse(expiresAt))
-      return { said: { ...said, status: 0, noToken: [403, 404, 422].includes(said.status) } };
+    if (said.status !== 201 || !TOKEN.test(String(token ?? '')) || !Date.parse(expiresAt)) {
+      const { status } = said;
+      const noToken = [403, 404, 422].includes(status);
+      return { said: { ...said, status: 0, noToken, refused: status === 403 } };
+    }
     tokens.set(installation, { value: token, until: Date.parse(expiresAt) - 5 * MINUTE });
     return { value: token, kept: false };
   }
@@ -453,15 +482,28 @@ export function createGithubService({
     return next.value ? askGithub(call, installation, next.value, path) : next.said;
   }
 
-  /** The installations of the App: { byId, readFrom }, or null while GitHub does not list them all. */
+  /** Whether what was read of installations may still be used. */
+  const isKept = read => Boolean(read) && read.readFrom + INSTALLATIONS_KEPT_MS > now();
+
+  /**
+   * The installations of the App: { byId, readFrom }, { unlisted: true, readFrom } when GitHub refuses
+   * the list, as it does for the IP allow list of a single organization, or null while it does not list
+   * them all. A refusal is kept as long as a list, so that no caller can have it asked for on every call.
+   */
   async function installationsOf(call) {
-    if (installations && installations.readFrom + INSTALLATIONS_KEPT_MS > now())
-      return installations;
+    if (isKept(installations)) return installations;
+    return shared(call, 'installations', () => readInstallations(call));
+  }
+  async function readInstallations(call) {
     const readFrom = now();
     const byId = new Map();
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const said = await askAsApp(call, `/app/installations?per_page=100&page=${page}`);
       if (!said.asked) return NOT_ASKED;
+      if (said.status === 403) {
+        installations = { unlisted: true, readFrom };
+        return installations;
+      }
       if (said.status !== 200 || !Array.isArray(said.body)) return null;
       for (const installation of said.body.map(installationIn))
         if (installation) byId.set(installation.id, installation);
@@ -472,21 +514,42 @@ export function createGithubService({
   }
 
   /**
-   * The installation of a link, asked for alone: { state, login, readFrom }. Only this answer says
-   * that one is gone. state null: no usable answer; undefined: not asked.
+   * One installation, asked for alone now: { found, gone, refused, readFrom }, or NOT_ASKED. Only this
+   * answer says that one is gone. An answer that says something is kept as long as the list.
    */
-  async function readInstallation(call, link) {
+  async function readInstallation(call, id) {
     const readFrom = now();
-    const said = await askAsApp(call, `/app/installations/${link.installationId}`);
-    if (!said.asked) return { state: undefined };
-    if (said.status === 404) return { state: 'gone', login: null, readFrom };
-    return placeOf(link, said.status === 200 ? installationIn(said.body) : null, readFrom);
+    const said = await askAsApp(call, `/app/installations/${id}`);
+    if (!said.asked) return NOT_ASKED;
+    const found = said.status === 200 ? installationIn(said.body) : null;
+    const read = { found, gone: said.status === 404, refused: said.status === 403, readFrom };
+    if (read.found || read.gone || read.refused) alone.set(id, read);
+    return read;
   }
-  /** An installation counts for a link only while it is that of the same GitHub organization. */
-  const placeOf = (link, found, readFrom) =>
-    found?.githubOrgId === link.githubOrgId && found.id === link.installationId
+  /**
+   * What was read of an installation, for a link: { state, login, readFrom }. It counts only while it is
+   * that of the same GitHub organization. state null: no usable answer, and refused when GitHub did not
+   * let the App have one; undefined: not asked.
+   */
+  function placeOf(link, read) {
+    const { found, readFrom } = read;
+    if (read.asked === false) return { state: undefined };
+    if (read.gone) return { state: 'gone', login: null, readFrom };
+    if (read.refused) return { state: null, refused: true, readFrom };
+    return found?.githubOrgId === link.githubOrgId && found.id === link.installationId
       ? { state: found.state, login: found.login, readFrom }
       : { state: null };
+  }
+  /**
+   * The place of a link that the list says nothing of. While less than half of the App's requests is
+   * left, they are for the links with members to ask about.
+   */
+  async function placeAlone(call, link) {
+    const { installationId: id } = link;
+    if (isKept(alone.get(id))) return placeOf(link, alone.get(id));
+    if (isLow(APP) && !link.people.length) return { state: undefined };
+    return placeOf(link, await shared(call, `alone:${id}`, () => readInstallation(call, id)));
+  }
 
   /** The person of a GitHub number: { login }, { gone: true } or { said } without a usable answer. */
   async function readPerson(call, installation, person) {
@@ -537,9 +600,8 @@ export function createGithubService({
    * null (GitHub was asked and gave no usable answer) or undefined (it was not asked), and doubt,
    * refused or noToken when the installation has to be read again.
    */
-  async function askAbout(call, link, place, person, { login: known, spare }) {
+  async function askAbout(call, link, place, person, known) {
     const open = { person, login: known ?? null };
-    if (spare && isLow(link.installationId)) return open;
     const found = known ? { login: known } : await personOf(call, link.installationId, person);
     if (found.gone) return { ...open, member: false };
     const told = found.login
@@ -553,34 +615,45 @@ export function createGithubService({
       : found;
     const login = found.login ?? null;
     if (!told.said) return { person, login, member: told.member, doubt: told.doubt };
-    const { asked, status, noToken } = told.said;
-    return { person, login, member: asked ? null : undefined, refused: status === 403, noToken };
+    const { asked, status, noToken, refused = status === 403 } = told.said;
+    return { person, login, member: asked ? null : undefined, refused, noToken };
   }
 
-  /** What GitHub says of a link: { place, checks, refused }, with a member for each person. */
-  async function askLink(call, link, place, strangers) {
+  /**
+   * What GitHub says of a link: { place, checks }, with a member for each person. place.refused says that
+   * GitHub refused a question, with the state only when that was read after the refusal. Someone who
+   * may only join (link.join) and is not found is left out. Most of them are no members, and reading
+   * the installation again for each would use up the App's requests, which its members need; a name
+   * that changed is found by the next look.
+   */
+  async function askLink(call, link, place) {
     const checks = new Map(link.people.map(person => [person, { person, login: null }]));
-    let refused = false;
-    let open = link.people.map(person => ({ person, spare: strangers.has(person) }));
+    let open = link.people.map(person => ({ person }));
     // Once with the names that are known, and once more with new ones when a name has changed.
     for (let round = 0; round < 2 && open.length; round += 1) {
       const said = await Promise.all(
-        open.map(each => askAbout(call, link, place, each.person, each)),
+        open.map(({ person, login }) => askAbout(call, link, place, person, login)),
       );
-      for (const each of said) checks.set(each.person, each);
-      const doubts = said.filter(each => each.doubt);
+      for (const each of said)
+        if (link.join && each.doubt) checks.delete(each.person);
+        else checks.set(each.person, each);
+      const doubts = said.filter(each => each.doubt && !link.join);
       open = [];
       if (!doubts.length && !said.some(each => each.refused || each.noToken)) break;
-      const again = await readInstallation(call, link);
+      const again = placeOf(link, await readInstallation(call, link.installationId));
       if (again.state === 'suspended' || again.state === 'gone')
-        return { place: again, checks: [], refused: false };
+        return { place: again, checks: [] };
+      const refused = again.refused || said.some(each => each.refused);
       if (again.state !== 'active') {
         for (const each of doubts) each.member = again.state;
+        // GitHub refuses a suspended App too, so the state from before is not known to hold any more,
+        // unless somebody was answered about.
+        const answered = [...checks.values()].some(({ member }) => typeof member === 'boolean');
+        if (refused && !answered) place = { state: null, refused: true };
         break;
       }
-      refused ||= said.some(each => each.refused);
       const sameOrganization = sameName(again.login, place.login);
-      place = again;
+      place = { ...again, refused: refused || place.refused };
       const names = await Promise.all(
         doubts.map(({ person }) => readPerson(call, link.installationId, person)),
       );
@@ -591,7 +664,7 @@ export function createGithubService({
         if (login && !same) open.push({ person: each.person, login });
       }
     }
-    return { place, checks: [...checks.values()], refused };
+    return { place, checks: [...checks.values()] };
   }
 
   /** The time of an answer that was read `age` ms before the database said what time it is. */
@@ -602,33 +675,38 @@ export function createGithubService({
     const { appId: ours } = await requireSettings();
     // Another App's installation is not visible to this one, which says nothing about it.
     if (link.appId !== ours) return { complete: true };
+    // While less than half of the requests is left, they are for those who are members already.
+    if (link.join && (isLow(APP) || isLow(link.installationId))) return { complete: false };
     let place = { state: listed === null ? null : undefined };
-    if (listed?.byId) {
-      const found = listed.byId.get(link.installationId);
-      place = found ? placeOf(link, found, listed.readFrom) : await readInstallation(call, link);
+    if (listed?.byId || listed?.unlisted) {
+      const found = listed.byId?.get(link.installationId);
+      place = found
+        ? placeOf(link, { found, readFrom: listed.readFrom })
+        : await placeAlone(call, link);
     }
     if (place.state === undefined) return { complete: false };
     let checks = [];
-    let refused = false;
-    if (place.state === 'active')
-      ({ place, checks, refused } = await askLink(call, link, place, batch.strangers));
+    if (place.state === 'active') ({ place, checks } = await askLink(call, link, place));
     else if (place.state === null)
       checks = link.people.map(person => ({ person, login: null, member: null }));
     const known = checks.filter(({ member }) => typeof member === 'boolean');
     const sent = checks.filter(({ member }) => member !== undefined);
     const complete = place.state !== null && known.length === checks.length;
-    // An answer about a person proves that the installation is active now, however old the list is.
-    const isNew = known.length > 0 || place.readFrom >= batch.answeredAt;
-    const withState = place.state !== null && (isNew || !sent.length);
+    // An answer about a person is one about the installation now, however old the list is.
+    const isOld = !known.length && place.readFrom < batch.answeredAt;
+    const withState = place.refused || (place.state !== null && (!isOld || !sent.length));
     if (!withState && !sent.length) return { complete };
     try {
       const said = await askAsService(call, 'threatlint_svc_github_record', {
         p_link: link.id,
         p_app: ours,
         p_as_of:
-          withState && !isNew ? earlier(batch.asOf, batch.answeredAt - place.readFrom) : batch.asOf,
+          withState && isOld ? earlier(batch.asOf, batch.answeredAt - place.readFrom) : batch.asOf,
         p_installation: withState
-          ? { state: place.state, login: place.login, ...(refused ? { refused: true } : {}) }
+          ? {
+              ...{ state: place.state, login: place.login ?? null },
+              ...(place.refused ? { refused: true } : {}),
+            }
           : null,
         p_checks: sent.map(({ person, login, member }) => ({ githubId: person, login, member })),
       });
@@ -661,11 +739,7 @@ export function createGithubService({
       if (!batch) throw unavailable('the database');
       const passes = scope === 'all' && batch.throttled !== true;
       if (first) total.throttled = batch.throttled === true;
-      const handed = {
-        ...{ asOf: batch.asOf, answeredAt: now() },
-        // In a look at all links the caller may be new to an organization: its requests are for its members first.
-        strangers: new Set(passes ? [actor] : []),
-      };
+      const handed = { asOf: batch.asOf, answeredAt: now() };
       const listed = batch.links.length ? await installationsOf(call) : null;
       const done = await Promise.all(
         batch.links.map(link => links(() => checkLink(call, link, listed, handed))),
@@ -698,21 +772,16 @@ export function createGithubService({
 
   // ── Connecting ───────────────────────────────────────────────────────────────────────────────
 
-  /** An answer to an owner's question: a refusal says why it is not usable. */
-  function requireAnswer({ asked, status, noToken }) {
-    if (asked && (status === 403 || noToken)) throw notAnOwner();
-    throw unavailable('GitHub');
-  }
-
   /** The App's own installation in the GitHub organization of that name. */
   async function installationAt(call, name) {
+    // Whatever keeps this first question from being sent is the same for every name.
+    if (isLow(APP)) throw unavailable('GitHub');
     const said = await askAsApp(call, `/orgs/${encodeURIComponent(name)}/installation`);
+    if (!said.asked) throw unavailable('GitHub');
     if (said.status === 401) throw keyRefused();
-    if (said.status === 404) throw notAnOwner();
     const found = said.status === 200 ? installationIn(said.body) : null;
-    if (!found) requireAnswer(said);
     const usable =
-      found.type === 'Organization' &&
+      found?.type === 'Organization' &&
       found.state === 'active' &&
       found.readsMembers &&
       sameName(found.login, name);
@@ -731,12 +800,10 @@ export function createGithubService({
     const actor = await callerOf(call, request, { p_org: organization });
     const place = await installationAt(call, githubOrganization);
     // The organization's requests are for its own members first.
-    if (isLow(place.id)) throw unavailable('GitHub');
-    const person = await readPerson(call, place.id, actor);
-    if (person.gone) throw notAnOwner();
-    if (!person.login) requireAnswer(person.said);
-    const told = await readMembership(call, place.id, place, actor, person.login);
-    if (told.said) requireAnswer(told.said);
+    if (isLow(place.id)) throw notAnOwner();
+    const { login } = await readPerson(call, place.id, actor);
+    if (!login) throw notAnOwner();
+    const told = await readMembership(call, place.id, place, actor, login);
     if (!told.member || told.role !== 'admin') throw notAnOwner();
     return askAsService(call, 'threatlint_svc_github_connect', {
       p_actor: actor,
@@ -759,7 +826,7 @@ export function createGithubService({
     const call = callOf(ASK_MS, CHECK_MS);
     await callerOf(call, request);
     if (!app || app.until <= now()) {
-      const said = await askAsApp(call, '/app');
+      const said = await shared(call, 'app', () => askAsApp(call, '/app'));
       if (said.status === 401) throw keyRefused();
       const { slug, name } = said.status === 200 && isObject(said.body) ? said.body : {};
       if (!SLUG.test(String(slug)) || typeof name !== 'string' || !name || name.length > 100)
