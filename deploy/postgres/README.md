@@ -289,7 +289,7 @@ sudo systemctl start threatlint-web
 curl --fail --header 'Host: app.threatlint.dev' http://127.0.0.1:3000/healthz
 ```
 
-Run `pg_restore` as the superuser without `--no-owner`, so the restored schema and tables keep the `threatlint` role as owner. A newer gateway migrates a restored older database at startup. Migrations only add tables, columns and indexes, so an older release with PostgreSQL support also runs against a newer database: rolling the application back (as `scripts/update-app-server.sh` does after a failed health check) needs no schema change. A rollback to a release without PostgreSQL support runs from the files instead; see [Files changed after the import](#files-changed-after-the-import) for what that means for the gateway records.
+Run `pg_restore` as the superuser without `--no-owner`, so the restored schema and tables keep the `threatlint` role as owner. A newer gateway migrates a restored older database at startup. Migrations only add tables, columns and indexes, so an older release with PostgreSQL support also runs against a newer database: rolling the application back (as `scripts/update-app-server.sh` does after a failed health check) needs no schema change. A release from before found counts does not count, though: until the newer one runs again, reports it publishes or deletes leave **Times found** as it was. Its findings then say **Not counted** until their report is published again. A rollback to a release without PostgreSQL support runs from the files instead; see [Files changed after the import](#files-changed-after-the-import) for what that means for the gateway records.
 
 ## Rotate the password
 

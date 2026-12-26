@@ -43,6 +43,15 @@ Install Semgrep using the supported setup, confirm `semgrep --version` works, th
 
 Semgrep Community Edition source scans do not require a Semgrep login. If one engine completes while the overall job is **partial**, inspect the coverage summary for unavailable or unsupported engines. Partial coverage does not mean every configured scanner ran.
 
+## GitHub Actions uses Semgrep Community instead of Pro
+
+Read the notice or warning of the run's Semgrep step (**Choose the Semgrep engine** or **Install Semgrep Pro when a token is stored**):
+
+- **No `SEMGREP_APP_TOKEN` secret is available:** store it as a repository secret, not a variable. Pull requests from forks and from Dependabot never get it.
+- **The Pro engine could not be installed:** the token is stored, but it is wrong or expired, or its Semgrep organization has no Pro access.
+
+See [Semgrep Pro](github-actions.md#included-workflows).
+
 ## The desktop app will not open
 
 The installers are not yet signed, so the first launch needs one confirmation. On macOS, open **System Settings → Privacy & Security** and choose **Open Anyway**; if macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/Threatlint.app`. On Windows, choose **More info → Run anyway**. On Linux, make the AppImage executable and install FUSE 2 if asked. Full steps are in [Install the desktop app](setup.md#install-the-desktop-app).

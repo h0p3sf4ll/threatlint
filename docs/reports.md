@@ -90,7 +90,7 @@ A specialist security review (the auth, API, IaC, CI/CD, secrets, dependency, co
 
 **Times found** in the findings table says how many saved reports have the finding: **1** when it is new, or **Found again · 3 times** when other reports have it too. A finding is the same one when its workspace, its rule (its title without a rule) and its file match; the line may have moved. A second match of the same rule in one file is a finding of its own.
 
-The count goes up by one for each other report with the finding, whoever in your library saved it. Saving a new version of the same report does not count again, and deleting a report takes its findings back. Found again is only a count: every finding stays in the list and keeps its own decision. **Not counted** means that the organization's library needs an update. [Metrics](dashboards.md#build-your-own) has the same numbers.
+The count goes up by one for each other report with the finding, whoever in your library saved it. Saving a new version of the same report does not count again, and deleting a report takes its findings back. Found again is only a count: every finding stays in the list and keeps its own decision. **Not counted** means that the organization's library needs an update, or, in the web app, that an earlier release saved the report after the library had counts. [Metrics](dashboards.md#build-your-own) has the same numbers.
 
 <a name="report-library-downloads"></a>
 

@@ -81,10 +81,12 @@ false stays in the report with the reason and does not count for the gate; one i
 disprove stays open. One run reviews up to 40 findings, those in the files the pull request
 changes first, then the most severe, and warns when some were left. This uses your model
 provider and can cost money. Without one, the findings are saved unreviewed. The separate
-Semgrep workflow is not reviewed by a model.
+Semgrep workflow is not reviewed by a model: it fails on any finding and saves
+`semgrep-results.json` in its artifact for 14 days.
 
 **Found again.** The `security-scanner-<run id>` artifact holds `security-scanner.sarif`.
-Upload it under **Finding triage → Scan report upload** to add the findings to your library: one
+Upload it, or the Semgrep workflow's `semgrep-results.json`, under **Finding triage → Scan
+report upload** to add the findings to your library: one
 that another report has already is shown as **Found again**, and its count goes up by one. The
 workflow cannot do this itself, as it has no access to your library. See
 [Times found](reports.md#times-found).
@@ -337,6 +339,7 @@ the API provider uses `appsec_api.py` and its sibling modules.
 - Severity at or above the configured threshold (default: HIGH)
 - THEORETICAL skipped unless `--include-theoretical` is passed. The script does
   not reject UNKNOWN confidence, so check report fields before trusting issue counts.
+- Not judged a **FALSE POSITIVE** by `appsec-findings-reviewer` with the safe behavior it verified
 - No existing open issue with the same finding ID in its title
 
 It creates missing `security` and `severity:<level>` labels
