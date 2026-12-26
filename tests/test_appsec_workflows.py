@@ -960,7 +960,7 @@ def test_given_anything_but_a_commit_sha_when_the_reusable_workflow_checks_the_r
 # trigger gives {} or null. An empty ref in a call is refused, whatever the other inputs hold.
 
 CHAT = "threatlint-pr-chat.yml"
-UPSTREAM = "InfoSec-Actions/threatlint"
+UPSTREAM = "Threatlint/threatlint"
 
 
 def _call_inputs(ref, repository=UPSTREAM, provider="claude", model=""):

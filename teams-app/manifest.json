@@ -6,9 +6,9 @@
   "packageName": "com.threatlint.teams",
   "developer": {
     "name": "threatlint",
-    "websiteUrl": "https://github.com/h0p3sf4ll/threatlint",
-    "privacyUrl": "https://github.com/h0p3sf4ll/threatlint/blob/main/docs/privacy.md",
-    "termsOfUseUrl": "https://github.com/h0p3sf4ll/threatlint/blob/main/LICENSE"
+    "websiteUrl": "https://github.com/Threatlint/threatlint",
+    "privacyUrl": "https://github.com/Threatlint/threatlint/blob/main/docs/privacy.md",
+    "termsOfUseUrl": "https://github.com/Threatlint/threatlint/blob/main/LICENSE"
   },
   "icons": {
     "outline": "icon-outline.png",

@@ -5,14 +5,14 @@
 #   THREATLINT_GITLAB_TOKEN   optional: project access token with the api scope and the Reporter role, for the MR note
 #
 # Replace <reviewed-commit-sha> in the URL and in threatlint-ref with the same reviewed 40-character commit SHA of
-# https://github.com/h0p3sf4ll/threatlint, never a branch. GitLab refuses to create the pipeline until you do.
+# https://github.com/Threatlint/threatlint, never a branch. GitLab refuses to create the pipeline until you do.
 # Start in warn mode, read the report artifact and the Code Quality widget, and switch gate to fail only after triage.
 
 stages:
   - test
 
 include:
-  - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
+  - remote: https://raw.githubusercontent.com/Threatlint/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
     inputs:
       threatlint-ref: <reviewed-commit-sha>
       agent: appsec-code-reviewer
@@ -21,7 +21,7 @@ include:
       fail-on: high
 
   # A second agent: include the template again with another job-name.
-  # - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
+  # - remote: https://raw.githubusercontent.com/Threatlint/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
   #   inputs:
   #     threatlint-ref: <reviewed-commit-sha>
   #     job-name: threatlint-secrets

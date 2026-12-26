@@ -20,7 +20,7 @@ HOOK_MATCHER = "Edit|Write|MultiEdit"
 HOOK_TIMEOUT_S = 30
 EDITORS = ("vscode", "cursor", "claude", "copilot", "windsurf")
 PRE_COMMIT_CONFIG = """repos:
-  - repo: https://github.com/h0p3sf4ll/threatlint
+  - repo: https://github.com/Threatlint/threatlint
     rev: v1.0.0
     hooks:
       - id: threatlint-guard

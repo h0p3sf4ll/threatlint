@@ -308,7 +308,7 @@ function keepOrgSettings(source) {
 /** THREATLINT_UPDATE_FROM_SOURCE=1: rebuild from the latest source (needs Git and Node.js), as before release updates. */
 async function updateFromSource(info, splash, log, bundle, stageDir) {
   const runtime = userEnvironment();
-  splash.status('Fetching latest Threatlint…', 'h0p3sf4ll/threatlint · default branch');
+  splash.status('Fetching latest Threatlint…', 'Threatlint/threatlint · default branch');
   const source = await prepareSource(path.join(app.getPath('userData'), 'update-source'), {
     env: runtime.env,
     onLine: line => {
@@ -320,7 +320,7 @@ async function updateFromSource(info, splash, log, bundle, stageDir) {
     (await runScript(runtime, source, ['current'])).trim().split('\n').pop(),
   );
   log(
-    `Fetched h0p3sf4ll/threatlint: installed ${info.fingerprint} (${info.commit}); upstream ${current.fingerprint} (${current.commit}).`,
+    `Fetched Threatlint/threatlint: installed ${info.fingerprint} (${info.commit}); upstream ${current.fingerprint} (${current.commit}).`,
   );
   if (current.fingerprint === info.fingerprint) return true;
   splash.status('Updating Threatlint…', `${info.commit} → ${current.commit}`);
