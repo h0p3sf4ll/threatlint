@@ -69,6 +69,7 @@ GITHUB_OWN_SCRIPTS = {
     "main-release-notes.cjs",
     "post_pr_comment.py",
     "security_gate.py",
+    "security_scanner_sarif.py",
     "to_sarif.py",
 }
 

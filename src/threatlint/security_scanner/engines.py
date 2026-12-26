@@ -40,7 +40,7 @@ class EngineSpec:
     # The key holding the engine version in the JSON engine_provenance reads.
     version_key: str
     # run(snapshot_root, profile) starts the engine through engines._run and returns its
-    # CompletedProcess with .provenance set. It builds its own tool_env() copy and adds the
+    # CompletedProcess with .provenance set. It builds its own engine_env() copy and adds the
     # credentials it resolves itself.
     run: Callable[[str, dict | None], subprocess.CompletedProcess]
     # normalize(payload, snapshot_root, files) returns (findings, reviewed exceptions applied, or
@@ -58,12 +58,8 @@ class EngineSpec:
     # finish(provenance, profile) returns status fields merged after a run. The reviewed-exception
     # count is already in the provenance (reviewedExceptions) when the engine applied any.
     finish: Callable[[dict, dict | None], dict] | None = None
-    # The credentials this adapter itself resolves and adds to its environment. Nothing enforces
-    # this at run time; only the conformance suite (tests/test_scanner_engine_conformance.py)
-    # checks it. tool_env() still passes on every exported variable, credentials included, to
-    # every engine: see the defect pin
-    # test_given_an_exported_semgrep_token_when_all_engines_run_then_trivy_and_mobsf_receive_it
-    # in tests/test_scanner_engine_run_pins.py.
+    # The credentials of this engine. engine_env() removes them from every other engine's
+    # environment; any other exported variable still reaches every engine.
     credential_env: tuple[str, ...] = ()
     # Database records that engine_provenance keeps from that JSON (non-secret fields only).
     databases: tuple[str, ...] = ()
@@ -240,6 +236,18 @@ def normalize_trivy(payload: dict, root: str, files: dict) -> list[dict]:
     return result
 
 
+def engine_env(engine: str) -> dict[str, str]:
+    """tool_env() without the credentials of the other engines."""
+    from threatlint.tls import tool_env
+
+    environment = tool_env()
+    for spec in ENGINES.values():
+        if spec.id != engine:
+            for name in spec.credential_env:
+                environment.pop(name, None)
+    return environment
+
+
 def _run(args: list[str], root: str, env: dict):
     """Bound output and drain an engine process group even when Python is cancelled."""
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -301,15 +309,11 @@ def _run(args: list[str], root: str, env: dict):
 
 
 def _run_semgrep(root: str, profile: dict | None = None):
-    """Semgrep adapter: adds the resolved token and Semgrep settings to its own tool_env() copy.
-
-    An exported SEMGREP_APP_TOKEN still reaches every engine, because tool_env() copies the
-    whole environment; see the tool_env defect pin in tests/test_scanner_engine_run_pins.py.
-    """
+    """Semgrep adapter: adds the resolved token and Semgrep settings to its own environment."""
     from threatlint import semgrep_engine, semgrep_platform
     from threatlint.tls import tool_env
 
-    environment = tool_env()
+    environment = engine_env("semgrep")
     token = None
     try:
         token = semgrep_platform.resolve_token()[0]
@@ -351,9 +355,7 @@ def _run_semgrep(root: str, profile: dict | None = None):
 
 def _run_trivy(root: str, profile: dict | None = None):
     """Trivy adapter: one environment copy serves its scan and its version call."""
-    from threatlint.tls import tool_env
-
-    environment = tool_env()
+    environment = engine_env("trivy")
     # Do not interpret a scanned repository's trivy.yaml or .trivyignore as trusted scanner policy.
     with tempfile.TemporaryDirectory(prefix="threatlint-trivy-policy-") as directory:
         config = Path(directory) / "config.yaml"
@@ -401,7 +403,9 @@ def _run_mobsf(root: str, profile: dict | None = None):
     """MobSF adapter: security_scanner.mobile owns mobsfscan's ruleset, argv and environment."""
     from . import mobile
 
-    completed, provenance = mobile.run(root, profile or {"platforms": []}, _run)
+    completed, provenance = mobile.run(
+        root, profile or {"platforms": []}, _run, engine_env("mobsf")
+    )
     completed.provenance = provenance
     return completed
 

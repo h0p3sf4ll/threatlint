@@ -118,7 +118,7 @@ describe('Feature: every statement is parameterized and scoped', () => {
     await library.upsert(ACME, ALICE, publishedReport({ findings }), files());
     const inserts = db.calls.filter(call => call.text.startsWith('INSERT INTO library_findings'));
     assert.deepEqual(
-      inserts.map(call => (call.params.length - 4) / 17),
+      inserts.map(call => (call.params.length - 4) / 18),
       [500, 500, 201],
     );
   });

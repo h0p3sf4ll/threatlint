@@ -70,6 +70,7 @@ const {
   recordFrom,
   findingRecord,
   findingFrom,
+  foundCountOf,
   pageOf,
   facetsFrom,
 } = require('./repository-rows.cjs');
@@ -569,7 +570,7 @@ function createOrganizationRepository({
       // Its position is what a decision about it names (organization-decisions.cjs).
       if (finding)
         answers.push({
-          ...model.findingDto(finding, record, who.id),
+          ...model.findingDto(finding, record, who.id, foundCountOf(row)),
           position: finding.position,
         });
     }

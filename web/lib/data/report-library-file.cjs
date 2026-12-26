@@ -497,14 +497,18 @@ function createFileReportLibrary({
 
   async function findings(scope, viewerId, filters) {
     const matched = [];
-    for (const record of await live(scope))
+    const records = await live(scope);
+    const foundCount = model.foundCounts(records);
+    for (const record of records)
       for (const finding of record.findings)
         if (model.findingMatches(finding, record, filters, viewerId))
           matched.push({ finding, record });
     matched.sort(model.compareFindings);
     const { items, ...rest } = model.page(matched, filters);
     return {
-      findings: items.map(({ finding, record }) => model.findingDto(finding, record, viewerId)),
+      findings: items.map(({ finding, record }) =>
+        model.findingDto(finding, record, viewerId, foundCount(finding, record)),
+      ),
       ...rest,
     };
   }

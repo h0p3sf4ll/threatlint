@@ -15,7 +15,13 @@ for (const name of [
   delete process.env[name];
 const { createWorkbench } = require('../server.js');
 const { createDemoApp } = require('../examples/demo-app.cjs');
-const { collectFacts, aggregate, matrix, validateDashboard } = require('../lib/metrics.cjs');
+const {
+  collectFacts,
+  aggregate,
+  matrix,
+  overview,
+  validateDashboard,
+} = require('../lib/metrics.cjs');
 
 describe('Metrics aggregation', () => {
   const sessions = new Map([
@@ -85,6 +91,34 @@ describe('Metrics aggregation', () => {
       matrix(facts, { rows: 'workspace', columns: 'severity' }).cells['shop\u0000CRITICAL'],
       1,
     );
+  });
+  it('Scenario: Given a finding that a later report has again, when facts are collected, then its found count is a metric and a grouping, whatever is filtered, and a working copy or a tracker does not count', () => {
+    const [session] = [...sessions.values()].map(value => structuredClone(value));
+    const [first] = session.reports;
+    const again = { ...first, id: 'r3', timestamp: Date.parse('2026-10-03T10:00:00Z') };
+    again.findings = [{ ...first.findings[0], id: 'CR-009', evidence: ['app.py:14'] }];
+    session.reports.push(again, { ...again, id: 'r4', copyOf: 'r3' });
+    const own = collectFacts({
+      sessions: new Map([['s1', session]]),
+      agents: {},
+      trackerFacts: [{ ...facts[0], source: 'jira', known: undefined, foundCount: undefined }],
+    });
+    assert.deepEqual(
+      own.filter(fact => fact.title === 'SQLi').map(fact => fact.foundCount ?? null),
+      [2, 2, null, null],
+    );
+    const total = (metric, filters) => aggregate(own, { metric, groupBy: null, filters }).total;
+    assert.deepEqual([total('foundCount'), total('foundAgain')], [2, 1]);
+    assert.equal(total('foundCount', { since: '2026-10-03T00:00:00Z' }), 2);
+    assert.deepEqual(
+      [total('foundCount', { severity: 'LOW' }), overview(own, new Set()).foundAgain],
+      [1, 1],
+    );
+    assert.deepEqual(aggregate(own, { metric: 'findings', groupBy: 'foundCount' }).rows, [
+      { key: '1', value: 2 },
+      { key: '2', value: 2 },
+      { key: 'n/a', value: 2 },
+    ]);
   });
   it('Scenario: Given a report made for an organization, when facts are collected, then the person’s own numbers leave it out', () => {
     const session = structuredClone([...sessions.values()][0]);

@@ -57,7 +57,37 @@ The separate [Security scanner workflow](../.github/workflows/security-scanner.y
 provides a bounded, model-free baseline on PR open, reopen, synchronize, and
 ready-for-review events, or manual dispatch. It records SAST, dependency hygiene,
 secret, and selected infrastructure findings with explicit coverage limits. It
-does not install optional scanner engines or claim complete detection.
+then installs pinned versions of Semgrep and Trivy and runs them on the same revision,
+and installs and runs [MobSF](mobsf.md) only when the repository is an Android or iOS app.
+The run summary lists which engines ran. It does not claim complete detection.
+
+**Semgrep Pro.** Store a [Semgrep](https://semgrep.dev) token as the repository secret
+`SEMGREP_APP_TOKEN`, and this workflow and the
+[Semgrep workflow](../.github/workflows/semgrep.yml) use Semgrep Pro. Use a secret, not a
+variable: everyone who can read the settings can read a variable. The command asks for the
+token, so it does not stay in your shell history:
+
+```bash
+gh secret set SEMGREP_APP_TOKEN
+```
+
+Without the token, or when it has no Pro access, they use Semgrep Community and the run says
+so. GitHub gives pull requests from forks and from Dependabot no such secrets, so those also
+use Community.
+
+**False positives.** When [AppSec reviews are on](#2-configure-automatic-model-reviews) with a model provider,
+`appsec-findings-reviewer` judges the scanner's findings against the source. A finding it proves
+false stays in the report with the reason and does not count for the gate; one it cannot
+disprove stays open. One run reviews up to 40 findings, those in the files the pull request
+changes first, then the most severe, and warns when some were left. This uses your model
+provider and can cost money. Without one, the findings are saved unreviewed. The separate
+Semgrep workflow is not reviewed by a model.
+
+**Found again.** The `security-scanner-<run id>` artifact holds `security-scanner.sarif`.
+Upload it under **Finding triage → Scan report upload** to add the findings to your library: one
+that another report has already is shown as **Found again**, and its count goes up by one. The
+workflow cannot do this itself, as it has no access to your library. See
+[Times found](reports.md#times-found).
 
 It checks out the trusted tool revision separately from the PR revision and treats
 target code as data. Same-repository PRs receive a compact severity-sorted summary

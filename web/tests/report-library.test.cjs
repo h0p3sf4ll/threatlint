@@ -359,6 +359,7 @@ describe('Feature: library findings sort by severity, report date and finding id
       scanner: 'MobSF',
       location: 'AndroidManifest.xml',
       fingerprint: saved.scan.findings.find(finding => finding.id === 'FP-1').fingerprint,
+      foundCount: 1,
       report: {
         id: ids.scan,
         title: 'MobSF import — app.apk',

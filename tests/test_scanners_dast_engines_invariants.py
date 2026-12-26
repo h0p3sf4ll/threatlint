@@ -492,7 +492,7 @@ def test_given_the_pr_workflow_when_read_then_its_trusted_scanner_probe_names_a_
 
 
 def _workflow_steps(text):
-    """The job's steps as {key: value}, with `with` and `env` as nested dicts (no YAML parser)."""
+    """The first job's steps as {key: value}, `with` and `env` as nested dicts (no YAML parser)."""
     lines = text.splitlines()
     steps, section = [], None
     for line in lines[lines.index("    steps:") + 1 :]:
@@ -503,6 +503,8 @@ def _workflow_steps(text):
         if not stripped:
             continue
         indent = len(line) - len(line.lstrip())
+        if indent < 6:
+            break
         key, _, value = stripped.partition(":")
         if indent == 8:
             section = key
@@ -518,6 +520,7 @@ def test_given_the_pr_workflow_when_read_then_scanner_code_comes_from_base_and_h
     tool = steps["Check out trusted scanner implementation"]
     target = steps["Check out the exact target revision as data"]
     scan = steps["Run bounded baseline without executing target code"]
+    engines = steps["Run the scanner engines without executing target code"]
     post = steps["Post compact review for same-repository PRs"]
     assert list(steps).index(tool["name"]) < list(steps).index(target["name"])
     base_ref = "${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}"
@@ -529,7 +532,7 @@ def test_given_the_pr_workflow_when_read_then_scanner_code_comes_from_base_and_h
         "persist-credentials": "false",
     }
     tool_src = "${{ github.workspace }}/scanner-tool/src"
-    for step in (scan, post):
+    for step in (scan, engines, post):
         assert step["env"]["PYTHONPATH"] == tool_src
         # Outside both checkouts, so `python3 -m` cannot import modules from the target tree.
         assert step["working-directory"] == "${{ runner.temp }}"
@@ -537,7 +540,13 @@ def test_given_the_pr_workflow_when_read_then_scanner_code_comes_from_base_and_h
     assert scan["run"] == (
         'python3 -m threatlint.cli security-scanner scan --repo "$SCAN_TARGET" > "$SCAN_OUTPUT"'
     )
-    assert "GH_TOKEN" not in scan["env"]
+    assert engines["run"] == (
+        'PATH="$TOOLS/bin:$PATH" python3 -m threatlint.cli security-scanner scan '
+        '--repo "$SCAN_TARGET" --engine semgrep --engine trivy --engine mobsf > "$SCAN_OUTPUT"'
+    )
+    for step in (scan, engines):
+        assert step["env"]["SCAN_TARGET"] == "${{ github.workspace }}/scanner-target"
+        assert "GH_TOKEN" not in step["env"]
     pr_script = "${{ github.workspace }}/scanner-tool/.github/scripts/security_scanner_pr.py"
     assert post["env"]["SCAN_TOOL"] == pr_script
     assert post["run"].startswith('python3 "$SCAN_TOOL" ')
@@ -549,7 +558,7 @@ def test_given_the_pr_workflow_when_read_then_scanner_code_comes_from_base_and_h
         for key, value in step.get("env", {}).items()
         if "scanner-target" in value
     ]
-    assert target_uses == [(scan["name"], "SCAN_TARGET")]
+    assert target_uses == [(scan["name"], "SCAN_TARGET"), (engines["name"], "SCAN_TARGET")]
 
 
 EXPECTED_SCRIPT_IMPORTS = {

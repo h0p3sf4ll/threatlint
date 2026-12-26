@@ -15,10 +15,12 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
+    outputs:
+      findings: ${{ steps.evidence.outputs.findings }}
     steps:
       - name: Check out trusted scanner implementation
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,14 +46,90 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/scanner-tool/src
           SCAN_TARGET: ${{ github.workspace }}/scanner-target
-          SCAN_OUTPUT: ${{ runner.temp }}/security-scanner.json
+          SCAN_OUTPUT: ${{ runner.temp }}/baseline.json
         working-directory: ${{ runner.temp }}
         run: python3 -m threatlint.cli security-scanner scan --repo "$SCAN_TARGET" > "$SCAN_OUTPUT"
+      - name: Install pinned Semgrep and Trivy
+        # Each scanner has its own folder outside both checkouts; only its program is on the PATH.
+        env:
+          TOOLS: ${{ runner.temp }}/scanners
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$TOOLS/bin" "$TOOLS/trivy"
+          python3 -m venv "$TOOLS/semgrep"
+          "$TOOLS/semgrep/bin/python" -m pip install --quiet --disable-pip-version-check semgrep==1.186.0
+          ln -s "$TOOLS/semgrep/bin/semgrep" "$TOOLS/bin/semgrep"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --output trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "$TRIVY_SHA256  trivy.tar.gz" | sha256sum --check --strict
+          tar -xzf trivy.tar.gz -C "$TOOLS/trivy" trivy
+          ln -s "$TOOLS/trivy/trivy" "$TOOLS/bin/trivy"
+      - name: Install pinned MobSF for a mobile app
+        # The baseline says not_applicable unless the target is an Android or iOS app. mobsfscan pins an
+        # older Semgrep, so it has a folder of its own.
+        env:
+          TOOLS: ${{ runner.temp }}/scanners
+          BASELINE: ${{ runner.temp }}/baseline.json
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          status="$(jq -r '.engines[] | select(.id == "mobsf") | .status' "$BASELINE")"
+          if [ "$status" = not_applicable ]; then
+            echo "::notice::MobSF is not installed: the target is not a mobile app."
+            exit 0
+          fi
+          python3 -m venv "$TOOLS/mobsf"
+          "$TOOLS/mobsf/bin/python" -m pip install --quiet --disable-pip-version-check mobsfscan==1.2.0
+          ln -s "$TOOLS/mobsf/bin/mobsfscan" "$TOOLS/bin/mobsfscan"
+      - name: Install Semgrep Pro when a token is stored
+        # GitHub gives a pull request from a fork or from Dependabot no secrets: Community is used then.
+        env:
+          TOOLS: ${{ runner.temp }}/scanners
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [ -z "$SEMGREP_APP_TOKEN" ]; then
+            echo "::notice::Semgrep Community Edition: no SEMGREP_APP_TOKEN secret is available to this run."
+          elif ! "$TOOLS/bin/semgrep" install-semgrep-pro; then
+            echo "::warning::Semgrep Community Edition: SEMGREP_APP_TOKEN is stored, but the Pro engine could not be installed. Check the token and its Pro access."
+          fi
+      - name: Run the scanner engines without executing target code
+        # The scanner checks the login and the Pro engine itself, and uses Community unless both work.
+        # MobSF runs only for a mobile app. The evidence names the engines and the edition that ran.
+        env:
+          PYTHONPATH: ${{ github.workspace }}/scanner-tool/src
+          SCAN_TARGET: ${{ github.workspace }}/scanner-target
+          SCAN_OUTPUT: ${{ runner.temp }}/security-scanner.json
+          TOOLS: ${{ runner.temp }}/scanners
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        working-directory: ${{ runner.temp }}
+        run: PATH="$TOOLS/bin:$PATH" python3 -m threatlint.cli security-scanner scan --repo "$SCAN_TARGET" --engine semgrep --engine trivy --engine mobsf > "$SCAN_OUTPUT"
+      - name: Report which engines ran
+        id: evidence
+        env:
+          SCAN_OUTPUT: ${{ runner.temp }}/security-scanner.json
+        run: |
+          set -euo pipefail
+          echo "findings=$(jq '.findings | length' "$SCAN_OUTPUT")" >> "$GITHUB_OUTPUT"
+          jq -r '"| Engine | Status | Findings |", "| --- | --- | --- |", (.engines[] | "| \(.id) | \(.status) | \(.findings) |")' "$SCAN_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.engines[] | select(.status == "failed" or .status == "unavailable") | "::warning::\(.id) did not evaluate this revision (\(.status))."' "$SCAN_OUTPUT"
+      - name: Write the findings for an import into the Workbench
+        env:
+          SCAN_OUTPUT: ${{ runner.temp }}/security-scanner.json
+          SARIF_OUTPUT: ${{ runner.temp }}/security-scanner.sarif
+          SARIF_TOOL: ${{ github.workspace }}/scanner-tool/.github/scripts/security_scanner_sarif.py
+        working-directory: ${{ runner.temp }}
+        run: python3 "$SARIF_TOOL" --scan "$SCAN_OUTPUT" --output "$SARIF_OUTPUT"
       - name: Save scan evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: security-scanner-${{ github.run_id }}
-          path: ${{ runner.temp }}/security-scanner.json
+          path: |
+            ${{ runner.temp }}/security-scanner.json
+            ${{ runner.temp }}/security-scanner.sarif
           retention-days: 14
       - name: Post compact review for same-repository PRs
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -64,3 +142,102 @@ jobs:
           SCAN_REPOSITORY: ${{ github.repository }}
         working-directory: ${{ runner.temp }}
         run: python3 "$SCAN_TOOL" --scan "$SCAN_OUTPUT" --pr "$PR_NUMBER" --repository "$SCAN_REPOSITORY" --post
+
+  configuration:
+    name: Finding review configuration
+    needs: scan
+    # A pull request from a fork gets no credentials, and nothing found leaves nothing to review.
+    if: >-
+      needs.scan.outputs.findings != '0' &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.configuration.outputs.enabled }}
+    steps:
+      - name: Check out review configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check finding review setup
+        id: configuration
+        # Not workflow_dispatch: a scan started by hand still works without a model provider.
+        env:
+          EVENT_NAME: security-scanner
+          APPSEC_ENABLED: ${{ vars.APPSEC_REVIEWS_ENABLED }}
+          APPSEC_PROVIDER: ${{ vars.APPSEC_PROVIDER }}
+          APPSEC_GATE_MODE: ${{ vars.APPSEC_GATE_MODE }}
+          HAS_ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OPENAI_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+        run: python3 .github/scripts/appsec_configuration.py
+
+  review:
+    name: Review findings for false positives
+    needs: [scan, configuration]
+    if: needs.configuration.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      id-token: write
+    steps:
+      - name: Check out the scanned revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the trusted reviewer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          path: .threatlint
+          persist-credentials: false
+      - name: Download the scan evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "security-scanner-$GITHUB_RUN_ID" --dir "$RUNNER_TEMP/evidence"
+      - name: Choose the findings to review
+        # One review judges 40 findings: those in the files this pull request changes, then the most
+        # severe. The summary says how many were left, and the scan evidence keeps every finding.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed="$RUNNER_TEMP/changed.txt"
+          : > "$changed"
+          if [ -n "$BASE_SHA" ]; then git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$changed"; fi
+          jq --rawfile changed "$changed" '
+            ($changed | split("\n")) as $files
+            | {schemaVersion, binding, engines, totalFindings: (.findings | length),
+               findings: (.findings
+                 | sort_by((.path as $path | ($files | index($path)) == null),
+                     ({CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3}[.severity] // 4))
+                 | .[:40])}
+          ' "$RUNNER_TEMP/evidence/security-scanner.json" > "$RUNNER_TEMP/findings-to-review.json"
+          jq -r '"Reviewing \(.findings | length) of \(.totalFindings) scanner findings for false positives."' \
+            "$RUNNER_TEMP/findings-to-review.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r 'select(.totalFindings > 40) | "::warning::\(.totalFindings - 40) scanner findings were not reviewed and do not count for the gate."' \
+            "$RUNNER_TEMP/findings-to-review.json"
+      - name: Review the findings
+        # Findings judged FALSE POSITIVE stay in the report with the reason and do not count for the gate.
+        uses: ./.threatlint/.github/actions/threatlint
+        with:
+          agent: appsec-findings-reviewer
+          provider: ${{ vars.APPSEC_PROVIDER || 'claude' }}
+          model: ${{ vars.THREATLINT_SCAN_MODEL }}
+          findings-file: ${{ runner.temp }}/findings-to-review.json
+          gate-mode: ${{ vars.APPSEC_GATE_MODE || 'warn' }}
+          # A review numbers its findings anew each time, so Code Scanning would open them again.
+          upload-sarif: 'false'
+          max-turns: '40'
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          github-token: ${{ github.token }}

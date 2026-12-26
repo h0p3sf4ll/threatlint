@@ -7,6 +7,7 @@ Findings are identified by the standardized heading format:
   #### [CR-NNN] — Title   (code review)
 
 Filters applied before creating an issue:
+  - Not judged FALSE POSITIVE, with its proof, by appsec-findings-reviewer
   - Severity at or above --min-severity (default: HIGH)
   - Confidence is CONFIRMED or PLAUSIBLE (THEORETICAL skipped by default)
   - No existing open GitHub issue whose title contains the finding ID
@@ -68,6 +69,26 @@ def neutralize(markdown):
     return _IMAGE.sub(lambda match: match.group(0) + "\u200b", text)
 
 
+DISPOSITION_RE = re.compile(r"(?m)^\*\*Disposition\*\*:[ \t]*(.*?)[ \t]*$")
+SAFE_BEHAVIOR_RE = re.compile(
+    r"(?m)^ {0,3}(?:[-*+][ \t]+)?\*\*Verified Safe Behavior(?:\*\*:|:\*\*)"
+)
+
+
+def false_positive(finding_id, block):
+    """Whether appsec-findings-reviewer (FR-NNN) judged this finding a false positive and said why.
+
+    Only its one verdict line counts, with the proof its report format requires. A second verdict, one
+    in another agent's report, or one without the proof leaves the finding open. gate_report.py has
+    the same lines.
+    """
+    return (
+        finding_id.startswith("FR-")
+        and DISPOSITION_RE.findall(block) == ["FALSE POSITIVE"]
+        and SAFE_BEHAVIOR_RE.search(block) is not None
+    )
+
+
 def extract_findings(report_path):
     # Read leniently, as the comment posters do: a stray byte becomes U+FFFD instead of a traceback.
     with open(report_path, encoding="utf-8", errors="replace") as f:
@@ -83,6 +104,8 @@ def extract_findings(report_path):
     for i, (start, fid, title) in enumerate(positions):
         end = positions[i + 1][0] if i + 1 < len(positions) else len(content)
         block = content[start:end].strip()
+        if false_positive(fid, block):
+            continue
 
         sev_m = re.search(r"\*\*Severity\*\*[:\s]+([A-Z]+)", block)
         conf_m = re.search(r"\*\*Confidence\*\*[:\s]+([A-Z]+)", block)

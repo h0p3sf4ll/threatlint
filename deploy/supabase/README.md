@@ -27,7 +27,7 @@ The first two create:
 | schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
 | bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
 
-A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005). A sixth, [migrations/0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql), adds their triage decisions: see [Triage decisions](#triage-decisions-migration-0006).
+A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005). A sixth, [migrations/0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql), adds their triage decisions: see [Triage decisions](#triage-decisions-migration-0006). A seventh, [migrations/0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql), counts how often each finding was found: see [Found counts](#found-counts-migration-0007).
 
 ## 0. Before you start
 
@@ -377,6 +377,33 @@ Migration 0006 keeps what an organization decided about the findings of its repo
 
 Reasons and quotes of evidence may hold source code. They are stored as they are, like the reports ([why](organizations-contract.md#what-is-stored-as-it-is)), and a decision is never changed or deleted. Someone who writes a secret into one has to revoke it at the service it belongs to.
 
+### Found counts (migration 0007)
+
+Migration 0007 counts in how many reports of an organization a finding was found: `found_count`, a column of `threatlint_private.found_findings`. It is 1 the first time and goes up by one for each other report that has the finding again. Publishing a report again does not count twice, and deleting a report takes its findings back. Members see it as **Times found** in **Findings** and as metrics in **Metrics**. [The contract](organizations-contract.md#13-found-counts-migration-0007) says which finding is the same one.
+
+Apply it after 0006, as the `postgres` role, the same way: paste [0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0007_threatlint_found_counts.sql`. Without 0006 it refuses and changes nothing. It counts the reports that are there already, and nobody can publish or delete a report while it runs. `schema_version` then has a row `0007`. You can apply it, 0005 and 0006 again at any time; it then works every count out again.
+
+It keeps a SHA-256 hash of each finding's workspace, rule (or title) and file, which no API role can read. A hash can confirm a guess of what it was made from. After you removed the texts of a deleted report [as below](#deleted-reports), replace its hashes too, in one transaction, with `<org_id>` and `<report id>` replaced. Every row stays:
+
+```sql
+begin;
+alter table threatlint_private.finding_keys disable trigger finding_keys_append_only;
+update threatlint_private.found_findings c
+set finding_key = encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex')
+where c.org_id = '<org_id>' and c.found_count = 0 and c.finding_key in (
+  select k.finding_key from threatlint_private.finding_keys k
+  where k.org_id = c.org_id and k.report_id = '<report id>'
+);
+update threatlint_private.finding_keys k
+set finding_key = encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex')
+where (k.org_id, k.report_id) in (
+  select r.org_id, r.id from public.threatlint_reports r
+  where r.org_id = '<org_id>' and r.id = '<report id>' and r.deleted_at is not null
+);
+alter table threatlint_private.finding_keys enable always trigger finding_keys_append_only;
+commit;
+```
+
 ### Sign-in with GitHub only
 
 A person is their GitHub account, and an account that can also sign in another way is refused (`not_signed_in`). Supabase links a GitHub sign-in to an existing user with the same verified email address, so a member of this library who signs in with GitHub keeps their email sign-in too. Remove the other sign-in methods of every user who has GitHub; the users and everything else stay:
@@ -554,14 +581,14 @@ After repeated sign-ins with the same OAuth App during this run, GitHub showed "
 
 ### Move to the permanent project
 
-**The desktop releases use the project of these checks.** On 24 December 2026 the owner chose it for them: 0004 was applied again and 0005 for the first time, both as they were on `main`, and Email was turned off. On 25 December, before the release that uses them, 0005 was applied again (it had changed: the tokens to replace after someone leaves), then 0006 for the first time ([Connections and settings](#connections-and-settings-migration-0005), [Triage decisions](#triage-decisions-migration-0006)), and the [credential service](#saved-tokens-the-credential-service) was set up; 0006 and the service were brought up to date once more before the release, as the review of that release had changed them. Another project needs the same before you merge a commit under `web/` that ships them, as installed apps take the release at their next launch. Without 0006 nobody can record a decision on a finding while an organization is open, and without the service no token can be saved for an organization. So do not delete it, pause it or turn GitHub off there: nobody could sign in to the desktop app. It still holds the two users of the checks. On Supabase's free plan a project with little activity is paused, so move it to a paid plan before people depend on it.
+**The desktop releases use the project of these checks.** On 24 December 2026 the owner chose it for them: 0004 was applied again and 0005 for the first time, both as they were on `main`, and Email was turned off. On 25 December, before the release that uses them, 0005 was applied again (it had changed: the tokens to replace after someone leaves), then 0006 for the first time ([Connections and settings](#connections-and-settings-migration-0005), [Triage decisions](#triage-decisions-migration-0006)), and the [credential service](#saved-tokens-the-credential-service) was set up; 0006 and the service were brought up to date once more before the release, as the review of that release had changed them. On 26 December 0007 was applied ([Found counts](#found-counts-migration-0007)). Another project needs the same before you merge a commit under `web/` that ships them, as installed apps take the release at their next launch. Without 0006 nobody can record a decision on a finding while an organization is open, and without the service no token can be saved for an organization. So do not delete it, pause it or turn GitHub off there: nobody could sign in to the desktop app. It still holds the two users of the checks. On Supabase's free plan a project with little activity is paused, so move it to a paid plan before people depend on it.
 
 To move to another project later (such as the one that already holds your library and the web gateway's organizations and invitations), set that one up the same way. No data moves: members sign in again, and their organizations and shared reports stay in the project of the checks.
 
 1. Wait for the release that supports organizations, for the desktop app and for any web gateway that uses the project: 0004 replaces the library that earlier releases use (see [Organizations](#8-organizations-migration-0004)).
 2. Back up the permanent project's database.
 3. Follow [Turn it on](#turn-it-on), steps 1 to 3, on the permanent project, with a GitHub OAuth App of its own: an OAuth App has one callback URL, so the throwaway's cannot serve both.
-4. Apply 0004 there ([Apply it](#apply-it)), then [0005](#connections-and-settings-migration-0005) and [0006](#triage-decisions-migration-0006), and set up the [credential service](#saved-tokens-the-credential-service) with a key of its own. Check that `schema_version` says 0004, 0005 and 0006, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
+4. Apply 0004 there ([Apply it](#apply-it)), then [0005](#connections-and-settings-migration-0005), [0006](#triage-decisions-migration-0006) and [0007](#found-counts-migration-0007), and set up the [credential service](#saved-tokens-the-credential-service) with a key of its own. Check that `schema_version` says 0004 to 0007, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
 5. Read `GET /auth/v1/settings` with the publishable key: `external.github` true, `external.email` false and `disable_signup` false.
 6. Sign in once from the desktop app against the permanent project before the switch (step 4 of [Turn it on](#turn-it-on)), then make the switch.
 7. Only once every install has taken that release, delete the throwaway project and its GitHub OAuth App, and any local file that holds the throwaway's URL or key.

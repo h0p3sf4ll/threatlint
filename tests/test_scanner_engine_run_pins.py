@@ -303,8 +303,8 @@ def test_given_mobsf_when_run_then_argv_environment_and_provenance_are_exact(
     assert scan["files"]["--config"] == mobile.mobsf_config(mobile.empty_ruleset())
     assert version["args"] == ["/synthetic/mobsfscan", "--version"]
     assert scan["root"] == version["root"] == "/snapshot"
-    # mobile.run builds a fresh tool_env() for each call.
-    assert scan["env"] is not version["env"]
+    # One environment copy serves the scan and the version call, as for Trivy.
+    assert scan["env"] is version["env"]
     assert _added(scan["env"]) == {} and _added(version["env"]) == {}
     assert result.stdout == '{"results": {}, "errors": []}'
     assert json.dumps(result.provenance) == json.dumps(
@@ -339,10 +339,9 @@ def test_given_mobsfscan_missing_from_mobile_path_when_scanned_then_mobsf_failed
     )
 
 
-# Defect, pinned as it is today: tls.tool_env() copies the whole process environment into every
-# engine environment, so a SEMGREP_APP_TOKEN exported by the user or CI reaches trivy and
-# mobsfscan (along with every other credential in the environment), not only Semgrep.
-def test_given_an_exported_semgrep_token_when_all_engines_run_then_trivy_and_mobsf_receive_it(
+# tls.tool_env() copies the whole process environment; engines.engine_env() takes the credentials of
+# the other engines out, so a SEMGREP_APP_TOKEN exported by the user or CI reaches only Semgrep.
+def test_given_an_exported_semgrep_token_when_all_engines_run_then_only_semgrep_receives_it(
     monkeypatch, tmp_path
 ):
     monkeypatch.setenv("THREATLINT_MOBSF_RULESET", str(tmp_path / "absent-ruleset.json"))
@@ -366,7 +365,8 @@ def test_given_an_exported_semgrep_token_when_all_engines_run_then_trivy_and_mob
     assert seen["token"] == "synthetic-exported-token"
     assert sorted({call["name"] for call in fake.calls}) == ["mobsfscan", "semgrep", "trivy"]
     for call in fake.calls:
-        assert call["env"]["SEMGREP_APP_TOKEN"] == "synthetic-exported-token"
+        expected = "synthetic-exported-token" if call["name"] == "semgrep" else None
+        assert call["env"].get("SEMGREP_APP_TOKEN") == expected
 
 
 def test_given_semgrep_settings_when_all_engines_run_then_only_semgrep_gets_them(

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The contract of 0004 to 0006 as the desktop's clients meet it over HTTP, as one list of cases that
+ * The contract of 0004 to 0007 as the desktop's clients meet it over HTTP, as one list of cases that
  * runs against two projects: the one in memory (helpers/supabase-orgs-fake.cjs with
  * helpers/supabase-orgs-data-fake.cjs, helpers/supabase-orgs-decisions-fake.cjs and
  * helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
@@ -336,7 +336,7 @@ async function memorySide(t) {
 
 async function postgresSide(t) {
   const project = await supabaseProject(t, {
-    migrations: ['0001', '0002', '0003', '0004', '0005', '0006'],
+    migrations: ['0001', '0002', '0003', '0004', '0005', '0006', '0007'],
     people: PEOPLE,
   });
   const { db } = project;
@@ -1468,6 +1468,57 @@ given(
 );
 
 given(
+  'a finding that other reports have again, when they are published, changed, put back and deleted, then found_count is the number of live reports that have it, and metric_facts tells it by one key',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const at = (id, location, fields = {}) => ({
+      ...report('x').findings[0],
+      ...{ id, location, evidence: [], rule: 'js.xss', ...fields },
+    });
+    const counts = async () =>
+      Object.fromEntries(
+        (await alice.ask('list_findings', place)).items.map(row => [
+          row.finding_id,
+          row.found_count,
+        ]),
+      );
+    const first = report('r-1', {
+      findings: [at('A-1', 'src/a.js:10'), at('A-2', 'src/a.js:20'), at('A-3', 'src/b.js:1')],
+    });
+    await octocat.publish(acme, first);
+    assert.deepEqual(await counts(), { 'A-1': 1, 'A-2': 1, 'A-3': 1 });
+    const again = report('r-2', {
+      findings: [
+        at('B-1', 'src/a.js:12-14:3'),
+        at('B-2', 'https://shop.example.test:8443', { rule: '', title: 'Weak TLS' }),
+      ],
+    });
+    await alice.publish(acme, again);
+    const both = { 'A-1': 2, 'A-2': 1, 'A-3': 1, 'B-1': 2, 'B-2': 1 };
+    assert.deepEqual(await counts(), both);
+    const changed = { ...again, version: newVersion(), findings: [at('B-3', 'src/b.js:9')] };
+    await alice.publish(acme, changed);
+    assert.deepEqual(await counts(), { 'A-1': 1, 'A-2': 1, 'A-3': 2, 'B-3': 2 });
+    const facts = await alice.ask('metric_facts', {
+      ...place,
+      p_reports: [first, changed].map(({ id, version }) => ({ id, version })),
+    });
+    const keys = facts.reports.map(row => row.findings.map(each => each.finding_key));
+    assert.deepEqual(
+      keys,
+      [first, changed].map(each => model.knownFindingKeys(model.normalizePublishedReport(each))),
+    );
+    assert.equal(keys[1][0], keys[0][2]);
+    // Put back to a version published before.
+    await alice.publish(acme, again);
+    assert.deepEqual(await counts(), both);
+    await alice.ask('delete_report', { ...place, p_id: 'r-1' });
+    assert.deepEqual(await counts(), { 'B-1': 1, 'B-2': 1 });
+  },
+);
+
+given(
   'each quota at its edge, when a report is published, then the refusal names the quota, nothing is kept, and the same report is accepted once there is room',
   async side => {
     const { alice, acme, octocat } = await acmeWith(side);
@@ -1689,8 +1740,8 @@ given(
     );
     const [one, two] = facts.reports[1].findings;
     assert.deepEqual(Object.keys(one).sort(), [
-      ...['confidence', 'cwe', 'disposition', 'finding_id', 'fingerprint', 'has_evidence'],
-      ...['rule', 'severity', 'title'],
+      ...['confidence', 'cwe', 'disposition', 'finding_id', 'finding_key', 'fingerprint'],
+      ...['has_evidence', 'rule', 'severity', 'title'],
     ]);
     assert.deepEqual(
       [one.finding_id, one.has_evidence, two.finding_id, two.has_evidence, two.disposition],

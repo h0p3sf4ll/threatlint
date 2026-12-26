@@ -7,8 +7,12 @@
  * collectFacts({ sessions, runtimeScans, agents }) -> flat finding facts, one per
  *   (report, finding), each { source, agentId, agentLabel, category, sessionId,
  *   workspace, timestamp, day, severity, confidence, disposition, findingId,
- *   title, fingerprint, hasEvidence }.
+ *   title, fingerprint, hasEvidence, known, foundCount }.
  * reportFacts(report, { sessionId, workspace, agents }) -> the facts of one report, whatever its source.
+ *   A finding's knownKey becomes known: what a known finding is told by in every report.
+ * withFoundCounts(facts) -> the facts with foundCount, in how many of these reports the known finding is:
+ *   1 the first time. null for one that cannot be told, such as a tracker's. Count over every report
+ *   before any filter: a filter chooses findings and never changes how often each was found.
  * aggregate(facts, { metric, groupBy, filters, locale }) -> { rows: [{ key, value }] }. locale is the
  *   language that rows of the same value are sorted by; without one it is this computer's.
  * overview(facts, workspaces, { locale }) -> KPI summary used by the default dashboard. workspaces is the Map or
@@ -19,6 +23,8 @@
 
 const { findingType } = require('./finding-types.cjs');
 const { canonicalAgentId } = require('./agents.cjs');
+const model = require('./data/library-model.cjs');
+const { isAvit, workspaceName } = require('./report-library.cjs');
 const crypto = require('node:crypto');
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
@@ -38,8 +44,17 @@ const DIMENSIONS = [
   'source',
   'rule',
   'findingType',
+  'foundCount',
 ];
-const METRICS = ['findings', 'reports', 'riskScore', 'uniqueFindings', 'evidenceCoverage'];
+const METRICS = [
+  'findings',
+  'reports',
+  'riskScore',
+  'uniqueFindings',
+  'foundCount',
+  'foundAgain',
+  'evidenceCoverage',
+];
 const CHARTS = ['kpi', 'bar', 'hbar', 'line', 'donut', 'table', 'heatmap'];
 
 function isoDay(timestamp) {
@@ -81,7 +96,35 @@ function reportFacts(report, { sessionId = null, workspace, agents = {} }) {
     title: finding.title,
     fingerprint: finding.fingerprint || `${report.agentId}|${finding.id}`,
     hasEvidence: !!finding.evidence?.length,
+    known: finding.knownKey || null,
+    foundCount: null,
   }));
+}
+
+/** report with the knownKey of each finding, told as the report library tells them. */
+function withKnownKeys(session, report) {
+  // The library lists neither, so what they repeat was not found again.
+  if (report.copyOf || isAvit(session, report) || !report.findings?.length) return report;
+  const known = model.knownFindingKeys({
+    workspace: model.displayWorkspace(workspaceName(session)),
+    findings: report.findings.map((finding, index) => model.normalizeFinding(finding, index)),
+  });
+  return {
+    ...report,
+    findings: report.findings.map((finding, index) => ({ ...finding, knownKey: known[index] })),
+  };
+}
+
+function withFoundCounts(facts) {
+  const reports = new Map();
+  for (const { known, reportId } of facts) {
+    if (!known) continue;
+    if (!reports.has(known)) reports.set(known, new Set());
+    reports.get(known).add(reportId);
+  }
+  return facts.map(fact =>
+    fact.known ? { ...fact, foundCount: reports.get(fact.known).size } : fact,
+  );
 }
 
 function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts = [] }) {
@@ -91,7 +134,8 @@ function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts =
     for (const report of session.reports) {
       // Made for an organization (report-writer.cjs): never among the person's own numbers.
       if (report.organization) continue;
-      for (const fact of reportFacts(report, { sessionId: session.id, workspace, agents }))
+      const known = withKnownKeys(session, report);
+      for (const fact of reportFacts(known, { sessionId: session.id, workspace, agents }))
         facts.push(fact);
     }
   }
@@ -124,10 +168,12 @@ function collectFacts({ sessions, runtimeScans = [], agents = {}, trackerFacts =
         title: finding.title,
         fingerprint: `${scan.target}|${finding.rule}|${finding.path}`,
         hasEvidence: true,
+        known: `runtime\n${scan.target}\n${finding.rule}\n${finding.path}`,
+        foundCount: null,
       });
     }
   }
-  return [...facts, ...trackerFacts];
+  return withFoundCounts([...facts, ...trackerFacts]);
 }
 
 function matches(fact, filters = {}) {
@@ -190,6 +236,12 @@ function aggregate(
           .reduce((sum, fact) => sum + SEVERITY_WEIGHT[fact.severity], 0);
       case 'uniqueFindings':
         return new Set(findings.map(fact => fact.fingerprint)).size;
+      // The most often one of these findings was found.
+      case 'foundCount':
+        return findings.reduce((most, fact) => Math.max(most, fact.foundCount || 0), 0);
+      // The known findings that more than one report has.
+      case 'foundAgain':
+        return new Set(findings.filter(fact => fact.foundCount > 1).map(fact => fact.known)).size;
       case 'evidenceCoverage':
         return findings.length
           ? Math.round((100 * findings.filter(fact => fact.hasEvidence).length) / findings.length)
@@ -203,6 +255,8 @@ function aggregate(
   if (groupBy === 'severity')
     rows.sort((a, b) => SEVERITY_ORDER.indexOf(a.key) - SEVERITY_ORDER.indexOf(b.key));
   else if (groupBy === 'day' || groupBy === 'week') rows.sort(byKey);
+  else if (groupBy === 'foundCount')
+    rows.sort((a, b) => (Number(a.key) || Infinity) - (Number(b.key) || Infinity));
   else rows.sort((a, b) => b.value - a.value || byKey(a, b));
   if (groupBy === 'severity') rows = rows.filter(row => row.key !== 'n/a');
   return { metric, groupBy, rows, total: value(selected) };
@@ -260,6 +314,7 @@ function overview(facts, workspaces, { locale } = {}) {
     evidenceCoverage: findings.length
       ? Math.round((100 * findings.filter(fact => fact.hasEvidence).length) / findings.length)
       : 0,
+    foundAgain: aggregate(facts, { metric: 'foundAgain', groupBy: null }).total,
     last7Days: recent,
     previous7Days: previous,
     topRules: aggregate(facts, { metric: 'findings', groupBy: 'rule', locale }).rows.slice(0, 5),
@@ -329,6 +384,22 @@ const DEFAULT_DASHBOARD = Object.freeze({
       metric: 'findings',
       groupBy: 'findingType',
       size: 4,
+    },
+    {
+      id: 'w11',
+      title: 'Times found, by scanner rule',
+      chart: 'hbar',
+      metric: 'foundCount',
+      groupBy: 'rule',
+      size: 2,
+    },
+    {
+      id: 'w12',
+      title: 'Findings by found count',
+      chart: 'bar',
+      metric: 'findings',
+      groupBy: 'foundCount',
+      size: 2,
     },
     {
       id: 'w9',
@@ -453,6 +524,7 @@ function createDashboardStore(directory) {
 
 module.exports = {
   reportFacts,
+  withFoundCounts,
   collectFacts,
   aggregate,
   matrix,

@@ -84,6 +84,14 @@ A Threat Model or an AppSec Architecture Review gets one page for the **whole re
 
 A specialist security review (the auth, API, IaC, CI/CD, secrets, dependency, code, privacy, crypto, client, AI, business-logic, runtime, secure-codegen, \*-Shell and chain reviewers) gets the same whole-review page when no finding is named. Its masthead is the report's own title (for example **AUTH SECURITY REVIEW SUMMARY**); its verdict is the risk level stated under the report's `### … Risk Level` heading, or the highest CONFIRMED or PLAUSIBLE severity; it lists the top findings, what to do first from the remediation roadmap with each finding's mitigation (for a chain analysis, its Fix These First list and each chain's weakest link), when each is done, the merge recommendation of a code review, and the residual risk. A review that states a CLEAN or NO CHAINS level (under its risk-level heading or in its risk-level field) gets a LOW RISK page with no findings to list; a stray "clean" elsewhere in the report does not count. Other reports (a security test plan, whose items are test cases, a threat delta, compliance mapping, attack tree, red team or fix verification) get the single-finding page for their top finding.
 
+<a name="times-found"></a>
+
+### Times found {#times-found}
+
+**Times found** in the findings table says how many saved reports have the finding: **1** when it is new, or **Found again · 3 times** when other reports have it too. A finding is the same one when its workspace, its rule (its title without a rule) and its file match; the line may have moved. A second match of the same rule in one file is a finding of its own.
+
+The count goes up by one for each other report with the finding, whoever in your library saved it. Saving a new version of the same report does not count again, and deleting a report takes its findings back. Found again is only a count: every finding stays in the list and keeps its own decision. **Not counted** means that the organization's library needs an update. [Metrics](dashboards.md#build-your-own) has the same numbers.
+
 <a name="report-library-downloads"></a>
 
 ### Report library downloads {#report-library-downloads}
