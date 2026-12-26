@@ -44,6 +44,10 @@ PULL_REQUEST = {
     "HEAD_REPOSITORY": "fixture/repo",
 }
 
+# A push to dev has what main does not have yet, so it is compared with main.
+DEV = "refs/heads/dev"
+DEV_PUSH = {**PUSH, "GITHUB_REF": DEV, "BASE_SHA": OLD}
+
 
 def analysis(category, commit=HEAD, error="", results=0):
     return {"category": category, "commit_sha": commit, "error": error, "results_count": results}
@@ -313,7 +317,7 @@ def test_given_a_pull_request_when_codeql_used_either_ref_then_the_alerts_of_bot
     [
         ({**PULL_REQUEST, "HEAD_REPOSITORY": "other/repo"}, "comes from a fork"),
         ({**PULL_REQUEST, "PR_AUTHOR": "dependabot[bot]"}, "Dependabot opened this pull request"),
-        ({**PUSH, "GITHUB_REF": "refs/heads/feature/x"}, "Open a pull request into main instead"),
+        ({**PUSH, "GITHUB_REF": "refs/heads/feature/x"}, "Open a pull request into dev instead"),
     ],
 )
 def test_given_a_commit_codeql_never_analyzes_when_checked_then_it_ends_without_a_question_or_a_wait(
@@ -568,16 +572,19 @@ def test_given_the_actions_of_this_repository_when_read_then_each_names_its_exac
     ],
     ids=["updated", "removed", "one-version-left", "adds-another", "range"],
 )
-def test_given_an_open_dependabot_alert_when_a_pull_request_is_judged_then_only_its_fix_passes(
-    packages, base, blocking
+@pytest.mark.parametrize("env", [PULL_REQUEST, DEV_PUSH], ids=["pull-request", "dev"])
+def test_given_an_open_dependabot_alert_when_a_change_is_judged_then_only_its_fix_passes(
+    packages, base, blocking, env
 ):
     api = pulled(dependencies=[dependency_alert()], packages=packages, base=base)
+    # CodeQL analyzed main and dev, and the packages are compared with those of main.
+    api.analyses[DEV] = [[analysis("python")]]
 
-    code, report, _ = check(api, PULL_REQUEST)
+    code, report, _ = check(api, env)
 
     assert code == (GATE.BLOCKED if blocking else GATE.PASSED)
     assert dependency_rows(report) == blocking
-    assert ("this pull request fixes: 1" in report) is (ALERT not in blocking)
+    assert ("this change fixes: 1" in report) is (ALERT not in blocking)
 
 
 @pytest.mark.parametrize("files,blocking", [({REQUIREMENTS: "left-pad>=1\n"}, [ALERT]), ({}, [])])

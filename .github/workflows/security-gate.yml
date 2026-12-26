@@ -9,13 +9,14 @@ name: Security gate
 # alerts are not: a run publishes counts and alert numbers, and no detail of an alert. Only the
 # proposed fix shows what it is about.
 #
-# CodeQL's default setup analyzes pull requests into main only, so the gate runs for those. A fix
-# that is proposed for another branch is judged on that branch's own pull request into main.
+# CodeQL's default setup analyzes main, protected branches and pull requests into them, so the gate
+# runs for main and dev. A fix that is proposed for another branch is judged on that branch's own
+# pull request into dev.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   push:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -59,11 +60,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Dependabot's alerts are about main. dev can have a fix that main does not have yet.
+          BASE_SHA: ${{ github.base_ref == github.event.repository.default_branch && github.event.pull_request.base.sha || github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          BASE_BRANCH: ${{ github.base_ref || github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
           # off: a called gate, or a proposed fix. Otherwise on, or no-key without the secret.
           FIXING: >-
             ${{ (inputs.called || startsWith(github.head_ref || github.ref_name, 'security-fix/')) && 'off'
@@ -103,7 +105,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          BASE_BRANCH: ${{ github.base_ref || github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           mv tool "$RUNNER_TEMP/security-gate-tool"
           mkdir "$RUNNER_TEMP/security-gate"
@@ -242,7 +244,7 @@ jobs:
             push --quiet "$repository.git" "HEAD:refs/heads/$branch"
           body="Claude Code proposes this change for open security alerts that the [Security gate]($repository/actions/runs/$GITHUB_RUN_ID) counts on $COMMIT. No test has run on it.
 
-          Read the change, then select **Approve workflows to run**: checks of a pull request that a workflow opened wait for a person. The Security gate judges the fix on its pull request into main."
+          Read the change, then select **Approve workflows to run**: checks of a pull request that a workflow opened wait for a person. The Security gate judges the fix on its pull request into dev."
           if [ "$STOPPED_EARLY" = true ]; then
             body="$body
 

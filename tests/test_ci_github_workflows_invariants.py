@@ -84,6 +84,7 @@ def test_given_dependabot_when_read_then_it_covers_every_dependency_file_after_a
     assert set(entries) == {"npm", "pip", "github-actions", "docker"}
     # A version published minutes ago can be malicious, so each entry waits.
     assert all("    cooldown:\n      default-days: 7\n" in entry for entry in entries.values())
+    assert all("\n    target-branch: dev\n" in entry for entry in entries.values())
     listed = {
         name: set(re.findall(r"(?m)^      - (/\S*)$", entry)) for name, entry in entries.items()
     }
@@ -594,6 +595,77 @@ def test_given_the_desktop_release_when_read_then_only_main_of_this_repository_p
         assert value(jobs(text)[name], "if", 4) == RELEASE_FROM_MAIN, name
 
 
+DEV_TO_MAIN = "dev-to-main.yml"
+
+
+@POSIX_SHELL
+@pytest.mark.parametrize(
+    "branch,source,passes",
+    [("dev", "fixture/repo", True), ("feature/x", "fixture/repo", False), ("dev", "a/fork", False)],
+)
+def test_given_a_pull_request_into_main_when_checked_then_only_dev_of_this_repository_passes(
+    tmp_path, branch, source, passes
+):
+    step = step_named(read(DEV_TO_MAIN), "only-dev", "Check where the change comes from")
+    env = shell_env(tmp_path, BRANCH=branch, FROM=source, GITHUB_REPOSITORY="fixture/repo")
+
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    assert (result.returncode == 0) is passes
+    assert ("Change the base branch of this pull request to dev." in result.stdout) is not passes
+
+
+@POSIX_SHELL
+@pytest.mark.parametrize(
+    "opened,files,refused,summary",
+    [
+        ("https://example.test/pull/8", 3, False, "Already open: https://example.test/pull/8"),
+        ("", 0, False, "main has everything that dev has."),
+        ("", 3, False, "Opened: https://example.test/pull/9"),
+        ("", 3, True, ""),
+    ],
+    ids=["open", "nothing-new", "created", "refused"],
+)
+def test_given_a_push_to_dev_when_the_pull_request_is_opened_then_there_is_never_a_second_one(
+    tmp_path, opened, files, refused, summary
+):
+    fakes = fake_bin(
+        tmp_path,
+        "gh",
+        'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"\ncase "$*" in\n'
+        '  "pr list "*) printf "%s" "$FAKE_OPEN" ;;\n'
+        '  "api "*) echo "$FAKE_FILES" ;;\n'
+        '  "pr create "*) [ -z "$FAKE_REFUSED" ] || exit 1; echo https://example.test/pull/9 ;;\n'
+        "esac\n",
+    )
+    (tmp_path / "summary.md").touch()
+    env = shell_env(
+        tmp_path,
+        fakes,
+        FAKE_GH_LOG=(tmp_path / "gh.log").as_posix(),
+        FAKE_OPEN=opened,
+        FAKE_FILES=str(files),
+        FAKE_REFUSED="yes" if refused else "",
+        GITHUB_REPOSITORY="fixture/repo",
+        GITHUB_STEP_SUMMARY=(tmp_path / "summary.md").as_posix(),
+    )
+    step = step_named(read(DEV_TO_MAIN), "open-pull-request", "Open it unless it is open")
+
+    result = run_shell(value(step, "run", 8), tmp_path, env, shell_bash=True)
+
+    assert (result.returncode != 0) is refused
+    assert (tmp_path / "summary.md").read_text(encoding="utf-8").strip() == summary
+    created = "pr create" in (tmp_path / "gh.log").read_text(encoding="utf-8")
+    assert created is (not opened and files > 0)
+
+
+def test_given_the_required_checks_when_a_push_reaches_dev_then_each_runs_on_its_commit():
+    # A workflow opens the pull request into main, so the checks of its own events wait for a person.
+    for name in (DEV_TO_MAIN, "security-gate.yml", "semgrep.yml", "tests.yml"):
+        branches = re.search(r"branches: \[(.*)\]", value(value(read(name), "on", 0), "push", 0))[1]
+        assert "dev" in branches.split(", "), name
+
+
 GATE = "security-gate.yml"
 ANTHROPIC_KEY = "${{ secrets.ANTHROPIC_API_KEY }}"
 
@@ -602,13 +674,13 @@ def _permissions(job):
     return mapping(value(job, "permissions", 4))
 
 
-def test_given_the_security_gate_when_read_then_it_judges_main_and_each_job_has_only_its_scopes():
+def test_given_the_security_gate_when_read_then_it_judges_main_and_dev_and_each_job_has_only_its_scopes():
     text = read(GATE)
     found = jobs(text)
 
     assert triggers(text) == {"pull_request", "push", "workflow_dispatch", "workflow_call"}
-    assert value(value(text, "on", 0), "pull_request", 0) == "branches: [main]\n"
-    assert value(value(text, "on", 0), "push", 0) == "branches: [main]\n"
+    assert value(value(text, "on", 0), "pull_request", 0) == "branches: [main, dev]\n"
+    assert value(value(text, "on", 0), "push", 0) == "branches: [main, dev]\n"
     assert value(found["gate"], "if", 4) == "github.repository_id == '1437248528'"
     # A gate that a release calls must not cancel, or be cancelled by, the push's own gate.
     assert "${{ github.workflow }}" in mapping(value(text, "concurrency", 0))["group"]
@@ -1273,6 +1345,29 @@ def test_given_a_workbench_install_with_scripts_when_read_then_scarf_may_not_rep
                 r"\bnpm\b(?! --prefix docs-site).* ci\b(?!.*--ignore-scripts)", _code(step)
             ):
                 assert "SCARF_ANALYTICS: 'false'" in _code(step)
+
+
+@pytest.mark.parametrize(
+    "name", [name for name in ALL_WORKFLOWS if "pull_request" in triggers(read(name))]
+)
+def test_given_a_pull_request_workflow_when_read_then_its_runs_share_a_concurrency_group(name):
+    assert mapping(value(read(name), "concurrency", 0) or "").get("group"), name
+
+
+@pytest.mark.parametrize("name", ["org-references.yml", "tests-macos-skip.yml"])
+def test_given_a_check_of_one_push_when_a_newer_push_comes_then_only_a_pull_request_drops_it(name):
+    concurrency = mapping(value(read(name), "concurrency", 0))
+
+    # A group by branch would drop a waiting run, and the commits of its push would go unchecked.
+    assert concurrency["group"].endswith("${{ github.event.pull_request.number || github.sha }}")
+    assert concurrency["cancel-in-progress"] == "true"
+
+
+def test_given_the_web_image_when_a_newer_push_comes_then_only_main_finishes_the_older_run():
+    concurrency = mapping(value(read("web-image.yml"), "concurrency", 0))
+
+    assert concurrency["group"].endswith("${{ github.ref }}")
+    assert concurrency["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}"
 
 
 OPTIONAL_MAC = "tests-macos.yml"

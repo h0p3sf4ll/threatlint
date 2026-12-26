@@ -110,6 +110,7 @@ const ROUTES = {
     POST /api/shared-library/organizations/leave
     POST /api/shared-library/organizations/not-now
     GET /api/shared-library/members
+    GET /api/shared-library/github-access
     GET /api/organization/changes
     GET /api/organization/decisions
     GET /api/organization/decisions/:report
@@ -228,6 +229,9 @@ const ROUTES = {
     POST /api/shared-library/members/revoke
     POST /api/shared-library/members/role
     POST /api/shared-library/members/remove
+    POST /api/shared-library/github-access/connect
+    POST /api/shared-library/github-access/role
+    POST /api/shared-library/github-access/disconnect
   `,
 };
 /** Registered only on a computer with a shared library, for the open organization. */

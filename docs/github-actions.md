@@ -104,13 +104,14 @@ elevated comment-publishing step. See [Scanner coverage and remediation](securit
 ### The security gate of the Threatlint repository
 
 [Security gate](../.github/workflows/security-gate.yml) runs only in `Threatlint/threatlint`:
-for pull requests into `main`, for every push to `main`, and before a
+for pull requests into `main` and `dev`, for every push to them, and before a
 [desktop release](../.github/workflows/desktop-release.yml), which builds and publishes nothing
 until the gate has passed for its commit. A copy of the repository skips it. The per-agent
 reviews keep [their own gate settings](#warn-vs-fail).
 
-A failed check stops a merge only when a branch rule for `main` requires it. Require
-**Security gate** and **Semgrep source scan** there. Before that, open an ordinary pull request and
+A failed check stops a merge only when a branch rule requires it. The rules of `main` and `dev` require
+**Security gate** and **Semgrep source scan** ([Two branches and their
+rules](development.md#two-branches-and-their-rules)). Before that, open an ordinary pull request and
 check that its gate gets past CodeQL: without an analysis, no pull request passes.
 
 **What blocks.** An open code scanning or Dependabot alert that is critical, high or medium, and an
@@ -144,7 +145,9 @@ cannot be dismissed: update the package. To see these advisories, run `npm audit
 `docs-site`, and look up actions and Python packages in the
 [advisory database](https://github.com/advisories).
 
-On a pull request, the gate judges the packages that `main` would have after the merge. A pull request
+On a pull request, the gate judges the packages that the branch would have after the merge. Dependabot's
+alerts are about `main`, so on `dev` and on a pull request into it, an alert that the change fixes does
+not block while `main` still has the old version. A pull request
 passes when it fixes every vulnerable package, and is blocked while one is left, also one that it did
 not add. So fix all of them in one pull request. A lockfile can hold several versions of one package:
 update all of them.
@@ -419,7 +422,8 @@ The included workflows use these safeguards:
   is not left in `.git/config` where the model's Bash tool could read it.
 - Full SHA pins for `actions/checkout` and `anthropics/claude-code-action`
   (not every action in these per-agent workflows is SHA-pinned).
-- Job timeouts and per-PR concurrency cancellation.
+- Job timeouts and per-PR concurrency cancellation. In this repository, every workflow that runs for pull
+  requests has a `concurrency` group, so outdated runs do not hold the few machines GitHub gives at once.
 - Agent instructions prohibit source modification; the allowed Bash tool is not
   itself a read-only execution sandbox.
 - Fork PR skipping to prevent secret exposure.

@@ -29,13 +29,16 @@
  * last_admin and 409 account_not_confirmed (it is not certain whose account the username is now).
  *
  * All but find answer { organization: { id, name }, role, members, invitations?, notice? }, read
- * after the change: invitations only for an administrator; notice, to be shown as it is, when a
- * change by { login } changed something else or is not to be seen, and when others lost their place
- * because the administrator who had added or invited them was demoted or removed.
+ * after the change (a member's fields: organization-members.cjs): invitations only for an
+ * administrator; notice, to be shown as it is, when a change by { login } changed something else or
+ * is not to be seen, and when others lost their place because the administrator who had added or
+ * invited them was demoted or removed.
  *
  * A refused call answers { error, code }, whose text can be shown as it is. Refusals of every call:
  * those of the organization steps, 409 organization_changed (another one is open here), 403
- * not_member, 403 forbidden (not an administrator), 400 invalid_login, 400 invalid_role, and 503
+ * not_member, 409 paused (GitHub does not confirm the caller's membership now), 403 forbidden (not an
+ * administrator), 403 not_lasting (an administrator through GitHub, who may not make anyone else than
+ * such a member an administrator), 400 invalid_login, 400 invalid_role, and 503
  * list_not_read: the change was made, and only the list could not be read. After a refusal the page
  * reads the status and the list again. After a change of one's own role it reads the status again.
  */

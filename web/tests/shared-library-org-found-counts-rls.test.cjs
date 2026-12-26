@@ -71,7 +71,7 @@ async function publish(db, who, org, id, more = {}) {
 
 /** Acme with its administrator Alice and the analyst Bob, in a project with these migrations. */
 async function project(t, migrations = MIGRATIONS) {
-  const db = await supabaseDatabase(t, { migrations });
+  const db = await supabaseDatabase(t, { migrations, later: migrations !== BEFORE });
   for (const person of [ALICE, BOB]) {
     await addGithubPerson(db, person);
     await desk(db, person, 'sync_me');
@@ -157,7 +157,7 @@ describe('Feature: found counts in a real project', { skip: SKIP }, () => {
   });
 
   it('Scenario: Given a project without 0006, when 0007 is applied, then it refuses and changes nothing', async t => {
-    const db = await supabaseDatabase(t, { migrations: BEFORE.slice(0, 5) });
+    const db = await supabaseDatabase(t, { migrations: BEFORE.slice(0, 5), later: false });
     await assert.rejects(
       db.migrate('0007'),
       /Apply 0006_threatlint_organization_decisions.sql first/,

@@ -2,7 +2,7 @@ name: Deploy marketing site to Spaceship
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - "marketing/**"
       - "docs/**"

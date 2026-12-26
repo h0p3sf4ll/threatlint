@@ -4,7 +4,7 @@ name: Tests
 on:
   pull_request:
   push:
-    branches: [main, 'feature/**', 'codex/security-platform-foundation']
+    branches: [main, dev, 'feature/**', 'codex/security-platform-foundation']
 permissions:
   contents: read
 # A newer push to the same branch or pull request replaces the run in progress; main always runs to completion.
@@ -91,6 +91,7 @@ jobs:
               tests/shared-library-org-data-rls.test.cjs
               tests/shared-library-org-decisions-rls.test.cjs
               tests/shared-library-org-found-counts-rls.test.cjs
+              tests/shared-library-org-github-rls.test.cjs
     services:
       postgres:
         image: postgres:17.6

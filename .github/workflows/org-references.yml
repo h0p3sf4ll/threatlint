@@ -3,9 +3,14 @@ name: Organization reference check
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 permissions:
   contents: read
+# A newer push to a pull request replaces its run. Each push to a branch keeps its own,
+# because it checks only its new commits.
+concurrency:
+  group: org-references-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest

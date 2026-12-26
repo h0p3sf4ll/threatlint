@@ -52,6 +52,7 @@
     <script src="/management-access.js" defer></script>
     <script src="/management-members.js" defer></script>
     <script src="/management-organization.js" defer></script>
+    <script src="/management-github-access.js" defer></script>
     <script src="/management-connections.js" defer></script>
     <script src="/management-integrations.js" defer></script>
     <script src="/management-tickets.js" defer></script>
@@ -282,6 +283,12 @@
             Choose another organization</button
           ><button class="button secondary" id="organization-lost-not-now" type="button">
             Not now
+          </button>
+        </div>
+        <div class="aws-banner" id="organization-paused" role="status" hidden>
+          <span id="organization-paused-text"></span>
+          <button class="button secondary" id="organization-paused-again" type="button">
+            Try again
           </button>
         </div>
         <div class="aws-banner" id="organization-held" role="status" hidden>
@@ -4007,6 +4014,13 @@
                 <p class="form-error" id="management-access-error" role="alert"></p>
                 <!-- What the computer of a person who was just removed or made a viewer had received. -->
                 <div id="organization-access-received" role="status" hidden></div>
+                <!-- The GitHub organization whose members get in (management-github-access.js). -->
+                <section
+                  id="management-github-access"
+                  class="management-github-access"
+                  aria-labelledby="management-github-title"
+                  hidden
+                ></section>
               </section>
 
               <form
@@ -5747,6 +5761,14 @@
           </button>
         </p>
       </form>
+      <div id="organization-github" hidden>
+        <p class="organization-text" id="organization-github-text"></p>
+        <p>
+          <button class="text-button" id="organization-github-again" type="button">
+            Try again
+          </button>
+        </p>
+      </div>
       <p class="field-note" id="organization-message" role="status" aria-live="polite"></p>
       <p class="form-error" id="organization-error" role="alert"></p>
       <div class="dialog-footer" id="organization-footer">
