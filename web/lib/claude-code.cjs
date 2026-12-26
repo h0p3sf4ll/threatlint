@@ -61,11 +61,15 @@ const STRIPPED_ENV = [
 ];
 /** The variable the CLI reads a `claude setup-token` token from. */
 const TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
-// Models offered in Settings; Claude Code also accepts any model ID it supports.
+// Models offered in Settings, current ones first; Claude Code also accepts any model ID it supports.
+// The list is fixed, so a new Claude model is offered only once it is added here.
 const MODELS = [
+  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6' },
+  { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2' },
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
   { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
   { id: 'claude-fable-5-1', name: 'Claude Fable 5.1' },
 ];
 
