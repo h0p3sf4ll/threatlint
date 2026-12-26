@@ -93,6 +93,7 @@ jobs:
               tests/shared-library-org-data-rls.test.cjs
               tests/shared-library-org-decisions-rls.test.cjs
               tests/shared-library-org-found-counts-rls.test.cjs
+              tests/shared-library-org-github-rls.test.cjs
     services:
       postgres:
         image: postgres:17.6

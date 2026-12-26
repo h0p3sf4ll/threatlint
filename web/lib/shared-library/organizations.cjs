@@ -8,15 +8,17 @@
  * (block() is null, a step answers 409) with the email code and on a 0001 project.
  *
  *   block()     the status's `organization`, from memory, or null:
- *               { state, screen, active: { id, slug, name, role } | null, startRefused (why nothing may
- *               be started in the open one, as the page says it, or null), list: [entry], canCreate,
- *                 notNow, lost: { id, name|null } | null, syncedAt: ms | null }
+ *               { state, screen, active: { id, slug, name, role, lasting, paused } | null, startRefused
+ *                 (why nothing may be started in the open one, as the page says it, or null),
+ *                 list: [entry], canCreate, notNow, lost: { id, name|null } | null, githubAccess,
+ *                 githubRefused, paused: [{ id, name }], syncedAt: ms | null }
  *               state is 'checking' (the project has not answered yet and nothing is cached), 'ready',
  *               or 'offline' (the last sync or check did not get an answer; the rest is what was known
  *               before). screen is what the page opens by itself, only once the project has answered
  *               in this launch. An entry's addedBy is null until then. A role is the one that counts
- *               now: 'viewer' after deliveryRefused() while the new one cannot be saved
- *   active()    the open organization { id, slug, name, role }, or null
+ *               now: 'viewer' after deliveryRefused() while the new one cannot be saved. githubAccess,
+ *               githubRefused and paused are about access through a GitHub organization (below)
+ *   active()    the open organization { id, slug, name, role, lasting, paused }, or null
  *   memberships()  the accepted entries, each with the role that counts now
  *   record()    the person's record (organization-state.cjs PersonRecord), a frozen copy, or null
  *
@@ -30,6 +32,18 @@
  * work which runs for scope must stop, because the same person may not write there any more. A sign-out,
  * another person or another organization says nothing about that work, so it runs on. All only read
  * what this computer knows: the project decides again at each publish.
+ *
+ * Access through a GitHub organization (github-access.cjs). An entry's lasting is false for a membership
+ * that exists only through it, whose administrators may not do everything. It is paused while GitHub
+ * does not confirm it: the project refuses the person as a stranger until then, but nothing is lost. A
+ * paused organization stays open: nothing new starts there and nothing is published to it, work that
+ * runs goes on, and its reports wait. lostAccess() answers 'unknown' for it, without a sync while
+ * the last answer is under 5 minutes old, unless that sync did not look at GitHub and one may look
+ * now (access.isDue()), and pausedRefusal(org) is the refusal to show then, or null.
+ * The block's paused names all of them, also one with no entry here. githubAccess is how the last look
+ * at GitHub went in this launch: 'ok', 'unavailable' (an organization may be missing here because of
+ * it), 'absent' (the project has no access through GitHub), or null before the first one. githubRefused
+ * lists why the project let the person in nowhere new although GitHub said yes: 'full', 'limit', 'invited'.
  *
  * Steps. Each checks the sign-in, waits for its turn in the session's queue, calls the project, saves
  * the record, then syncs once so the status shows what the project has now. When that last sync fails
@@ -50,6 +64,12 @@
  * - A refusal that says the list here is old (not_member, not_accepted, ...) syncs before it is
  *   answered, so the status read after it is right. Only a sync decides that access was lost:
  *   lostAccess(org, pin) does that for a refusal met anywhere else, and says what came out of it.
+ * - The syncs of a step do not look at GitHub first, which could take seconds; refresh() and lostAccess()
+ *   do, and the person's own click looks for new organizations too. A step that is refused because the
+ *   membership is paused, while nobody looked, has lostAccess() look, and is tried once more when that
+ *   confirms the membership. By then the step has changed nothing: the project refused its first call,
+ *   and a wish to leave was taken back. A step that opens an organization is not tried again when the
+ *   open one changed meanwhile, as by another window's later step: 409 organization_changed.
  * - A sync writes an event at the project that stays for good, so the page does not cause many:
  *   refresh() syncs when the last answer is over 5 minutes old, refresh({ now: true }), for the
  *   person's own click, also when it is not, at most every 15 seconds, and refresh({ check: true }) only
@@ -97,6 +117,8 @@ const OLD_LIST = new Set([
   'not_found',
   'conflict',
 ]);
+/** The steps that open the organization they are about. */
+const OPENING = new Set(['open', 'accept']);
 /** Refusals of a leave or a delete that say that no earlier try has ended the organization either. */
 const STILL_THERE = new Set(['last_admin', 'forbidden']);
 
@@ -107,8 +129,15 @@ function refusal(message, status, code) {
   return Object.assign(new HttpError(message, status), { code });
 }
 
+/** The refusal of a call that the project refused as a stranger's, once lostAccess() answered 'kept'. */
+const confirmedAgain = () =>
+  refusal('Your access was confirmed again just now. Try again.', 503, 'library_unavailable');
+
 const suspendedText = name =>
   `${name} is suspended by the library owner. You can read its reports, but you cannot start anything new there until that ends.`;
+
+const pausedText = name =>
+  `GitHub could not confirm that you are still a member of ${name}. Until it does, you cannot start anything new there, and your reports for it wait on this computer. Try again shortly.`;
 
 const signedOut = () => new SupabaseError('unavailable', 'signed_out', 'Not signed in');
 const isSignedOut = error => error instanceof SupabaseError && error.code === 'signed_out';
@@ -123,6 +152,10 @@ const raisedCode = error =>
 /** Whether the project may have done what was asked although no answer says so. */
 const unclear = error =>
   error instanceof SupabaseError && error.kind === 'unavailable' && !isSignedOut(error);
+
+/** The project's refusal of what only an administrator who was added directly may do. */
+const isNotLasting = error =>
+  /^you are an administrator through GitHub\b/.test(String(error.message || ''));
 
 /** Why something failed, for a log line: its kind and code, never a token, a name or a body. */
 const reasonOf = error => [error?.kind, error?.code].filter(Boolean).join(' ') || 'error';
@@ -166,6 +199,12 @@ function organizationFailure(error, { step = '', name = null, login = null } = {
     case 'not_accepted':
       return refusal(`Accept the invitation to ${org} first.`, 409, 'not_accepted');
     case 'forbidden':
+      if (isNotLasting(error))
+        return refusal(
+          `You are an administrator of ${org} through GitHub. Only an administrator who was added to ${org} directly can do this.`,
+          403,
+          'not_lasting',
+        );
       return step === 'accept'
         ? refusal(
             `This invitation is no longer valid: the person who added you is no longer an administrator of ${org}. Ask ${org} to add you again.`,
@@ -208,11 +247,13 @@ function organizationFailure(error, { step = '', name = null, login = null } = {
 
 /**
  * The organizations of session (createSharedSession), asked for through client. timers is
- * { setTimeout, clearTimeout }, timings some of TIMINGS; tests pass both.
+ * { setTimeout, clearTimeout }, timings some of TIMINGS; tests pass both. access says how the look at
+ * GitHub went (github-access.cjs createGithubAccessCheck).
  */
 function createOrganizations({
   session,
   client,
+  access = null,
   now = Date.now,
   timers = { setTimeout, clearTimeout },
   log = message => console.error(message),
@@ -264,6 +305,8 @@ function createOrganizations({
       losing: new Map(),
       /** The organizations that refused the person's role, while the new role cannot be saved here. */
       roleRefused: new Set(),
+      /** The paused memberships that the last answer named, or null before one. */
+      paused: null,
     };
     return view;
   }
@@ -303,13 +346,24 @@ function createOrganizations({
     const who = person();
     const org = who && session.organizationRecord(who)?.active;
     const entry = org ? memberships(who).find(({ id }) => id === org) : null;
-    return entry ? { id: entry.id, slug: entry.slug, name: entry.name, role: entry.role } : null;
+    if (!entry) return null;
+    const { id, slug, name, role, lasting, paused } = entry;
+    return { id, slug, name, role, lasting, paused };
+  }
+
+  const isPaused = (org, who = person()) =>
+    Boolean(who) && acceptedIn(session.organizationRecord(who), org)?.paused === true;
+
+  function pausedRefusal(org) {
+    return isPaused(org)
+      ? refusal(pausedText(acceptedIn(record(), org).name), 409, 'paused')
+      : null;
   }
 
   function mayDeliver(org, who = person()) {
     if (closed || !who) return false;
     const entry = memberships(who).find(({ id }) => id === org);
-    return Boolean(entry) && WRITERS.has(entry.role) && !entry.suspended;
+    return Boolean(entry) && WRITERS.has(entry.role) && !entry.suspended && !entry.paused;
   }
 
   /** Whose items this computer shows now: the person in the open organization, or null for own work. */
@@ -321,12 +375,14 @@ function createOrganizations({
   function endsWork(work) {
     const who = person();
     if (closed || !who || work.project !== project || work.githubId !== who.githubId) return false;
+    if (isPaused(work.org, who)) return false;
     return Boolean(session.organizationRecord(who)) && !mayDeliver(work.org, who);
   }
 
   /** Why the person may start nothing in the open organization, or null: they may, or none is open. */
   function startRefusal(open) {
     if (!open || mayDeliver(open.id)) return null;
+    if (open.paused) return pausedRefusal(open.id);
     return WRITERS.has(open.role)
       ? refusal(suspendedText(open.name), 409, 'suspended')
       : refusal(viewerText(open.name), 403, 'viewer');
@@ -361,10 +417,18 @@ function createOrganizations({
     let current = known.answered || kept?.syncedAt ? 'ready' : 'checking';
     if (known.offline) current = 'offline';
     const roles = new Map(memberships(who).map(({ id, role }) => [id, role]));
+    const paused =
+      known.paused ||
+      (kept?.entries || []).filter(entry => entry.paused).map(({ id, name }) => ({ id, name }));
     return {
       state: current,
       screen: known.answered
-        ? state.screenOf({ state: current, record: kept, canCreate: known.canCreate })
+        ? state.screenOf({
+            state: current,
+            record: kept,
+            canCreate: known.canCreate,
+            paused: paused.length,
+          })
         : null,
       active: active(),
       startRefused: startRefusal(active())?.message ?? null,
@@ -376,6 +440,9 @@ function createOrganizations({
       canCreate: known.canCreate,
       notNow: kept?.notNow === true,
       lost: kept?.lost || null,
+      githubAccess: access?.state(who) ?? null,
+      githubRefused: access?.refused(who) ?? [],
+      paused,
       syncedAt: kept?.syncedAt || null,
     };
   }
@@ -456,6 +523,7 @@ function createOrganizations({
     known.answered = true;
     known.roleRefused.clear();
     known.canCreate = answer.canCreate === true;
+    known.paused = state.pausedFrom(answer.paused);
     known.addedBy = new Map(state.entriesFrom(listed).map(entry => [entry.id, entry.addedBy]));
     known.retrySoon = answer.retrySoon === true;
     if (known.retrySoon) retryLater(who, known);
@@ -503,13 +571,15 @@ function createOrganizations({
    */
   function run(who, { step, org = null, title = null }, work) {
     let called = title;
-    const queued = session.exclusive(who, async turn => {
+    const openNow = () => session.organizationRecord(who)?.active ?? null;
+    let openBefore = null;
+    const attempt = async turn => {
       const entry = session.organizationRecord(who)?.entries.find(item => item.id === org);
       called = entry?.name || title;
       let fresh = false;
       const sync = async () => {
         fresh = false;
-        const answer = await turn.sync();
+        const answer = await turn.sync({ githubAccess: 'none' });
         fresh = true;
         return answer;
       };
@@ -526,11 +596,29 @@ function createOrganizations({
       } catch (error) {
         if (OLD_LIST.has(raisedCode(error))) await quietly();
         if (!session.isCurrent(who)) throw signedOut();
-        throw error;
+        openBefore = openNow();
+        throw (raisedCode(error) === 'not_member' && pausedRefusal(org)) || error;
       }
       await quietly();
       // Replaced or signed out during a sync: the status is not this person's any more.
       if (!session.isCurrent(who)) throw signedOut();
+    };
+    const queued = session.exclusive(who, attempt).catch(async error => {
+      if (error?.code !== 'paused' || !access?.isDue(who)) throw error;
+      // Outside the queue: it waits for its own turn there.
+      const said = await lostAccess(org, who);
+      if (said === 'kept')
+        return session.exclusive(who, turn => {
+          if (OPENING.has(step) && ![openBefore, org].includes(openNow()))
+            throw refusal(
+              `The open organization has changed meanwhile, so ${called} was not opened. Load the page again.`,
+              409,
+              'organization_changed',
+            );
+          return attempt(turn);
+        });
+      if (!session.isCurrent(who)) throw signedOut();
+      throw said === 'lost' ? new SupabaseError('forbidden', 'not_member', 'Not confirmed') : error;
     });
     return track(
       queued.catch(error => {
@@ -641,7 +729,9 @@ function createOrganizations({
     });
   }
 
-  const goneFrom = org => answer => !answer.organizations.some(row => row?.id === org);
+  /** A paused membership is not in the list, and has not ended. */
+  const goneFrom = org => answer =>
+    ![...answer.organizations, ...state.pausedFrom(answer.paused)].some(row => row?.id === org);
 
   /** not_member means that the invitation has ended already, which is what the person wants. */
   async function decline(org) {
@@ -696,7 +786,8 @@ function createOrganizations({
   /**
    * The person ends org for themselves with this function of the project: no loss is shown and nothing
    * else is opened. When an earlier try had an outcome nobody learned, not_member means that it
-   * worked. confirm() may refuse in the step's own turn, before anything is saved or asked.
+   * worked, unless a sync says that the membership is only paused. confirm() may refuse in the step's
+   * own turn, before anything is saved or asked.
    */
   function end(who, org, { step, method, confirm = () => {} }) {
     return run(who, { step, org }, async turn => {
@@ -710,6 +801,11 @@ function createOrganizations({
         if (unclear(error) || !session.isCurrent(who)) throw error;
         if (!tried || STILL_THERE.has(error.code)) stays(who, org);
         if (!tried || error.code !== 'not_member') throw error;
+        await turn.sync().catch(reason => sayFailed('a sync before an end', reason));
+        if (isPaused(org, who)) {
+          stays(who, org);
+          throw error;
+        }
       }
       update(who, record => state.endedHere(record, org, { now: now() }));
     });
@@ -766,12 +862,19 @@ function createOrganizations({
     const known = viewOf(who);
     const forced =
       atOnce === true && (known.forcedAt === null || isOld(known.forcedAt, settings.forceMs));
-    if (forced) known.forcedAt = now();
+    if (forced) {
+      known.forcedAt = now();
+      // One that runs already looks at GitHub less far than the person's own click.
+      await known.refreshing;
+      if (!session.isCurrent(who)) return;
+    }
     if (!forced && !known.refreshing && !isStale(who)) return;
     known.refreshing ||= track(
       session
         // Asked again in its turn: a sync queued before it may just have answered.
-        .exclusive(who, turn => (forced || isStale(who) ? turn.sync() : null))
+        .exclusive(who, turn =>
+          forced || isStale(who) ? turn.sync({ githubAccess: forced ? 'all' : 'mine' }) : null,
+        )
         .catch(error => sayFailed('a refresh', error))
         .finally(() => {
           known.refreshing = null;
@@ -783,8 +886,8 @@ function createOrganizations({
   /**
    * Confirms the membership of the open organization by a read that writes no event, at most once
    * every checkMs. A refusal goes to lostAccess(); no answer makes the state 'offline'. The first
-   * answer after that syncs, and so does one with another role or suspension than is known here.
-   * Never fails.
+   * answer after that syncs, and so does one with another role or suspension than is known here, or for
+   * an organization that is paused here. Never fails.
    */
   async function confirmAccess() {
     const who = person();
@@ -826,10 +929,10 @@ function createOrganizations({
       return;
     }
     if (!session.isCurrent(who) || isUnkept(known)) return;
-    const { role, suspended } = acceptedIn(session.organizationRecord(who), org) || {};
+    const { role, suspended, paused } = acceptedIn(session.organizationRecord(who), org) || {};
     const isNews =
       state.ROLES.includes(answer?.role) &&
-      (answer.role !== role || (answer.suspended === true) !== suspended);
+      (answer.role !== role || (answer.suspended === true) !== suspended || paused);
     if (known.offline || isNews) await session.syncMe();
   }
 
@@ -837,8 +940,8 @@ function createOrganizations({
    * A call refused who as no member of org: one sync decides, for however many calls were refused
    * together. Answers 'lost' (the project no longer lists it: the record says so, with the notice if
    * it was open and the person did not leave it themselves), 'kept' (it still does), or 'unknown' (the
-   * project could not be asked, its answer could not be kept, or who is not signed in any more). Never
-   * fails, and never awaited inside session.exclusive().
+   * membership is paused, the project could not be asked, its answer could not be kept, or who is not
+   * signed in any more). Never fails, and never awaited inside session.exclusive().
    */
   function lostAccess(org, who = person()) {
     if (closed || !who || !session.isCurrent(who)) return Promise.resolve('unknown');
@@ -854,8 +957,10 @@ function createOrganizations({
         .exclusive(who, async turn => {
           if (isGone()) return 'lost';
           if (isUnkept(known)) return 'unknown';
-          await turn.sync();
-          if (!session.isCurrent(who) || known.offline) return 'unknown';
+          const { syncedAt } = session.organizationRecord(who) || {};
+          if (isPaused(org, who) && !isOld(syncedAt) && !access?.isDue(who)) return 'unknown';
+          await turn.sync({ githubAccess: 'mine' });
+          if (!session.isCurrent(who) || known.offline || isPaused(org, who)) return 'unknown';
           return isGone() ? 'lost' : 'kept';
         })
         .catch(error => {
@@ -905,6 +1010,7 @@ function createOrganizations({
     endsWork,
     scope,
     workContext,
+    pausedRefusal,
     deliveryRefused,
     refresh,
     confirmAccess,
@@ -933,6 +1039,7 @@ const isNamed = (named, open) =>
 module.exports = {
   createOrganizations,
   organizationFailure,
+  confirmedAgain,
   isNamed,
   ORGANIZATION_TIMINGS: TIMINGS,
 };

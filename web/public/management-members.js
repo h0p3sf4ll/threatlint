@@ -14,6 +14,10 @@
 // Who was removed from an open organization, or got another role there, is announced as
 // threatlint:member-changed on document, with { organization, member: { githubId, login, role } } (role
 // null for someone removed), for what goes into #organization-access-received.
+//
+// Who is in the open organization only through its GitHub organization (via 'github_organization') is
+// marked, and so is one whom GitHub does not confirm now. Such an administrator may make nobody else an
+// administrator who would stay without GitHub: that choice is off for them.
 (window.ThreatlintManagement ||= {}).createMembersPanel = function createMembersPanel({
   $,
   document,
@@ -48,6 +52,14 @@
     select.append(...(state.access?.roles || ROLES).map(role => option(role, role)));
     select.value = value;
     return select;
+  }
+  /** Turns the choice of administrator in select off, or on again. */
+  function limitRole(select, isLimited) {
+    const choice = [...select.querySelectorAll('option')].find(
+      item => item.value === 'administrator',
+    );
+    if (choice) choice.disabled = isLimited;
+    if (isLimited && select.value === 'administrator') select.value = 'viewer';
   }
 
   /** Gives a control the name by which the same one is found after the list was drawn again. */
@@ -97,7 +109,8 @@
     item.append(info);
     if (change) {
       const select = named(roleSelect(`Role for ${who}`, role), `${key} role`);
-      const { label, ask, run } = change;
+      const { label, ask, run, isLimited = false } = change;
+      if (isLimited) limitRole(select, true);
       item.append(
         select,
         stepButton(key, {
@@ -206,16 +219,22 @@
     invitations.note.textContent = items.length ? '' : 'No pending invitations.';
   }
 
-  /** members are rows; add is the form's, for who may change them; notice is said above the list. */
-  function draw({ members, notice = '', add = null }) {
+  /**
+   * members are rows; add is the form's, for who may change them; notice is said above the list.
+   * isLimited: the person may add nobody as an administrator.
+   */
+  function draw({ members, notice = '', add = null, isLimited = false }) {
     const had = document.activeElement?.dataset?.memberControl;
     const title = named(node('h3', '', `Organization members (${members.length})`), 'title');
     title.tabIndex = -1;
     const parts = [title];
     if (notice) parts.push(node('p', 'management-role-notice', notice));
     parts.push(...members.map(member => row('management-member', member)));
-    if (add) parts.push((form ||= addForm(add)), invitationList());
-    else invitations = null;
+    if (add) {
+      form ||= addForm(add);
+      limitRole(form.querySelector('select'), isLimited);
+      parts.push(form, invitationList());
+    } else invitations = null;
     $('management-members').replaceChildren(...parts);
     if (had) keepFocus(had);
   }
@@ -396,6 +415,7 @@
         entry => entry.id === organization,
       )?.suspended === true;
 
+    const isThroughGithub = member => member.via === 'github_organization';
     const at = login => (login ? `@${login}` : 'someone');
     function dayOf(value) {
       const date = new Date(value);
@@ -404,19 +424,26 @@
         : ` on ${date.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`;
     }
 
-    function memberRow(member, canChange) {
-      const { githubId, login, name, role, accepted, you, invitation, addedBy } = member;
-      const handle = login
-        ? `@${login}`
-        : githubId
-          ? `GitHub account ${githubId}`
-          : 'Unknown person';
+    const handleOf = ({ login, githubId }) =>
+      login ? `@${login}` : githubId ? `GitHub account ${githubId}` : 'Unknown person';
+    function originOf(member) {
+      if (member.via === 'creator') return 'Created the organization';
+      if (isThroughGithub(member)) return 'Joined through GitHub';
+      return `Added by ${at(member.addedBy?.login)}`;
+    }
+
+    /** isLimited: the person is an administrator only through GitHub. */
+    function memberRow(member, canChange, isLimited) {
+      const { githubId, login, name, role, accepted, you, invitation } = member;
+      const handle = handleOf(member);
       const shown = name || handle;
-      const created = member.via === 'creator';
       const lines = [
         ...(name ? [handle] : []),
-        `${created ? 'Created the organization' : `Added by ${at(addedBy?.login)}`}${dayOf(member.addedAt)}`,
+        `${originOf(member)}${dayOf(member.addedAt)}`,
         ...(accepted ? [] : ['Has not accepted yet.']),
+        ...(member.paused
+          ? ['Paused: GitHub has not confirmed the membership lately. No access until it does.']
+          : []),
       ];
       const about = {
         key: githubId || `@${login}`,
@@ -432,6 +459,7 @@
       const target = githubId ? { githubId } : { login };
       const change = {
         label: 'Save role',
+        isLimited: isLimited && !isThroughGithub(member) && role !== 'administrator',
         ask: chosen =>
           you && role === 'administrator' && chosen !== role
             ? `Change your own role to ${chosen}? Only another administrator can change it back.`
@@ -446,7 +474,7 @@
       };
       const remove = {
         label: 'Remove access',
-        ask: `Remove ${shown} from ${orgName}? They will lose access to this organization.`,
+        ask: `Remove ${shown} from ${orgName}? They will lose access to this organization.${isThroughGithub(member) ? ' They stay out, also as a member of the GitHub organization, until someone invites them.' : ''}`,
         run: async () => {
           // Without a list the server only says that the change was made: that is sure for a number.
           const removed = list => {
@@ -510,7 +538,11 @@
               send(
                 'add',
                 { login, githubId, role },
-                `Added @${login}. They join when they accept in Threatlint.`,
+                // Someone who was in through GitHub has accepted already.
+                members =>
+                  members.some(item => item.githubId === githubId && item.accepted)
+                    ? `Added @${login}. They stay in ${orgName} now, also without GitHub.`
+                    : `Added @${login}. They join when they accept in Threatlint.`,
               ),
           };
         }
@@ -533,15 +565,20 @@
     let version = 0;
     let drawn = 0;
     let reading = null;
+    let throughGithub = [];
     function drawAnswer(answer, current) {
       if (current < drawn) return;
       drawn = current;
+      const { members } = answer;
+      throughGithub = members.filter(isThroughGithub).map(handleOf);
       // The project lists the invitations for an administrator only.
       const canChange = Array.isArray(answer.invitations);
+      const isLimited = canChange && members.some(member => member.you && isThroughGithub(member));
       draw({
-        members: answer.members.map(member => memberRow(member, canChange)),
+        members: members.map(member => memberRow(member, canChange, isLimited)),
         notice: answer.notice,
         add: canChange ? add : null,
+        isLimited,
       });
       if (canChange) drawInvitations(answer.invitations.map(invitationRow));
       note(
@@ -551,6 +588,8 @@
           canChange
             ? "A changed role reaches the person's Threatlint within about 10 minutes."
             : `The administrators of ${orgName} decide who is a member and what each may do.`,
+          isLimited &&
+            `You are an administrator through GitHub. Only an administrator who was added to ${orgName} directly can make someone else a permanent administrator, change the connection to GitHub or delete ${orgName}.`,
         ]
           .filter(Boolean)
           .join(' '),
@@ -573,14 +612,13 @@
           drawn = 0;
           await readStatus();
         }
-        if (!drawn)
-          drawNothing(
-            '',
-            named(
-              button('Try again', () => show()),
-              'title',
-            ),
-          );
+        // Paused: only GitHub can end that, and it is asked before a sync.
+        const again = async () => {
+          if (error.code === 'paused')
+            await readStatus(`${STATUS}/organizations/refresh`, { now: true });
+          await show();
+        };
+        if (!drawn) drawNothing('', named(button('Try again', again), 'title'));
         return error.message;
       }
     }
@@ -599,8 +637,9 @@
       }
     };
     /**
-     * A change. done(members) gets the list after it, or nothing when the change was made and only the
-     * list could not be read again.
+     * A change. message is what is said after it, or a function of the list that gives it. done(members)
+     * gets the list after it, or nothing when the change was made and only the list could not be read
+     * again.
      */
     async function send(name, body, message, done = () => {}) {
       const current = ++version;
@@ -614,7 +653,7 @@
       say('');
       drawAnswer(answer, current);
       // A notice says that something else happened than was asked, or more.
-      if (!answer.notice) toast(message);
+      if (!answer.notice) toast(typeof message === 'function' ? message(answer.members) : message);
       done(answer.members);
     }
 
@@ -626,7 +665,7 @@
       });
       reason.load(await reading, began);
     }
-    return show;
+    return { show, throughGithub: () => throughGithub };
   }
 
   const own = () => {
@@ -638,10 +677,11 @@
     );
   };
   const company = profile?.user?.company;
-  const show = company
-    ? gateway(company)
+  const panel = company
+    ? { show: gateway(company) }
     : profile?.organization
       ? library(profile.organization)
-      : own;
-  return { show };
+      : { show: own };
+  /** throughGithub() names who is in the open organization only through GitHub, by the list drawn last. */
+  return { throughGithub: () => [], ...panel, roleSelect };
 };

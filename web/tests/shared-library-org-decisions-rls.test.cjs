@@ -588,7 +588,7 @@ describe('Feature: the triage decisions of an organization (0006)', { skip: SKIP
     });
 
     it('Scenario: Given a project without 0005 when 0006 is applied then it refuses and changes nothing', async t => {
-      const db = await supabaseDatabase(t, { migrations: MIGRATIONS.slice(0, 4) });
+      const db = await supabaseDatabase(t, { migrations: MIGRATIONS.slice(0, 4), later: false });
       await assert.rejects(db.migrate('0006'), /Apply 0005_threatlint_organization_data.sql first/);
       const [{ t: table }] = await all(
         db,

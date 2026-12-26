@@ -16,6 +16,7 @@ const {
   emptyRecord,
   entryFrom,
   entriesFrom,
+  pausedFrom,
   personRecordAfterSync,
   atNewSignIn,
   opened,
@@ -48,6 +49,8 @@ const row = (id, name, extra = {}) => ({
   accepted: true,
   opened: true,
   suspended: false,
+  lasting: true,
+  paused: false,
   addedBy: { githubId: 583231, login: 'octocat' },
   addedAt: ADDED,
   createdAt: '2026-12-01T09:00:00+00:00',
@@ -112,18 +115,24 @@ describe('an organization entry', () => {
       accepted: true,
       opened: true,
       suspended: false,
+      lasting: true,
+      paused: false,
       createdAt: '2026-12-01T09:00:00+00:00',
       addedAt: ADDED,
       addedBy: { githubId: '583231', login: 'octocat' },
     });
     // A project that does not say it yet means no.
-    for (const [suspended, expected] of [
-      [true, true],
-      [false, false],
-      ['true', false],
-      [undefined, false],
-    ])
-      assert.equal(entryFrom(row(ACME, 'Acme', { suspended })).suspended, expected);
+    for (const field of ['suspended', 'paused'])
+      for (const [value, expected] of [
+        [true, true],
+        [false, false],
+        ['true', false],
+        [undefined, false],
+      ])
+        assert.equal(entryFrom(row(ACME, 'Acme', { [field]: value }))[field], expected, field);
+    for (const lasting of [true, undefined, null, 'false'])
+      assert.equal(entryFrom(row(ACME, 'Acme', { lasting })).lasting, true);
+    assert.equal(entryFrom(row(ACME, 'Acme', { lasting: false })).lasting, false);
   });
 
   it('drops a row without a valid id, name, role or acceptance', () => {
@@ -319,13 +328,18 @@ describe('reading the file field', () => {
     const { entries, ...kept } = fullRecord();
     const earlier = {
       ...kept,
-      entries: entries.map(({ suspended: _none, ...entry }) => entry),
+      entries: entries.map(({ suspended: _none, lasting: _nor, paused: _this, ...entry }) => entry),
       consent: { [ACME]: { share: false, at: NOW } },
     };
     const read = readOrganizations(JSON.parse(JSON.stringify({ [KEY]: earlier })))[KEY];
     assert.deepEqual(read, {
       ...kept,
-      entries: entries.map(entry => ({ ...entry, suspended: false })),
+      entries: entries.map(entry => ({
+        ...entry,
+        suspended: false,
+        lasting: true,
+        paused: false,
+      })),
     });
   });
 
@@ -529,6 +543,57 @@ describe('a sync of a person this computer knows', () => {
   });
 });
 
+describe('a membership that GitHub does not confirm', () => {
+  const automatic = row(ACME, 'Acme', { lasting: false });
+  const paused = { paused: [{ id: ACME, name: 'Acme Labs' }] };
+  const open = () => synced(null, [automatic, row(BETA, 'Beta')], { lastOrgId: ACME });
+
+  it('stays open and is not lost, also after a restart, until the project lists it again', () => {
+    let record = open();
+    for (const at of [NOW + 1, NOW + 2]) {
+      record = synced(record, [row(BETA, 'Beta')], paused, at);
+      assert.deepEqual([record.active, record.lost, record.left], [ACME, null, []]);
+      const { name, role, lasting, ...entry } = record.entries.find(({ id }) => id === ACME);
+      assert.deepEqual(
+        [name, role, lasting, entry.paused],
+        ['Acme Labs', 'analyst', false, true],
+        'the role stays known',
+      );
+      record = readOrganizations(JSON.parse(JSON.stringify({ [KEY]: record })))[KEY];
+    }
+    const back = synced(record, [automatic]);
+    assert.deepEqual([back.active, back.entries[0].paused], [ACME, false]);
+  });
+
+  it('is lost when the project names it nowhere any more', () => {
+    const over = synced(synced(open(), [], paused), []);
+    assert.deepEqual([over.active, over.lost], [null, { id: ACME, name: 'Acme Labs' }]);
+    assert.deepEqual(idsOf(over.left), [BETA, ACME]);
+  });
+
+  it('is no end of a wish to leave it, and ends an earlier loss', () => {
+    const asked = leaving(open(), ACME, { now: NOW });
+    const record = synced(asked, [], paused);
+    assert.deepEqual([record.active, idsOf(record.leaving)], [ACME, [ACME]]);
+    assert.equal(synced(synced(open(), []), [], paused).lost, null);
+  });
+
+  it('counts only when it is named in a valid way, and never opens or makes an entry', () => {
+    for (const value of [
+      null,
+      'x',
+      { id: ACME },
+      [null, ACME, { id: ACME }, { id: 'x', name: 'x' }],
+    ])
+      assert.equal(synced(open(), [], { paused: value }).lost?.id, ACME, JSON.stringify(value));
+    const fresh = synced(null, [], { ...paused, lastOrgId: ACME });
+    assert.deepEqual([fresh.active, fresh.entries], [null, []]);
+    assert.deepEqual(pausedFrom([...paused.paused, { id: ACME, name: 'Again' }]), paused.paused);
+    const invited = synced(open(), [row(ACME, 'Acme', { accepted: false })], paused);
+    assert.deepEqual(idsOf(invited.entries), [ACME], 'one entry for each organization');
+  });
+});
+
 describe('opening, leaving and "Not now"', () => {
   const invitation = row(BETA, 'Beta', { accepted: false, opened: false });
 
@@ -688,6 +753,7 @@ describe('the screen the page opens by itself', () => {
     assert.equal(screen(synced(null, [member, invitation])), 'invitation');
     assert.equal(screen(synced(null, [member])), 'choose');
     assert.equal(screen(synced(null, [])), 'create');
+    assert.equal(screen(synced(null, []), { paused: 1 }), 'choose', 'they are in one, paused');
     assert.equal(screen(synced(null, []), { canCreate: false }), null);
     assert.equal(screen(synced(null, []), { canCreate: 'yes' }), null);
   });

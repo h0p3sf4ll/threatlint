@@ -28,6 +28,9 @@
  *   list the organization as accepted ends it as their own choice. A sync that still lists it settles
  *   the wish only when it is older than LEAVING_MS: until then the project may still carry it out.
  * - The entries grant nothing: the project authorizes every call.
+ * - An accepted membership through a GitHub organization (entry.lasting false) is paused while GitHub
+ *   does not confirm it: the answer names it in `paused` instead of listing it. It is not lost: it
+ *   stays open, and its entry stays with paused true, until the project lists it again.
  *
  * Nothing given to these functions is trusted, neither the file nor the project's answer: a value
  * that is not valid is dropped alone, names lose their control and bidirectional characters, every
@@ -101,7 +104,8 @@ function addedByOf(value) {
 /**
  * The organization entry of a row of the project's answer, as the Workbench passes it on, or null
  * for a row without a valid id, name, role or acceptance. Any other field that is not valid is null
- * (opened and suspended: false), because dropping the row would tell the person that they lost the organization.
+ * (opened, suspended and paused: false, lasting: true, as in a project that does not know the last
+ * two), because dropping the row would tell the person that they lost the organization.
  */
 function entryFrom(row) {
   const value = objectOf(row);
@@ -117,6 +121,8 @@ function entryFrom(row) {
     accepted: value.accepted,
     opened: value.opened === true,
     suspended: value.suspended === true,
+    lasting: value.lasting !== false,
+    paused: value.paused === true,
     createdAt: isTime(value.createdAt) ? value.createdAt : null,
     addedAt: isTime(value.addedAt) ? value.addedAt : null,
     addedBy: addedByOf(value.addedBy),
@@ -142,6 +148,17 @@ function entriesById(rows) {
     if (entry && !found.has(entry.id)) found.set(entry.id, entry);
   }
   return found;
+}
+
+/** The paused memberships { id, name } of the project's answer: valid, one for each organization. */
+function pausedFrom(rows) {
+  const found = new Map();
+  for (const row of listOf(rows)) {
+    const value = objectOf(row);
+    const name = value && isOrgId(value.id) ? nameOf(value.name) : null;
+    if (name && !found.has(value.id)) found.set(value.id, { id: value.id, name });
+  }
+  return [...found.values()].slice(0, LIMITS.entries);
 }
 
 /** At most LIMITS.entries: the active one first of all, then memberships before invitations. */
@@ -260,12 +277,14 @@ function readOrganizations(value) {
 }
 
 /**
- * The person's record after the sync answer { organizations: [row], lastOrgId } at now (ms).
+ * The person's record after the sync answer { organizations: [row], lastOrgId, paused: [{ id, name }] }
+ * at now (ms).
  *
  * - No record yet: a new one, with lastOrgId open when it names an accepted organization. Nothing
  *   else reads lastOrgId.
- * - The open organization stays open while it is listed and accepted. Otherwise none is open and
- *   lost names it, unless the person asked to leave it (leaving).
+ * - The open organization stays open while it is listed and accepted, or paused. Otherwise none is
+ *   open and lost names it, unless the person asked to leave it (leaving).
+ * - The entry of a paused one stays as it was, marked paused.
  * - An organization that was accepted and no longer is joins left. One that is accepted (again)
  *   leaves it, and is not lost.
  *
@@ -279,24 +298,29 @@ function personRecordAfterSync(record, answer, { now } = {}) {
   // The whole list, not the bounded one: an organization past the limit is not a lost one.
   const listed = entriesById(value.organizations);
   const accepted = id => listed.get(id)?.accepted === true;
-  for (const { id } of before.leaving) if (!accepted(id)) before = endedHere(before, id, { now });
+  const paused = new Map(pausedFrom(value.paused).map(({ id, name }) => [id, name]));
+  const isIn = id => accepted(id) || paused.has(id);
+  for (const { id } of before.leaving) if (!isIn(id)) before = endedHere(before, id, { now });
 
   let { active, lost } = before;
   if (record == null) active = accepted(value.lastOrgId) ? value.lastOrgId : null;
-  const ended = before.entries.filter(entry => entry.accepted && !accepted(entry.id));
+  const ended = before.entries.filter(entry => entry.accepted && !isIn(entry.id));
   const endedIds = ended.map(entry => entry.id);
-  if (active && !accepted(active)) {
+  if (active && !isIn(active)) {
     const known = before.entries.find(entry => entry.id === active) || listed.get(active);
     lost = { id: active, name: known?.name ?? null };
     endedIds.push(active);
     active = null;
-  } else if (lost && accepted(lost.id)) lost = null;
+  } else if (lost && isIn(lost.id)) lost = null;
+  const kept = before.entries
+    .filter(entry => entry.accepted && paused.has(entry.id) && !listed.has(entry.id))
+    .map(entry => ({ ...entry, name: paused.get(entry.id), paused: true }));
 
   return {
     ...before,
     active,
     lost,
-    entries: cached([...listed.values()], active),
+    entries: cached([...listed.values(), ...kept], active),
     left: withLeft(
       before.left.filter(item => !accepted(item.id)),
       endedIds,
@@ -400,16 +424,17 @@ function notNow(record) {
 
 /**
  * What the page opens by itself: 'invitation', 'choose', 'create' or null. state is the status's
- * 'checking', 'ready' or 'offline'; canCreate the sync answer's.
+ * 'checking', 'ready' or 'offline'; canCreate the sync answer's; paused how many memberships it named
+ * as paused, one of which may have no entry here.
  */
-function screenOf({ state, record, canCreate }) {
+function screenOf({ state, record, canCreate, paused = 0 }) {
   const known = recordFrom(record);
   if (state !== 'ready' || !known || known.active || known.lost) return null;
   const invitations = known.entries.filter(entry => !entry.accepted);
   if (invitations.some(entry => !known.seen.includes(invitationKey(entry)))) return 'invitation';
   if (known.notNow) return null;
   if (invitations.length) return 'invitation';
-  if (known.entries.length) return 'choose';
+  if (known.entries.length || paused) return 'choose';
   return canCreate === true ? 'create' : null;
 }
 
@@ -420,6 +445,9 @@ module.exports = {
   emptyRecord,
   entryFrom,
   entriesFrom,
+  pausedFrom,
+  addedByOf,
+  isTime,
   personRecordAfterSync,
   atNewSignIn,
   opened,

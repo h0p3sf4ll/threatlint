@@ -41,7 +41,9 @@ const entry = (name, overrides = {}) => ({
 const ACME = entry('Acme');
 const BETA = entry('Beta', { role: 'administrator' });
 const INVITED = entry('Acme', { accepted: false, opened: false });
-const activeOf = ({ id, slug, name, role }) => ({ id, slug, name, role });
+const activeOf = ({ id, slug, name, role, lasting = true, paused = false }) => ({
+  ...{ id, slug, name, role, lasting, paused },
+});
 
 /** A status on a project with organizations: signed in, none open, nothing to show by itself. */
 function status(organization = {}, overrides = {}) {
@@ -66,6 +68,9 @@ function status(organization = {}, overrides = {}) {
       notNow: false,
       lost: null,
       waiting: [],
+      githubAccess: null,
+      githubRefused: [],
+      paused: [],
       syncedAt: NOW,
       ...organization,
       active: open ? activeOf(open) : null,
@@ -459,24 +464,34 @@ describe('Feature: the header names the open organization and holds its menu', (
     assert.equal(p.reloads(), 1);
   });
 
-  it('Scenario: Given Leave Acme, when it is confirmed, then the question says what stays, it is sent, and the page loads again; when not, then nothing is sent', async () => {
-    const p = await page(OPEN(), { table: { [ROUTE('leave')]: response(status()) } });
-    p.state.confirm = false;
-    await p.click('organization-menu-button');
-    p.item('Leave Acme…').click();
-    await settle(5);
-    assert.equal(
-      p.confirmations[0],
-      'Leave Acme? Everything made for it stays there, and you can no longer see or delete it. Reports that still wait on this computer are not delivered.',
-    );
-    assert.deepEqual(p.sent(ROUTE('leave')), []);
-    p.state.confirm = true;
-    await p.click('organization-menu-button');
-    p.item('Leave Acme…').click();
-    await settle(8);
-    assert.deepEqual(p.sent(ROUTE('leave')), [{ organization: ACME.id }]);
-    assert.equal(p.reloads(), 1);
-  });
+  for (const [how, lasting, more] of [
+    ['by invitation', true, ''],
+    [
+      'through GitHub',
+      false,
+      ' You joined through GitHub, and you do not get in that way again: someone there has to add you.',
+    ],
+  ])
+    it(`Scenario: Given Leave Acme, joined ${how}, when it is confirmed, then the question says what stays, it is sent, and the page loads again; when not, then nothing is sent`, async () => {
+      const p = await page(OPEN({ active: { ...ACME, lasting } }), {
+        table: { [ROUTE('leave')]: response(status()) },
+      });
+      p.state.confirm = false;
+      await p.click('organization-menu-button');
+      p.item('Leave Acme…').click();
+      await settle(5);
+      assert.equal(
+        p.confirmations[0],
+        `Leave Acme? Everything made for it stays there, and you can no longer see or delete it. Reports that still wait on this computer are not delivered.${more}`,
+      );
+      assert.deepEqual(p.sent(ROUTE('leave')), []);
+      p.state.confirm = true;
+      await p.click('organization-menu-button');
+      p.item('Leave Acme…').click();
+      await settle(8);
+      assert.deepEqual(p.sent(ROUTE('leave')), [{ organization: ACME.id }]);
+      assert.equal(p.reloads(), 1);
+    });
 
   it('Scenario: Given the only administrator, when leaving is refused, then the dialog says why, the status is read again, and nothing loads again', async () => {
     const reason = 'You are Acme’s only administrator. Make someone else an administrator first.';
@@ -975,6 +990,7 @@ describe('Feature: reports that wait to be delivered', () => {
 
   it('Scenario: Given each reason, when one report waits, then it is said in words; an unknown one counts as on its way', async () => {
     for (const [reason, why] of [
+      ['paused', 'GitHub could not confirm that you are still a member of Acme'],
       ['viewer', 'you are a viewer in Acme now'],
       ['full', 'the library of Acme is full, or your own limit is reached'],
       ['refused', 'refused by the library of Acme. The Report library says why'],
@@ -1083,6 +1099,127 @@ describe('Feature: Check for invitations', () => {
     await p.click('organization-create-check');
     assert.match(p.text('organization-message'), /cannot be reached right now/);
     assert.equal(p.shown('organization-sign-in-again'), false);
+  });
+});
+
+describe('Feature: an organization that comes from GitHub may be missing or paused, and the page says why', () => {
+  const PAUSED = { ...ACME, lasting: false, paused: true };
+  const REFUSED =
+    'GitHub could not confirm that you are still a member of Acme. Try again shortly.';
+  const paused = more =>
+    OPEN({
+      ...{ active: PAUSED, list: [PAUSED, BETA], githubAccess: 'unavailable' },
+      ...{ paused: [{ id: ACME.id, name: 'Acme' }], startRefused: REFUSED, ...more },
+    });
+  const UNASKED =
+    'GitHub could not be asked just now, so an organization you are in through GitHub may be missing here.';
+  const STILL = 'GitHub still does not answer. Try again in a few minutes.';
+
+  it('Scenario: Given the open organization is paused, when Try again is chosen, then GitHub is asked at once; the notice stays with a reason until the membership is confirmed, and nothing counts as lost', async () => {
+    const p = await page(paused());
+    assert.equal(p.text('organization-paused-text'), REFUSED);
+    assert.equal(p.text('organization-lost-text'), '');
+    assert.equal(p.open(), false);
+    await p.click('organization-menu-button');
+    assert.equal(p.item('Acme').textContent, 'AcmePaused');
+    p.state.now += MINUTE;
+    await p.click('organization-paused-again');
+    assert.deepEqual(p.sent(ROUTE('refresh')), [{ now: true }]);
+    assert.equal(p.toasts.at(-1), STILL);
+    p.state.now += 5_000;
+    await p.click('organization-paused-again');
+    assert.match(p.toasts.at(-1), /^GitHub was asked a moment ago\./);
+    p.state.status = OPEN({ githubAccess: 'ok' });
+    p.state.now += MINUTE;
+    p.node('organization-paused-again').focus();
+    await p.click('organization-paused-again');
+    assert.equal(p.shown('organization-paused'), false);
+    assert.equal(p.document.activeElement, p.node('main'));
+    assert.equal(p.reloads(), 0);
+  });
+
+  for (const [what, first, part, title, said] of [
+    [
+      'no organization while GitHub could not be asked',
+      { screen: 'create', githubAccess: 'unavailable' },
+      ...['create', 'Create your organization', UNASKED],
+    ],
+    [
+      'only paused memberships, on a computer that knew none of them',
+      {
+        screen: 'choose',
+        paused: ['Acme', '<b>Beta</b>', 'Gamma, Ltd'].map(entry),
+        canCreate: false,
+      },
+      ...['choose', 'No organization can be opened now'],
+      'GitHub could not confirm that you are still a member of Acme, <b>Beta</b> and Gamma, Ltd. You can go on there once it does.',
+    ],
+  ])
+    it(`Scenario: Given ${what}, when the page loads, then the dialog says so, and Try again asks until the organization is there to be opened`, async () => {
+      const p = await page(status(first));
+      assert.deepEqual(p.parts(), [part]);
+      assert.equal(p.text('organization-title'), title);
+      assert.equal(p.text('organization-github-text'), said);
+      p.state.status = status(first);
+      p.state.now += MINUTE;
+      await p.click('organization-github-again');
+      assert.equal(p.text('organization-message'), STILL);
+      p.state.status = status({ screen: 'choose', list: [ACME], githubAccess: 'ok' });
+      p.state.now += MINUTE;
+      await p.click('organization-github-again');
+      assert.deepEqual(p.sent(ROUTE('refresh')).slice(-2), [{ now: true }, { now: true }]);
+      assert.deepEqual(p.parts(), ['choose']);
+      assert.equal(p.text('organization-title'), 'Choose your organization');
+      assert.equal(p.shown('organization-github'), false);
+      assert.equal(p.choices().length, 1);
+    });
+
+  it('Scenario: Given only a paused membership and "Not now", when Settings offers to choose, then the list shows with the reason, and not the form for a new organization', async () => {
+    const p = await page(status({ notNow: true, paused: [entry('Acme')] }));
+    assert.equal(p.open(), false);
+    assert.equal(p.text('shared-library-choose-organization'), 'Choose an organization…');
+    await p.click('shared-library-choose-organization');
+    assert.deepEqual(p.parts(), ['choose']);
+    assert.match(p.text('organization-github-text'), /still a member of Acme\./);
+  });
+
+  it('Scenario: Given GitHub answers, or the project has no such access, when the dialog opens, then nothing is said of GitHub', async () => {
+    for (const githubAccess of ['ok', 'absent', null]) {
+      const p = await page(status({ screen: 'create', githubAccess }));
+      assert.equal(p.shown('organization-github'), false);
+    }
+  });
+
+  it('Scenario: Given GitHub confirmed the person and an organization did not take them, when the dialog opens or invitations are checked, then it says why, with a new sign-in to go on with', async () => {
+    const refused = { githubAccess: 'ok', githubRefused: ['full', 'invited'] };
+    const said =
+      /^An organization is open to you through GitHub, but it has no free place\. .* Sign in with GitHub again to answer the invitation\.$/;
+    const none = await page(status({ screen: 'create', ...refused }));
+    assert.match(none.text('organization-github-text'), said);
+    none.state.now += MINUTE;
+    await none.click('organization-github-again');
+    assert.match(none.text('organization-message'), /^Nothing new yet\./);
+    const open = await page(OPEN(refused));
+    open.state.now += MINUTE;
+    await open.choose('Check for invitations…');
+    assert.match(open.text('organization-message'), said);
+    for (const p of [none, open]) assert.equal(p.shown('organization-sign-in-again'), true);
+  });
+
+  it('Scenario: Given GitHub cannot be asked, when invitations are checked from the menu, then it says that an organization may be missing', async () => {
+    const p = await page(OPEN({ githubAccess: 'unavailable' }));
+    p.state.now += MINUTE;
+    await p.choose('Check for invitations…');
+    assert.equal(p.text('organization-message'), UNASKED);
+  });
+
+  it('Scenario: Given a paused organization that is not open, when the list shows, then it is marked there', async () => {
+    const p = await page(paused({ active: null, startRefused: null, screen: 'choose' }));
+    assert.deepEqual(
+      p.choices().map(item => item.textContent),
+      ['AcmeAnalyst · paused', 'BetaAdministrator'],
+    );
+    assert.equal(p.shown('organization-paused'), false);
   });
 });
 

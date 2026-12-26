@@ -5,10 +5,11 @@
  * token or the key. It speaks to one project (config.cjs) through fetch, and to nothing else:
  *
  * - auth(path)     /auth/v1<path> (GoTrue), with X-Supabase-Api-Version 2024-01-01 so errors carry a
- *                  string code (else the x-sb-error-code header); a call may shorten its timeout;
+ *                  string code (else the x-sb-error-code header); a call may set its own timeout;
  * - rpc(name)      POST /rest/v1/rpc/<name> (PostgREST);
  * - rest(path)     /rest/v1<path> (PostgREST);
- * - invoke(name)   POST /functions/v1/<name> (an Edge Function, answering in PostgREST's form);
+ * - invoke(name)   POST /functions/v1/<name> (an Edge Function, answering in PostgREST's form); a
+ *                  call may set its own timeout;
  * - upload, download, removeObjects   objects of the threatlint-reports bucket (Storage).
  *
  * Every request carries the apikey header, adds Authorization: Bearer only with a token, refuses
@@ -225,11 +226,15 @@ const SERVICE_NAMES = {
   auth: 'sign-in service',
   rest: 'database',
   storage: 'file storage',
-  functions: 'credential service',
+};
+/** What messages call the project's Edge Functions; another one by its own name. */
+const FUNCTION_NAMES = {
+  'threatlint-credentials': 'credential service',
+  'threatlint-github': 'GitHub access service',
 };
 
-/** The SupabaseError of an answer that is not a success. */
-function failureOf(service, response, bytes, secrets) {
+/** The SupabaseError of an answer that is not a success; called is what the message calls the service. */
+function failureOf(service, called, response, bytes, secrets) {
   const status = response.status;
   const parsed = parseJson(bytes);
   const body = objectOf(parsed.value);
@@ -245,7 +250,7 @@ function failureOf(service, response, bytes, secrets) {
   const said = failure.text ? redacted(failure.text, secrets).trim() : '';
   const message =
     said ||
-    `The shared library ${SERVICE_NAMES[service]} answered ${status}${failure.code ? ` (${failure.code})` : ''}`;
+    `The shared library ${called} answered ${status}${failure.code ? ` (${failure.code})` : ''}`;
   return new SupabaseError(failure.kind, failure.code, message, { status, detail });
 }
 
@@ -271,13 +276,22 @@ function createSupabaseClient({
   const shutdown = new AbortController();
 
   /**
-   * One request. service is auth, rest, storage or functions; target the path under the origin. Resolves with
-   * { status, bytes, headers } for a 2xx answer, else throws a SupabaseError.
+   * One request. service is auth, rest, storage or functions, called what messages say for it; target the
+   * path under the origin. Resolves with { status, bytes, headers } for a 2xx answer, else throws a
+   * SupabaseError.
    */
   async function request(
     service,
     target,
-    { method = 'GET', headers = {}, body, token, secrets = [], timeout = timeoutMs } = {},
+    {
+      method = 'GET',
+      headers = {},
+      body,
+      token,
+      secrets = [],
+      timeout = timeoutMs,
+      called = SERVICE_NAMES[service],
+    } = {},
   ) {
     const sent = { apikey: key, ...headers };
     if (token) sent.Authorization = `Bearer ${token}`;
@@ -308,8 +322,8 @@ function createSupabaseClient({
           'unavailable',
           timedOut ? 'timeout' : 'network',
           timedOut
-            ? `The shared library ${SERVICE_NAMES[service]} did not answer in time`
-            : `The shared library ${SERVICE_NAMES[service]} could not be reached`,
+            ? `The shared library ${called} did not answer in time`
+            : `The shared library ${called} could not be reached`,
           { detail: timedOut ? '' : redacted(error?.cause?.code || error?.message, known) },
         );
       }
@@ -318,7 +332,7 @@ function createSupabaseClient({
         throw new SupabaseError(
           'unavailable',
           'redirect',
-          `The shared library ${SERVICE_NAMES[service]} answered with a redirect`,
+          `The shared library ${called} answered with a redirect`,
           { status: response.status },
         );
       }
@@ -332,12 +346,12 @@ function createSupabaseClient({
         throw new SupabaseError(
           'unavailable',
           controller.signal.aborted ? 'timeout' : 'network',
-          `The shared library ${SERVICE_NAMES[service]} answer was cut off`,
+          `The shared library ${called} answer was cut off`,
           { status: response.status },
         );
       }
       if (response.status < 200 || response.status >= 300)
-        throw failureOf(service, response, bytes, known);
+        throw failureOf(service, called, response, bytes, known);
       return { status: response.status, bytes, headers: response.headers };
     } finally {
       clearTimeout(timer);
@@ -346,13 +360,13 @@ function createSupabaseClient({
   }
 
   /** A 2xx answer's JSON (null when empty), or unavailable bad_json. */
-  function jsonOf(service, answer) {
+  function jsonOf(called, answer) {
     const parsed = parseJson(answer.bytes);
     if (!parsed.ok)
       throw new SupabaseError(
         'unavailable',
         'bad_json',
-        `The shared library ${SERVICE_NAMES[service]} answered with something that is not JSON`,
+        `The shared library ${called} answered with something that is not JSON`,
         { status: answer.status },
       );
     return parsed.value;
@@ -369,6 +383,8 @@ function createSupabaseClient({
       ? {}
       : { body: JSON.stringify(json), headers: { 'Content-Type': 'application/json' } };
   }
+
+  const ownTimeout = timeout => (Number.isFinite(timeout) && timeout > 0 ? { timeout } : {});
 
   /**
    * A GoTrue call: /auth/v1<path>. Secrets in json (refresh_token, token, and a PKCE exchange's
@@ -391,9 +407,9 @@ function createSupabaseClient({
       headers: { Accept: 'application/json', ...headers },
       token,
       secrets,
-      ...(Number.isFinite(timeout) && timeout > 0 ? { timeout } : {}),
+      ...ownTimeout(timeout),
     });
-    return { status: answer.status, json: jsonOf('auth', answer) };
+    return { status: answer.status, json: jsonOf(SERVICE_NAMES.auth, answer) };
   }
 
   /** A PostgREST call: /rest/v1<path>. prefer is the Prefer header. */
@@ -406,7 +422,7 @@ function createSupabaseClient({
       headers: { Accept: 'application/json', ...headers, ...(prefer ? { Prefer: prefer } : {}) },
       token,
     });
-    return { status: answer.status, json: jsonOf('rest', answer) };
+    return { status: answer.status, json: jsonOf(SERVICE_NAMES.rest, answer) };
   }
 
   /** The timeout of a request that sends bytes: the base plus 1 s per 128 KiB, at most 10 min. */
@@ -428,25 +444,28 @@ function createSupabaseClient({
       token,
       timeout: sendingTimeout(Buffer.byteLength(body)),
     });
-    return jsonOf('rest', answer);
+    return jsonOf(SERVICE_NAMES.rest, answer);
   }
 
   /**
    * An Edge Function of the project: POST /functions/v1/<name> with json; resolves its JSON. secrets
-   * are the texts in json that no error may repeat.
+   * are the texts in json that no error may repeat; timeout replaces the client's default for this call.
    */
-  async function invoke(name, json, { token, secrets = [] } = {}) {
+  async function invoke(name, json, { token, secrets = [], timeout } = {}) {
     if (typeof name !== 'string' || !FUNCTION_NAME.test(name))
       throw new TypeError('An Edge Function name is required');
     const { body, headers } = jsonRequest(json);
+    const called = Object.hasOwn(FUNCTION_NAMES, name) ? FUNCTION_NAMES[name] : `${name} service`;
     const answer = await request('functions', `/functions/v1/${name}`, {
       method: 'POST',
       body,
       headers: { Accept: 'application/json', ...headers },
       token,
       secrets,
+      called,
+      ...ownTimeout(timeout),
     });
-    return jsonOf('functions', answer);
+    return jsonOf(called, answer);
   }
 
   /** Stores buffer as object name of the bucket (replacing it when upsert). */

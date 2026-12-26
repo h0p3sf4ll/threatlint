@@ -182,6 +182,7 @@ describe('Feature: scripts and stylesheets load in a fixed order', () => {
         '/management-access.js',
         '/management-members.js',
         '/management-organization.js',
+        '/management-github-access.js',
         '/management-connections.js',
         '/management-integrations.js',
         '/management-tickets.js',

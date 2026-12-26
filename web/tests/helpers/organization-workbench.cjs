@@ -3,8 +3,9 @@
 /**
  * A whole Workbench whose person is signed in with GitHub and has the organization Acme open, for
  * the tests of its connections and settings. The project is the one in memory of
- * supabase-orgs-fake.cjs (0004 and 0005) with the real credential service in front of it
- * (credential-service.cjs); nothing reaches the network. Every answer, log line and request to the
+ * supabase-orgs-fake.cjs (0004 to 0008) with the real credential service in front of it
+ * (credential-service.cjs), and the real GitHub access service when Acme is linked to a GitHub
+ * organization; nothing reaches the network. Every answer, log line and request to the
  * database is searched for MARKER, the secret these tests type.
  */
 const assert = require('node:assert/strict');
@@ -12,6 +13,7 @@ const crypto = require('node:crypto');
 const { codec, credentialService } = require('./credential-service.cjs');
 const { OCTOCAT, ALICE_GITHUB } = require('./supabase-auth-stub.cjs');
 const { startOrganizationsProject } = require('./supabase-orgs-fake.cjs');
+const { startGithubAccess } = require('./supabase-orgs-github-fake.cjs');
 const { startWorkbench } = require('./workbench.cjs');
 
 const BASE = '/api/management/connections';
@@ -33,24 +35,39 @@ const ROW = Object.freeze({
  * The octocat's Workbench, with Acme open, where Alice administers and the octocat has role. service
  * makes the project's credential service (credential-service.cjs); integrations and options
  * are more of the Workbench's test seams.
+ *
+ * linked: Acme is linked to the GitHub organization acme-corp, which Alice owns, and who joins gets
+ * role; automatic: linked, and the octocat is a member through it. Then here.access is
+ * startGithubAccess's (supabase-orgs-github-fake.cjs) and here.corp the GitHub organization. Without
+ * them the project has 0008, but no such Edge Function.
  */
 async function inAcme(
   t,
   role = 'administrator',
-  { service = credentialService, env = {}, integrations = {}, ...options } = {},
+  {
+    service = credentialService,
+    env = {},
+    integrations = {},
+    automatic = false,
+    linked = automatic,
+    ...options
+  } = {},
 ) {
   const project = await startOrganizationsProject(t);
   const { stub } = project;
   const acme = project.organization({ name: 'Acme' });
   project.member(acme, ALICE_GITHUB, 'administrator');
-  project.member(acme, OCTOCAT, role);
+  const access = linked ? await startGithubAccess(project) : null;
+  const joined = automatic ? [OCTOCAT] : [];
+  const corp = access?.link(acme, { role, joined }) ?? null;
+  if (!automatic) project.member(acme, OCTOCAT, role);
   const logged = [];
   t.mock.method(console, 'error', (...parts) => logged.push(parts.join(' ')));
   /** What the credential service was asked. */
   const served = [];
   const handle = await service(stub.fetchImpl);
   const fetchImpl = async (url, init) => {
-    if (new URL(url).pathname !== SERVICE_PATH) return stub.fetchImpl(url, init);
+    if (new URL(url).pathname !== SERVICE_PATH) return (access ?? stub).fetchImpl(url, init);
     served.push(JSON.parse(init.body));
     return handle(new Request(url, init));
   };
@@ -71,6 +88,7 @@ async function inAcme(
   };
   // sealed: a secret as the database takes it from another computer.
   const here = { project, stub, acme, harness, api, served, sealed: codec.seal('x', 'y') };
+  Object.assign(here, { access, corp });
   here.signIn = async (user = OCTOCAT) => {
     const started = await harness.api('/api/shared-library/sign-in', {});
     await stub.browse(started.body.signIn.link, { user });

@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * The contract of 0004 to 0007 as the desktop's clients meet it over HTTP, as one list of cases that
+ * The contract of 0004 to 0008 as the desktop's clients meet it over HTTP, as one list of cases that
  * runs against two projects: the one in memory (helpers/supabase-orgs-fake.cjs with
- * helpers/supabase-orgs-data-fake.cjs, helpers/supabase-orgs-decisions-fake.cjs and
- * helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
+ * helpers/supabase-orgs-data-fake.cjs, helpers/supabase-orgs-decisions-fake.cjs,
+ * helpers/supabase-orgs-github-fake.cjs and helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
  * helpers/supabase-pg.cjs, when there is a database. The fakes are what the other organization tests
  * trust; this list keeps them honest.
  *
@@ -25,6 +25,11 @@
  *   as(person)                an actor: { rpc(name, args), upload(name, bytes, options),
  *                             download(name), remove(names), publish(org, report, options) } with a
  *                             token of their own; each answers { status, body } and is noted
+ *   service(name, args)       a function of 0008 as the Edge Function calls it, with the project's
+ *                             secret key: { status, body }, noted unless told otherwise
+ *   linkOf(org)               the id of its live link to a GitHub organization
+ *   time(ago), later(ms)      now, or ago ms before it, as the project writes it; what is known of
+ *                             GitHub becomes ms older, as if that time had passed
  *   snapshot()                { <table>: '<rows> <digest>' } of every table there is, files included
  *   events()                  the audit trail, oldest first
  *   settings(changes), suspend(org, on), quotas(org, { reports, bytes }), age(ms, name)
@@ -52,6 +57,7 @@ const {
   emailIdentity,
 } = require('./supabase-auth-stub.cjs');
 const { BOB_GITHUB, CAROL_GITHUB } = require('./supabase-orgs-fake.cjs');
+const { SECRET_KEY, githubFunction } = require('./supabase-orgs-github-fake.cjs');
 const { startOrganizationsLibrary } = require('./supabase-orgs-library-fake.cjs');
 const { supabaseProject, addIdentity, SKIP, BUCKET } = require('./supabase-pg.cjs');
 const { publishedReport, finding } = require('./library-conformance.cjs');
@@ -150,7 +156,12 @@ function withActors(side) {
   async function send(target, { token, headers = {}, ...init }) {
     const response = await side.fetchImpl(`${side.config.url}${target}`, {
       ...init,
-      headers: { apikey: side.config.key, Authorization: `Bearer ${token}`, ...headers },
+      headers: {
+        ...(token
+          ? { apikey: side.config.key, Authorization: `Bearer ${token}` }
+          : { apikey: SECRET_KEY }),
+        ...headers,
+      },
     });
     const bytes = Buffer.from(await response.arrayBuffer());
     return { status: response.status, bytes };
@@ -176,9 +187,9 @@ function withActors(side) {
         };
   };
 
-  side.actor = (person, token) => {
-    const who = person.login;
-    const rpc = async (name, args = {}, { note = true } = {}) => {
+  const caller =
+    (who, token) =>
+    async (name, args = {}, { note = true } = {}) => {
       const answer = parsed(
         await send(`/rest/v1/rpc/threatlint_${name}`, {
           token,
@@ -189,6 +200,11 @@ function withActors(side) {
       );
       return note ? side.note(`${who}: ${name}`, answer) : answer;
     };
+  side.service = caller('service', null);
+
+  side.actor = (person, token) => {
+    const who = person.login;
+    const rpc = caller(who, token);
     const object = (name, prefix = '') =>
       `/storage/v1/object/${prefix}${BUCKET}/${name.split('/').map(encodeURIComponent).join('/')}`;
     const actor = {
@@ -291,6 +307,10 @@ async function memorySide(t) {
       project.busy(org);
       return { end: async () => project.busy(org, false) };
     },
+    linkOf: async org =>
+      rowsOf(project.github.links).find(row => row.org_id === org.id && row.ended_at === null).id,
+    time: async ago => project.time(ago),
+    later: async ms => project.github.age(ms),
     events: async () => project.events.map(({ id: _id, at: _at, ...event }) => event),
     snapshot: async () => {
       const reports = rowsOf(project.reports);
@@ -303,6 +323,9 @@ async function memorySide(t) {
         integrations: rowsOf(project.integrations),
         settings: project.organizationSettings,
         decisions: project.decisions,
+        links: rowsOf(project.github.links),
+        checks: rowsOf(project.github.checks),
+        scans: rowsOf(project.github.scans),
         reports: reports.map(({ versions: _versions, ...row }) => row),
         versions: reports.flatMap(row => [...row.versions]),
         objects: [...project.objects].map(([name, { bytes, ...row }]) => [
@@ -327,6 +350,9 @@ async function memorySide(t) {
       integrations: project.integrations.size,
       settings: project.organizationSettings.length,
       decisions: project.decisions.length,
+      links: project.github.links.size,
+      checks: project.github.checks.size,
+      scans: project.github.scans.size,
       reports: project.reports.size,
       versions: rowsOf(project.reports).reduce((sum, row) => sum + row.versions.size, 0),
       objects: project.objects.size,
@@ -334,9 +360,18 @@ async function memorySide(t) {
   });
 }
 
+/** The times of what a project knows of GitHub. */
+const GITHUB_TIMES = Object.freeze({
+  github_links: ['linked_at', 'looked_at', 'suspended_at', 'refused_since'],
+  github_checks: ['checked_at', 'unanswered_at', 'asked_at'],
+  github_scans: [
+    ...['started_at', 'scanned_at', 'handed_at', 'moved_at', 'connect_at', 'connect_hour_at'],
+  ],
+});
+
 async function postgresSide(t) {
   const project = await supabaseProject(t, {
-    migrations: ['0001', '0002', '0003', '0004', '0005', '0006', '0007'],
+    migrations: ['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008'],
     people: PEOPLE,
   });
   const { db } = project;
@@ -417,6 +452,29 @@ async function postgresSide(t) {
       ]),
     busy: org =>
       held('SELECT 1 FROM threatlint_private.organizations WHERE id = $1 FOR UPDATE', [org.id]),
+    linkOf: async org =>
+      (
+        await db.query(
+          'SELECT id FROM threatlint_private.github_links WHERE org_id = $1 AND ended_at IS NULL',
+          [org.id],
+        )
+      ).rows[0].id,
+    time: async (ago = 0) =>
+      (
+        await db.query(
+          'SELECT to_jsonb(now() - make_interval(secs => $1::double precision / 1000)) AS at',
+          [ago],
+        )
+      ).rows[0].at,
+    later: async ms => {
+      for (const [table, columns] of Object.entries(GITHUB_TIMES))
+        await db.query(
+          `UPDATE threatlint_private.${table} SET ${columns
+            .map(name => `${name} = ${name} - make_interval(secs => $1::double precision / 1000)`)
+            .join(', ')}`,
+          [ms],
+        );
+    },
     events: async () =>
       (
         await db.query(
@@ -447,6 +505,9 @@ async function postgresSide(t) {
           (SELECT count(*) FROM threatlint_private.integrations) AS integrations,
           (SELECT count(*) FROM threatlint_private.organization_settings) AS settings,
           (SELECT count(*) FROM threatlint_private.finding_decisions) AS decisions,
+          (SELECT count(*) FROM threatlint_private.github_links) AS links,
+          (SELECT count(*) FROM threatlint_private.github_checks) AS checks,
+          (SELECT count(*) FROM threatlint_private.github_scans) AS scans,
           (SELECT count(*) FROM public.threatlint_reports) AS reports,
           (SELECT count(*) FROM public.threatlint_report_versions) AS versions,
           (SELECT count(*) FROM storage.objects) AS objects) c`)
@@ -581,16 +642,24 @@ const DECISION_CALLS = Object.freeze({
     p_decision: decision(),
   },
 });
+/** The desktop's functions of 0008. */
+const GITHUB_CALLS = Object.freeze({
+  github_link: {},
+  set_github_role: { p_role: 'viewer' },
+  unlink_github: {},
+  github_caller: {},
+});
 const EVERY_CALL = Object.freeze({
   ...ORGANIZATION_CALLS,
   ...LIBRARY_CALLS,
   ...DATA_CALLS,
   ...DECISION_CALLS,
+  ...GITHUB_CALLS,
 });
 const ADMINISTRATORS_ONLY = [
   ...['delete_organization', 'add_member', 'invite', 'revoke_invitation', 'set_role'],
   ...['remove_member', 'save_integration', 'remove_integration', 'set_default_integration'],
-  ...['set_setting', 'received_secrets'],
+  ...['set_setting', 'received_secrets', 'set_github_role', 'unlink_github', 'github_caller'],
 ];
 // ── The cases: people, organizations, members and invitations ────────────────
 
@@ -605,6 +674,7 @@ given(
     assert.deepEqual(await alice.ask('sync_me'), {
       person: { githubId: 1000001, login: 'alice-acme', name: 'Alice' },
       organizations: [],
+      paused: [],
       canCreate: true,
       lastOrgId: null,
       minimumClient: null,
@@ -619,6 +689,7 @@ given(
       {
         ...{ id: '', slug: 'acme', name: 'Acme', role: 'administrator', accepted: true },
         ...{ opened: false, suspended: false, addedBy: null, addedAt: '', createdAt: '' },
+        ...{ via: 'creator', lasting: true },
       },
     );
     assert.equal((await alice.ask('open_organization', { p_org: acme.id })).opened, true);
@@ -2495,6 +2566,702 @@ given(
       refused(await record(decision(), [about(published, 1)]), 'limit');
       await side.settings({ [limit]: most });
     }
+  },
+);
+
+// ── The cases: access through a GitHub organization ──────────────────────────
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** The project's App, and two GitHub organizations with their installations of it. */
+const APP = 424242;
+const CORP = Object.freeze({ id: 9001, login: 'acme-corp', installation: 7001 });
+const LABS = Object.freeze({ id: 9002, login: 'beta-labs', installation: 7002 });
+const numberOf = person => Number(person.githubId);
+
+/** GitHub proved to the Edge Function that person owns the GitHub organization; change edits the call. */
+const connect = (side, person, org, github = CORP, change = {}) =>
+  side.service('svc_github_connect', {
+    ...{ p_actor: numberOf(person), p_org: org.id, p_app: APP, p_role: 'administrator' },
+    ...{ p_installation: github.installation, p_github_org: github.id, p_login: github.login },
+    ...change,
+  });
+/**
+ * GitHub's answers about people, [person, member] each, as the Edge Function records them: read `ago`
+ * ms before now; installation is more of what GitHub said of the App there, or null when it is unknown.
+ */
+const recording = async (side, link, people, { ago = 0, app = APP, ...installation } = {}) => ({
+  ...{ p_link: link, p_app: app, p_as_of: await side.time(ago) },
+  p_installation: { state: 'active', login: CORP.login, ...installation },
+  p_checks: people.map(([person, member]) => ({
+    ...{ githubId: numberOf(person), member, login: member === null ? null : person.login },
+  })),
+});
+const record = async (side, ...answers) => {
+  const { status, body } = await side.service(
+    'svc_github_record',
+    await recording(side, ...answers),
+  );
+  assert.equal(status, 200, JSON.stringify(body));
+  return body;
+};
+const NOTHING = Object.freeze({ joined: [], ended: [], refused: [], busy: false });
+
+/** Alice's Acme, linked to acme-corp with this role, and the people of joined in it through GitHub. */
+async function linkedWith(side, { role = 'administrator', joined = [OCTOCAT] } = {}) {
+  const alice = await side.as(ALICE_GITHUB);
+  await alice.ask('sync_me');
+  const acme = await create(alice);
+  assert.equal((await connect(side, ALICE_GITHUB, acme, CORP, { p_role: role })).status, 200);
+  const link = await side.linkOf(acme);
+  const said = await record(
+    side,
+    link,
+    joined.map(person => [person, true]),
+  );
+  assert.equal(said.joined.length, joined.length);
+  const actors = [];
+  for (const person of joined) {
+    const actor = await side.as(person);
+    await actor.ask('sync_me');
+    actors.push(actor);
+  }
+  return { alice, acme, link, place: { p_org: acme.id }, actors };
+}
+/** What a person's sync says of their organizations: [the ids listed, the ids paused, lastOrgId]. */
+async function standing(actor) {
+  const { organizations, paused, lastOrgId } = await actor.ask('sync_me');
+  return [organizations.map(({ id }) => id), paused.map(({ id }) => id), lastOrgId];
+}
+
+given(
+  'an organization without a link, when it is connected, read, changed and disconnected, then every member reads the same link, and only a lasting administrator changes it',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    assert.deepEqual(await alice.ask('github_link', place), { link: null, mayChange: true });
+    assert.deepEqual(await octocat.ask('github_link', place), { link: null, mayChange: false });
+    refused(await alice.rpc('set_github_role', { ...place, p_role: 'viewer' }), 'not_found');
+    refused(await alice.rpc('unlink_github', place), 'not_found');
+
+    for (const change of [
+      ...[{ p_app: 0 }, { p_installation: null }, { p_github_org: -1 }, { p_login: null }],
+      ...[{ p_login: 'acme_corp' }, { p_role: null }, { p_role: 'owner' }],
+    ])
+      refused(await connect(side, ALICE_GITHUB, acme, CORP, change), 'invalid');
+    refused(await connect(side, ALICE_GITHUB, acme, CORP, { p_actor: 0 }), 'not_signed_in');
+    refused(await connect(side, OCTOCAT, acme), 'forbidden');
+    refused(await connect(side, BOB_GITHUB, acme), 'not_member');
+    await side.suspend(acme);
+    refused(await connect(side, ALICE_GITHUB, acme), 'suspended');
+    await side.suspend(acme, false);
+
+    const { body: linked } = await connect(side, ALICE_GITHUB, acme);
+    assert.match(linked.link.linkedAt, TIME);
+    assert.deepEqual(linked, {
+      link: {
+        githubOrganization: { id: 9001, login: 'acme-corp' },
+        defaultRole: 'administrator',
+        linkedBy: { githubId: 1000001, login: 'alice-acme' },
+        ...{ linkedAt: linked.link.linkedAt, suspended: false, refusedSince: null },
+      },
+      mayChange: true,
+    });
+    assert.deepEqual(await octocat.ask('github_link', place), { ...linked, mayChange: false });
+    refused(await alice.rpc('set_github_role', { ...place, p_role: 'owner' }), 'invalid');
+    for (const p_role of ['analyst', 'analyst'])
+      assert.deepEqual(await alice.ask('set_github_role', { ...place, p_role }), {
+        ...linked,
+        link: { ...linked.link, defaultRole: 'analyst' },
+      });
+    assert.deepEqual(await alice.ask('unlink_github', place), { link: null, mayChange: true });
+  },
+);
+
+given(
+  'someone who says who they are and tries to connect, when they do so again and again, then one try in 5 seconds and 10 in an hour are let through',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const tries = () => alice.rpc('github_caller', place);
+    for (let n = 0; n < 10; n += 1) {
+      assert.deepEqual((await tries()).body, { githubId: 1000001 });
+      if (!n) refused(await tries(), 'limit');
+      await side.later(5000);
+    }
+    refused(await tries(), 'limit');
+    assert.deepEqual(await alice.ask('github_caller'), { githubId: 1000001 });
+    await side.later(HOUR);
+    await alice.ask('github_caller', place);
+    await side.later(MINUTE);
+    await side.suspend(acme);
+    refused(await tries(), 'suspended');
+    await side.suspend(acme, false);
+    await connect(side, ALICE_GITHUB, acme);
+    refused(await tries(), 'conflict');
+  },
+);
+
+given(
+  'the functions of the Edge Function, when a person calls them, or the service calls one of the desktop, then permission is denied, and other arguments are no function',
+  async side => {
+    const { alice, link, place } = await linkedWith(side, { joined: [] });
+    const calls = {
+      svc_github_candidates: { p_actor: 1000001, p_scope: 'mine' },
+      svc_github_scanned: { p_actor: 1000001, p_position: null, p_done: true },
+      svc_github_record: await recording(side, link, [[OCTOCAT, true]]),
+    };
+    for (const [name, args] of Object.entries(calls)) {
+      refused(await alice.rpc(name, args), '42501', 403);
+      refused(await side.service(name, { ...args, p_more: 1 }), 'PGRST202', 404);
+    }
+    refused(await side.service('github_link', place), '42501', 403);
+    refused(await side.service('svc_github_candidates', { p_actor: 1000001 }), 'PGRST202', 404);
+    for (const [change, code] of [
+      [{ p_link: 'none' }, '22P02'],
+      [{ p_app: 'none' }, '22P02'],
+      [{ p_as_of: 'yesterday, or so' }, '22007'],
+    ])
+      refused(
+        await side.service('svc_github_record', { ...calls.svc_github_record, ...change }),
+        code,
+        400,
+      );
+    refused(
+      await side.service('svc_github_scanned', { ...calls.svc_github_scanned, p_done: 'maybe' }),
+      '22P02',
+      400,
+    );
+  },
+);
+
+given(
+  'a GitHub organization that is linked, when another organization is connected to it, or a limit is reached, then it is refused, and only a new installation of the App takes it over',
+  async side => {
+    const { alice, acme, place, actors } = await linkedWith(side);
+    const beta = await create(alice, 'Beta');
+    const said = await connect(side, ALICE_GITHUB, beta);
+    refused(said, 'conflict');
+    assert.equal(JSON.stringify(said).includes('Acme'), false);
+    refused(await connect(side, ALICE_GITHUB, beta, CORP, { p_app: 5 }), 'conflict');
+    refused(await connect(side, ALICE_GITHUB, acme, LABS), 'conflict');
+    for (const [limit, value, most] of [
+      ['github_links_per_person', 1, 3],
+      ['github_links_per_project', 1, 200],
+      ['daily_new_github_links', 1, 20],
+      // One person's share of this is a third.
+      ['daily_new_github_links', 3, 20],
+    ]) {
+      await side.settings({ [limit]: value });
+      const limited = await connect(side, ALICE_GITHUB, beta, LABS);
+      refused(limited, 'limit');
+      assert.doesNotMatch(limited.body.message, /connected 1 GitHub organizations in/);
+      await side.settings({ [limit]: most });
+    }
+
+    const again = { ...CORP, installation: 7009 };
+    // The link it takes over counts toward no limit but the day's.
+    await side.settings({ github_links_per_person: 1, github_links_per_project: 1 });
+    assert.equal((await connect(side, ALICE_GITHUB, beta, again)).status, 200);
+    assert.equal((await alice.ask('github_link', place)).link, null);
+    assert.deepEqual(await standing(actors[0]), [[], [], null]);
+  },
+);
+
+given(
+  'members of a linked GitHub organization, when GitHub answers about them, then who is one is in at once, and nobody else leaves a trace',
+  async side => {
+    const { alice, acme, link, place } = await linkedWith(side, { role: 'analyst', joined: [] });
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    const dave = await join(side, alice, acme, DAVE, 'viewer', { accept: false });
+    assert.deepEqual(
+      await record(side, link, [
+        ...[
+          [OCTOCAT, true],
+          [BOB_GITHUB, false],
+        ],
+        ...[
+          [CAROL_GITHUB, false],
+          [DAVE, true],
+        ],
+      ]),
+      { ...NOTHING, joined: [583231] },
+    );
+    const octocat = await side.as(OCTOCAT);
+    const [entry] = (await octocat.ask('sync_me')).organizations;
+    assert.deepEqual(entry, {
+      ...{ id: acme.id, slug: 'acme', name: 'Acme', role: 'analyst', accepted: true },
+      ...{ opened: false, suspended: false, addedBy: null, addedAt: entry.addedAt },
+      ...{ createdAt: acme.createdAt, via: 'github_organization', lasting: false },
+    });
+    const listed = async actor =>
+      (await actor.ask('members', place)).members.map(each => [each.login, each.via, each.paused]);
+    assert.deepEqual(await listed(alice), [
+      ['alice-acme', 'creator', false],
+      ['carol-beta', 'github_account', false],
+      ['dave-acme', 'github_account', false],
+      ['octocat', 'github_organization', false],
+    ]);
+    assert.deepEqual(
+      (await listed(carol)).map(([, , paused]) => paused),
+      [null, null, null, null],
+    );
+    // Joined with the link's role of that moment, and in for good neither way.
+    await alice.ask('set_github_role', { ...place, p_role: 'viewer' });
+    assert.equal((await octocat.ask('organization_state', place)).role, 'analyst');
+    await dave.ask('decline_organization', place);
+    assert.deepEqual(await record(side, link, [[DAVE, true]]), NOTHING);
+    assert.deepEqual(await record(side, link, [[OCTOCAT, false]]), { ...NOTHING, ended: [583231] });
+    assert.deepEqual(await standing(octocat), [[], [], null]);
+  },
+);
+
+given(
+  'an administrator through GitHub, when they manage the organization, then all is theirs but its deletion, its link and every way to a lasting administrator',
+  async side => {
+    const { alice, acme, place, actors } = await linkedWith(side, {
+      joined: [OCTOCAT, BOB_GITHUB],
+    });
+    const [octocat, bob] = actors;
+    const carol = await join(side, alice, acme, CAROL_GITHUB, 'viewer');
+    const setRole = (actor, person, p_role) =>
+      actor.rpc('set_role', { ...place, p_github_id: numberOf(person), p_role });
+    const addDave = p_role => ({
+      ...{ ...place, p_github_id: numberOf(DAVE), p_login: DAVE.login, p_name: DAVE.name, p_role },
+    });
+    assert.equal((await octocat.ask('github_link', place)).mayChange, false);
+    for (const [name, args] of [
+      ...[
+        ['delete_organization', place],
+        ['unlink_github', place],
+        ['github_caller', place],
+      ],
+      ['set_github_role', { ...place, p_role: 'viewer' }],
+      ['add_member', addDave('administrator')],
+      ['invite', { ...place, p_login: 'dave-acme', p_role: 'administrator' }],
+    ])
+      refused(await octocat.rpc(name, args), 'forbidden');
+    refused(await setRole(octocat, CAROL_GITHUB, 'administrator'), 'forbidden');
+    refused(await setRole(octocat, ALICE_GITHUB, 'administrator'), 'forbidden');
+
+    // Alice is the only one who counts as the last administrator.
+    refused(await setRole(octocat, ALICE_GITHUB, 'analyst'), 'last_admin');
+    refused(await alice.rpc('leave_organization', place), 'last_admin');
+    assert.equal((await setRole(octocat, CAROL_GITHUB, 'analyst')).status, 204);
+    assert.equal((await setRole(octocat, BOB_GITHUB, 'viewer')).status, 204);
+    refused(await bob.rpc('invite', { ...place, p_login: 'x', p_role: 'viewer' }), 'forbidden');
+    assert.equal((await setRole(octocat, BOB_GITHUB, 'administrator')).status, 204);
+    const added = await octocat.ask('add_member', addDave('analyst'));
+    assert.deepEqual([added.accepted, added.paused], [false, false]);
+    await octocat.ask('invite', { ...place, p_login: 'someone', p_role: 'viewer' });
+    // What they granted ends with them.
+    await octocat.ask('leave_organization', place);
+    const { members, invitations } = await alice.ask('members', place);
+    assert.deepEqual(
+      [members.map(({ login }) => login), invitations],
+      [['alice-acme', 'bob-acme', 'carol-beta'], []],
+    );
+    await carol.ask('organization_state', place);
+  },
+);
+
+given(
+  'people whom GitHub calls members, when they were removed or have an invitation, or there is no room, then they do not join, and who comes back has the role an administrator set',
+  async side => {
+    const { alice, acme, link, place } = await linkedWith(side);
+    const both = [[OCTOCAT, true]];
+    await alice.ask('set_role', { ...place, p_github_id: 583231, p_role: 'viewer' });
+    for (const said of [
+      { ended: [583231], member: false },
+      { joined: [583231], member: true },
+    ]) {
+      const { member, ...expected } = said;
+      const answer = await record(side, link, [[OCTOCAT, member]]);
+      assert.deepEqual(answer, { ...NOTHING, ...expected });
+    }
+    const [, octocat] = (await alice.ask('members', place)).members;
+    assert.deepEqual([octocat.login, octocat.role], ['octocat', 'viewer']);
+    await removeMember(alice, acme, OCTOCAT);
+    assert.deepEqual(await record(side, link, both), NOTHING);
+
+    await alice.ask('invite', { ...place, p_login: 'bob-acme', p_role: 'viewer' });
+    const refusals = async person => (await record(side, link, [[person, true]])).refused;
+    assert.deepEqual(await refusals(BOB_GITHUB), [{ githubId: 1000002, reason: 'invited' }]);
+    const bob = await side.as(BOB_GITHUB);
+    assert.equal((await bob.ask('sync_me')).organizations[0].accepted, false);
+    await side.settings({ members_per_org: 2 });
+    assert.deepEqual(await refusals(CAROL_GITHUB), [{ githubId: 1000003, reason: 'full' }]);
+    await side.settings({ members_per_org: 500, daily_new_people: 1 });
+    assert.deepEqual(await refusals(CAROL_GITHUB), [{ githubId: 1000003, reason: 'limit' }]);
+    await side.settings({ daily_new_people: 5000 });
+    assert.deepEqual(await refusals(CAROL_GITHUB), []);
+  },
+);
+
+given(
+  'members through GitHub, when an administrator adds or invites them, then they are lasting members at once, with the chosen role, and nobody does that for themselves',
+  async side => {
+    const { alice, link, place, actors } = await linkedWith(side, {
+      joined: [OCTOCAT, BOB_GITHUB],
+    });
+    const [octocat] = actors;
+    const adding = { ...place, p_github_id: 583231, p_login: 'octocat', p_name: 'x' };
+    await octocat.ask('open_organization', place);
+    refused(await octocat.rpc('add_member', { ...adding, p_role: 'viewer' }), 'conflict');
+    await octocat.ask('invite', { ...place, p_login: 'octocat', p_role: 'viewer' });
+    const own = (await (await side.as(OCTOCAT)).ask('sync_me')).organizations[0];
+    assert.deepEqual([own.role, own.lasting], ['administrator', false]);
+
+    // They have their place already.
+    await side.settings({ members_per_org: 3 });
+    const row = await alice.ask('add_member', { ...adding, p_role: 'administrator' });
+    assert.deepEqual(
+      [row.githubId, row.name, row.via, row.accepted, row.paused],
+      [583231, 'The Octocat', 'github_account', true, false],
+    );
+    await alice.ask('invite', { ...place, p_login: 'bob-acme', p_role: 'analyst' });
+    const [bound] = (await (await side.as(BOB_GITHUB)).ask('sync_me')).organizations;
+    assert.deepEqual(
+      [bound.role, bound.via, bound.lasting, bound.accepted, bound.opened],
+      ['analyst', 'github_login', true, true, false],
+    );
+    assert.deepEqual(
+      await record(side, link, [
+        [OCTOCAT, false],
+        [BOB_GITHUB, false],
+      ]),
+      NOTHING,
+    );
+    const { organizations, lastOrgId } = await octocat.ask('sync_me');
+    assert.deepEqual([organizations[0].opened, lastOrgId], [true, place.p_org]);
+    await alice.ask('leave_organization', place);
+    await octocat.ask('unlink_github', place);
+  },
+);
+
+given(
+  'a member through GitHub, when GitHub’s last answer grows old, then the membership pauses, is told from one that ended, and goes on with the next answer',
+  async side => {
+    const { alice, acme, link, place, actors } = await linkedWith(side);
+    const [octocat] = actors;
+    await octocat.ask('open_organization', place);
+    const [published, own] = [report('r-1'), report('r-2')];
+    assert.equal((await alice.publish(acme, published)).status, 200);
+    const file = fileName(acme, published);
+    assert.equal((await octocat.download(file)).status, 200);
+    const active = [[acme.id], [], acme.id];
+    const paused = [[], [acme.id], null];
+    const over = [[], [], null];
+    await side.later(59 * MINUTE);
+    assert.deepEqual(await standing(octocat), active);
+    await side.later(MINUTE);
+    assert.deepEqual(await standing(octocat), paused);
+    for (const [name, args] of Object.entries(EVERY_CALL))
+      refused(await octocat.rpc(name, { ...place, ...args }), 'not_member');
+    assert.equal((await octocat.download(file)).code, 'NoSuchKey');
+    deniedByStorage(await octocat.upload(fileName(acme, own)));
+    const { members } = await alice.ask('members', place);
+    assert.deepEqual(
+      members.map(each => [each.login, each.paused]),
+      [
+        ['alice-acme', false],
+        ['octocat', true],
+      ],
+    );
+
+    // GitHub is asked and does not answer: the last yes is good for a day.
+    await record(side, link, [[OCTOCAT, null]], { state: 'active' });
+    assert.deepEqual(await standing(octocat), active);
+    assert.equal((await octocat.download(file)).status, 200);
+    await side.later(HOUR);
+    assert.deepEqual(await standing(octocat), paused);
+    await record(side, link, [[OCTOCAT, true]]);
+    assert.deepEqual(await standing(octocat), active);
+    await side.later(24 * HOUR);
+    await record(side, link, [[OCTOCAT, null]]);
+    assert.deepEqual(await standing(octocat), paused);
+    await record(side, link, [[OCTOCAT, true]]);
+    assert.deepEqual(await standing(octocat), active);
+
+    // Busy: a no counts at once, and the next answer ends the membership.
+    const held = await side.busy(acme);
+    assert.deepEqual(await record(side, link, [[OCTOCAT, false]]), { ...NOTHING, busy: true });
+    await held.end();
+    assert.deepEqual(await standing(octocat), over);
+    assert.equal((await alice.ask('members', place)).members.length, 2);
+    assert.deepEqual(await record(side, link, [[OCTOCAT, false]]), { ...NOTHING, ended: [583231] });
+
+    // A suspension does too, and an answer that was read before it does not undo it.
+    const yes = [[OCTOCAT, true]];
+    await record(side, link, yes);
+    await side.later(2 * MINUTE);
+    const heldAgain = await side.busy(acme);
+    const suspended = { state: 'suspended' };
+    assert.deepEqual(await record(side, link, [], suspended), { ...NOTHING, busy: true });
+    // Seen suspended again later: what was read between the two does not count either.
+    await side.later(2 * MINUTE);
+    assert.deepEqual(await record(side, link, [], suspended), { ...NOTHING, busy: true });
+    await heldAgain.end();
+    assert.deepEqual(await record(side, link, yes, { ago: MINUTE }), NOTHING);
+    const unsure = { state: null, login: null, refused: true };
+    assert.deepEqual(await record(side, link, [[OCTOCAT, null]], unsure), NOTHING);
+    assert.deepEqual(await standing(octocat), paused);
+    // But a no from before it is kept, also when the App is used again.
+    assert.deepEqual(await record(side, link, [[OCTOCAT, false]], { ago: MINUTE }), NOTHING);
+    assert.deepEqual(await standing(octocat), over);
+    assert.deepEqual(await record(side, link, [], suspended), { ...NOTHING, ended: [583231] });
+  },
+);
+
+given(
+  'answers that are malformed, late or of another App, when they are recorded, then they are refused or change nothing, but a late one counts for who has no newer answer',
+  async side => {
+    const { alice, link, place } = await linkedWith(side);
+    const good = await recording(side, link, [[OCTOCAT, false]]);
+    const [check] = good.p_checks;
+    const before = await side.snapshot();
+    for (const change of [
+      ...[{ p_as_of: null }, { p_as_of: await side.time(-HOUR) }, { p_installation: null }],
+      ...[{ p_as_of: await side.time(11 * MINUTE) }, { p_installation: {} }, { p_checks: null }],
+      ...[
+        ...[{ state: 'off' }, { login: 5 }, { login: 'a_b' }, { refused: 'yes' }],
+        ...[
+          { state: null, login: null },
+          { state: null, login: null, refused: false },
+        ],
+        ...[
+          { state: null, refused: true },
+          { state: null, login: null, refused: true },
+        ],
+      ].map(more => ({ p_installation: { ...good.p_installation, ...more } })),
+      ...[{}, [null], [check, check], Array(51).fill(check)].map(p_checks => ({ p_checks })),
+      ...[
+        ...[{ githubId: '583231' }, { githubId: 0 }, { member: 'no' }, { member: undefined }],
+        ...[{ login: 5 }, { login: 'a b' }, { member: true, login: null }],
+      ].map(more => ({ p_checks: [{ ...check, ...more }] })),
+    ])
+      refused(await side.service('svc_github_record', { ...good, ...change }), 'invalid');
+    refused(
+      await side.service('svc_github_record', { ...good, p_link: crypto.randomUUID() }),
+      'not_found',
+    );
+    const no = [[OCTOCAT, false]];
+    assert.deepEqual(await record(side, link, no, { app: 5, state: 'gone' }), NOTHING);
+    for (const state of ['active', 'suspended', 'gone'])
+      assert.deepEqual(await record(side, link, no, { state, ago: 9 * MINUTE }), NOTHING);
+    assert.deepEqual(await side.snapshot(), before);
+
+    // One without the state of the installation notes only that nobody answered.
+    const unknown = await recording(side, link, [[OCTOCAT, null]]);
+    assert.deepEqual(
+      (await side.service('svc_github_record', { ...unknown, p_installation: null })).body,
+      NOTHING,
+    );
+    const shown = await alice.ask('github_link', place);
+    const late = { ago: 9 * MINUTE, login: 'Acme-Before', refused: true };
+    assert.deepEqual(await record(side, link, [[BOB_GITHUB, true]], late), {
+      ...{ ...NOTHING, joined: [1000002] },
+    });
+    assert.deepEqual(await alice.ask('github_link', place), shown);
+    await alice.ask('unlink_github', place);
+    assert.deepEqual(await record(side, link, [[OCTOCAT, true]]), NOTHING);
+  },
+);
+
+given(
+  'the App on GitHub, when it may not read the members, is renamed, suspended, used again or uninstalled, then the link says so, and the memberships through it end with a suspension and the uninstall',
+  async side => {
+    const { alice, link, place, actors } = await linkedWith(side, { role: 'viewer' });
+    const [octocat] = actors;
+    const yes = [[OCTOCAT, true]];
+    const read = async actor => {
+      const { link: now } = await actor.ask('github_link', place);
+      return now && [now.githubOrganization.login, now.suspended, now.refusedSince !== null];
+    };
+    const unsure = { state: null, login: null, refused: true };
+    for (const refusal of [unsure, { refused: true }]) {
+      await record(side, link, yes);
+      await record(side, link, [[OCTOCAT, null]], { ...refusal, ago: MINUTE });
+      await record(side, link, [[OCTOCAT, null]], { ...refusal, app: 5 });
+      assert.deepEqual(await read(alice), ['acme-corp', false, false], 'late, or of another App');
+      await record(side, link, [[OCTOCAT, null]], refusal);
+      assert.deepEqual(await read(alice), ['acme-corp', false, true]);
+      assert.deepEqual(await read(octocat), ['acme-corp', false, false], 'for administrators only');
+    }
+    await record(side, link, [], { login: 'Acme-Group' });
+    assert.deepEqual(await read(alice), ['Acme-Group', false, true]);
+    await record(side, link, yes);
+    assert.deepEqual(await read(alice), ['acme-corp', false, false]);
+
+    // GitHub refuses a suspended App too: the suspension takes the place of the refusal.
+    await record(side, link, [[OCTOCAT, null]], unsure);
+    const ended = { ...NOTHING, ended: [583231] };
+    assert.deepEqual(await record(side, link, yes, { state: 'suspended' }), ended);
+    assert.deepEqual(await record(side, link, [], { state: 'suspended' }), NOTHING);
+    assert.deepEqual(await record(side, link, [[OCTOCAT, null]], unsure), NOTHING);
+    assert.deepEqual(await read(alice), ['acme-corp', true, false]);
+    assert.deepEqual(await record(side, link, yes), { ...NOTHING, joined: [583231] });
+    assert.deepEqual(await record(side, link, [], { state: 'gone', login: null }), ended);
+    assert.equal(await read(alice), null);
+    assert.deepEqual(await standing(octocat), [[], [], null]);
+  },
+);
+
+given(
+  'a linked organization with connections and members through GitHub, when it is deleted, then its link and those memberships end, and the GitHub organization is free',
+  async side => {
+    const { alice, acme, place, actors } = await linkedWith(side);
+    await actors[0].ask('open_organization', place);
+    await actors[0].ask('invite', { ...place, p_login: 'someone', p_role: 'viewer' });
+    await alice.ask('save_integration', {
+      ...{ ...place, ...DATA_CALLS.save_integration, p_secrets: { token: SEALED } },
+    });
+    await alice.ask('delete_organization', place);
+    assert.deepEqual(await standing(actors[0]), [[], [], null]);
+    refused(await connect(side, ALICE_GITHUB, acme), 'not_member');
+    assert.equal((await connect(side, ALICE_GITHUB, await create(alice, 'Beta'))).status, 200);
+  },
+);
+
+given(
+  'links and people whose answers grow old, when members and a newcomer ask whom to ask GitHub about, then each person is handed out once, and a look at all links goes on only as it is worked off',
+  async side => {
+    const { alice, link } = await linkedWith(side, { joined: [OCTOCAT, BOB_GITHUB] });
+    const beta = await create(alice, 'Beta');
+    await connect(side, ALICE_GITHUB, beta, LABS);
+    const candidates = async (person, p_scope = 'mine', options) => {
+      const args = { p_actor: numberOf(person), p_scope };
+      const { status, body } = await side.service('svc_github_candidates', args, options);
+      assert.equal(status, 200, JSON.stringify(body));
+      return body;
+    };
+    const people = async person => (await candidates(person)).links.map(each => each.people);
+    for (const [p_actor, p_scope, code] of [
+      ...[
+        [583231, null, 'invalid'],
+        [583231, 'every', 'invalid'],
+      ],
+      [0, 'mine', 'not_signed_in'],
+    ])
+      refused(await side.service('svc_github_candidates', { p_actor, p_scope }), code);
+
+    assert.deepEqual(await people(OCTOCAT), [], 'just answered');
+    await side.later(6 * MINUTE);
+    const due = await candidates(OCTOCAT);
+    assert.match(due.asOf, TIME);
+    assert.deepEqual(due, {
+      ...{ asOf: due.asOf, throttled: false, more: false, position: null },
+      links: [
+        {
+          ...{ id: link, appId: APP, installationId: CORP.installation, githubOrgId: CORP.id },
+          people: [583231],
+        },
+      ],
+    });
+    assert.deepEqual(await people(OCTOCAT), [[]], 'claimed; the installation is due');
+    await side.later(5 * MINUTE);
+    const { links } = await candidates(OCTOCAT, 'all', { note: false });
+    assert.deepEqual(
+      links.map(each => [each.people, each.join]),
+      [
+        [[583231, 1000002], undefined],
+        [[583231], true],
+      ],
+      'their own link, and one they may join',
+    );
+    await record(side, link, [
+      [OCTOCAT, true],
+      [BOB_GITHUB, true],
+    ]);
+    assert.deepEqual(await people(BOB_GITHUB), []);
+
+    // Links come in the order of their ids, which differs from project to project: not noted.
+    const all = () => candidates(CAROL_GITHUB, 'all', { note: false });
+    const report = (p_position, p_done = true) =>
+      side.service(
+        'svc_github_scanned',
+        { p_actor: numberOf(CAROL_GITHUB), p_position, p_done },
+        { note: false },
+      );
+    const summary = ({ links, more, throttled }) => [
+      links.map(each => [each.githubOrgId, each.people]).sort(([a], [b]) => a - b),
+      more,
+      throttled,
+    ];
+    const both = [CORP.id, LABS.id].map(id => [id, [1000003]]);
+    const first = await all();
+    assert.deepEqual(summary(first), [both, false, false]);
+    assert.equal(first.position, first.links[1].id);
+    assert.deepEqual(summary(await all()), [[], true, true], 'nobody said it was asked about');
+    await side.later(15_000);
+    assert.deepEqual(summary(await all()), [both, false, false]);
+    assert.equal((await report(first.links[0].id)).status, 204, 'one link is left');
+    assert.deepEqual(summary(await all()), [[], true, true]);
+    await side.later(2000);
+    const rest = await all();
+    assert.deepEqual(
+      rest.links.map(({ id }) => id),
+      [first.position],
+    );
+    await report(rest.position);
+    assert.deepEqual(summary(await all()), [[], false, true]);
+    await report(null);
+    await side.later(5 * MINUTE);
+    assert.deepEqual(summary(await all()), [both, false, false]);
+    await report(first.position);
+    // A link made since that look began is worth a new one.
+    await alice.ask('unlink_github', { p_org: beta.id });
+    await connect(side, ALICE_GITHUB, beta, LABS);
+    assert.deepEqual(summary(await all()), [both, false, false]);
+  },
+);
+
+given(
+  'the real Edge Function in front of the project, when an owner connects and people check, then who is a member of the GitHub organization is in, and who has left it is out',
+  async side => {
+    const alice = await side.as(ALICE_GITHUB);
+    await alice.ask('sync_me');
+    const acme = await create(alice);
+    const octocat = await side.as(OCTOCAT);
+    const bob = await side.as(BOB_GITHUB);
+    const { github, ask } = await githubFunction({
+      ...side.config,
+      ...{ fetchImpl: side.fetchImpl, now: side.now },
+    });
+    const corp = github.organization({ login: 'acme-corp' });
+    github.member(corp, ALICE_GITHUB, { role: 'admin' });
+    github.member(corp, OCTOCAT);
+    const asks = async (actor, body) =>
+      side.note(`${actor.person.login}: ${body.action}`, await ask(actor.token, body));
+    const connecting = {
+      ...{ action: 'connect', organization: acme.id, githubOrganization: 'Acme-Corp' },
+      role: 'analyst',
+    };
+    // The function's own refusals have a code and a message, and none of PostgREST's other keys.
+    const stranger = await asks(octocat, connecting);
+    assert.deepEqual(
+      [stranger.status, Object.keys(stranger.body).sort()],
+      [403, ['code', 'message']],
+    );
+    assert.match(stranger.body.message, /^not_member: /);
+    const connected = await asks(alice, connecting);
+    assert.equal(connected.status, 200, JSON.stringify(connected.body));
+    assert.deepEqual(connected.body, await alice.ask('github_link', { p_org: acme.id }));
+
+    const said = { joined: 0, ended: 0, refused: [], complete: true, more: false };
+    const check = async (actor, scope) => (await asks(actor, { action: 'check', scope })).body;
+    assert.deepEqual(await check(bob, 'all'), { ...said, throttled: false });
+    assert.deepEqual(await check(octocat, 'all'), { ...said, joined: 1, throttled: false });
+    assert.deepEqual(await check(octocat, 'all'), { ...said, throttled: true });
+    assert.deepEqual(await standing(octocat), [[acme.id], [], null]);
+    await side.later(HOUR);
+    assert.deepEqual(await standing(octocat), [[], [acme.id], null]);
+    assert.deepEqual(await check(octocat, 'mine'), { ...said, throttled: false });
+    assert.deepEqual(await standing(octocat), [[acme.id], [], null]);
+    corp.members.delete(numberOf(OCTOCAT));
+    await side.later(6 * MINUTE);
+    assert.deepEqual(await check(octocat, 'mine'), { ...said, ended: 1, throttled: false });
+    assert.deepEqual(await standing(octocat), [[], [], null]);
   },
 );
 
