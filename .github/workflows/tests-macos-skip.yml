@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
 permissions: {}
+# A newer push to a pull request replaces its run. Each push to main keeps its own,
+# because it looks after the tests of its commit.
+concurrency:
+  group: macos-tests-skip-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   skip:
     name: macOS tests run or are skipped

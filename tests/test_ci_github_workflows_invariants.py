@@ -1275,6 +1275,29 @@ def test_given_a_workbench_install_with_scripts_when_read_then_scarf_may_not_rep
                 assert "SCARF_ANALYTICS: 'false'" in _code(step)
 
 
+@pytest.mark.parametrize(
+    "name", [name for name in ALL_WORKFLOWS if "pull_request" in triggers(read(name))]
+)
+def test_given_a_pull_request_workflow_when_read_then_its_runs_share_a_concurrency_group(name):
+    assert mapping(value(read(name), "concurrency", 0) or "").get("group"), name
+
+
+@pytest.mark.parametrize("name", ["org-references.yml", "tests-macos-skip.yml"])
+def test_given_a_check_of_one_push_when_a_newer_push_comes_then_only_a_pull_request_drops_it(name):
+    concurrency = mapping(value(read(name), "concurrency", 0))
+
+    # A group by branch would drop a waiting run, and the commits of its push would go unchecked.
+    assert concurrency["group"].endswith("${{ github.event.pull_request.number || github.sha }}")
+    assert concurrency["cancel-in-progress"] == "true"
+
+
+def test_given_the_web_image_when_a_newer_push_comes_then_only_main_finishes_the_older_run():
+    concurrency = mapping(value(read("web-image.yml"), "concurrency", 0))
+
+    assert concurrency["group"].endswith("${{ github.ref }}")
+    assert concurrency["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}"
+
+
 OPTIONAL_MAC = "tests-macos.yml"
 MAC_SKIP = "tests-macos-skip.yml"
 
