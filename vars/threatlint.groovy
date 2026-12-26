@@ -24,7 +24,7 @@ def call(Map config = [:]) {
   def credentialsId = config.get('credentialsId', provider == 'claude' ? 'anthropic-api-key' : provider == 'openai' ? 'openai-api-key' : 'github-models-token')
   def secretVariable = provider == 'claude' ? 'ANTHROPIC_API_KEY' : provider == 'openai' ? 'OPENAI_API_KEY' : 'GH_TOKEN'
   def ref = config.get('ref', env.THREATLINT_REF ?: '')
-  def url = config.get('url', 'https://github.com/h0p3sf4ll/threatlint.git')
+  def url = config.get('url', 'https://github.com/Threatlint/threatlint.git')
   if (!(agent ==~ /^appsec-[a-z0-9-]{2,60}$/)) { error("threatlint: invalid agent ${agent}") }
   if (!(ref ==~ /^[0-9a-f]{40}$/)) { error('threatlint: set ref (or THREATLINT_REF) to a reviewed 40-character commit SHA') }
   if (!(url ==~ /^https:\/\/[^\s@]+$/)) { error('threatlint: url must be an https:// Git URL without credentials') }

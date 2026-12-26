@@ -4,7 +4,7 @@
 #   ANTHROPIC_API_KEY          model provider key (or OPENAI_API_KEY with TL_PROVIDER=openai)
 #   BITBUCKET_ACCESS_TOKEN     optional: repository access token with Pull requests: Write, for PR comments
 #
-# Pin THREATLINT_REF to a reviewed commit SHA of https://github.com/h0p3sf4ll/threatlint, never a moving branch.
+# Pin THREATLINT_REF to a reviewed commit SHA of https://github.com/Threatlint/threatlint, never a moving branch.
 # Start in warn mode, read the report artifact, and switch TL_GATE_MODE to fail only after triage.
 
 image: python:3.12
@@ -19,7 +19,7 @@ definitions:
         script:
           - export THREATLINT_REF="${THREATLINT_REF:-<reviewed-commit-sha>}"
           # A threatlint-reports/ the pull request commits would otherwise be posted if the runner stops early.
-          - rm -rf .threatlint threatlint-reports && git init -q .threatlint && git -C .threatlint fetch -q --depth 1 https://github.com/h0p3sf4ll/threatlint.git "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
+          - rm -rf .threatlint threatlint-reports && git init -q .threatlint && git -C .threatlint fetch -q --depth 1 https://github.com/Threatlint/threatlint.git "$THREATLINT_REF" && git -C .threatlint checkout -q FETCH_HEAD
           - apt-get update -qq && apt-get install -y -qq nodejs npm > /dev/null   # Claude Code needs Node.js
           - export TL_AGENT="${TL_AGENT:-appsec-code-reviewer}" TL_FAIL_ON="${TL_FAIL_ON:-high}" TL_GATE_MODE="${TL_GATE_MODE:-warn}"
           - export TL_ROOT=.threatlint TL_OUTPUT_DIR=threatlint-reports

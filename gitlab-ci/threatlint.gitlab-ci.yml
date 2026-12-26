@@ -3,7 +3,7 @@
 # Include it from your .gitlab-ci.yml, pinned to a reviewed Threatlint commit (the same SHA in both places):
 #
 #   include:
-#     - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
+#     - remote: https://raw.githubusercontent.com/Threatlint/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
 #       inputs:
 #         threatlint-ref: <reviewed-commit-sha>
 #
@@ -64,7 +64,7 @@ spec:
       default: 60 minutes
     threatlint-repository:
       description: Git URL that Threatlint is fetched from. Point it at a reviewed mirror if you keep one.
-      default: https://github.com/h0p3sf4ll/threatlint.git
+      default: https://github.com/Threatlint/threatlint.git
       regex: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._~/-]+$
     rules:
       description: When the job runs. The default runs it in merge-request pipelines only.

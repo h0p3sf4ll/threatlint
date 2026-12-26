@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
-const REPOSITORY = 'https://github.com/h0p3sf4ll/threatlint.git';
+const REPOSITORY = 'https://github.com/Threatlint/threatlint.git';
 
 function run(command, args, { cwd, env, onLine = () => {}, timeout = 120_000 }) {
   return new Promise((resolve, reject) => {

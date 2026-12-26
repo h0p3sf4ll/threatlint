@@ -38,7 +38,7 @@ NOT_IN_CHECKOUT = {
 # checked document names it as a path token, or once it resolves to a file after all.
 NOT_A_PATH: dict[str, str] = {
     # "Add a CI system" names the repository the usage notes send callers to.
-    "h0p3sf4ll/threatlint": "the upstream repository, owner/name, as pyproject.toml names it",
+    "Threatlint/threatlint": "the upstream repository, owner/name, as pyproject.toml names it",
 }
 
 # The documents the path rule reads.

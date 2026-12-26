@@ -398,7 +398,7 @@ describe('Feature: links that open a new tab cannot reach back into the Workbenc
       '/media/platform/security-scanner.png',
       '/media/platform/security-fix-review.png',
       '/media/platform/repository-risk.png',
-      'https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest',
+      'https://github.com/Threatlint/threatlint/releases/tag/desktop-latest',
     ]);
     for (const link of blank) assert.ok(attr(link, 'rel').split(/\s+/).includes('noopener'));
   });

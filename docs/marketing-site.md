@@ -8,7 +8,7 @@ In Cloudflare Dashboard → Workers & Pages → Create application → Pages →
 
 | Setting | Value |
 | --- | --- |
-| GitHub repository | `h0p3sf4ll/threatlint` |
+| GitHub repository | `Threatlint/threatlint` |
 | Production branch | `main` |
 | Framework preset | None |
 | Root directory (advanced) | `marketing` |

@@ -20,11 +20,11 @@ module.exports = {
   title: 'Threatlint Docs', tagline: 'Connect evidence to action',
   url: 'https://threatlint.dev', baseUrl: '/docs/', trailingSlash: true,
   favicon: '/assets/mark.svg', onBrokenLinks: 'throw', onBrokenAnchors: 'throw',
-  organizationName: 'h0p3sf4ll', projectName: 'threatlint',
+  organizationName: 'Threatlint', projectName: 'threatlint',
   presets: [['classic', {
     docs: { path: '../docs', routeBasePath: '/', sidebarPath: './sidebars.js',
       include: publishedIds.map(id => `${id}.md`),
-      editUrl: 'https://github.com/h0p3sf4ll/threatlint/edit/main/docs/' },
+      editUrl: 'https://github.com/Threatlint/threatlint/edit/main/docs/' },
     // The blog plugin needs cheerio, which has no release that works with the domutils in "overrides".
     blog: false, theme: { customCss: './src/css/custom.css' },
   }]],
@@ -34,7 +34,7 @@ module.exports = {
       if (/^(?:[a-z]+:|\/|#)/i.test(target)) return match;
       const absolute = path.resolve(path.dirname(filePath), target);
       if (!target.endsWith('/') && absolute.startsWith(docsRoot + path.sep) && !retiredFiles.has(absolute)) return match;
-      return `${before}https://github.com/h0p3sf4ll/threatlint/${target.endsWith('/') ? 'tree' : 'blob'}/main/${path.relative(path.resolve(__dirname, '..'), absolute).replaceAll(path.sep, '/')}${anchor}${after}`;
+      return `${before}https://github.com/Threatlint/threatlint/${target.endsWith('/') ? 'tree' : 'blob'}/main/${path.relative(path.resolve(__dirname, '..'), absolute).replaceAll(path.sep, '/')}${anchor}${after}`;
     }),
     parseFrontMatter: async params => {
       const result = await params.defaultParseFrontMatter(params);
@@ -51,7 +51,7 @@ module.exports = {
       { href: 'https://threatlint.dev/', label: 'Home', position: 'left' },
       { type: 'docSidebar', sidebarId: 'docs', label: 'Docs', position: 'left' },
       { href: 'https://app.threatlint.dev', label: 'Open workbench', position: 'right' },
-      { href: 'https://github.com/h0p3sf4ll/threatlint', label: 'GitHub', position: 'right' },
+      { href: 'https://github.com/Threatlint/threatlint', label: 'GitHub', position: 'right' },
     ] },
     footer: { style: 'dark', copyright: 'Threatlint · Evidence-led application security' },
   },

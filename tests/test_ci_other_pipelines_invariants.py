@@ -37,7 +37,7 @@ BITBUCKET_SHARED = ROOT / "bitbucket-pipelines" / "threatlint-shared-pipelines.y
 AGENT = "appsec-code-reviewer"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
-UPSTREAM = "https://github.com/h0p3sf4ll/threatlint.git"
+UPSTREAM = "https://github.com/Threatlint/threatlint.git"
 REF_MESSAGE = "threatlint: threatlint-ref must be a reviewed 40-character commit SHA"
 REPOSITORY_MESSAGE = (
     "threatlint: threatlint-repository must be an https URL with no user information, query or"

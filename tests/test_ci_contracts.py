@@ -1041,11 +1041,6 @@ DRIFT = {
     # publish it as a build artifact; only the runner-based variants use threatlint-reports/.
     ("github-action", "reports"): ["keeps reports under $RUNNER_TEMP"],
     ("azure-steps", "reports"): ["keeps reports under $AGENT_TEMPDIRECTORY"],
-    # The threatlint-repository input defaults of the reusable workflow and PR chat still name
-    # InfoSec-Actions/threatlint, a functional value that owner decision 4 (a) keeps; the usage
-    # notes, like pyproject.toml and the other variants, name h0p3sf4ll/threatlint.
-    ("github-reusable", "upstream"): ["points at InfoSec-Actions/threatlint"],
-    ("github-pr-chat", "upstream"): ["points at InfoSec-Actions/threatlint"],
     # The usage note pins the repository resource to a tag; the README says a commit SHA.
     ("azure-job", "refs"): ["refs/tags/<version> is not a commit"],
     # The import note offers a tag or a branch, and the step accepts any ref in THREATLINT_REF
@@ -1151,11 +1146,8 @@ def test_given_the_ci_folders_when_listed_then_every_file_is_a_variant_under_con
 
 
 # --- Usage notes, caller documents and examples -------------------------------------------------
-# Owner decision 4 (a): the usage notes, the caller documents and the examples send callers to the
-# upstream that pyproject.toml names. Two functional values stay on another repository until the
-# owner decides them: the threatlint-repository input defaults of the reusable workflow and of PR
-# chat, and the ci-templates.md row that documents those defaults. They are found by where they
-# are, not by what they say, and a location that is gone fails.
+# The usage notes, the caller documents, the examples and the threatlint-repository input defaults
+# send callers to the upstream that pyproject.toml names.
 
 USAGE_FILES = (
     ".github/actions/threatlint/action.yml",
@@ -1166,47 +1158,12 @@ USAGE_FILES = (
     "docs/ci-templates.md",
 )
 EXAMPLES = "docs/examples/*.yml"
-DEFAULT_INPUTS = {
-    ".github/workflows/threatlint-reusable.yml": "threatlint-repository",
-    ".github/workflows/threatlint-pr-chat.yml": "threatlint-repository",
-}
-DEFAULT_ROWS = {"docs/ci-templates.md": "| `threatlint-repository` / `threatlint-ref` |"}
 # A repository named after a GitHub host, a uses:, name: or default: key, or an opening backtick;
 # a path such as .github/actions/threatlint or gitlab-ci/threatlint.gitlab-ci.yml is not one.
 REPOSITORY_MENTION = re.compile(
     r"(?:github(?:usercontent)?\.com/|(?:uses|name|default):[ \t]+|`)"
     r"([\w.-]+)/threatlint(?=/|\.git\b(?!-)|@|[\s`]|$)"
 )
-
-
-def input_default_line(text, name):
-    """The line number of the default: of the input called name, or None."""
-    lines = text.splitlines()
-    for number, line in enumerate(lines, 1):
-        if line.strip() != f"{name}:":
-            continue
-        indent = len(line) - len(line.lstrip())
-        for inner_number, inner in enumerate(lines[number:], number + 1):
-            if inner.strip() and len(inner) - len(inner.lstrip()) <= indent:
-                break
-            if inner.strip().startswith("default:"):
-                return inner_number
-    return None
-
-
-def functional_lines(path, text):
-    """The lines of path that hold or document a functional repository default."""
-    found = set()
-    if path in DEFAULT_INPUTS:
-        number = input_default_line(text, DEFAULT_INPUTS[path])
-        found |= {number} if number else set()
-    if path in DEFAULT_ROWS:
-        found |= {
-            number
-            for number, line in enumerate(text.splitlines(), 1)
-            if line.startswith(DEFAULT_ROWS[path])
-        }
-    return found
 
 
 def repository_mentions(text):
@@ -1218,13 +1175,12 @@ def repository_mentions(text):
     ]
 
 
-def other_repositories(path, text, owner):
-    """Mentions of a repository other than owner/threatlint outside the functional lines."""
-    allowed = functional_lines(path, text)
+def other_repositories(text, owner):
+    """Mentions of a repository other than owner/threatlint."""
     return [
         (number, f"{other}/threatlint")
         for number, other in repository_mentions(text)
-        if other != owner and number not in allowed
+        if other != owner
     ]
 
 
@@ -1248,36 +1204,13 @@ def test_given_usage_text_when_repositories_are_read_then_only_repository_mentio
     ]
 
 
-def test_given_a_workflow_default_when_other_repositories_are_listed_then_only_it_is_excused():
-    text = (
-        "#       uses: SomeOrg/threatlint/.github/workflows/x.yml@<sha>\n"
-        "      threatlint-repository:\n"
-        "        description: Repository that hosts Threatlint.\n"
-        "        type: string\n"
-        "        default: SomeOrg/threatlint\n"
-        "      threatlint-mirror:\n"
-        "        default: SomeOrg/threatlint\n"
-    )
-    path = ".github/workflows/threatlint-reusable.yml"
-    assert functional_lines(path, text) == {5}
-    assert other_repositories(path, text, "upstream") == [
-        (1, "SomeOrg/threatlint"),
-        (7, "SomeOrg/threatlint"),
-    ]
-    assert other_repositories("docs/examples/x.yml", text, "upstream") == [
-        (1, "SomeOrg/threatlint"),
-        (5, "SomeOrg/threatlint"),
-        (7, "SomeOrg/threatlint"),
-    ]
-
-
 def test_given_the_usage_notes_documents_and_examples_when_read_then_they_name_only_the_upstream():
     owner = upstream()
     examples = sorted(path.relative_to(ROOT).as_posix() for path in ROOT.glob(EXAMPLES))
     assert examples
     texts = {path: (ROOT / path).read_text(encoding="utf-8") for path in (*USAGE_FILES, *examples)}
 
-    others = {path: other_repositories(path, text, owner) for path, text in texts.items()}
+    others = {path: other_repositories(text, owner) for path, text in texts.items()}
     silent = [
         path
         for path, text in texts.items()
@@ -1296,15 +1229,6 @@ def test_given_the_caller_examples_when_their_refs_are_read_then_each_is_a_commi
     moving = {path: moving_refs((ROOT / path).read_text(encoding="utf-8")) for path in examples}
 
     assert {path: found for path, found in moving.items() if found} == {}
-
-
-def test_given_the_functional_repository_defaults_when_located_then_each_is_where_it_is_listed():
-    located = {
-        path: functional_lines(path, (ROOT / path).read_text(encoding="utf-8"))
-        for path in {*DEFAULT_INPUTS, *DEFAULT_ROWS}
-    }
-
-    assert {path: len(lines) for path, lines in located.items()} == {path: 1 for path in located}
 
 
 INTERNAL_PATH = f"azure-pipelines/{INTERNAL_TEMPLATE}"
@@ -1626,7 +1550,7 @@ MUTATIONS = [
         "fetch",
         "fetch -q --depth 1 https://",
         "fetch -q --depth 1 http://",
-        ["http://github.com/h0p3sf4ll/threatlint.git is not a plain https URL"],
+        ["http://github.com/Threatlint/threatlint.git is not a plain https URL"],
     ),
     (
         "gitlab-example",
@@ -1645,7 +1569,7 @@ MUTATIONS = [
     (
         "jenkins-step",
         "upstream",
-        "github.com/h0p3sf4ll/threatlint.git",
+        "github.com/Threatlint/threatlint.git",
         "github.com/somebody-else/threatlint.git",
         ["points at somebody-else/threatlint"],
     ),
@@ -1928,7 +1852,7 @@ jobs:
 BROKEN_RUNNER_STEP = """\
 script:
   - export THREATLINT_REF="${THREATLINT_REF:-main}"
-  - git clone https://github.com/h0p3sf4ll/threatlint.git .threatlint
+  - git clone https://github.com/Threatlint/threatlint.git .threatlint
   - git -C .threatlint fetch http://token@example.test/threatlint.git "$THREATLINT_REF"
   - git -C .threatlint fetch -q --depth 1 "$MIRROR" main
   - export TL_ROOT=/opt/threatlint TL_OUTPUT_DIR=out TL_WARN_EXIT=1
@@ -1981,7 +1905,7 @@ job:
   script:
     - echo "$THREATLINT_GITLAB_TOKEN $[[ inputs.undeclared ]]"
 include:
-  - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/main/gitlab-ci/threatlint.yml
+  - remote: https://raw.githubusercontent.com/Threatlint/threatlint/main/gitlab-ci/threatlint.yml
     inputs:
       threatlint-ref: v1.2.3
       gate: fail
@@ -1999,7 +1923,7 @@ case "$TL_GATE_MODE" in warn|fail) ;; *) exit 1;; esac
 SOUND_REFS = """\
 - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 - uses: ./.threatlint/.github/actions/threatlint
-#   uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<full-commit-sha>
+#   uses: Threatlint/threatlint/.github/actions/threatlint@<full-commit-sha>
 #     threatlint-ref: <reviewed-commit-sha>
   ref: ${{ inputs.threatlint-ref }}
 - template: azure-pipelines/templates/threatlint-job.yml@threatlint
@@ -2294,7 +2218,7 @@ BROKEN = {
         ["SomeOrg/threatlint/.github/actions/threatlint@main", "actions/checkout@v4"],
     ),
     "a usage line that points at another upstream": (
-        lambda: upstream_problems(BROKEN_GITHUB, "h0p3sf4ll"),
+        lambda: upstream_problems(BROKEN_GITHUB, "Threatlint"),
         ["points at SomeOrg/threatlint"],
     ),
     "an Azure script that echoes a key and puts the job token on a command line": (
@@ -2475,7 +2399,7 @@ SOUND = {
     ),
     "commits, placeholders, expressions and repository aliases": lambda: moving_refs(SOUND_REFS),
     "pinned and local actions": lambda: unpinned_actions(SOUND_REFS),
-    "the canonical upstream": lambda: upstream_problems(SOUND_REFS, "h0p3sf4ll"),
+    "the canonical upstream": lambda: upstream_problems(SOUND_REFS, "Threatlint"),
     "a set-or-die test, an unset, a comment and a look-alike name": lambda: secret_exposures(
         [SOUND_SHELL]
     ),

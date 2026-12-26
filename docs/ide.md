@@ -23,7 +23,7 @@ source/control tracing a pattern match cannot.
 1. Install the CLI, enter your repository, and choose your editors:
 
    ```bash
-   pip install threatlint
+   pip install "git+https://github.com/Threatlint/threatlint.git@<reviewed-commit-sha>"
    cd your-repo
    threatlint ide install --editors claude,copilot
    # Omit --editors to install for vscode,cursor,claude,copilot,windsurf.
