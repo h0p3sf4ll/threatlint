@@ -15,7 +15,7 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { execFile } = require('node:child_process');
 
-const DEFAULT_BASE = 'https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/';
+const DEFAULT_BASE = 'https://github.com/Threatlint/threatlint/releases/download/desktop-latest/';
 const MANIFEST = 'desktop-latest.json';
 const SCHEMA = 'threatlint.desktop-release/v1';
 const MAX_MANIFEST_BYTES = 256 * 1024;

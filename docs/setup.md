@@ -40,15 +40,15 @@ The desktop app is an [Electron](https://www.electronjs.org/) app, so it runs on
 
 | Your computer | Download |
 | --- | --- |
-| Mac with Apple Silicon (M1, M2, M3, M4…) | [Threatlint-mac-arm64.dmg](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-mac-arm64.dmg) |
-| Mac with an Intel processor | [Threatlint-mac-x64.dmg](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-mac-x64.dmg) |
-| Windows (most PCs) | [Threatlint-windows-x64-setup.exe](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-windows-x64-setup.exe) |
-| Windows on Arm (for example Surface Pro X, Copilot+ PCs with Snapdragon) | [Threatlint-windows-arm64-setup.exe](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-windows-arm64-setup.exe) |
-| Linux, any distribution (x64) | [Threatlint-linux-x64.AppImage](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.AppImage) |
-| Ubuntu or Debian (x64) | [Threatlint-linux-x64.deb](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.deb) |
-| Linux on Arm (arm64) | [AppImage](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-arm64.AppImage) or [.deb](https://github.com/h0p3sf4ll/threatlint/releases/download/desktop-latest/Threatlint-linux-arm64.deb) |
+| Mac with Apple Silicon (M1, M2, M3, M4…) | [Threatlint-mac-arm64.dmg](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-mac-arm64.dmg) |
+| Mac with an Intel processor | [Threatlint-mac-x64.dmg](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-mac-x64.dmg) |
+| Windows (most PCs) | [Threatlint-windows-x64-setup.exe](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-windows-x64-setup.exe) |
+| Windows on Arm (for example Surface Pro X, Copilot+ PCs with Snapdragon) | [Threatlint-windows-arm64-setup.exe](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-windows-arm64-setup.exe) |
+| Linux, any distribution (x64) | [Threatlint-linux-x64.AppImage](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.AppImage) |
+| Ubuntu or Debian (x64) | [Threatlint-linux-x64.deb](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-linux-x64.deb) |
+| Linux on Arm (arm64) | [AppImage](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-linux-arm64.AppImage) or [.deb](https://github.com/Threatlint/threatlint/releases/download/desktop-latest/Threatlint-linux-arm64.deb) |
 
-All files, plus `SHA256SUMS.txt` for checking a download, are on the [latest desktop release](https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest). A new build is published automatically whenever the app changes.
+All files, plus `SHA256SUMS.txt` for checking a download, are on the [latest desktop release](https://github.com/Threatlint/threatlint/releases/tag/desktop-latest). A new build is published automatically whenever the app changes.
 
 **Not sure which one you need?**
 - **Mac:** Apple menu → **About This Mac**. "Chip: Apple M…" means Apple Silicon; "Processor: Intel" means Intel.
@@ -93,7 +93,7 @@ Then open **Threatlint** from your applications menu.
 
 ### Updates
 
-Threatlint checks the [latest desktop release](https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest) each time it starts. When a newer build is published, it downloads the file for your computer, checks it against the release's SHA-256 checksums, installs it beside the current copy and restarts. Nothing else is needed: no Git, Node.js or npm.
+Threatlint checks the [latest desktop release](https://github.com/Threatlint/threatlint/releases/tag/desktop-latest) each time it starts. When a newer build is published, it downloads the file for your computer, checks it against the release's SHA-256 checksums, installs it beside the current copy and restarts. Nothing else is needed: no Git, Node.js or npm.
 
 - **AppImage** replaces itself the same way.
 - **Ubuntu or Debian (.deb):** update through the package manager. Download the new `.deb` and run `sudo apt install ./Threatlint-linux-x64.deb`.
@@ -124,7 +124,7 @@ Restart Threatlint after installing Python. To use a specific interpreter, set `
 ## Install from this checkout
 
 ```bash
-git clone https://github.com/h0p3sf4ll/threatlint.git
+git clone https://github.com/Threatlint/threatlint.git
 cd threatlint
 ```
 

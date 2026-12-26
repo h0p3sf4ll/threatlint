@@ -135,4 +135,4 @@ What I'd like from people who triage for a living:
 
 Roast welcome. Evidence preferred. 🛡️
 
-**Repo:** https://github.com/h0p3sf4ll/threatlint · **Site/blog:** https://threatlint.dev
+**Repo:** https://github.com/Threatlint/threatlint · **Site/blog:** https://threatlint.dev

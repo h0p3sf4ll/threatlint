@@ -208,7 +208,7 @@ def findings_to_sarif(findings, tool_name, commit_sha, report_path):
                     "driver": {
                         "name": tool_name,
                         "version": "1.0.0",
-                        "informationUri": "https://github.com/h0p3sf4ll/threatlint",
+                        "informationUri": "https://github.com/Threatlint/threatlint",
                         "rules": rules,
                     },
                 },

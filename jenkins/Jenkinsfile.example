@@ -3,7 +3,7 @@
 // Credentials (Manage Jenkins > Credentials, kind "Secret text"):
 //   anthropic-api-key   the model provider key (or openai-api-key with TL_PROVIDER=openai)
 // Agent requirements: git, bash, python3, and Node.js 18+ for the Claude provider.
-// Pin THREATLINT_REF to a reviewed commit of https://github.com/h0p3sf4ll/threatlint.
+// Pin THREATLINT_REF to a reviewed commit of https://github.com/Threatlint/threatlint.
 
 pipeline {
   agent { label 'linux' }
@@ -22,7 +22,7 @@ pipeline {
         sh '''
           set -eu
           rm -rf .threatlint threatlint-reports && git init -q .threatlint
-          git -C .threatlint fetch -q --depth 1 https://github.com/h0p3sf4ll/threatlint.git "$THREATLINT_REF"
+          git -C .threatlint fetch -q --depth 1 https://github.com/Threatlint/threatlint.git "$THREATLINT_REF"
           git -C .threatlint checkout -q FETCH_HEAD
         '''
         withCredentials([string(credentialsId: 'anthropic-api-key', variable: 'ANTHROPIC_API_KEY')]) {

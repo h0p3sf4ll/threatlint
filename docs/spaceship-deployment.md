@@ -16,7 +16,7 @@ See [Spaceship's official FTP guide](https://www.spaceship.com/knowledgebase/how
 
 ## GitHub Actions: configure production
 
-Open [repository environments](https://github.com/h0p3sf4ll/threatlint/settings/environments) and select `production`. Its deployment branch policy must allow only `main`. Leave required reviewers and wait timers disabled for unattended delivery.
+Open [repository environments](https://github.com/Threatlint/threatlint/settings/environments) and select `production`. Its deployment branch policy must allow only `main`. Leave required reviewers and wait timers disabled for unattended delivery.
 
 Under the `production` environment's **Secrets**, add all three as **environment secrets**, not source files or chat messages:
 
@@ -32,7 +32,7 @@ Under the `production` environment's **Variables**, add:
 | --- | --- |
 | `SPACESHIP_FTP_PATH` | `/` when the FTP account is scoped to the website's document root |
 
-Open [repository Actions variables](https://github.com/h0p3sf4ll/threatlint/settings/variables/actions) and add the following **repository variable**:
+Open [repository Actions variables](https://github.com/Threatlint/threatlint/settings/variables/actions) and add the following **repository variable**:
 
 | Name | Value |
 | --- | --- |
@@ -44,7 +44,7 @@ Keep `SPACESHIP_DEPLOY_ENABLED` at repository scope: the deployment job's `if` c
 
 ## First deploy and ongoing delivery
 
-Open [Deploy marketing site to Spaceship — GitHub Actions](https://github.com/h0p3sf4ll/threatlint/actions/workflows/deploy-marketing-spaceship.yml), choose **Run workflow** on `main`. The validation job works before deployment is enabled; the deployment job is skipped until `SPACESHIP_DEPLOY_ENABLED=true`. Once enabled, the workflow deploys automatically when `marketing/**` or the deployment workflow changes on `main`. Manual runs deploy only from `main`; other branches can run validation but cannot deploy. Both the workflow guard and the `production` environment's branch policy restrict deployment to `main`.
+Open [Deploy marketing site to Spaceship — GitHub Actions](https://github.com/Threatlint/threatlint/actions/workflows/deploy-marketing-spaceship.yml), choose **Run workflow** on `main`. The validation job works before deployment is enabled; the deployment job is skipped until `SPACESHIP_DEPLOY_ENABLED=true`. Once enabled, the workflow deploys automatically when `marketing/**` or the deployment workflow changes on `main`. Manual runs deploy only from `main`; other branches can run validation but cannot deploy. Both the workflow guard and the `production` environment's branch policy restrict deployment to `main`.
 
 The workflow stages only the marketing site, excludes the Cloudflare-only `_headers` file, and publishes using certificate-verified **explicit FTPS**. The password is passed through `LFTP_PASSWORD`, not a command-line argument. After upload, it verifies that the public HTTPS homepage, stylesheet, logo, robots.txt and sitemap.xml exactly match the deployed source. The deployment job has a ten-minute timeout. The included `marketing/.htaccess` is intended for Spaceship's LiteSpeed/Apache-compatible shared hosting.
 

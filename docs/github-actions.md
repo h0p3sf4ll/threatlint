@@ -103,7 +103,7 @@ elevated comment-publishing step. See [Scanner coverage and remediation](securit
 
 ### The security gate of the Threatlint repository
 
-[Security gate](../.github/workflows/security-gate.yml) runs only in `h0p3sf4ll/threatlint`:
+[Security gate](../.github/workflows/security-gate.yml) runs only in `Threatlint/threatlint`:
 for pull requests into `main`, for every push to `main`, and before a
 [desktop release](../.github/workflows/desktop-release.yml), which builds and publishes nothing
 until the gate has passed for its commit. A copy of the repository skips it. The per-agent

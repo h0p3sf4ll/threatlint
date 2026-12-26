@@ -159,7 +159,7 @@ Run it as a step and keep the folder as a build artifact. With `SOURCE_DATE_EPOC
 setups set it), the document timestamps and file names use that time.
 
 ```bash
-python3 -m pip install "git+https://github.com/h0p3sf4ll/threatlint.git@<reviewed-commit-sha>"
+python3 -m pip install "git+https://github.com/Threatlint/threatlint.git@<reviewed-commit-sha>"
 threatlint bom collect --path . --sbom-format both --output-dir "$RUNNER_TEMP/boms"
 ```
 

@@ -41,7 +41,7 @@ If your account is not a member of the library, the page says so. Ask the librar
 
 **This copy of Threatlint cannot sign in** means that the app does not know which team library to use:
 
-- If you downloaded the app, install the [latest desktop release](https://github.com/h0p3sf4ll/threatlint/releases/tag/desktop-latest).
+- If you downloaded the app, install the [latest desktop release](https://github.com/Threatlint/threatlint/releases/tag/desktop-latest).
 - If your administrator gave you settings for Threatlint, put `supabaseUrl`, `supabasePublishableKey` and `supabaseSignIn` in `~/.threatlint/org.json`, then quit Threatlint and open it again ([Connect Threatlint to the library](shared-library.md#connect-threatlint-to-the-library)). When the page also names a setting that is not valid, correct that one.
 
 A run from a source checkout (`npm --prefix web run desktop`) has no library until you set one the same way.

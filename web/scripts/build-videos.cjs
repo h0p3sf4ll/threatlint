@@ -593,7 +593,7 @@ const STORIES = {
       act: async page => {
         await page.setContent(
           terminalPage('terminal — your-repo', [
-            '$ pip install threatlint',
+            '$ pip install git+https://github.com/Threatlint/threatlint.git',
             '$ threatlint ide install',
             ...ctx.ideInstall,
           ]),

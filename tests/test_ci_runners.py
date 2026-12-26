@@ -595,7 +595,7 @@ def test_threatlint_sarif_round_trips_into_a_code_quality_file(tmp_path, monkeyp
 
 
 RAW_URL = re.compile(
-    r"https://raw\.githubusercontent\.com/h0p3sf4ll/threatlint/([^/\s]+)/gitlab-ci/threatlint\.gitlab-ci\.yml"
+    r"https://raw\.githubusercontent\.com/Threatlint/threatlint/([^/\s]+)/gitlab-ci/threatlint\.gitlab-ci\.yml"
 )
 PLACEHOLDER = "<reviewed-commit-sha>"
 
@@ -668,4 +668,4 @@ def test_gitlab_include_snippets_never_point_at_a_moving_branch(path):
     text = (ROOT / path).read_text(encoding="utf-8")
     refs = RAW_URL.findall(text)
     assert all(re.fullmatch(r"[0-9a-f]{40}", ref) or ref == PLACEHOLDER for ref in refs), refs
-    assert "raw.githubusercontent.com/h0p3sf4ll/threatlint/main" not in text
+    assert "raw.githubusercontent.com/Threatlint/threatlint/main" not in text

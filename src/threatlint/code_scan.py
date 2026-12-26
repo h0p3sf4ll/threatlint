@@ -607,7 +607,7 @@ def to_sarif(result: dict) -> dict:
                 rule["properties"]["security-severity"] = _SECURITY_SEVERITY[severity]
         driver = {
             "name": _TOOL_NAMES.get(source, source),
-            "informationUri": "https://github.com/h0p3sf4ll/threatlint",
+            "informationUri": "https://github.com/Threatlint/threatlint",
             "rules": list(rules.values()),
         }
         if source in _TOOL_NAMES:

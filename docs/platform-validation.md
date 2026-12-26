@@ -33,8 +33,8 @@ effort and records the model as requested, not a server-reported identity.
 | Unsupported local writes | All 62 scanner tests passed with required directory-relative capabilities disabled. Reports/proposals retain manual diffs; UI and host refuse automatic/apply writes explicitly. The normal scanner browser acceptance passed again. |
 
 GitHub CI verified implementation `d5c5a29186421d02b8e22f8eb0c8c428b0c59a63`:
-[Python/Workbench tests](https://github.com/h0p3sf4ll/threatlint/actions/runs/42394902516)
-and [unsigned desktop builds](https://github.com/h0p3sf4ll/threatlint/actions/runs/42394902496)
+[Python/Workbench tests](https://github.com/Threatlint/threatlint/actions/runs/42394902516)
+and [unsigned desktop builds](https://github.com/Threatlint/threatlint/actions/runs/42394902496)
 both passed on **macOS, Linux and Windows**. The first branch CI run exposed fixture
 line-ending/encoding and POSIX permission assumptions, plus unclear unsupported-writer
 behavior. These were corrected and the complete matrix rerun; no security gate was relaxed.

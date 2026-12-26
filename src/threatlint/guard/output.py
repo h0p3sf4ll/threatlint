@@ -97,7 +97,7 @@ def to_sarif(findings: list[Finding]) -> str:
                         "driver": {
                             "name": "threatlint-guard",
                             "version": __version__,
-                            "informationUri": "https://github.com/h0p3sf4ll/threatlint",
+                            "informationUri": "https://github.com/Threatlint/threatlint",
                             "rules": rules,
                         }
                     },
