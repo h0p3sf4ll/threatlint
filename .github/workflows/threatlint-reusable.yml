@@ -3,7 +3,7 @@
 #
 #   jobs:
 #     threatlint:
-#       uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
+#       uses: Threatlint/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
 #       with:
 #         agents: appsec-code-reviewer,appsec-secrets-scanner
 #         threatlint-ref: <same full-commit-sha>
@@ -66,7 +66,7 @@ on:
       threatlint-repository:
         description: Repository that hosts the Threatlint action and canonical agents.
         type: string
-        default: InfoSec-Actions/threatlint
+        default: Threatlint/threatlint
       threatlint-ref:
         description: Reviewed 40-character commit SHA of threatlint-repository, the same SHA as the uses line. Anything else is refused.
         type: string

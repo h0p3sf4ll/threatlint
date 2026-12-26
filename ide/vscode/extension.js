@@ -19,7 +19,7 @@ const LEVEL = {
   low: vscode.DiagnosticSeverity.Information,
   info: vscode.DiagnosticSeverity.Hint,
 };
-const DOCS = 'https://github.com/h0p3sf4ll/threatlint/blob/main/docs/ide.md';
+const DOCS = 'https://github.com/Threatlint/threatlint/blob/main/docs/ide.md';
 
 let diagnostics;
 let statusItem;
@@ -122,7 +122,7 @@ async function launchLink(url) {
 }
 
 const CLI_MISSING =
-  'threatlint CLI not found. Install it with `pip install threatlint` or set threatlint.executable.';
+  'threatlint CLI not found. Install it from https://github.com/Threatlint/threatlint (see docs/ide.md) or set threatlint.executable.';
 
 function guard(targets, cwd) {
   // A full path found on PATH alone (program.js), never a copy in the workspace folder.

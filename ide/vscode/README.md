@@ -10,7 +10,7 @@ Requires VS Code **1.90+**, the Threatlint CLI, and Node/npm for packaging from 
 1. Install the checker and package the extension:
 
    ```bash
-   pip install threatlint
+   pip install "git+https://github.com/Threatlint/threatlint.git@<reviewed-commit-sha>"
    cd ide/vscode
    npx @vscode/vsce package
    code --install-extension threatlint-1.0.0.vsix

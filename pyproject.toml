@@ -39,9 +39,9 @@ dev = ["build", "twine", "pytest>=8", "ruff==0.17.8"]
 threatlint = "threatlint.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/h0p3sf4ll/threatlint"
-Repository = "https://github.com/h0p3sf4ll/threatlint"
-"Bug Tracker" = "https://github.com/h0p3sf4ll/threatlint/issues"
+Homepage = "https://github.com/Threatlint/threatlint"
+Repository = "https://github.com/Threatlint/threatlint"
+"Bug Tracker" = "https://github.com/Threatlint/threatlint/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -332,7 +332,7 @@ for i, (num, title, body) in enumerate(steps):
 
 txt(
     s,
-    "Open source  ·  github.com/h0p3sf4ll/threatlint  ·  Read-only  ·  Zero infrastructure",
+    "Open source  ·  github.com/Threatlint/threatlint  ·  Read-only  ·  Zero infrastructure",
     Inches(0.8),
     Inches(7.05),
     Inches(11.73),

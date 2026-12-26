@@ -549,7 +549,9 @@ def test_given_the_pr_chat_when_it_checks_out_code_then_it_never_takes_the_pull_
 
 
 RELEASE = "desktop-release.yml"
-RELEASE_FROM_MAIN = "github.repository == 'h0p3sf4ll/threatlint' && github.ref == 'refs/heads/main'"
+RELEASE_FROM_MAIN = (
+    "github.repository == 'Threatlint/threatlint' && github.ref == 'refs/heads/main'"
+)
 REQUIRED_INSTALLERS = [
     "Threatlint-mac-arm64.dmg",
     "Threatlint-mac-x64.dmg",
@@ -609,7 +611,7 @@ def test_given_the_security_gate_when_read_then_it_judges_main_and_each_job_has_
     assert triggers(text) == {"pull_request", "push", "workflow_dispatch", "workflow_call"}
     assert value(value(text, "on", 0), "pull_request", 0) == "branches: [main]\n"
     assert value(value(text, "on", 0), "push", 0) == "branches: [main]\n"
-    assert value(found["gate"], "if", 4) == "github.repository == 'h0p3sf4ll/threatlint'"
+    assert value(found["gate"], "if", 4) == "github.repository == 'Threatlint/threatlint'"
     # A gate that a release calls must not cancel, or be cancelled by, the push's own gate.
     assert "${{ github.workflow }}" in mapping(value(text, "concurrency", 0))["group"]
     assert {name: _permissions(job) for name, job in found.items()} == {

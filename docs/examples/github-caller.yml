@@ -26,7 +26,7 @@ jobs:
       pull-requests: write
       security-events: write
       id-token: write
-    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<reviewed-commit-sha>
+    uses: Threatlint/threatlint/.github/workflows/threatlint-reusable.yml@<reviewed-commit-sha>
     with:
       agents: appsec-code-reviewer,appsec-secrets-scanner
       provider: claude
@@ -43,7 +43,7 @@ jobs:
       pull-requests: write
       security-events: write
       id-token: write
-    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<reviewed-commit-sha>
+    uses: Threatlint/threatlint/.github/workflows/threatlint-reusable.yml@<reviewed-commit-sha>
     with:
       agents: appsec-threat-modeler,appsec-dependency-auditor,appsec-iac-reviewer,appsec-cicd-auditor
       provider: openai
@@ -61,7 +61,7 @@ jobs:
   #   steps:
   #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
   #       with: { fetch-depth: 0, persist-credentials: false }
-  #     - uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<reviewed-commit-sha>
+  #     - uses: Threatlint/threatlint/.github/actions/threatlint@<reviewed-commit-sha>
   #       with:
   #         agent: appsec-api-security-reviewer
   #         target: src/api

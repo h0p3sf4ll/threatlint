@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
-      - uses: h0p3sf4ll/threatlint/.github/actions/threatlint@<full-commit-sha>
+      - uses: Threatlint/threatlint/.github/actions/threatlint@<full-commit-sha>
         with:
           provider: openai
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
@@ -99,7 +99,7 @@ jobs:
       pull-requests: write
       security-events: write
       id-token: write
-    uses: h0p3sf4ll/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
+    uses: Threatlint/threatlint/.github/workflows/threatlint-reusable.yml@<full-commit-sha>
     with:
       agents: appsec-code-reviewer,appsec-secrets-scanner
       threatlint-ref: <full-commit-sha>
@@ -144,7 +144,7 @@ to the same reviewed commit SHA as the `uses:` line.
 | `max-turns` | `max-turns` | `25` | Claude Code turn budget per agent. |
 | `timeout-minutes` | — | `30` | Per-agent job timeout. |
 | `runs-on` | — | `ubuntu-latest` | Runner label. |
-| `threatlint-repository` / `threatlint-ref` | — | `InfoSec-Actions/threatlint` / required | Where to load Threatlint from (set the repository for forks/mirrors). `threatlint-ref` is a reviewed 40-character commit SHA, the same as the `uses:` line; anything else is refused before any job holds a secret. |
+| `threatlint-repository` / `threatlint-ref` | — | `Threatlint/threatlint` / required | Where to load Threatlint from (set the repository for forks/mirrors). `threatlint-ref` is a reviewed 40-character commit SHA, the same as the `uses:` line; anything else is refused before any job holds a secret. |
 
 ### Secrets and permissions
 
@@ -255,7 +255,7 @@ The step ([`vars/threatlint.groovy`](../vars/threatlint.groovy)) reads the key f
 
 ```yaml
 include:
-  - remote: https://raw.githubusercontent.com/h0p3sf4ll/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
+  - remote: https://raw.githubusercontent.com/Threatlint/threatlint/<reviewed-commit-sha>/gitlab-ci/threatlint.gitlab-ci.yml
     inputs:
       threatlint-ref: <reviewed-commit-sha>
       agent: appsec-code-reviewer
@@ -278,7 +278,7 @@ A raw URL at a commit SHA can't change after you review it. To keep the template
 | `model`, `target` | empty | Model override; scope (never instructions) |
 | `stage`, `image`, `timeout` | `test`, `python:3.12`, `60 minutes` | Placement. The job has `needs: []`, so it starts at once. For Claude, Node.js and npm are installed with `apt-get` when the image has no `npm` |
 | `job-name` | `threatlint` | Include the template again with another `job-name` and `agent` to run a second agent |
-| `threatlint-repository` | `https://github.com/h0p3sf4ll/threatlint.git` | Where Threatlint is fetched from |
+| `threatlint-repository` | `https://github.com/Threatlint/threatlint.git` | Where Threatlint is fetched from |
 
 The job clones full history (`GIT_DEPTH: 0`) and diffs from `CI_MERGE_REQUEST_DIFF_BASE_SHA`, falling back to the target branch (`CI_MERGE_REQUEST_TARGET_BRANCH_NAME`) and then `HEAD~1`.
 

@@ -328,7 +328,7 @@ appsec-auto-fix.yml → branch + PR""",
   repositories:
     - repository: threatlint
       type: github
-      name: h0p3sf4ll/threatlint
+      name: Threatlint/threatlint
 
 jobs:
   - template: azure-pipelines/
@@ -409,7 +409,7 @@ for i, (title, body) in enumerate(steps):
 
 txt(
     s,
-    "github.com/h0p3sf4ll/threatlint  ·  Read-only  ·  Evidence-gated  ·  Zero infrastructure",
+    "github.com/Threatlint/threatlint  ·  Read-only  ·  Evidence-gated  ·  Zero infrastructure",
     Inches(1),
     Inches(6.85),
     Inches(11.33),
