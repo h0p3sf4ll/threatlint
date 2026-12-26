@@ -450,7 +450,8 @@ The included workflows use these safeguards:
   is not left in `.git/config` where the model's Bash tool could read it.
 - Full SHA pins for `actions/checkout` and `anthropics/claude-code-action`
   (not every action in these per-agent workflows is SHA-pinned).
-- Job timeouts and per-PR concurrency cancellation.
+- Job timeouts and per-PR concurrency cancellation. In this repository, every workflow that runs for pull
+  requests has a `concurrency` group, so outdated runs do not hold the few machines GitHub gives at once.
 - Agent instructions prohibit source modification; the allowed Bash tool is not
   itself a read-only execution sandbox.
 - Fork PR skipping to prevent secret exposure.
