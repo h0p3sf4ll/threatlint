@@ -435,9 +435,7 @@ function createWorkbench(options = {}) {
     ['/vendor/swagger-ui.js', 'swagger-ui-bundle.js'],
     ['/vendor/swagger-ui.css', 'swagger-ui.css'],
   ])
-    app.get(route, (_req, res) =>
-      res.sendFile(path.join(__dirname, 'node_modules/swagger-ui-dist', file), SEND_FILE),
-    );
+    app.use(route, express.static(path.join(__dirname, 'node_modules/swagger-ui-dist', file)));
   app.use(express.static(path.join(__dirname, 'public')));
 
   // AWS SSO sign-in for connect forms that read a Parameter Store reference (secret-source.cjs). A

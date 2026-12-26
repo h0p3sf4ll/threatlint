@@ -174,7 +174,7 @@ const RESPONSE_CALLS = {
       'static file (script)',
     "res.sendFile(path.join(__dirname, 'node_modules/dompurify/dist/purify.min.js'), SEND_FILE),":
       'static file (script)',
-    "res.sendFile(path.join(__dirname, 'node_modules/swagger-ui-dist', file), SEND_FILE),":
+    "app.use(route, express.static(path.join(__dirname, 'node_modules/swagger-ui-dist', file)));":
       'static files (script and stylesheet)',
     "app.use(express.static(path.join(__dirname, 'public')));":
       'static files: index.html, login.html and their assets',
