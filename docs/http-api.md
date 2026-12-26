@@ -104,7 +104,7 @@ The endpoints below name other errors only where they help you act. Most errors 
 | Area | Endpoints |
 | --- | --- |
 | [Configuration](#configuration) | 7 |
-| [Preferences](#preferences) | 4 |
+| [Preferences](#preferences) | 5 |
 | [Specialists and skills](#specialists-and-skills) | 2 |
 | [Examples and help](#examples-and-help) | 3 |
 | [Models](#models) | 2 |
@@ -130,7 +130,7 @@ The endpoints below name other errors only where they help you act. Most errors 
 | [Finding intelligence](#finding-intelligence) | 10 |
 | [Report library](#report-library) | 6 |
 | [Sidekick](#sidekick) | 19 |
-| [Integrations](#integrations) | 11 |
+| [Integrations](#integrations) | 12 |
 | [Issue tracking](#issue-tracking) | 8 |
 | [Team library](#team-library) | 12 |
 | [Organizations](#organizations) | 8 |
@@ -285,7 +285,7 @@ Reads the saved model choices: the provider, and a model and effort level for ea
 
 | Status | Answer |
 | --- | --- |
-| 200 | `preferences`, or null inside it when nothing was saved. It holds `provider`, `models`, `codexDaybreak`, `bedrockRegion` and `lmstudioUrl`, plus `efforts` and `foundryResource` when set. |
+| 200 | `preferences`, or null inside it when nothing was saved. It holds `provider`, `models`, `codexDaybreak`, `bedrockRegion` and `lmstudioUrl`, plus `efforts`, `foundryResource` and `organizationChoices` when set. |
 | 500 | The saved file cannot be read or is not valid. The file is left as it is. |
 
 ### `PUT /api/model-preferences`
@@ -336,6 +336,7 @@ Never send keys here: there is no field for them, and unknown fields are refused
 | `foundryResource` | body | string | No | Microsoft Foundry resource name, not a URL. At most 64 characters; empty for none. Limits: at most 64 characters. |
 | `lmstudioUrl` | body | string | No | Model server URL without credentials, query or fragment, at most 2048 characters. Servers on other computers must use HTTPS. Default: `http://localhost:1234/v1`. Limits: at most 2048 characters. |
 | `remoteAuthorizations` | body | any | No | Obsolete. Accepted and ignored. |
+| `organizationChoices` | body | object | No | Organization ID to whether reviews there use its model (`organization`) or your own (`own`). At most 200. Without an entry, the page uses your own model when you have saved one, else the organization's. Each save replaces all entries. |
 
 ```json
 {
@@ -349,6 +350,21 @@ Never send keys here: there is no field for them, and unknown fields are refused
 | 200 | `preferences`: the saved values. |
 | 400 | An unknown field or an invalid value. |
 | 500 | The existing file is damaged, or the new one could not be written; the earlier choices are kept. |
+
+### `GET /api/organization-model`
+
+Reads the model of the open organization and whether it can run.
+
+**Permission:** `read`.
+
+Every member can read it. It holds no key.
+
+Reviews and conversations use this model when you send `organization` as the `provider`.
+
+| Status | Answer |
+| --- | --- |
+| 200 | `organization` (null while none is open), `model` (null when none is chosen), `problem` (null when there is none) and `supported`. |
+| 503 | `library_unavailable`: the team library could not be reached. |
 
 ### `GET /api/ui-preferences`
 
@@ -1454,7 +1470,7 @@ Contacts the source providers and sends the collected files to the chosen model 
 | `connections[].connectionId` | body | string | **Yes** | Id of a connected source, from `GET /api/scm/connections`. |
 | `connections[].repositories` | body | string or array of string | No | `all`, or 1 to 1000 names: `owner/name`, `project/repository` for Azure DevOps, or the full path for GitLab. Default: `all`. |
 | `connections[].branches` | body | string or array of string | No | `default`, `all`, or 1 to 20 branch names or `*` patterns, as an array or separated by commas. Default: `default`. |
-| `provider` | body | string | **Yes** | Model provider that analyses the collected files. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`. |
+| `provider` | body | string | **Yes** | Model provider that analyses the collected files. `organization` runs the model of the open organization: send no model, effort or key with it. It is refused while no organization is open. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`, `organization`. |
 | `model` | body | string | No | Model id. Most providers need one; `claude`, `claude-code`, `codex` and the Daybreak providers have a default. Limits: at most 200 characters. |
 | `effort` | body | string | No | Effort level. Every provider takes `low`, `medium` and `high`. The Claude providers also take `xhigh` and `max`; `openai`, `daybreak`, `daybreak-bedrock`, `grok` and `codex` also take `xhigh`. Default: the provider's own. Values: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `apiKey` | body | string | No | Session credential: Anthropic API key, for `claude`. Leave it out when the server has its own. |
@@ -1584,7 +1600,7 @@ Alias of `POST /api/detect-xshell/scans`, with the same parameters and errors. U
 | `connections[].connectionId` | body | string | **Yes** | Id of a connected source, from `GET /api/scm/connections`. |
 | `connections[].repositories` | body | string or array of string | No | `all`, or 1 to 1000 names: `owner/name`, `project/repository` for Azure DevOps, or the full path for GitLab. Default: `all`. |
 | `connections[].branches` | body | string or array of string | No | `default`, `all`, or 1 to 20 branch names or `*` patterns, as an array or separated by commas. Default: `default`. |
-| `provider` | body | string | **Yes** | Model provider that analyses the collected files. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`. |
+| `provider` | body | string | **Yes** | Model provider that analyses the collected files. `organization` runs the model of the open organization: send no model, effort or key with it. It is refused while no organization is open. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`, `organization`. |
 | `model` | body | string | No | Model id. Most providers need one; `claude`, `claude-code`, `codex` and the Daybreak providers have a default. Limits: at most 200 characters. |
 | `effort` | body | string | No | Effort level. Every provider takes `low`, `medium` and `high`. The Claude providers also take `xhigh` and `max`; `openai`, `daybreak`, `daybreak-bedrock`, `grok` and `codex` also take `xhigh`. Default: the provider's own. Values: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `apiKey` | body | string | No | Session credential: Anthropic API key, for `claude`. Leave it out when the server has its own. |
@@ -1953,7 +1969,7 @@ Send `application/json` or `multipart/form-data`. Sends redacted findings to the
 | `content` | body | string | **Yes** | The report, base64-encoded, at most 25 MB decoded. In a `multipart/form-data` upload, send the report as the file part instead. |
 | `filename` | body | string | No | The report's file name. The format is detected from the content, not the name. |
 | `source` | body | string | No | Scanner the report comes from. A report that does not match is refused. Values: `auto`, `invicti`, `mobsf`, `defectdojo`, `sonarqube`, `generic`, `semgrep`, `trivy`, `sarif`, `codesonar`, `datadog-saist`, `owasp-abap`, `tickets`. Default: `auto`. |
-| `provider` | body | string | No | Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`. |
+| `provider` | body | string | No | Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review. `organization` runs the model of the open organization: send no model, effort or key with it. When it cannot run, the findings are saved without model review. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`, `organization`. |
 | `model` | body | string | No | Model id for that provider. Limits: at most 200 characters. |
 | `effort` | body | string | No | Effort level. Every provider takes `low`, `medium` and `high`. The Claude providers also take `xhigh` and `max`; `openai`, `daybreak`, `daybreak-bedrock`, `grok` and `codex` also take `xhigh`. Default: the provider's own. Values: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `apiKey` | body | string | No | Session credential: Anthropic API key, for `claude`. Leave it out when the server has its own. Send `provider` with it. |
@@ -2097,7 +2113,7 @@ Writes to ServiceNow. An AVIT whose findings are all false positives is closed; 
 | `servicenow.instance` | body | string | No | HTTPS URL of the instance, such as `https://INSTANCE.service-now.com`. |
 | `servicenow.clientId` | body | string | No | OAuth client ID. Limits: at most 500 characters. |
 | `servicenow.clientSecret` | body | string | No | OAuth client secret. Limits: at most 2000 characters. |
-| `provider` | body | string | No | Model provider that reviews code-scanner AVITs again before they are closed as false positives. Default: the provider used for the import. Values: `claude`, `claude-code`, `codex`, `copilot`. |
+| `provider` | body | string | No | Model provider that reviews code-scanner AVITs again before they are closed as false positives. Default: the provider used for the import. `organization` uses the model of the open organization, which has to be an Anthropic key without a gateway address. Values: `claude`, `claude-code`, `codex`, `copilot`, `organization`. |
 | `model` | body | string | No | Model id for that provider. Limits: at most 120 characters. |
 | `effort` | body | string | No | Effort level the provider supports. Values: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `apiKey` | body | string | No | Session credential: Anthropic API key, for `claude`. Leave it out when the server has its own. |
@@ -2212,7 +2228,7 @@ Reads from the issue tracker and writes nothing to it. Sends redacted findings t
 | `id` | path | string | **Yes** | `github`, `jira` or `azure-devops`. Values: `github`, `jira`, `azure-devops`. |
 | `connection` | query | string | No | Id of a saved connection from the settings route. Default: the tracker's default connection, else its first. |
 | `references` | body | string | **Yes** | Up to 200 ticket ids separated by spaces, commas or semicolons: `SEC-123` for Jira, `123` or `#123` for GitHub, `123` or `ADO-123` for Azure DevOps. |
-| `provider` | body | string | No | Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`. |
+| `provider` | body | string | No | Model provider that triages the findings. `claude` when only `model` or `apiKey` is sent. Without model fields the findings are saved without model review. `organization` runs the model of the open organization: send no model, effort or key with it. When it cannot run, the findings are saved without model review. Values: `claude`, `claude-code`, `bedrock`, `bedrock-models`, `foundry-claude`, `foundry`, `openai`, `daybreak`, `daybreak-bedrock`, `gemini`, `grok`, `copilot`, `codex`, `lmstudio`, `organization`. |
 | `model` | body | string | No | Model id for that provider. Limits: at most 200 characters. |
 | `effort` | body | string | No | Effort level. Every provider takes `low`, `medium` and `high`. The Claude providers also take `xhigh` and `max`; `openai`, `daybreak`, `daybreak-bedrock`, `grok` and `codex` also take `xhigh`. Default: the provider's own. Values: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `apiKey` | body | string | No | Session credential: Anthropic API key, for `claude`. Leave it out when the server has its own. Send `provider` with it. |
@@ -2474,7 +2490,7 @@ Writes to ServiceNow at once: this route has no `confirm` field, so ask the user
 | `servicenow.instance` | body | string | No | HTTPS URL of the instance, such as `https://INSTANCE.service-now.com`. |
 | `servicenow.clientId` | body | string | No | OAuth client ID. Limits: at most 500 characters. |
 | `servicenow.clientSecret` | body | string | No | OAuth client secret. Limits: at most 2000 characters. |
-| `provider` | body | string | No | Model provider for the extra review. Required when the AVIT came from a code scanner such as Semgrep. Values: `claude`, `claude-code`, `codex`, `copilot`. |
+| `provider` | body | string | No | Model provider for the extra review. Required when the AVIT came from a code scanner such as Semgrep. `organization` uses the model of the open organization, which has to be an Anthropic key without a gateway address. Values: `claude`, `claude-code`, `codex`, `copilot`, `organization`. |
 | `model` | body | string | No | Model id for that provider. Limits: at most 120 characters. |
 | `effort` | body | string | No | Effort level the provider supports. Values: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `apiKey` | body | string | No | Session credential: Anthropic API key, for `claude`. Leave it out when the server has its own. |
@@ -4147,7 +4163,7 @@ Saved secrets are never returned. While an organization is open on the desktop, 
 
 | Status | Answer |
 | --- | --- |
-| 200 | `connections` (each with `id`, `name`, `kind`, `provider`, `enabled`, `isDefault`, `hasToken`, `hasPassword`, `hasPrivateKey` and the provider fields) and `providers` (each with `id`, `label`, `kind`, `fields`, `secrets`). With an organization open the connections also have `hasClientSecret` and `hasApiKey`, and the answer has `organization` and `settings`; each connection then has `revision`, `changedBy`, `changedAt` and `secrets`. |
+| 200 | `connections` (each with `id`, `name`, `kind`, `provider`, `enabled`, `isDefault`, `hasToken`, `hasPassword`, `hasPrivateKey` and the provider fields) and `providers` (each with `id`, `label`, `kind`, `fields`, `secrets`). With an organization open the connections also have `hasClientSecret` and `hasApiKey`, and the answer has `organization` and `organizationModel`; each connection then has `revision`, `changedBy`, `changedAt` and `secrets`. |
 | 403 | `not_member`: you have no access to the open organization any more. |
 | 409 | `library_outdated`: the project of the open organization cannot keep connections yet. `organization_changed`: another organization was opened meanwhile. |
 | 503 | `library_unavailable`: the team library cannot be reached. |
@@ -4203,6 +4219,11 @@ Changes settings and needs the administrator role. While an organization is open
 | `clientSecret` | body | string | No | For `servicenow`, only with an organization open: OAuth client secret. |
 | `apiKey` | body | string | No | For the model services, only with an organization open: API key. |
 | `revision` | body | integer | No | Only while an organization is open: the `revision` of the connection being edited. Default 0, for a new one. Default: `0`. |
+| `model` | body | string | No | For a model service: the ID of the model it runs. For `foundry`, the deployment name. Limits: at most 200 characters. |
+| `effort` | body | string | No | For a model service: the effort level. The levels depend on the model; empty means the default. Values: ``, `low`, `medium`, `high`, `xhigh`, `max`. |
+| `family` | body | string | No | For `foundry`: whether the deployment is a Claude model. Required with `model`. Values: ``, `claude`, `other`. |
+| `useForOrganization` | body | boolean | No | For a model service: also makes its model the organization model. It needs `model` and a saved or typed `apiKey`. When only this step fails, the answer has the code `saved_not_chosen`. Default: `false`. |
+| `organizationModelFrom` | body | integer or null | No | With `useForOrganization`: the `id` of the `organizationModel` you started from, or null when there was none. Default: `null`. |
 
 ```json
 {
@@ -4286,6 +4307,11 @@ Contacts the provider, and AWS when a Parameter Store reference is used. A faile
 | `privateKeyParameter.profile` | body | string | No | AWS profile. Limits: at most 128 characters. |
 | `privateKeyParameter.region` | body | string | No | AWS region, such as `us-east-1`. |
 | `revision` | body | integer | No | Only while an organization is open: the `revision` of the connection being edited. Default 0, for a new one. Default: `0`. |
+| `model` | body | string | No | For a model service: the ID of the model it runs. For `foundry`, the deployment name. Limits: at most 200 characters. |
+| `effort` | body | string | No | For a model service: the effort level. The levels depend on the model; empty means the default. Values: ``, `low`, `medium`, `high`, `xhigh`, `max`. |
+| `family` | body | string | No | For `foundry`: whether the deployment is a Claude model. Required with `model`. Values: ``, `claude`, `other`. |
+| `useForOrganization` | body | boolean | No | For a model service: also makes its model the organization model. It needs `model` and a saved or typed `apiKey`. When only this step fails, the answer has the code `saved_not_chosen`. Default: `false`. |
+| `organizationModelFrom` | body | integer or null | No | With `useForOrganization`: the `id` of the `organizationModel` you started from, or null when there was none. Default: `null`. |
 
 ```json
 {
@@ -4462,35 +4488,70 @@ Exists only on a desktop Workbench with a team library, while an organization is
 | 409 | `library_outdated`: the project of the open organization cannot keep connections yet. `organization_changed`: another organization was opened meanwhile. |
 | 503 | `library_unavailable`: the team library cannot be reached. |
 
-### `POST /api/management/connections/settings`
+### `POST /api/management/connections/organization-model`
 
-Sets or clears one setting of the open organization, such as its allowed models or AWS region.
+Chooses the connection whose model the open organization reviews with, or none.
 
 **Permission:** `manageSettings`.
 
-Changes the setting for every member of the organization. Exists only on a desktop Workbench with a team library.
+Changes the model for every member who did not choose their own. The connection must be a model service that is turned on, with a model and a saved API key. Exists only on a desktop Workbench with a team library.
 
 | Parameter | In | Type | Required | Notes |
 | --- | --- | --- | --- | --- |
 | `organization` | query | string | **Yes** | Id of the open organization. |
-| `name` | body | string | **Yes** | `scan_model`, `general_model`, `allowed_models`, `aws_start_url`, `aws_sso_region`, `aws_region`, `aws_account_id`, `aws_role`, `sso_url`, `report_footer`, `email_domain` or `secret_validation`. Values: `scan_model`, `general_model`, `allowed_models`, `aws_start_url`, `aws_sso_region`, `aws_region`, `aws_account_id`, `aws_role`, `sso_url`, `report_footer`, `email_domain`, `secret_validation`. |
-| `value` | body | string or array or null | **Yes** | An array for `allowed_models` (at most 100 entries), `on` or `off` for `secret_validation`, at most 500 characters for `report_footer`, else a text. null or an empty value clears the setting. |
-| `from` | body | integer or null | No | The `id` of the setting value you started from, as GET /api/management/connections lists it, so that a change by someone else is noticed. Default null, which means no value was ever set: with one saved, the answer is 409 `changed_meanwhile`. Default: `null`. |
+| `integration` | body | string or null | **Yes** | Id of the connection, or null to choose none. |
+| `from` | body | integer or null | No | The `id` of the `organizationModel` you started from, so that a change by someone else is noticed. Null when there was none. Default: `null`. |
 
 ```json
 {
-  "name": "report_footer",
-  "value": null
+  "integration": "6f1c2a52-6f0e-4b5e-9d0c-0d8f6b1f2a10",
+  "from": null
 }
 ```
 
 | Status | Answer |
 | --- | --- |
-| 200 | The same answer as GET /api/management/connections: `organization`, `connections`, `providers` and `settings`. |
-| 400 | The setting is unknown or the value is invalid. |
+| 200 | The same answer as GET /api/management/connections: `organization`, `organizationModel`, `connections` and `providers`. |
+| 400 | `invalid`: the connection is not a model service, is turned off, or has no model or API key. |
 | 403 | `forbidden` or `not_member`: the team library refuses it. |
-| 404 | No organization is open and none is named. |
-| 409 | `organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the setting first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot keep settings yet. |
+| 404 | `not_found`: the connection is no longer there. |
+| 409 | `organization_changed`: `organization` does not name the open one. `changed_meanwhile`: someone else changed the choice first. `suspended`: the organization is suspended. `library_outdated`: the team library cannot choose a model yet. |
+| 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. |
+
+### `POST /api/management/connections/models`
+
+Lists the models that a key of an organization can use.
+
+**Permission:** `manageSettings`. Uses a saved connection, a sign-in or a key you send.
+
+Asks the service with the key you send, or with the saved key of connection `id`. It never uses a key, address or region that is configured on the computer, and it saves nothing. A saved key is only used for the address it was saved for. Exists only on a desktop Workbench with a team library.
+
+| Parameter | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| `organization` | query | string | **Yes** | Id of the open organization. |
+| `provider` | body | string | **Yes** | The model service. Values: `claude`, `bedrock`, `foundry`, `openai`, `gemini`, `grok`. |
+| `id` | body | string | No | Id of a saved connection. Its key is used when `apiKey` is empty. |
+| `apiKey` | body | string | No | The API key. It is used for this request only. |
+| `baseUrl` | body | string | No | For `claude`: gateway address. Limits: at most 300 characters. |
+| `region` | body | string | No | For `bedrock`: AWS region. Required. Limits: at most 200 characters. |
+| `resource` | body | string | No | For `foundry`: resource name. Required. Limits: at most 200 characters. |
+| `family` | body | string | No | For `foundry`: whether the deployment is a Claude model. Values: ``, `claude`, `other`. |
+
+```json
+{
+  "provider": "claude",
+  "id": "6f1c2a52-6f0e-4b5e-9d0c-0d8f6b1f2a10"
+}
+```
+
+| Status | Answer |
+| --- | --- |
+| 200 | `models` (at most 2000 objects with `id` and `name`) and `manual`. The key is never returned. |
+| 400 | No key, a missing or invalid address, or an address other than the one the saved key is for. |
+| 403 | `forbidden` or `not_member`: the team library refuses it. |
+| 404 | `not_found`: the connection is no longer there. |
+| 409 | `organization_changed`: `organization` does not name the open one. `unreadable`: the saved key cannot be opened. `secrets_unavailable`: the team library has no credential service. |
+| 502 | The service refused the key or could not be reached. |
 | 503 | `list_not_read`: the change was made and only the list could not be read again, so do not repeat it. `library_unavailable`: the team library cannot be reached. |
 
 ## Issue tracking

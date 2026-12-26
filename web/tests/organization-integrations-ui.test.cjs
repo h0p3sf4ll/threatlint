@@ -2,7 +2,7 @@
 
 /**
  * Feature: the Integrations page while an organization is open (web/public/management-organization.js
- * with management-connections.js and management-integrations.js). The real page scripts run in the
+ * with management-models.js, management-connections.js and management-integrations.js). The real page scripts run in the
  * fake DOM, and their requests go to a whole Workbench (helpers/organization-workbench.cjs), so
  * what the page sends and what the server answers are the real ones. That the page without an
  * organization is as before is held by ui-management-integrations-invariants.test.cjs.
@@ -56,13 +56,9 @@ async function pageOf({ api, acme }, { storage = new Map(), settings = true, bef
     form.dispatchEvent(new Event('submit', { cancelable: true }));
     await until(() => requests.length > before, 'the request of a form');
   };
-  const setting = name =>
-    [...$('organization-settings-list').querySelectorAll('.organization-setting')].find(
-      item => item.dataset.setting === name,
-    );
   return {
     ...page,
-    ...{ row, action, card, buttons, press, submit, setting },
+    ...{ row, action, card, buttons, press, submit },
   };
 }
 
@@ -78,7 +74,7 @@ describe('Feature: an administrator changes the organization’s connections', (
   it('Scenario: Given Acme open, when Jira is connected in the dialog, then the request names Acme, the row lists who saved the token and when, and the typed token is gone from the page', async t => {
     const here = await inAcme(t);
     const page = await pageOf(here);
-    assert.match(page.$('organization-note').textContent, /connections and settings of Acme/);
+    assert.match(page.$('organization-note').textContent, /connections of Acme/);
     assert.equal(page.$('management-scope').hidden, true);
     page.action('jira').click();
     assert.equal(page.$('management-save-connection').textContent, 'Save');
@@ -374,38 +370,137 @@ describe('Feature: the history of a connection', () => {
   });
 });
 
-describe('Feature: the settings of the organization', () => {
-  it('Scenario: Given an unset setting, when an administrator saves it, then the request names Acme and what it started from, and the row says who changed it', async t => {
-    const here = await inAcme(t);
+describe('Feature: the model of the organization', () => {
+  const line = page => page.document.querySelector('.organization-model-line').textContent;
+  const tagged = card => card.querySelectorAll('.model-tag').length === 1;
+  const OPENAI = { provider: 'openai', name: 'OpenAI key', model: 'gpt-6-sol' };
+  const idOf = (saved, name) => saved.body.connections.find(item => item.name === name).id;
+  /** Acme with Claude as its model, and a page that counts what General hears. */
+  async function withModel(t, role) {
+    const here = await inAcme(t, role);
+    const saved = await here.saveModel({ useForOrganization: true });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    return { here, claude: idOf(saved, 'Anthropic key') };
+  }
+
+  it('Scenario: Given no model yet, when a key is typed, its models are loaded and one is saved, then the key goes to the shown service on that press alone, and the organization has the model', async t => {
+    const asked = [];
+    const upstream = async (url, init) => {
+      asked.push([String(url), new Headers(init.headers).get('x-api-key')]);
+      return Response.json({
+        data: [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6' }],
+      });
+    };
+    const here = await inAcme(t, 'administrator', { integrations: { fetchImpl: upstream } });
     const page = await pageOf(here);
-    const field = page.setting('general_model').querySelector('input');
-    assert.equal(field.value, '');
-    field.value = 'opus';
-    await page.submit(page.setting('general_model'));
-    const sent = page.requests.at(-1);
-    assert.equal(sent.url, `${BASE}/settings?organization=${here.acme.id}`);
-    assert.deepEqual([sent.body.name, sent.body.from], ['general_model', null]);
-    await until(() => page.toasts.length, 'the answer');
-    assert.match(page.setting('general_model').textContent, /Changed by @octocat on /);
+    let heard = 0;
+    page.document.addEventListener('threatlint:organization-model', () => heard++);
+    assert.equal(line(page), 'No organization model is chosen.');
+    page.action('claude').click();
+    page.$('management-connection-enabled').checked = true;
+    assert.equal(page.$('management-connection-model').hidden, false);
+    assert.equal(page.$('management-model-use').checked, true, 'there is none yet');
+    assert.equal(page.$('management-model-use').disabled, true, 'nothing to use yet');
+    page.$('management-connection-apiKey').value = MARKER;
+    assert.deepEqual(asked, []);
+    page.$('management-model-load').click();
+    await until(
+      () => page.$('management-model-source').textContent.includes('available'),
+      'models',
+    );
+    assert.equal(page.$('management-model-source').textContent, '1 model available with this key');
+    assert.deepEqual(
+      asked.map(([url, key]) => [new URL(url).host, key]),
+      [['api.anthropic.com', MARKER]],
+    );
+    page.$('management-model').value = 'claude-opus-5-6';
+    page.$('management-model').dispatchEvent(new Event('change'));
+    assert.equal(page.$('management-model-use').disabled, false);
+    await page.submit(page.$('management-connection-form'));
+    await until(() => page.card('claude'), 'the saved connection');
+    const { body } = page.requests.at(-1);
+    assert.deepEqual(
+      [body.model, body.effort, body.useForOrganization, body.organizationModelFrom],
+      ['claude-opus-5-6', '', true, null],
+    );
+    assert.equal(line(page), 'Organization model: Claude Opus 5.6 from Anthropic');
+    assert.equal(tagged(page.card('claude')), true);
+    assert.equal(heard, 1);
+    assert.equal(page.document.body.textContent.includes(MARKER), false);
   });
 
-  it('Scenario: Given text typed into one setting, when another is saved, then the typed text stays', async t => {
-    const page = await pageOf(await inAcme(t));
-    page.setting('scan_model').querySelector('input').value = 'being typed';
-    page.setting('general_model').querySelector('input').value = 'opus';
-    await page.submit(page.setting('general_model'));
+  it('Scenario: Given two connections with a model, when the other one is to be used, then the question names what it replaces, and only a yes changes it', async t => {
+    const { here } = await withModel(t);
+    await here.saveModel(OPENAI);
+    const page = await pageOf(here);
+    assert.equal(page.buttons(page.card('claude')).includes('Use for the organization'), false);
+    page.answers.confirm = false;
+    page.press(page.card('openai'), 'Use for the organization');
+    assert.equal(line(page), 'Organization model: Claude Opus 5.6 from Anthropic');
+    page.answers.confirm = true;
+    page.press(page.card('openai'), 'Use for the organization');
     await until(() => page.toasts.length, 'the answer');
-    assert.equal(page.setting('scan_model').querySelector('input').value, 'being typed');
+    assert.deepEqual(
+      page.confirmed,
+      Array(2).fill(
+        'Use GPT-6 Sol from OpenAI for the reviews of Acme? This replaces Claude Opus 5.6 from Anthropic. People who chose their own model keep it.',
+      ),
+    );
+    assert.equal(line(page), 'Organization model: GPT-6 Sol from OpenAI');
+    assert.deepEqual([tagged(page.card('claude')), tagged(page.card('openai'))], [false, true]);
   });
 
-  it('Scenario: Given a value the server refuses, when it is saved, then the row says why and keeps what was typed', async t => {
-    const page = await pageOf(await inAcme(t));
-    const row = page.setting('aws_account_id');
-    const field = row.querySelector('input');
-    field.value = 'not an account';
-    await page.submit(row);
-    await until(() => row.querySelector('.form-error').textContent, 'the refusal');
-    assert.equal(field.value, 'not an account');
+  it('Scenario: Given the connection with the model, when it is turned off or removed, then the question names the effect first, and a no sends nothing', async t => {
+    const { here } = await withModel(t);
+    const page = await pageOf(here);
+    const effect =
+      /Claude Opus 5\.6 from Anthropic is the organization model\. Acme then has none, and nobody can review with it until you choose another\.$/;
+    page.answers.confirm = false;
+    page.press(page.card('claude'), 'Edit');
+    assert.equal(page.$('management-model-use-label').hidden, true);
+    page.$('management-connection-enabled').checked = false;
+    const before = page.requests.length;
+    page.$('management-connection-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    page.press(page.card('claude'), 'Remove');
+    await settle(20);
+    assert.equal(page.requests.length, before);
+    assert.equal(page.confirmed.length, 2);
+    for (const question of page.confirmed) assert.match(question, effect);
+    page.answers.confirm = true;
+    page.press(page.card('claude'), 'Remove');
+    await until(() => page.toasts.length, 'the removal');
+    assert.equal(line(page), 'No organization model is chosen.');
+  });
+
+  it('Scenario: Given somebody chose another model while the dialog was open, when it is saved for the organization, then the page says that the connection was saved but not chosen, and closes the dialog', async t => {
+    const { here, claude } = await withModel(t);
+    const openai = idOf(await here.saveModel(OPENAI), 'OpenAI key');
+    const page = await pageOf(here);
+    page.press(page.card('openai'), 'Edit');
+    page.$('management-model-use').checked = true;
+    const { id } = (await here.api(BASE)).body.organizationModel;
+    await here.choose(openai, id);
+    const now = (await here.api(BASE)).body.organizationModel;
+    await here.choose(claude, now.id);
+    await page.submit(page.$('management-connection-form'));
+    await until(() => page.toasts.length, 'the refusal');
+    assert.match(
+      page.toasts[0],
+      /^The connection was saved, but it was not made the organization model\./,
+    );
+    assert.equal(page.$('management-connection-dialog').open, false);
+  });
+
+  it('Scenario: Given an analyst, when the page shows the model services, then they see which model it is and nothing to change it with', async t => {
+    const here = await inAcme(t, 'analyst');
+    const { id } = await here.aliceSaves(
+      { provider: 'claude', name: 'Hers', fields: { model: 'claude-opus-5-6' } },
+      { apiKey: here.sealed },
+    );
+    await here.alice('threatlint_set_organization_model', { p_integration: id, p_from: null });
+    const page = await pageOf(here);
+    assert.equal(line(page), 'Organization model: Claude Opus 5.6 from Anthropic');
+    assert.deepEqual(page.buttons(page.card('claude')), ['History']);
   });
 });
 

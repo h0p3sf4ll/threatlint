@@ -38,6 +38,7 @@ const ROUTES = {
     GET /api/report/:sessionId/:agentId/:ts/:fmt
     GET /api/codex/login
     GET /api/model-preferences
+    GET /api/organization-model
     PUT /api/model-preferences
     GET /api/ui-preferences
     PUT /api/ui-preferences
@@ -236,7 +237,8 @@ const ORGANIZATION_ROUTES = {
     GET /api/management/connections/:id/history
   `,
   manageSettings: `
-    POST /api/management/connections/settings
+    POST /api/management/connections/organization-model
+    POST /api/management/connections/models *
   `,
 };
 /**
@@ -369,7 +371,7 @@ describe('Feature: one permission table for the desktop and the web', () => {
         );
   });
 
-  it('Scenario: Given the routes for the connections and settings of the open organization, when compared with the lists, then each is there with the permission the table answers', () => {
+  it('Scenario: Given the routes for the connections of the open organization, when compared with the lists, then each is there with the permission the table answers', () => {
     const mounted = [];
     registerOrganizationIntegrationRoutes(
       { use: (mount, router) => mounted.push(...registered(router.stack, mount)) },

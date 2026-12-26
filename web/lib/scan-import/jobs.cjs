@@ -21,6 +21,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { providerRequest, redact } = require('../pipeline.cjs');
+const { usesOrganizationModel, NO_ORGANIZATION_MODEL } = require('../organization-model.cjs');
 const { createOwner, createRecordFile, isGone, mergeFields } = require('../shared-records.cjs');
 const { ACCESS_ENDED, OWN_WORK, sameScope } = require('../work-scope.cjs');
 const { requireRepository } = require('../working-copies.cjs');
@@ -189,7 +190,7 @@ function interrupt(job) {
  * @property {string|null} workspaceId
  * @property {string|Object<string, string>|null} avit
  * @property {string|null} [number]
- * @property {{provider: string, model: string, effort?: string}|null} model
+ * @property {{provider: string, model: string, effort?: string, organization?: true}|null} model
  * @property {string|null} warning
  * @property {string} detail
  * @property {object|null} servicenow
@@ -220,6 +221,8 @@ const PROVIDER_FIELDS = [
 /**
  * Upload jobs. options.override replaces model calls (tests); integrations.fetchImpl is the ServiceNow transport;
  * manualWrites (manual-writes.cjs) is the Workbench's, so posts respect review sets and take the update lane.
+ * organizationModel (organization-model.cjs) answers provider 'organization'; the job then only says that its model
+ * is the organization's, and a later post asks for it again.
  * Job summaries (never the upload or provider credentials) persist in <store>/scan-imports.json.
  */
 function createScanImports({
@@ -229,6 +232,7 @@ function createScanImports({
   integrations = {},
   manualWrites,
   work = OWN_WORK,
+  organizationModel = NO_ORGANIZATION_MODEL,
   indexLimit,
 }) {
   const index = store.directory ? path.join(store.directory, 'scan-imports.json') : null;
@@ -466,13 +470,27 @@ function createScanImports({
     });
   }
 
+  const notTriaged = error => ({
+    settings: null,
+    warning: `not triaged: ${redact(error.message)}`,
+  });
   function resolveSettings(fields) {
     if (!PROVIDER_FIELDS.some(name => fields[name]))
       return { settings: null, warning: NOT_TRIAGED };
     try {
       return { settings: providerRequest(fields), warning: null };
     } catch (error) {
-      return { settings: null, warning: `not triaged: ${redact(error.message)}` };
+      return notTriaged(error);
+    }
+  }
+  async function organizationSettings(context) {
+    try {
+      return {
+        settings: await organizationModel.settings({ purpose: 'review', work: context }),
+        warning: null,
+      };
+    } catch (error) {
+      return notTriaged(error);
     }
   }
 
@@ -703,7 +721,12 @@ function createScanImports({
         context,
       );
     }
-    const { settings, warning } = resolveSettings(fields);
+    const fromOrganization = usesOrganizationModel(fields);
+    // A person's own model is known at once: only the organization's is waited for.
+    const { settings, warning } = fromOrganization
+      ? await organizationSettings(context)
+      : resolveSettings(fields);
+    if (fromOrganization && closed) fail('The import runner is shutting down', 503);
     const supportingEvidence =
       settings && evidence ? clip(redactEvidenceText(evidence), MAX_SUPPORTING_EVIDENCE) : '';
     const id = crypto.randomUUID();
@@ -728,6 +751,7 @@ function createScanImports({
             provider: settings.provider,
             model: settings.model,
             ...(settings.effort ? { effort: settings.effort } : {}),
+            ...(fromOrganization ? { organization: true } : {}),
           }
         : null,
       warning,
@@ -837,6 +861,7 @@ function createScanImports({
       reports,
       integrations,
       manualWrites,
+      organizationModel,
     }));
 
   /**

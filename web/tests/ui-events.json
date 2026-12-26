@@ -94,7 +94,7 @@
     },
     "threatlint:codex-login": {
       "kind": "notice",
-      "summary": "A Codex sign-in started in Settings ended. The shell reads /api/config again and refreshes the Settings fields, keeping an unsaved provider choice.",
+      "summary": "A Codex sign-in started in Settings ended. The shell reads /api/config again and refreshes the setup of the own model, keeping what is chosen in it.",
       "dispatchers": ["codex-login.js"],
       "listeners": ["app.js"],
       "detail": {
@@ -369,6 +369,15 @@
         }
       ],
       "pinnedBy": ["ui-shell-findings-invariants.test.cjs", "ui-shell-invariants.test.cjs"]
+    },
+    "threatlint:organization-model": {
+      "kind": "notice",
+      "summary": "The open organization has another model, or none, than the Integrations page knew before. Settings > General reads GET /api/organization-model again.",
+      "dispatchers": ["management-organization.js"],
+      "listeners": ["model-settings.js"],
+      "detail": null,
+      "bubbles": false,
+      "pinnedBy": ["model-settings-ui.test.cjs", "organization-integrations-ui.test.cjs"]
     },
     "threatlint:report-deleted": {
       "kind": "notice",

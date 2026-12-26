@@ -33,7 +33,8 @@ const { reportDocument, UNAVAILABLE: DOCUMENT_UNAVAILABLE } = require('./report-
 const os = require('node:os');
 const path = require('node:path');
 const { AGENTS, canonicalAgentId } = require('./agents.cjs');
-const { runModel, providerRequest, buildUserMessage } = require('./pipeline.cjs');
+const { runModel, plannedSettings, runSettings, buildUserMessage } = require('./pipeline.cjs');
+const { requireOrganization } = require('./organization-model.cjs');
 const { HttpError } = require('./http.cjs');
 const scanners = require('./scanners.cjs');
 const { runCli } = require('./python-cli.cjs');
@@ -194,6 +195,7 @@ function createScannerBatch({
   updateLane = createUpdateLane(),
   allowPrivate = privateHostsAllowed(),
   work = OWN_WORK,
+  organizationModel,
 }) {
   const runner = integrations.threatlintCli || runCli;
   const privateHosts = { THREATLINT_INTEGRATIONS_ALLOW_PRIVATE_HOSTS: allowPrivate ? '1' : '0' };
@@ -388,7 +390,7 @@ function createScannerBatch({
     }
     const toolId = scanners.tool(message.tool).id;
     const spec = scanners.tool(toolId);
-    const settings = providerRequest(message);
+    const settings = plannedSettings(message);
     const { url } = scanners.connection(toolId);
     if (typeof message.awsProfile === 'string' && message.awsProfile.startsWith('-'))
       throw new HttpError('Invalid AWS profile name');
@@ -402,6 +404,7 @@ function createScannerBatch({
     const filter = filterArgs(toolId, message.filter);
     if (!filter.length) execution = budgeted(execution, references.length, false, spec.label);
     const organization = reports.startWork?.(message.organization) ?? null;
+    requireOrganization(message, organization);
     return { toolId, spec, settings, url, profile, references, filter, execution, organization };
   }
 
@@ -441,7 +444,7 @@ function createScannerBatch({
       rawSend(stamped);
       if (stamped.type === 'scanner_item' && stamped.done) finals.set(stamped.reference, stamped);
     };
-    const { toolId, spec, settings, url, profile, filter, organization } = planned;
+    const { toolId, spec, url, profile, filter, organization } = planned;
     let { execution } = planned;
     let found = [];
     // A Stop before or during the search ends the run as stopped, as a Stop during its reviews does, not as failed:
@@ -468,6 +471,9 @@ function createScannerBatch({
     // Only now does a search say how many findings there are; plan() budgeted explicit references alone.
     if (filter.length && !signal.aborted)
       execution = budgeted(execution, all.length, true, spec.label);
+    const asked = { organizationModel, purpose: 'review', work: organization };
+    // Stopped before a review began: no model is asked for.
+    const settings = signal.aborted ? planned.settings : await runSettings(planned.settings, asked);
     scm = await scmCredentials({ work: organization });
     send({ type: 'scanner_batch_start', tool: toolId, references: all, execution });
     const key = reference => scannerClaimKey(toolId, url, reference);

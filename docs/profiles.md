@@ -140,4 +140,4 @@ Personal and company profiles remain separate even when you use the same sign-in
 
 If a preference appears to be missing, check the profile before changing it again. For model credentials and provider-specific behavior, see [Model providers](model-providers.md).
 
-Nonsecret model preferences persist. Model API keys entered for a review stay in browser-session memory; they are not saved as ordinary preferences. Integration credentials persist only when explicitly saved through their settings forms.
+Nonsecret model preferences persist, with your choice between the organization's model and your own for each organization. Model API keys entered for a review stay in browser-session memory; they are not saved as ordinary preferences. Integration credentials persist only when explicitly saved through their settings forms.

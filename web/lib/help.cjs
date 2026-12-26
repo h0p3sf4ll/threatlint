@@ -97,7 +97,7 @@ const HELP_TOPICS = [
     steps: [
       'Open a repository (top-right) or check one out from Connect source.',
       'Pick the “Pull request review” playbook, or add agents from the Agent library.',
-      'Open Model & settings and choose LM Studio (local) or a cloud model.',
+      'Open Settings, General, and see which model runs your reviews: use your organization’s, or set up your own.',
       'Press Start review and watch the activity stream.',
       'Open Findings → Read report. Fix CRITICAL/HIGH first; each finding includes a proposed patch and a regression test.',
       'Press “Ask how to fix this” on any finding to get a code change for your repository and a test.',

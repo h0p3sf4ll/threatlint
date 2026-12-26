@@ -16,6 +16,7 @@ const { requireDocument } = require('../report-document.cjs');
 const { field } = require('../reports.cjs');
 const { canonicalAgentId } = require('../agents.cjs');
 const { handle, HttpError } = require('../http.cjs');
+const { OWN_WORK } = require('../work-scope.cjs');
 const servicenow = require('../servicenow.cjs');
 const onePager = require('../one-pager.cjs');
 const semgrep = require('../semgrep-cloud.cjs');
@@ -62,7 +63,14 @@ function avitFor(finding) {
 /** `manualWrites` (manual-writes.cjs) is the Workbench's; without it the routes get a lane and claims of their own. */
 function registerTriageRoutes(
   app,
-  { reports, scannerPolicies, integrations = {}, manualWrites = createManualWrites() },
+  {
+    reports,
+    scannerPolicies,
+    integrations = {},
+    manualWrites = createManualWrites(),
+    organizationModel,
+    work = OWN_WORK,
+  },
 ) {
   const fetchImpl = integrations.fetchImpl;
   const tokenFor = integrations.semgrepToken || semgrep.semgrepToken;
@@ -408,6 +416,8 @@ function registerTriageRoutes(
     handle(async req => {
       const { report, finding } = falsePositive(req.body?.reportId, req.body?.findingId);
       const avit = avitFor(finding);
+      // Before the lane is waited for: the review is for the organization that is open now.
+      const organization = work.current();
       const credentials = servicenow.validateCredentials(req.body?.servicenow);
       const records = [serviceNowRecord(credentials.instance, avit)];
       // A set's AVIT is refused before the one-page summary is rendered, and again when the update's turn comes.
@@ -434,6 +444,8 @@ function registerTriageRoutes(
                 body: req.body || {},
                 credentials,
                 integrations,
+                organizationModel,
+                work: organization,
               }),
           },
         ),

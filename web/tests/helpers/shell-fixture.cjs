@@ -19,21 +19,15 @@ const {
 const { loadShell } = require('./shell-loader.cjs');
 const { AGENT_ALIASES } = require('../../lib/agents.cjs');
 
-const PROVIDERS = [
-  'lmstudio',
-  'claude',
-  'claude-code',
-  'bedrock',
-  'foundry-claude',
-  'daybreak',
-  'daybreak-bedrock',
-  'openai',
-  'gemini',
-  'grok',
-  'bedrock-models',
-  'foundry',
-  'codex',
-  'copilot',
+// The choices of the own model's setup in Settings (model-settings.js), in the order of index.html.
+const RADIOS = [
+  ...['signin', 'key', 'local'].map(way => ['model-way', way]),
+  ...['claude-code', 'codex', 'copilot'].map(id => ['model-connection', id]),
+  ...['anthropic', 'openai', 'gemini', 'grok', 'bedrock', 'foundry'].map(id => [
+    'model-connection',
+    id,
+  ]),
+  ...['yes', 'no'].map(answer => ['model-family', answer]),
 ];
 const AGENT_IDS = [
   'appsec-threat-modeler',
@@ -195,23 +189,16 @@ function libraryAnswer(path, library = {}) {
 
 /** Static markup app.js queries by selector rather than by id. */
 function addPageMarkup(document) {
-  for (const provider of PROVIDERS) {
+  for (const [name, value] of RADIOS) {
     const radio = document.createElement('input');
     radio.type = 'radio';
-    radio.name = 'provider';
-    radio.value = provider;
+    radio.name = name;
+    radio.value = value;
     document.body.append(radio);
   }
-  const manual = document.createElement('details');
-  manual.className = 'model-manual';
-  manual.append(document.createElement('summary'));
   const readerBody = document.createElement('div');
   readerBody.className = 'report-reader-body';
-  document.body.append(manual, readerBody);
-  const submit = document.createElement('button');
-  submit.type = 'submit';
-  document.getElementById('settings-form').append(submit);
-  document.getElementById('api-key-label').append(document.createTextNode('API key '));
+  document.body.append(readerBody);
   addSelectorBoundControls(document);
 }
 
@@ -332,7 +319,7 @@ async function bootShell(options = {}) {
   if (options.profile) {
     profile = {
       ready: options.profile.ready ?? Promise.resolve(),
-      web: true,
+      web: options.profile.web !== false,
       user: { id: options.profile.id || 'profile-1', company: options.profile.company || null },
       role: options.profile.review === false ? 'viewer' : 'member',
       permissions: { read: true, review: options.profile.review !== false, manageFindings: true },
@@ -514,6 +501,61 @@ function groupListeners(registrations) {
   return groups;
 }
 
+// How each provider is reached in the own model's setup: the way to connect, the service, and what
+// tells the providers of one service apart.
+const SETUPS = {
+  lmstudio: { way: 'local' },
+  claude: { way: 'key', connection: 'anthropic' },
+  'claude-code': { way: 'signin', connection: 'claude-code' },
+  bedrock: { way: 'key', connection: 'bedrock', model: 'us.anthropic.claude-fixture' },
+  'foundry-claude': { way: 'key', connection: 'foundry', family: 'yes' },
+  daybreak: { way: 'key', connection: 'openai', select: 'daybreak' },
+  'daybreak-bedrock': { way: 'key', connection: 'bedrock', select: 'daybreak-bedrock' },
+  openai: { way: 'key', connection: 'openai' },
+  gemini: { way: 'key', connection: 'gemini' },
+  grok: { way: 'key', connection: 'grok' },
+  'bedrock-models': { way: 'key', connection: 'bedrock', family: 'no' },
+  foundry: { way: 'key', connection: 'foundry', family: 'no' },
+  codex: { way: 'signin', connection: 'codex' },
+  copilot: { way: 'signin', connection: 'copilot' },
+};
+
+/** Picks one choice of a radio group as the page does: only that radio checked, then its change. */
+function pick(f, name, value) {
+  const radios = [...f.document.querySelectorAll(`input[name=${name}]`)];
+  for (const radio of radios) radio.checked = radio.value === value;
+  radios.find(radio => radio.value === value).dispatchEvent(new Event('change'));
+}
+
+/** Opens Settings and the setup of the own model, and chooses `provider` with `model` in it. */
+async function chooseProvider(f, provider, model = 'fixture-model') {
+  if (!f.node('own-model-rest').hidden) {
+    f.emit('threatlint:navigate', { view: 'settings' });
+    await f.flush();
+    f.node('own-model-change').click();
+  }
+  const { way, connection, select, family, model: named = model } = SETUPS[provider];
+  pick(f, 'model-way', way);
+  if (connection) pick(f, 'model-connection', connection);
+  if (select) {
+    f.node('model-id').value = '';
+    f.node('model-select').value = select;
+    f.node('model-select').dispatchEvent(new Event('change'));
+  } else {
+    f.node('model-id').value = named;
+    f.node('model-id').dispatchEvent(new Event('input'));
+  }
+  if (family) pick(f, 'model-family', family);
+  await f.flush();
+}
+
+/** Types `key` into the setup and presses its Use button. */
+async function useOwnModel(f, key = '') {
+  f.node('api-key').value = key;
+  f.submit('settings-form');
+  await f.flush();
+}
+
 function buttonIn(container, text) {
   const found = descendants(container, item => item.localName === 'button').filter(
     item => item.textContent === text,
@@ -528,13 +570,15 @@ module.exports = {
   AGENTS,
   AGENT_IDS,
   FakeSocket,
-  PROVIDERS,
   ShellElement,
   addPageMarkup,
   bootShell,
   buttonIn,
+  chooseProvider,
   defaultRoute,
   handlerName,
+  pick,
   posts,
   reply,
+  useOwnModel,
 };

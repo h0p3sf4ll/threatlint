@@ -27,7 +27,7 @@ The first two create:
 | schema `threatlint_private` | Helper functions. Never add it to Exposed schemas. |
 | bucket `threatlint-reports` | Private. 32 MiB a file. Markdown, PDF and Word only. |
 
-A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005). A sixth, [migrations/0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql), adds their triage decisions: see [Triage decisions](#triage-decisions-migration-0006). A seventh, [migrations/0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql), counts how often each finding was found: see [Found counts](#found-counts-migration-0007).
+A fourth migration, [migrations/0004_threatlint_organizations.sql](migrations/0004_threatlint_organizations.sql), applied after the first three (it does not need 0003), replaces this library with GitHub sign-in and organizations; once it is applied, 0001 and 0003 refuse to run again. Do not apply it to a project members use until a Threatlint release supports it: see [step 8](#8-organizations-migration-0004). A fifth, [migrations/0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql), adds the organizations' connections and settings to it: see [Connections and settings](#connections-and-settings-migration-0005). A sixth, [migrations/0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql), adds their triage decisions: see [Triage decisions](#triage-decisions-migration-0006). A seventh, [migrations/0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql), counts how often each finding was found: see [Found counts](#found-counts-migration-0007). An eighth, [migrations/0008_threatlint_organization_model.sql](migrations/0008_threatlint_organization_model.sql), lets an administrator choose the organization's model: see [The organization's model](#the-organizations-model-migration-0008).
 
 ## 0. Before you start
 
@@ -292,7 +292,7 @@ select version, applied_at from threatlint_private.schema_version;
 
 ### Connections and settings (migration 0005)
 
-Migration 0005 keeps what an organization has configured: its connections to GitHub, trackers, scanners and model providers, their saved secrets, and its settings. Administrators change them; analysts and viewers see them, and no page shows a secret. When an administrator or analyst uses a connection, their computer receives its secrets ([Saved tokens](#saved-tokens-the-credential-service)). Apply it after 0004, as the `postgres` role, the same way: paste [0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0005_threatlint_organization_data.sql`. Without 0004 it refuses and changes nothing. It ends with the same checks as 0004, and you can apply it again at any time. A project that took an earlier version of this file is brought up to date by applying it again; do that, and then apply [0006](#triage-decisions-migration-0006), before the Threatlint release that needs them is out. Until then, administrators of such a project see no list of the tokens to replace after someone leaves, or one without the people who were made a viewer. Once it is applied, 0004 refuses to run, and `schema_version` has a second row, `0005`.
+Migration 0005 keeps what an organization has configured: its connections to GitHub, trackers, scanners and model providers, their saved secrets, and its settings. Administrators change the connections; analysts and viewers see them, and no page shows a secret. Threatlint no longer shows or changes the settings: what was saved stays in the database and is not used. When an administrator or analyst uses a connection, their computer receives its secrets ([Saved tokens](#saved-tokens-the-credential-service)). Apply it after 0004, as the `postgres` role, the same way: paste [0005_threatlint_organization_data.sql](migrations/0005_threatlint_organization_data.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0005_threatlint_organization_data.sql`. Without 0004 it refuses and changes nothing. It ends with the same checks as 0004, and you can apply it again at any time until migration 0008 is applied, which it refuses to run after. A project that took an earlier version of this file is brought up to date by applying it again; do that, and then apply [0006](#triage-decisions-migration-0006), before the Threatlint release that needs them is out. Until then, administrators of such a project see no list of the tokens to replace after someone leaves, or one without the people who were made a viewer. Once it is applied, 0004 refuses to run, and `schema_version` has a second row, `0005`.
 
 The database holds no key. It accepts a secret only already encrypted, and keeps nothing of one that was replaced or removed, or whose organization was deleted, but who set it and when. A database backup made before that still holds the encrypted secret, so revoke a leaked secret at the service it belongs to.
 
@@ -373,7 +373,7 @@ Database backups made before still hold the text for their retention period.
 
 ### Triage decisions (migration 0006)
 
-Migration 0006 keeps what an organization decided about the findings of its reports: the decision, who made it and when, the reason and the evidence. Administrators and analysts decide; viewers read. Apply it after 0005, as the `postgres` role, the same way: paste [0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0006_threatlint_organization_decisions.sql`. Without 0005 it refuses and changes nothing. It ends with the same checks, and `schema_version` then has a row `0006`. You can apply it, and 0005, again at any time, and a project that took an earlier version of either is brought up to date by that.
+Migration 0006 keeps what an organization decided about the findings of its reports: the decision, who made it and when, the reason and the evidence. Administrators and analysts decide; viewers read. Apply it after 0005, as the `postgres` role, the same way: paste [0006_threatlint_organization_decisions.sql](migrations/0006_threatlint_organization_decisions.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0006_threatlint_organization_decisions.sql`. Without 0005 it refuses and changes nothing. It ends with the same checks, and `schema_version` then has a row `0006`. You can apply it again at any time, and 0005 until [0008](#the-organizations-model-migration-0008) is applied, and a project that took an earlier version of either is brought up to date by that.
 
 Reasons and quotes of evidence may hold source code. They are stored as they are, like the reports ([why](organizations-contract.md#what-is-stored-as-it-is)), and a decision is never changed or deleted. Someone who writes a secret into one has to revoke it at the service it belongs to.
 
@@ -381,7 +381,7 @@ Reasons and quotes of evidence may hold source code. They are stored as they are
 
 Migration 0007 counts in how many reports of an organization a finding was found: `found_count`, a column of `threatlint_private.found_findings`. It is 1 the first time and goes up by one for each other report that has the finding again. Publishing a report again does not count twice, and deleting a report takes its findings back. Members see it as **Times found** in **Findings** and as metrics in **Metrics**. [The contract](organizations-contract.md#13-found-counts-migration-0007) says which finding is the same one.
 
-Apply it after 0006, as the `postgres` role, the same way: paste [0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0007_threatlint_found_counts.sql`. Without 0006 it refuses and changes nothing. It counts the reports that are there already, and nobody can publish or delete a report while it runs. `schema_version` then has a row `0007`. You can apply it, 0005 and 0006 again at any time; it then works every count out again.
+Apply it after 0006, as the `postgres` role, the same way: paste [0007_threatlint_found_counts.sql](migrations/0007_threatlint_found_counts.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0007_threatlint_found_counts.sql`. Without 0006 it refuses and changes nothing. It counts the reports that are there already, and nobody can publish or delete a report while it runs. `schema_version` then has a row `0007`. You can apply it and 0006 again at any time, and 0005 until [0008](#the-organizations-model-migration-0008) is applied; it then works every count out again.
 
 It keeps a SHA-256 hash of each finding's workspace, rule (or title) and file, which no API role can read. A hash can confirm a guess of what it was made from. After you removed the texts of a deleted report [as below](#deleted-reports), replace its hashes too, in one transaction, with `<org_id>` and `<report id>` replaced. Every row stays:
 
@@ -402,6 +402,29 @@ where (k.org_id, k.report_id) in (
 );
 alter table threatlint_private.finding_keys enable always trigger finding_keys_append_only;
 commit;
+```
+
+### The organization's model (migration 0008)
+
+Migration 0008 lets an administrator choose which model an organization reviews with: in **Settings → Integrations**, a connection to a model service names its model, and one of these connections is the organization's choice. Every member sees it. Each person can still use a model of their own.
+
+Apply it after 0007, as the `postgres` role, the same way: paste [0008_threatlint_organization_model.sql](migrations/0008_threatlint_organization_model.sql) into the SQL editor, call the MCP's `apply_migration`, or `psql --single-transaction -v ON_ERROR_STOP=1 -f 0008_threatlint_organization_model.sql`. Without 0007 it refuses and changes nothing. If the project took an earlier version of 0005, apply the current 0005 first: 0005 refuses to run once 0008 is applied, because it would bring back functions that 0008 replaced. It ends with the same checks, and `schema_version` then has a row `0008`. You can apply it, 0006 and 0007 again at any time. It changes no connection and chooses nothing.
+
+Until it is applied, no model can be chosen for the organization, and everything else works as before. The choice ends when its connection is removed, is turned off, or loses its model or its key, and no other connection takes its place. Threatlint releases from before 0008 do not know the model of a connection: when an administrator saves a model connection with one, its model is lost, and so is the choice. Update every administrator's app first.
+
+To see who chose what, and when:
+
+```sql
+select m.set_at, p.login, r.name as connection, f.value as current_model
+from threatlint_private.organization_models m
+  join threatlint_private.people p on p.github_id = m.set_by
+  left join threatlint_private.integrations i on i.id = m.integration_id
+  left join threatlint_private.integration_revisions r
+    on r.integration_id = i.id and r.revision = i.revision
+  left join threatlint_private.integration_fields f
+    on f.integration_id = i.id and f.revision = i.revision and f.name = 'model'
+where m.org_id = '<org_id>'
+order by m.id desc;
 ```
 
 ### Sign-in with GitHub only
@@ -493,7 +516,7 @@ The limits live in one row of `threatlint_private.settings`. The defaults: 200 r
 update threatlint_private.settings set members_per_org = 1000;
 ```
 
-Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings) and `changes_per_group` (100,000 such changes in all, as each keeps a row). Migration 0006 adds `decisions_per_org_per_day` (5,000 triage decisions), and `changes_per_group` bounds all decisions of an organization too; one person may record a third of either. It also limits the room that decisions take, as none is ever deleted: `decision_bytes_per_org` (500 MiB), `decision_bytes_per_person` (100 MiB in all organizations together) and `decision_bytes_per_report` (48 MiB, of which one person may use a third). A usual decision counts 3 to 5 KiB: its bytes, and 512 for each row it may add, two for each finding. Nothing frees this room, so raise a limit when somebody who triages a lot reaches it. A decision that the first form of 0006 recorded, before these limits, counts nothing.
+Migration 0005 adds three to the same row: `integrations_per_org` (50 connections), `config_changes_per_org_per_day` (200 changes of connections and settings, and choices of the organization's model) and `changes_per_group` (100,000 such changes in all, as each keeps a row). Migration 0006 adds `decisions_per_org_per_day` (5,000 triage decisions), and `changes_per_group` bounds all decisions of an organization too; one person may record a third of either. It also limits the room that decisions take, as none is ever deleted: `decision_bytes_per_org` (500 MiB), `decision_bytes_per_person` (100 MiB in all organizations together) and `decision_bytes_per_report` (48 MiB, of which one person may use a third). A usual decision counts 3 to 5 KiB: its bytes, and 512 for each row it may add, two for each finding. Nothing frees this room, so raise a limit when somebody who triages a lot reaches it. A decision that the first form of 0006 recorded, before these limits, counts nothing.
 
 To stop people creating organizations, set `organizations_enabled = false`. Existing organizations keep working.
 
@@ -588,7 +611,7 @@ To move to another project later (such as the one that already holds your librar
 1. Wait for the release that supports organizations, for the desktop app and for any web gateway that uses the project: 0004 replaces the library that earlier releases use (see [Organizations](#8-organizations-migration-0004)).
 2. Back up the permanent project's database.
 3. Follow [Turn it on](#turn-it-on), steps 1 to 3, on the permanent project, with a GitHub OAuth App of its own: an OAuth App has one callback URL, so the throwaway's cannot serve both.
-4. Apply 0004 there ([Apply it](#apply-it)), then [0005](#connections-and-settings-migration-0005), [0006](#triage-decisions-migration-0006) and [0007](#found-counts-migration-0007), and set up the [credential service](#saved-tokens-the-credential-service) with a key of its own. Check that `schema_version` says 0004 to 0007, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
+4. Apply 0004 there ([Apply it](#apply-it)), then [0005](#connections-and-settings-migration-0005), [0006](#triage-decisions-migration-0006), [0007](#found-counts-migration-0007) and [0008](#the-organizations-model-migration-0008), and set up the [credential service](#saved-tokens-the-credential-service) with a key of its own. Check that `schema_version` says 0004 to 0008, that the `new_slug` query answers as described, and that the web gateway's organizations and invitations are still there.
 5. Read `GET /auth/v1/settings` with the publishable key: `external.github` true, `external.email` false and `disable_signup` false.
 6. Sign in once from the desktop app against the permanent project before the switch (step 4 of [Turn it on](#turn-it-on)), then make the switch.
 7. Only once every install has taken that release, delete the throwaway project and its GitHub OAuth App, and any local file that holds the throwaway's URL or key.

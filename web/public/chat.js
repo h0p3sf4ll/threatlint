@@ -71,7 +71,7 @@
     const blocked = !context?.session
       ? 'Open a repository first. Threatlint answers by reading your code.'
       : !context.ready
-        ? 'Choose a model in Model & settings.'
+        ? 'Choose a model in Settings.'
         : !context.connected
           ? 'Reconnecting to the local runner…'
           : '';

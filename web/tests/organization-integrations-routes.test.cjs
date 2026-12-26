@@ -1,13 +1,13 @@
 'use strict';
 
 /**
- * Feature: the connections and settings of the open organization over HTTP, through the whole
+ * Feature: the connections of the open organization, and the choice of its model, over HTTP, through the whole
  * Workbench (web/lib/routes/organization-integrations.cjs, shared-library/organization-configuration.cjs
  * and organization-data/integrations.cjs): every member sees the same, only an administrator changes
  * it, no answer, log line or request to the project holds a typed secret, and no connection of this
  * computer or its environment stands in for the organization's.
  *
- * The project is the one in memory of helpers/supabase-orgs-fake.cjs (0004 and 0005); no scenario
+ * The project is the one in memory of helpers/supabase-orgs-fake.cjs (0004, 0005 and 0008); no scenario
  * reaches the network. What the project itself refuses is in organizations-conformance.cjs.
  */
 const assert = require('node:assert/strict');
@@ -16,13 +16,11 @@ const { sealBinding } = require('../lib/organization-data/integration-providers.
 const { OCTOCAT } = require('./helpers/supabase-auth-stub.cjs');
 const { callName } = require('./helpers/supabase-orgs-fake.cjs');
 const { codec, credentialService, noService } = require('./helpers/credential-service.cjs');
-const { BASE, MARKER, JIRA, ROW, inAcme } = require('./helpers/organization-workbench.cjs');
+const { BASE, MARKER, JIRA, ROW, CLAUDE, inAcme } = require('./helpers/organization-workbench.cjs');
 
 const SEALED = codec.seal('x', 'y');
 const SAVE = callName('threatlint_save_integration');
 const NOT_CHANGED = 'Nothing was changed. Load the page again.';
-
-const only = (rows, name) => rows.find(row => row.name === name);
 
 describe('Feature: the organization’s connections, as an administrator', () => {
   it('Scenario: Given Acme open, when a connection is saved with a token, then the project gets it sealed for that connection, and every answer says only that there is one', async t => {
@@ -135,30 +133,30 @@ describe('Feature: the organization’s connections, as an administrator', () =>
     assert.deepEqual((await remove(saved.body.connections[0].id)).body.connections, []);
   });
 
-  it('Scenario: Given a default or a setting whose answer was lost, when it was changed all the same, then it counts as made', async t => {
-    const { save, setDefault, set, project } = await inAcme(t);
+  it('Scenario: Given a default or a choice of model whose answer was lost, when it was changed all the same, then it counts as made', async t => {
+    const { save, setDefault, saveModel, choose, project } = await inAcme(t);
     const { id } = (await save({ isDefault: false })).body.connections[0];
     project.loseAnswer('threatlint_set_default_integration');
     const chosen = await setDefault(id);
     assert.deepEqual([chosen.status, chosen.body.connections?.[0].isDefault], [200, true]);
-    project.loseAnswer('threatlint_set_setting');
-    const changed = await set('aws_region', 'eu-central-1');
+    const claude = (await saveModel()).body.connections.find(row => row.provider === 'claude');
+    project.loseAnswer('threatlint_set_organization_model');
+    const changed = await choose(claude.id);
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
-    assert.equal(only(changed.body.settings, 'aws_region').value, 'eu-central-1');
+    assert.equal(changed.body.organizationModel.integration, claude.id);
   });
 
-  it('Scenario: Given a project that fails before it changes anything, when a connection or setting is changed, then no change is told as made', async t => {
-    const { save, api, setDefault, remove, set, stub } = await inAcme(t);
+  it('Scenario: Given a project that fails before it changes anything, when a connection or the choice of model is changed, then no change is told as made', async t => {
+    const { save, api, setDefault, remove, saveModel, choose, stub } = await inAcme(t);
     const { id } = (await save({ isDefault: false })).body.connections[0];
-    const setting = only((await set('aws_region', 'us-east-1')).body.settings, 'aws_region');
+    const { organizationModel } = (await saveModel({ useForOrganization: true })).body;
     const before = (await api(BASE)).body;
     for (const [name, change] of [
       ['save_integration', () => save({ name: 'Another' })],
       ['save_integration', () => save({ id, revision: 1, name: 'Changed', isDefault: false })],
       ['remove_integration', () => remove(id)],
       ['set_default_integration', () => setDefault(id)],
-      ['set_setting', () => set('aws_region', 'eu-central-1', setting.id)],
-      ['set_setting', () => set('aws_role', 'reader')],
+      ['set_organization_model', () => choose(null, organizationModel.id)],
     ]) {
       const called = callName(`threatlint_${name}`);
       stub.failures[called] = () => ({ status: 503, body: {} });
@@ -214,18 +212,6 @@ describe('Feature: the organization’s connections, as an administrator', () =>
     assert.match(again.body.error, /ACME is already connected/);
   });
 
-  it('Scenario: Given settings, when one is saved, saved from an old page and cleared, then the list says who set it, and the old page is refused', async t => {
-    const { set } = await inAcme(t);
-    const first = only((await set('aws_region', 'eu-central-1')).body.settings, 'aws_region');
-    assert.deepEqual([first.value, first.setBy], ['eu-central-1', 'octocat']);
-    const stale = await set('aws_region', 'us-east-1');
-    assert.deepEqual([stale.status, stale.body.code], [409, 'changed_meanwhile']);
-    const cleared = only((await set('aws_region', '', first.id)).body.settings, 'aws_region');
-    assert.equal(cleared.value, null);
-    assert.equal((await set('aws_region', 'nowhere', cleared.id)).status, 400);
-    assert.equal((await set('aws_region', 'us-east-1', 'x')).status, 400);
-  });
-
   it('Scenario: Given a suspended organization and one at its limit, when something is saved, then the refusal says why, and a connection can still be removed', async t => {
     const { save, project, acme, remove } = await inAcme(t);
     const { id } = (await save({})).body.connections[0];
@@ -238,12 +224,205 @@ describe('Feature: the organization’s connections, as an administrator', () =>
     assert.deepEqual(refused, {
       status: 409,
       body: {
-        error:
-          'Acme is suspended by the library owner. Its connections and settings can be read, and connections can be removed.',
+        error: 'Acme is suspended by the library owner. Its connections can be read and removed.',
         code: 'suspended',
       },
     });
     assert.equal((await remove(id)).status, 200);
+  });
+});
+
+describe('Feature: the model of the organization, as an administrator chooses it', () => {
+  const claudeIn = body => body.connections.find(row => row.provider === 'claude');
+
+  it('Scenario: Given a model service, when it is saved for the organization, then it is chosen, a stale page is refused with who changed it, and it can be cleared and chosen again', async t => {
+    const { saveModel, choose, alice, api } = await inAcme(t);
+    const saved = await saveModel({ useForOrganization: true });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const { organizationModel, organization } = saved.body;
+    const { id, model, hasApiKey } = claudeIn(saved.body);
+    assert.deepEqual([model, hasApiKey, organization.choosesModel], [CLAUDE.model, true, true]);
+    assert.deepEqual([organizationModel.integration, organizationModel.setBy], [id, 'octocat']);
+    assert.equal('settings' in saved.body, false);
+    await alice('threatlint_set_organization_model', {
+      ...{ p_integration: null, p_from: organizationModel.id },
+    });
+    const stale = await choose(id, organizationModel.id);
+    assert.deepEqual([stale.status, stale.body.code], [409, 'changed_meanwhile']);
+    assert.match(stale.body.error, /^@alice-acme changed the organization model/);
+    assert.equal((await api(BASE)).body.organizationModel, null);
+    assert.equal((await choose(id)).body.organizationModel.integration, id);
+    for (const [integration, from, status] of [
+      [undefined, null, 404],
+      ['not-an-id', null, 404],
+      [id, 'x', 400],
+    ])
+      assert.equal((await choose(integration, from)).status, status);
+  });
+
+  it('Scenario: Given the chosen connection, when its model changes, then it stays chosen with its key, and when it loses its model or is turned off or removed, then nothing is chosen', async t => {
+    for (const [change, stays] of [
+      [{ model: 'claude-sonnet-5-6', effort: 'low' }, true],
+      [{ model: '' }, false],
+      [{ enabled: false }, false],
+      [null, false],
+    ]) {
+      const { saveModel, remove } = await inAcme(t);
+      const { id } = claudeIn((await saveModel({ useForOrganization: true })).body);
+      const { status, body } = change
+        ? await saveModel({ id, revision: 1, apiKey: '', ...change })
+        : await remove(id);
+      assert.equal(status, 200, JSON.stringify(body));
+      assert.equal(body.organizationModel?.integration ?? null, stays ? id : null);
+      if (change) assert.equal(claudeIn(body).hasApiKey, true);
+    }
+  });
+
+  it('Scenario: Given a form that cannot be the organization model, when it is saved as such, then nothing is saved', async t => {
+    const { saveModel, save, project } = await inAcme(t);
+    for (const answer of [
+      await saveModel({ useForOrganization: true, model: '' }),
+      await saveModel({ useForOrganization: true, enabled: false }),
+      await saveModel({ useForOrganization: true, apiKey: '' }),
+      await saveModel({ useForOrganization: 'yes' }),
+      await saveModel({ useForOrganization: true, organizationModelFrom: 'x' }),
+      await save({ useForOrganization: true, token: MARKER }),
+    ])
+      assert.equal(answer.status, 400, JSON.stringify(answer.body));
+    assert.equal(project.integrations.size, 0);
+  });
+
+  it('Scenario: Given a choice that fails after the connection was saved, when the answer comes, then it says that the connection is saved and not chosen', async t => {
+    const { saveModel, api, stub } = await inAcme(t);
+    const first = (await saveModel({ useForOrganization: true })).body.organizationModel;
+    const conflict = await saveModel({ name: 'Second', useForOrganization: true });
+    assert.deepEqual([conflict.status, conflict.body.code], [409, 'saved_not_chosen']);
+    assert.match(conflict.body.error, /^The connection was saved, but .* @octocat changed the/);
+    stub.failures[callName('threatlint_set_organization_model')] = () => ({
+      status: 503,
+      body: {},
+    });
+    const lost = await saveModel({
+      ...{ name: 'Third', useForOrganization: true, organizationModelFrom: first.id },
+    });
+    assert.deepEqual([lost.status, lost.body.code], [503, 'saved_not_chosen']);
+    const { body } = await api(BASE);
+    assert.deepEqual([body.connections.length, body.organizationModel], [3, first]);
+  });
+
+  it('Scenario: Given a library without migration 0008, when it is read and saved to, then everything but the model works, and a choice names the library', async t => {
+    const { saveModel, save, choose, api, project } = await inAcme(t);
+    project.organizationModels = null;
+    const saved = await saveModel();
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const { organization, organizationModel, providers } = saved.body;
+    assert.deepEqual([organization.choosesModel, organizationModel], [false, null]);
+    assert.equal('model' in claudeIn(saved.body), false);
+    const names = providers.find(({ id }) => id === 'claude').fields.map(({ name }) => name);
+    assert.deepEqual(names, ['baseUrl']);
+    assert.equal((await save({ token: MARKER })).status, 200);
+    for (const answer of [
+      await saveModel({ name: 'Other', useForOrganization: true }),
+      await choose(claudeIn(saved.body).id),
+    ])
+      assert.deepEqual([answer.status, answer.body.code], [409, 'library_outdated']);
+    assert.equal((await api(BASE)).body.connections.length, 2);
+  });
+});
+
+describe('Feature: the models that a key of the organization can use', () => {
+  /** Acme with this computer's own keys in the environment; asked is what the services were asked. */
+  async function listing(t, answer = () => Response.json({ data: [{ id: 'gpt-6-sol' }] })) {
+    const asked = [];
+    const fetchImpl = async (url, { headers }) => {
+      const sent = new Headers(headers);
+      asked.push([String(url), sent.get('x-api-key') ?? sent.get('authorization')]);
+      return answer(url);
+    };
+    const here = await inAcme(t, 'administrator', {
+      env: {
+        ...{ ANTHROPIC_API_KEY: 'personal', ANTHROPIC_BASE_URL: 'https://personal.example' },
+        ...{ OPENAI_API_KEY: 'personal', AWS_REGION: 'eu-west-1', BEDROCK_API_KEY: 'personal' },
+      },
+      integrations: { fetchImpl },
+    });
+    return { ...here, asked };
+  }
+
+  it('Scenario: Given a typed key, when its models are listed, then only that key is used, at the address of the form, and nothing is saved', async t => {
+    const { models, asked, project } = await listing(t);
+    for (const [form, url, key, answer] of [
+      [
+        { provider: 'openai' },
+        'https://api.openai.com/v1/models',
+        `Bearer ${MARKER}`,
+        { models: [{ id: 'gpt-6-sol', name: 'gpt-6-sol' }], manual: false },
+      ],
+      [{ provider: 'claude' }, 'https://api.anthropic.com/v1/models?limit=100', MARKER],
+      [
+        { provider: 'claude', baseUrl: 'https://models.example' },
+        ...['https://models.example/v1/models?limit=100', MARKER],
+      ],
+      [
+        { provider: 'bedrock', region: 'us-west-2' },
+        ...['https://bedrock-mantle.us-west-2.api.aws/v1/models', `Bearer ${MARKER}`],
+        { models: [{ id: 'gpt-6-sol', name: 'gpt-6-sol' }], manual: true },
+      ],
+    ]) {
+      asked.length = 0;
+      const { status, body } = await models({ ...form, apiKey: MARKER });
+      assert.equal(status, 200, JSON.stringify(body));
+      assert.deepEqual(asked, [[url, key]]);
+      if (answer) assert.deepEqual(body, answer);
+    }
+    asked.length = 0;
+    const foundry = await models({ provider: 'foundry', resource: 'acme', apiKey: MARKER });
+    assert.deepEqual(foundry.body, { models: [], manual: true });
+    assert.deepEqual([asked, project.integrations.size], [[], 0]);
+  });
+
+  it('Scenario: Given a saved key, when its models are listed, then it is used for its own address, and a changed address needs the key again', async t => {
+    const { models, saveModel, asked, served } = await listing(t);
+    const { id } = (await saveModel({ baseUrl: 'https://models.example' })).body.connections[0];
+    served.length = 0;
+    const same = { id, provider: 'claude', baseUrl: 'https://models.example' };
+    assert.equal((await models(same)).status, 200);
+    assert.deepEqual(asked, [['https://models.example/v1/models?limit=100', MARKER]]);
+    assert.deepEqual(
+      served.map(({ action, purpose }) => [action, purpose]),
+      [['open', 'test']],
+    );
+    asked.length = served.length = 0;
+    for (const [form, status, text] of [
+      [{ ...same, baseUrl: 'https://evil.example' }, 400, /^Enter the API key again/],
+      [{ ...same, baseUrl: '' }, 400, /^Enter the API key again/],
+      [{ ...same, provider: 'openai', baseUrl: undefined }, 400, /new connection/],
+      [{ ...same, id: undefined }, 400, /^Enter the API key to load/],
+      [{ provider: 'bedrock', apiKey: MARKER }, 400, /AWS region/],
+      [{ provider: 'jira', apiKey: MARKER }, 400, /^Choose a model service/],
+      [{ ...same, id: '6f1c2a52-6f0e-4b5e-9d0c-0d8f6b1f2a10' }, 404, /no longer there/],
+    ]) {
+      const refused = await models(form);
+      assert.equal(refused.status, status, JSON.stringify(refused.body));
+      assert.match(refused.body.error, text);
+    }
+    assert.deepEqual([asked, served], [[], []]);
+  });
+
+  it('Scenario: Given a service that refuses the key or repeats it, when its models are listed, then the answer has no key', async t => {
+    for (const answer of [
+      () => new Response(MARKER, { status: 401 }),
+      () => {
+        throw new Error(`connect failed for ${MARKER}`);
+      },
+      () => new Response(`not JSON ${MARKER}`),
+    ]) {
+      const { models } = await listing(t, answer);
+      assert.equal((await models({ provider: 'openai', apiKey: MARKER })).status, 502);
+    }
+    const { models } = await listing(t, () => Response.json({ data: [{ id: `gpt-${MARKER}` }] }));
+    const { body } = await models({ provider: 'openai', apiKey: MARKER });
+    assert.deepEqual(body.models, [{ id: 'gpt-[REDACTED]', name: 'gpt-[REDACTED]' }]);
   });
 });
 
@@ -286,13 +465,13 @@ describe('Feature: a project that took migration 0005 before it had the list of 
   const RECEIVED = callName('threatlint_received_secrets');
 
   it('Scenario: Given an administrator there, when they read, save and remove, then all of it works, and only that list is said to be missing', async t => {
-    const { api, save, set, remove, stub } = await inAcme(t);
+    const { api, save, remove, stub } = await inAcme(t);
     stub.failures[RECEIVED] = () => ({
       ...{ status: 404, body: { code: 'PGRST202', message: 'Could not find the function' } },
     });
     const saved = await save({ token: MARKER });
     const [{ id }] = saved.body.connections;
-    for (const answer of [saved, await api(BASE), await set('aws_region', 'us-east-1')]) {
+    for (const answer of [saved, await api(BASE), await save({ id, revision: 1 })]) {
       assert.equal(answer.status, 200, JSON.stringify(answer.body));
       assert.deepEqual(
         [answer.body.connections.length, answer.body.organization.received],
@@ -326,7 +505,8 @@ describe('Feature: the organization’s connections, as an analyst or viewer', (
       for (const answer of [
         await save({ token: MARKER }),
         await here.setDefault(id),
-        await here.set('aws_region', 'us-east-1'),
+        await here.choose(id),
+        await here.models({ provider: 'claude', apiKey: MARKER }),
         await here.remove(id),
       ])
         assert.deepEqual([answer.status, answer.body.code], [403, 'role_forbidden']);
@@ -484,7 +664,8 @@ describe('Feature: this computer’s own connections while an organization is op
     for (const answer of [
       await save({}, acme.id),
       await api(BASE, JIRA),
-      await api(`${BASE}/settings`, { name: 'aws_region', value: 'us-east-1' }),
+      await api(`${BASE}/organization-model`, { integration: null, from: null }),
+      await api(`${BASE}/models`, { provider: 'openai', apiKey: MARKER }),
     ])
       assert.deepEqual([answer.status, answer.body.code], [409, 'organization_changed']);
     await harness.api('/api/shared-library/sign-out', {});
@@ -497,12 +678,12 @@ describe('Feature: this computer’s own connections while an organization is op
     assert.deepEqual((await harness.api(BASE)).body.connections, []);
   });
 
-  it('Scenario: Given settings of this computer’s environment, when Acme is open, then none of them is shown as Acme’s', async t => {
+  it('Scenario: Given a model in this computer’s environment, when Acme is open, then it is not shown as Acme’s', async t => {
     const { api } = await inAcme(t, 'administrator', {
-      env: { THREATLINT_AWS_REGION: 'eu-west-9', THREATLINT_SCAN_MODEL: 'local-model' },
+      env: { THREATLINT_SCAN_MODEL: 'local-model' },
     });
     const { body } = await api(BASE);
-    assert.ok(body.settings.every(row => row.value === null));
+    assert.equal(body.organizationModel, null);
     assert.equal(JSON.stringify(body).includes('local-model'), false);
   });
 

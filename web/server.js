@@ -33,6 +33,7 @@ const {
 } = require('./lib/http.cjs');
 const { registerWorkspaceRoutes } = require('./lib/routes/workspace.cjs');
 const { registerModelPreferenceRoutes } = require('./lib/routes/model-preferences.cjs');
+const { registerOrganizationModelRoutes } = require('./lib/routes/organization-model.cjs');
 const { registerUiPreferenceRoutes } = require('./lib/routes/ui-preferences.cjs');
 const { registerSourceRoutes } = require('./lib/routes/sources.cjs');
 const { registerRuntimeRoutes, createRuntimeHistory } = require('./lib/routes/runtime.cjs');
@@ -52,6 +53,7 @@ const { createScannerRuns } = require('./lib/scanner-runs.cjs');
 const { registerTriageRoutes } = require('./lib/routes/triage.cjs');
 const { registerSidekickRoutes } = require('./lib/routes/sidekick.cjs');
 const { registerScanImportRoutes, scanImportBodyParsers } = require('./lib/routes/scan-import.cjs');
+const { createOrganizationModel } = require('./lib/organization-model.cjs');
 const { createScanImports } = require('./lib/scan-import/jobs.cjs');
 const { createDesignInputs } = require('./lib/design-inputs.cjs');
 const {
@@ -197,6 +199,7 @@ function createWorkbench(options = {}) {
   let securityScanner;
   /** The open organization's connections (shared-library/organization-connections.cjs), or null. */
   const organizationRows = async asked => (shared ? shared.connections.rows(asked) : null);
+  const organizationModel = createOrganizationModel(() => shared);
   const pipeline = createPipeline({
     sessions: store.sessions,
     reports,
@@ -207,6 +210,7 @@ function createWorkbench(options = {}) {
     work,
     ownTrackers: () => !work.current(),
     trackerConnections: asked => trackerConnections(asked),
+    organizationModel,
   });
   securityScanner = createSecurityScanner({
     store,
@@ -223,6 +227,7 @@ function createWorkbench(options = {}) {
     runtime,
     override: options.runProvider,
     work,
+    organizationModel,
   });
   // Every review set, whatever its kind, and every MCP scanner job take one pool of review slots and one set of
   // record claims: the Workbench never runs more reviews than its slots, and a record is reviewed once. Every
@@ -243,6 +248,7 @@ function createWorkbench(options = {}) {
     integrations: { ...options.integrations, resolveSource, sourceConnections: () => scm.list() },
     manualWrites,
     work,
+    organizationModel,
   });
   // Every saved report in this store, for the Findings page and Report library (the web gateway
   // serves those paths itself and pulls each profile's reports through /internal/library/*).
@@ -277,6 +283,7 @@ function createWorkbench(options = {}) {
       shared.onOrganizationsChange(() => {
         work.stopEnded();
         sources.dropUnused();
+        organizationModel.organizationChanged();
       });
       void shared.start().catch(() => {});
     });
@@ -348,6 +355,7 @@ function createWorkbench(options = {}) {
     claims,
     updateLane,
     work,
+    organizationModel,
   });
   const avitBatch = createAvitBatch({
     store,
@@ -358,6 +366,7 @@ function createWorkbench(options = {}) {
     claims,
     updateLane,
     work,
+    organizationModel,
   });
   // One registry: the set limit, set names and retention count ServiceNow, DefectDojo and SonarQube sets together.
   const sets = createReviewSetRegistry({ slots: reviewSlots.limit, work });
@@ -466,6 +475,7 @@ function createWorkbench(options = {}) {
       runtime.active === true,
   });
   registerModelPreferenceRoutes(app, { store });
+  registerOrganizationModelRoutes(app, { organizationModel });
   registerUiPreferenceRoutes(app, { store });
   // The local Integrations rows the source routes connect from, or null while they are unknown: the registry
   // loads on its first request, and a profile worker's rows stay with the gateway. Only an array lets the
@@ -518,6 +528,8 @@ function createWorkbench(options = {}) {
     scannerPolicies,
     integrations: options.integrations,
     manualWrites,
+    organizationModel,
+    work,
   });
   const sidekick = registerSidekickRoutes(app, {
     integrations: runIntegrations,
@@ -542,6 +554,7 @@ function createWorkbench(options = {}) {
     pipeline,
     integrations: options.integrations,
     work,
+    organizationModel,
   });
   require('./lib/routes/two-shell.cjs').registerTwoShellRoutes(app, { twoShellFleet });
   registerFindingIntelligenceRoutes(app, { intelligence, store: shownStore });

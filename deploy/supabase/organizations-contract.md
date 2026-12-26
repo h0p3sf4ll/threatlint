@@ -1,6 +1,6 @@
-# Organizations in Supabase: the database contract (migrations 0004 to 0007)
+# Organizations in Supabase: the database contract (migrations 0004 to 0008)
 
-This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together. Section 11 is the same for `0005_threatlint_organization_data.sql` (connections and settings), which `web/tests/shared-library-org-data-rls.test.cjs` checks, section 12 for `0006_threatlint_organization_decisions.sql` (triage decisions), and section 13 for `0007_threatlint_found_counts.sql` (found counts).
+This is the interface the desktop app (directly, with the person's own session) and the web gateway (through its own Postgres role) build on. Migration `0004_threatlint_organizations.sql` implements it, and the real-Postgres suite `web/tests/shared-library-orgs-rls.test.cjs` checks it. Change the three together. Section 11 is the same for `0005_threatlint_organization_data.sql` (connections and settings), which `web/tests/shared-library-org-data-rls.test.cjs` checks, section 12 for `0006_threatlint_organization_decisions.sql` (triage decisions), section 13 for `0007_threatlint_found_counts.sql` (found counts), and section 14 for `0008_threatlint_organization_model.sql` (the organization's model).
 
 It comes after `0001_threatlint_shared_library.sql` (the shared library it replaces) and `0002_threatlint_gateway_directory.sql` (the web gateway's invitation directory, which it leaves as it is).
 
@@ -103,7 +103,7 @@ Every table here has the no-delete triggers (§1). Foreign keys never cascade.
 
 - **`organization_changes(org_id, change_group, number)`**, pk `(org_id, change_group)`: a number for each group of an organization's data: `library`, `members`, `decisions`, `trackers`, `settings`, `team` and `work`. Every function that changes such data adds one (`record_change`) as the last step of its transaction, so a number that grew says that change is committed. An event's id would not do: it is given when the event is written, so a client could miss a change that commits late. No row reads as 0. 0004 writes `library` (a publish that changes the current version, and a delete) and `members` (every change of the list of members and invitations: an addition, invitation, binding, acceptance, decline, role, removal, leaving, revocation or drop; one operation may add more than one). `members` is written with the event of the change (`log_event`), under the organization's row lock that each such operation holds. It does not count a new GitHub username or name of a member, nor an invitation that expires: the next read of the list shows those. 0005 writes `settings` (§11). The other groups are written by nothing yet.
 - **`upload_totals(owner_id, org_id, objects, bytes)`**, pk `(owner_id, org_id)`, and **`upload_hours(hour, shard, bytes)`**, pk `(hour, shard)`: what the bucket holds by uploader and organization, and the bytes it took in each hour of the last two days, for the caps of §9. Three triggers on `storage.objects` (`threatlint_uploads_added`, `_changed`, `_removed`) keep them in the transaction that changes the objects, whoever changes them; they never refuse anything. `threatlint_private.recount_uploads()` counts the bucket again and corrects them: the migration runs it, and the project owner does after changing `storage.objects` with triggers off (a restore with `session_replication_role = replica`; a trigger on Supabase's table cannot be `ENABLE ALWAYS`).
-- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`, and `'0005'` once that is applied; 0004 then refuses to run. `'0006'` follows with section 12, and `'0007'` with section 13.
+- **`schema_version(version text pk, applied_at)`**: holds the row `'0004'`, and `'0005'` once that is applied; 0004 then refuses to run. `'0006'` follows with section 12, `'0007'` with section 13, and `'0008'` with section 14, after which 0005 refuses to run.
 - **`archive_0001_members`, `archive_0001_reports`, `archive_0001_findings`**: 0001's library tables, moved here unchanged on the first application (§10). Nothing reads them; they keep 0001's rows.
 
 ## 5. Library tables (`public`)
@@ -270,7 +270,7 @@ All have row level security, no grants and the no-delete triggers; the ones mark
 ### Secrets
 
 - The database accepts only a **sealed** secret: `v1:<8 hex>:<base64>`, the format of `web/lib/organization-records/codec.cjs`. It holds no key and cannot check more than the form.
-- A secret is **bound** to its organization, connection, provider, kind and name, and to the fields that say where it is sent and as whom. `web/lib/organization-data/integration-providers.cjs` is the list; `threatlint_private.integration_provider(p_provider)` is the database's copy (the kind, all fields, the address fields and the fields of each secret), and the suite compares the two. A save that changes one of those fields without a new secret **ends the saved secret** (`destination`).
+- A secret is **bound** to its organization, connection, provider, kind and name, and to the fields that say where it is sent and as whom. `web/lib/organization-data/integration-providers.cjs` is the list; `threatlint_private.integration_provider(p_provider)` is the database's copy (the kind, all fields, the address fields and the fields of each secret). 0008 has its current form (§14), and the suite of 0008 compares the two. A save that changes one of those fields without a new secret **ends the saved secret** (`destination`).
 - No answer, event or refusal holds a ciphertext but the answer of `use_integration`.
 - For the desktop app, the key is in one place: the Edge Function `threatlint-credentials` (`functions/threatlint-credentials/`), as the project secret `THREATLINT_CREDENTIALS_KEY`. It decides nothing about people. It asks this database with the caller's own sign-in: `organization_state` before it seals (administrators, not while suspended) and `use_integration` to open, whose refusals it passes on. A computer sends it what was typed and saves the sealed answer itself; what it opens goes to the computer of the person who may use it, so a receipt is written.
 
@@ -294,13 +294,13 @@ Desktop wrappers are named below; the web gateway has the same as `threatlint_gw
 - **`threatlint_use_integration(p_org, p_integration, p_purpose)`** → `{ id, provider, kind, name, revision, fields, secrets: { <name>: <sealed> } }`, for administrators and analysts; a viewer is `forbidden`. A connection that is off answers only the purpose `test`, for which the credential service opens it to an administrator alone. It writes `credential_used` at most once an hour for each person and connection, and the receipts.
 - **`threatlint_received_secrets(p_org)`** → `{ people: [{ person, role, endedAt, secrets: [{ integration, name, provider, secret, receivedAt }] }] }`, for administrators, also while the organization is suspended: the people who may no longer use a connection, and the secrets their computers received that are still in use. `role` is `viewer` for a member who is one now, null for someone who is no longer an accepted member; `endedAt` is when they left or were made a viewer, whichever is later. A secret leaves the list when it is replaced or removed, and a person when they are an analyst or administrator again.
 - **`threatlint_organization_settings(p_org)`** → `{ change, settings: { <name>: { id, value, setBy, setAt } } }`: the settings ever set, `value` null for a cleared one.
-- **`threatlint_set_setting(p_org, p_name, p_value, p_from = null)`** → the setting's entry. `p_value` null clears it. `p_from` is the `id` it started from, null when it was never set; a stale one is a `conflict`. Names (`threatlint_private.organization_setting_names()`): `scan_model`, `general_model`, `allowed_models`, `aws_start_url`, `aws_sso_region`, `aws_region`, `aws_account_id`, `aws_role`, `sso_url`, `report_footer`, `email_domain`, `secret_validation`. The database checks the size and the type; what a value means is the Workbench's to check.
+- **`threatlint_set_setting(p_org, p_name, p_value, p_from = null)`** → the setting's entry. `p_value` null clears it. `p_from` is the `id` it started from, null when it was never set; a stale one is a `conflict`. Names (`threatlint_private.organization_setting_names()`): `scan_model`, `general_model`, `allowed_models`, `aws_start_url`, `aws_sso_region`, `aws_region`, `aws_account_id`, `aws_role`, `sso_url`, `report_footer`, `email_domain`, `secret_validation`. The database checks the size and the type; what a value means is the Workbench's to check. Threatlint releases from 0008 on call neither of these two functions: the saved rows stay and are not used.
 
 Besides the usual refusals: a change by anyone but an administrator is `forbidden`; `suspended` for every change but a removal, and for a use; `limit` past one of the three limits; `invalid` for anything not as above; `not_found` for a connection of another organization, a removed one or none (the three alike).
 
 ### Behaviour of the migration
 
-It refuses to run without 0004 and records `'0005'`. It can be applied again; the owner's limits stay. 0004 can no longer be applied after it. Its closing block asserts the grants, function settings, row level security, triggers and foreign keys of what it creates, and that none of its tables is in the `supabase_realtime` publication.
+It refuses to run without 0004 and records `'0005'`. It can be applied again until 0008 is recorded, which replaces functions of it: then it refuses in its first statement. The owner's limits stay. 0004 can no longer be applied after it. Its closing block asserts the grants, function settings, row level security, triggers and foreign keys of what it creates, and that none of its tables is in the `supabase_realtime` publication.
 
 ## 12. Triage decisions (migration 0006)
 
@@ -366,7 +366,7 @@ Besides the usual refusals: a viewer is `forbidden`; `suspended`; `limit` past a
 
 ### Behaviour of the migration
 
-It refuses to run without 0005 and records `'0006'`. It can be applied again, and so can 0005 after it: 0005 changes and asserts nothing of 0006. Its closing block asserts for what it creates what that of 0005 does. A project without it answers no decisions, and the apps then say that the library has to be updated.
+It refuses to run without 0005 and records `'0006'`. It can be applied again, and so can 0005 after it, until 0008: 0005 changes and asserts nothing of 0006. Its closing block asserts for what it creates what that of 0005 does. A project without it answers no decisions, and the apps then say that the library has to be updated.
 
 The suite is `web/tests/shared-library-org-decisions-rls.test.cjs`.
 
@@ -381,4 +381,32 @@ The suite is `web/tests/shared-library-org-decisions-rls.test.cjs`.
 
 `threatlint_list_findings` answers `found_count`, and `threatlint_metric_facts` answers `finding_key`; both also as `threatlint_gw_*`. There is no new function to call. A client without a count, in a project without 0007, says **Not counted**.
 
-It refuses to run without 0006 and records `'0007'`. It can be applied again, and so can 0005 and 0006 after it: it then counts everything again. Reports from before it are counted when it is applied. The suite is `web/tests/shared-library-org-found-counts-rls.test.cjs`, with the scenario about found counts in `web/tests/helpers/organizations-conformance.cjs`.
+It refuses to run without 0006 and records `'0007'`. It can be applied again, and so can 0006 after it, and 0005 until 0008: it then counts everything again. Reports from before it are counted when it is applied. The suite is `web/tests/shared-library-org-found-counts-rls.test.cjs`, with the scenario about found counts in `web/tests/helpers/organizations-conformance.cjs`.
+
+## 14. The organization's model (migration 0008)
+
+`0008_threatlint_organization_model.sql` lets an administrator choose the model an organization reviews with. The choice names a **connection** to a model service; the model is a field of that connection, so it is stored once.
+
+**Fields.** Every model service (`claude`, `bedrock`, `foundry`, `openai`, `gemini`, `grok`) has the fields `model` and `effort`, and `foundry` also `family` (`claude` or `other`; the Workbench checks what a field means, the database its name and size). They are not address fields, and no secret is bound to them: changing one ends no secret and sets no `moved`.
+
+- **`organization_models(id, org_id, integration_id, set_by, set_at)`**, append-only: the newest row of an organization is its choice, and one without `integration_id` says that none is chosen. Row level security, no grants and the no-delete triggers, as in §11.
+- **`events`** gains the kinds `organization_model_set` and `organization_model_cleared`. `integration_id` is the connection that was chosen, or was the choice until then. `integration_history` does not list them.
+
+**When a choice ends.** The chosen connection must be live, turned on, and have a model and a saved `apiKey`. A save or a removal after which it has not adds a row without a connection, in the same transaction and by the same person. No other connection takes its place, and it does not come back by itself when the connection can be used again. Deleting the organization adds no row: nobody can read it afterwards.
+
+### Functions
+
+Also as `threatlint_gw_*` with `p_actor` first.
+
+- **`threatlint_organization_model(p_org)`** → `{ change, model }`, for every accepted member. `change` is the `settings` number. `model` is `{ id, integration, setBy, setAt }`, or null when none is chosen. What it runs is in the `fields` of that connection (`threatlint_integrations`).
+- **`threatlint_set_organization_model(p_org, p_integration, p_from = null)`** → the same, after the change. `p_integration` null chooses none. `p_from` is the `id` of the choice it started from, null when there was none; when another one counts now it is `conflict: @login changed the organization model after you opened it`. The same choice again changes nothing. A change moves the `settings` number.
+
+Besides the usual refusals: a choice by anyone but an administrator is `forbidden`; `suspended`; `limit` past `config_changes_per_org_per_day` (a choice that is made counts, one that ends does not) or `changes_per_group`; `not_found` for a connection of another organization, a removed one or none; `invalid` when the connection is not a model service, is turned off, or has no model or no API key, and the text says which.
+
+### Behaviour of the migration
+
+It refuses to run without 0007 and records `'0008'`. It replaces four functions of 0005: `integration_provider`, `require_configurator`, `op_save_integration` and `op_remove_integration`. So 0005 refuses to run after it, and a later correction of 0005 belongs in a new migration. It can be applied again, and so can 0006 and 0007 after it. Its closing block asserts for what it creates what that of 0005 does. Nothing is chosen by applying it, and the connections stay as they are.
+
+A project without it answers `PGRST202` for its two functions and refuses the new fields as `invalid`. An app from before it does not know the fields: a connection that such an app saves loses its model, and with it the choice.
+
+The suite is `web/tests/shared-library-org-model-rls.test.cjs`, with the scenarios about the organization's model in `web/tests/helpers/organizations-conformance.cjs`.

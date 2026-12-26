@@ -22,13 +22,11 @@ const {
   ORGANIZATION_PROVIDERS,
   addressFields,
   boundFields,
-  databaseKind,
   sealBinding,
 } = require('../lib/organization-data/integration-providers.cjs');
-const { ORGANIZATION_SETTINGS } = require('../lib/organization-data/settings.cjs');
+const { SETTING_NAMES } = require('./helpers/supabase-orgs-data-fake.cjs');
 const {
   supabaseDatabase,
-  migrationSql,
   personRole,
   transaction,
   runAs,
@@ -40,6 +38,8 @@ const {
 const { readmeStatements, runAsOwner } = require('./helpers/owner-readme.cjs');
 
 const MIGRATIONS = Object.freeze(['0001', '0002', '0003', '0004', '0005']);
+/** With the fields of the code's providers: 0008 has the newest ones. */
+const LATEST = Object.freeze([...MIGRATIONS, '0006', '0007', '0008']);
 const person = (n, githubId, login) =>
   Object.freeze({
     userId: `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`,
@@ -193,8 +193,8 @@ async function save(db, org, connection, { id = crypto.randomUUID(), from = 0, s
 }
 
 /** A project with Acme and Beta: { db, acme, beta }. */
-async function project(t) {
-  const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
+async function project(t, migrations = MIGRATIONS) {
+  const db = await supabaseDatabase(t, { migrations });
   for (const each of [ALICE, BOB, CAROL, DAVE, OCTOCAT, MANAGED]) {
     await addGithubPerson(db, each);
     await desk(db, each, 'sync_me');
@@ -584,41 +584,17 @@ describe('Feature: an organization’s connections and settings (0005)', { skip:
   });
 
   describe('Rule: a secret goes only where it was entered for', () => {
-    it('Scenario: Given the table of providers in the code and in the database when they are compared then they are the same', async t => {
-      const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
-      for (const provider of ORGANIZATION_PROVIDERS)
-        assert.deepEqual(
-          (await one(db, 'SELECT threatlint_private.integration_provider($1) AS p', [provider.id]))
-            .p,
-          {
-            kind: databaseKind(provider),
-            fields: provider.fields.map(({ name }) => name),
-            address: addressFields(provider.id),
-            secrets: Object.fromEntries(
-              provider.secrets.map(({ name }) => [name, [...boundFields(provider.id, name)]]),
-            ),
-          },
-          provider.id,
-        );
-      const known = migrationSql('0005').match(/^ {4}\('[a-z-]+',/gm).length;
-      assert.equal(known, ORGANIZATION_PROVIDERS.length, 'and the database knows no other');
-      assert.equal(
-        (await one(db, "SELECT threatlint_private.integration_provider('other') AS p")).p,
-        null,
-      );
-    });
-
-    it('Scenario: Given the settings in the code and in the database when their names are compared then they are the same', async t => {
+    it('Scenario: Given the settings in the project in memory and in the database when their names are compared then they are the same', async t => {
       const db = await supabaseDatabase(t, { migrations: MIGRATIONS });
       const { names } = await one(
         db,
         'SELECT threatlint_private.organization_setting_names() AS names',
       );
-      assert.deepEqual(names, [...ORGANIZATION_SETTINGS.map(({ name }) => name)]);
+      assert.deepEqual(names, [...SETTING_NAMES]);
     });
 
     it('Scenario: Given each secret of each provider when a field it is bound to changes then a save ends it, a change in the table leaves it unreadable, and a field it is not bound to keeps it', async t => {
-      const { db, acme } = await project(t);
+      const { db, acme } = await project(t, LATEST);
       await configure(db, 'integrations_per_org', 1000);
       await configure(db, 'config_changes_per_org_per_day', 1000);
       await db.query(

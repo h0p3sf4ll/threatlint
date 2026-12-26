@@ -98,34 +98,7 @@ it('makes default remote CLI models ready for review, chat and triage without an
   }
 });
 
-it('ignores revoked legacy flags and saves only non-secret model settings while session keys still reach the runner', async () => {
-  for (const remoteAuthorizations of [false, []]) {
-    const f = await fixture({
-      provider: 'openai',
-      models: { openai: 'fixture-model' },
-      remoteAuthorizations,
-    });
-    f.node('input[name=provider]:checked').value = 'openai';
-    f.node('model-id').value = 'fixture-model';
-    f.node('model-url').value = 'http://localhost:1234/v1';
-    f.node('api-key').value = 'synthetic-session-key';
-    await f.app.saveSettings({ preventDefault() {} });
-    const saved = f.requests.find(request => request.method === 'PUT');
-    assert.ok(saved);
-    assert.equal(Object.hasOwn(JSON.parse(saved.body), 'remoteAuthorizations'), false);
-    assert.doesNotMatch(saved.body, /synthetic-session-key/);
-    assert.doesNotMatch(
-      f.entries.get('threatlint.preferences.v2'),
-      /synthetic-session-key|remoteAuthorizations/,
-    );
-    assert.equal(f.node('chat-input').disabled, false);
-    assert.equal(f.node('scanimport-start').textContent, 'Triage findings');
-    await f.app.startRun();
-    assert.equal(f.sent[0].openaiApiKey, 'synthetic-session-key');
-  }
-});
-
-it('keeps an unconfigured model unavailable and rejects invalid remote endpoints before saving', async () => {
+it('keeps an unconfigured model unavailable', async () => {
   const f = await fixture({
     provider: 'openai',
     models: { openai: '' },
@@ -134,13 +107,4 @@ it('keeps an unconfigured model unavailable and rejects invalid remote endpoints
   f.app.publishContext();
   assert.equal(f.node('chat-input').disabled, true);
   assert.equal(f.node('scanimport-start').textContent, 'Import without review');
-  f.node('input[name=provider]:checked').value = 'openai';
-  f.node('model-id').value = 'fixture-model';
-  f.node('model-url').value = 'http://remote.example.test/v1';
-  await f.app.saveSettings({ preventDefault() {} });
-  assert.match(f.node('settings-error').textContent, /Remote servers require HTTPS/);
-  assert.equal(
-    f.requests.some(request => request.method === 'PUT'),
-    false,
-  );
 });

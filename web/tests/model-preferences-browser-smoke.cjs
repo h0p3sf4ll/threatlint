@@ -6,6 +6,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { setUpModel } = require('./helpers/browser.cjs');
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'threatlint-preferences-browser-'));
 process.env.THREATLINT_HOME = path.join(temporary, 'config');
@@ -88,11 +89,9 @@ async function save(page) {
     result =>
       result.url().endsWith('/api/model-preferences') && result.request().method() === 'PUT',
   );
-  await page.locator('#settings-form button[type=submit]').click();
+  await page.locator('#use-own-model').click();
   assert.equal((await response).status(), 200);
-  await page.waitForFunction(() =>
-    document.getElementById('toast').textContent.includes('Model settings saved'),
-  );
+  await page.locator('#model-status', { hasText: 'Reviews now use' }).waitFor();
   assert.equal(await page.locator('#settings-error').innerText(), '');
 }
 
@@ -132,12 +131,11 @@ async function assertModelReady(page) {
     let page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
     await openSettings(page, active.base);
-    await page.locator('input[name=provider][value=bedrock]').check();
-    await page.locator('#model-id').fill(BEDROCK_MODEL);
+    await setUpModel(page, { way: 'key', connection: 'bedrock', model: BEDROCK_MODEL });
     await page.locator('#bedrock-region').fill('us-west-2');
     await page.locator('#api-key').fill(SESSION_KEY);
     await save(page);
-    await page.locator('input[name=provider][value=codex]').check();
+    await setUpModel(page, { way: 'signin', connection: 'codex' });
     await save(page);
     assert.equal(
       (await preferences(page)).models.codex,
@@ -145,7 +143,7 @@ async function assertModelReady(page) {
       'Codex can use its default model without an authorization bootstrap',
     );
     await assertModelReady(page);
-    await page.locator('#model-id').fill(CODEX_MODEL);
+    await setUpModel(page, { way: 'signin', connection: 'codex', model: CODEX_MODEL });
     await page.locator('#codex-daybreak').check();
     await save(page);
     const saved = await preferences(page);
@@ -190,7 +188,8 @@ async function assertModelReady(page) {
     page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
     await openSettings(page, active.base);
-    assert.equal(await page.locator('input[name=provider][value=codex]').isChecked(), true);
+    await page.locator('#own-model-change').click();
+    assert.equal(await page.locator('input[name=model-connection][value=codex]').isChecked(), true);
     assert.equal(await page.locator('#model-id').inputValue(), CODEX_MODEL);
     assert.equal(await page.locator('#codex-daybreak').isChecked(), true);
     assert.equal(
@@ -199,7 +198,7 @@ async function assertModelReady(page) {
       'Remote providers do not require a sharing checkbox',
     );
     await assertModelReady(page);
-    await page.locator('input[name=provider][value=bedrock]').check();
+    await setUpModel(page, { way: 'key', connection: 'bedrock' });
     assert.equal(await page.locator('#model-id').inputValue(), BEDROCK_MODEL);
     assert.equal(await page.locator('#bedrock-region').inputValue(), 'us-west-2');
     assert.equal(
@@ -225,7 +224,8 @@ async function assertModelReady(page) {
     page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
     await openSettings(page, active.base);
-    assert.equal(await page.locator('input[name=provider][value=codex]').isChecked(), true);
+    await page.locator('#own-model-change').click();
+    assert.equal(await page.locator('input[name=model-connection][value=codex]').isChecked(), true);
     assert.equal(await page.locator('#model-id').inputValue(), CODEX_MODEL);
     assert.equal(await page.locator('#codex-daybreak').isChecked(), true);
     assert.equal((await preferences(page)).models.codex, CODEX_MODEL);
@@ -240,20 +240,14 @@ async function assertModelReady(page) {
           })
         : route.continue(),
     );
-    await page.locator('#model-id').fill('unsaved-codex-model');
-    await page.evaluate(() => {
-      document.getElementById('toast').textContent = '';
-    });
-    await page.locator('#settings-form button[type=submit]').click();
+    await setUpModel(page, { way: 'signin', connection: 'codex', model: 'unsaved-codex-model' });
+    await page.locator('#use-own-model').click();
     await page.waitForFunction(() =>
       document
         .getElementById('settings-error')
         .textContent.includes('Synthetic preferences write failure'),
     );
-    assert.equal(
-      (await page.locator('#toast').textContent()).includes('Model settings saved'),
-      false,
-    );
+    assert.equal(await page.locator('#model-status').innerText(), '');
     assert.equal((await preferences(page)).models.codex, CODEX_MODEL);
 
     await context.close();

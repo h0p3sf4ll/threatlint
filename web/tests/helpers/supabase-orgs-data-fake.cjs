@@ -1,15 +1,19 @@
 'use strict';
 
 /**
- * The connections and settings of a project with migration 0005, in memory: a part of
- * helpers/supabase-orgs-fake.cjs, whose people, organizations and events it uses. No test reaches a
- * real project.
+ * The connections and settings of a project with migration 0005, and the organization's model of 0008,
+ * in memory: a part of helpers/supabase-orgs-fake.cjs, whose people, organizations and events it uses.
+ * No test reaches a real project.
  *
- * It copies deploy/supabase/migrations/0005_threatlint_organization_data.sql: each function below
- * names the SQL function it follows and keeps the order of its checks, its codes, texts, events and
- * answer keys. Change the two together; helpers/organizations-conformance.cjs runs both. The providers
- * with their fields and what their secrets are bound to, and the names of the settings come from the
- * code's own tables, which the suite of 0005 compares with the database's.
+ * It copies deploy/supabase/migrations/0005_threatlint_organization_data.sql and
+ * 0008_threatlint_organization_model.sql: each function below names the SQL function it follows and
+ * keeps the order of its checks, its codes, texts, events and answer keys. Change them together;
+ * helpers/organizations-conformance.cjs runs both sides. The providers with their fields and what their
+ * secrets are bound to come from the code's own table, which the suite of 0008 compares with the
+ * database's; that of 0005 compares SETTING_NAMES.
+ *
+ * project.organizationModels = null makes it a project without 0008: its two functions are PGRST202, and
+ * a model service has no field of 0008.
  */
 const {
   addressFields,
@@ -17,7 +21,6 @@ const {
   databaseKind,
   providerOf,
 } = require('../../lib/organization-data/integration-providers.cjs');
-const { ORGANIZATION_SETTINGS } = require('../../lib/organization-data/settings.cjs');
 
 /** Times are whole microseconds, as in supabase-orgs-fake.cjs. */
 const HOUR = 3_600_000_000;
@@ -46,12 +49,25 @@ const DATA_FUNCTIONS = Object.freeze({
   threatlint_organization_settings: { p_org: 'text' },
   threatlint_set_setting: { p_org: 'text', p_name: 'text', p_value: 'jsonb', p_from: 'bigint?' },
 });
-const SETTING_NAMES = new Set(ORGANIZATION_SETTINGS.map(({ name }) => name));
+/** The desktop functions of 0008. */
+const MODEL_FUNCTIONS = Object.freeze({
+  threatlint_organization_model: { p_org: 'text' },
+  threatlint_set_organization_model: { p_org: 'text', p_integration: 'uuid', p_from: 'bigint?' },
+});
+/** The fields 0008 adds to the model services. */
+const MODEL_FIELDS = Object.freeze(['model', 'effort', 'family']);
+/** organization_setting_names */
+const SETTING_NAMES = Object.freeze([
+  ...['scan_model', 'general_model', 'allowed_models', 'aws_start_url', 'aws_sso_region'],
+  ...['aws_region', 'aws_account_id', 'aws_role', 'sso_url', 'report_footer', 'email_domain'],
+  'secret_validation',
+]);
 const CONFIGURATION_CHANGES = new Set([
   'integration_saved',
   'integration_default_set',
   'integration_removed',
   'setting_set',
+  'organization_model_set',
 ]);
 const URL_FIELDS = new Set(['baseUrl', 'instance', 'repositoryUrl']);
 const ADDRESS = /^https?:\/\/[^/?#\\@\s]+([/?#]|$)/i;
@@ -70,13 +86,17 @@ const isSealed = value =>
   value.length <= 65536 &&
   (value.length - 12) % 4 === 0;
 
-/** The operations of 0005 on a fake project; tools are the helpers of 0004's SQL that it has. */
+/** The operations of 0005 and 0008 on a fake project; tools are the helpers of 0004's SQL that it has. */
 function organizationData(project, tools) {
   const { deny, refuse, memberRole, requireAdministrator, logEvent, personRef, cleanText } = tools;
   const { timestamp } = tools;
   const integrations = new Map();
   const settings = [];
-  Object.assign(project, { integrations, organizationSettings: settings });
+  Object.assign(project, {
+    integrations,
+    organizationSettings: settings,
+    organizationModels: [],
+  });
   for (const [name, value] of Object.entries(DATA_SETTINGS)) project.settings[name] ??= value;
 
   const changeOf = orgId => project.changes.get(orgId)?.settings ?? 0;
@@ -193,6 +213,43 @@ function organizationData(project, tools) {
     );
   }
 
+  /** newest_organization_model */
+  const newestModel = orgId => project.organizationModels.findLast(row => row.org_id === orgId);
+
+  /** model_problem */
+  function modelProblem(row) {
+    if (providerOf(row.provider).kind !== 'model') return 'this connection is not a model service';
+    const { enabled, fields } = currentOf(row);
+    if (!enabled) return 'turn this connection on first';
+    if (!/[^ ]/.test(fields.model ?? '')) return 'choose a model for this connection first';
+    if (!liveSecrets(row).some(secret => secret.name === 'apiKey'))
+      return 'save the API key of this connection first';
+    return null;
+  }
+
+  function addModel(context, orgId, integration, before) {
+    project.organizationModels.push({
+      id: project.organizationModels.length + 1,
+      org_id: orgId,
+      integration_id: integration,
+      set_by: context.actor,
+      set_at: context.now,
+    });
+    log(
+      context,
+      orgId,
+      integration === null ? 'organization_model_cleared' : 'organization_model_set',
+      integration ?? before,
+    );
+  }
+
+  /** drop_unusable_model */
+  function dropUnusableModel(context, row) {
+    if (project.organizationModels === null) return;
+    if (newestModel(row.org_id)?.integration_id === row.id && modelProblem(row) !== null)
+      addModel(context, row.org_id, null, row.id);
+  }
+
   /** op_integrations */
   function list({ actor }, { p_org: orgId }) {
     memberRole(actor, orgId);
@@ -233,7 +290,10 @@ function organizationData(project, tools) {
         'a connection name is 1 to 200 characters on one line, without hidden characters',
       );
     const fields = Object.entries(value.fields);
-    if (fields.some(([name]) => !provider.fields.some(field => field.name === name)))
+    const has = name =>
+      provider.fields.some(field => field.name === name) &&
+      !(project.organizationModels === null && MODEL_FIELDS.includes(name));
+    if (fields.some(([name]) => !has(name)))
       refuse(
         'invalid',
         'this provider has no field of that name; a secret is never saved as a field',
@@ -329,6 +389,7 @@ function organizationData(project, tools) {
       } else if (before && fieldsDiffer(boundFields(row.provider, name), before, value.fields))
         endSecret(context, row, name, 'destination');
     putDefault(context, row, value.enabled && value.isDefault);
+    dropUnusableModel(context, row);
     project.recordChange(orgId, 'settings');
     return entryOf(row);
   }
@@ -341,6 +402,7 @@ function organizationData(project, tools) {
       endSecret(context, row, name, 'removed');
     Object.assign(row, { deleted_at: context.now, deleted_by: context.actor, is_default: false });
     log(context, orgId, 'integration_removed', id);
+    dropUnusableModel(context, row);
     project.recordChange(orgId, 'settings');
     return { id };
   }
@@ -555,7 +617,7 @@ function organizationData(project, tools) {
     { p_org: orgId, p_name: name, p_value: value, p_from: from = null },
   ) {
     requireConfigurator(context, orgId);
-    if (!SETTING_NAMES.has(name)) refuse('invalid', 'this setting is not known');
+    if (!SETTING_NAMES.includes(name)) refuse('invalid', 'this setting is not known');
     if (name === 'allowed_models' && value !== null) {
       if (!Array.isArray(value)) refuse('invalid', 'this setting is a list of texts');
       if (
@@ -587,6 +649,46 @@ function organizationData(project, tools) {
     return settingEntry(orgId, name);
   }
 
+  /** op_organization_model */
+  function readModel({ actor }, { p_org: orgId }) {
+    memberRole(actor, orgId);
+    const row = newestModel(orgId);
+    return {
+      change: changeOf(orgId),
+      model: row?.integration_id
+        ? {
+            id: row.id,
+            integration: row.integration_id,
+            setBy: personRef(row.set_by),
+            setAt: timestamp(row.set_at),
+          }
+        : null,
+    };
+  }
+
+  /** op_set_organization_model */
+  function setModel(context, { p_org: orgId, p_integration: id, p_from: from = null }) {
+    requireConfigurator(context, orgId);
+    if (id !== null) {
+      const problem = modelProblem(requireIntegration(orgId, id));
+      if (problem !== null) refuse('invalid', problem);
+    }
+    const newest = newestModel(orgId);
+    const chosen = newest?.integration_id ?? null;
+    if (String(newest?.id ?? null) !== String(from) && (from !== null || chosen !== null)) {
+      const login = newest && personRef(newest.set_by).login;
+      refuse(
+        'conflict',
+        `${login ? `@${login}` : 'another administrator'} changed the organization model after you opened it`,
+      );
+    }
+    if (chosen !== id) {
+      addModel(context, orgId, id, chosen);
+      project.recordChange(orgId, 'settings');
+    }
+    return readModel(context, { p_org: orgId });
+  }
+
   return {
     threatlint_integrations: list,
     threatlint_save_integration: save,
@@ -597,7 +699,15 @@ function organizationData(project, tools) {
     threatlint_received_secrets: received,
     threatlint_organization_settings: readSettings,
     threatlint_set_setting: setSetting,
+    threatlint_organization_model: readModel,
+    threatlint_set_organization_model: setModel,
   };
 }
 
-module.exports = { organizationData, DATA_FUNCTIONS, DATA_SETTINGS };
+module.exports = {
+  organizationData,
+  DATA_FUNCTIONS,
+  DATA_SETTINGS,
+  MODEL_FUNCTIONS,
+  SETTING_NAMES,
+};

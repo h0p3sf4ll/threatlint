@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The contract of 0004 to 0007 as the desktop's clients meet it over HTTP, as one list of cases that
+ * The contract of 0004 to 0008 as the desktop's clients meet it over HTTP, as one list of cases that
  * runs against two projects: the one in memory (helpers/supabase-orgs-fake.cjs with
  * helpers/supabase-orgs-data-fake.cjs, helpers/supabase-orgs-decisions-fake.cjs and
  * helpers/supabase-orgs-library-fake.cjs), always, and PostgreSQL with the real migrations behind
@@ -302,6 +302,7 @@ async function memorySide(t) {
         events: project.events,
         integrations: rowsOf(project.integrations),
         settings: project.organizationSettings,
+        models: project.organizationModels,
         decisions: project.decisions,
         reports: reports.map(({ versions: _versions, ...row }) => row),
         versions: reports.flatMap(row => [...row.versions]),
@@ -326,6 +327,7 @@ async function memorySide(t) {
       events: project.events.length,
       integrations: project.integrations.size,
       settings: project.organizationSettings.length,
+      models: project.organizationModels.length,
       decisions: project.decisions.length,
       reports: project.reports.size,
       versions: rowsOf(project.reports).reduce((sum, row) => sum + row.versions.size, 0),
@@ -336,7 +338,7 @@ async function memorySide(t) {
 
 async function postgresSide(t) {
   const project = await supabaseProject(t, {
-    migrations: ['0001', '0002', '0003', '0004', '0005', '0006', '0007'],
+    migrations: ['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008'],
     people: PEOPLE,
   });
   const { db } = project;
@@ -446,6 +448,7 @@ async function postgresSide(t) {
           (SELECT count(*) FROM threatlint_private.events) AS events,
           (SELECT count(*) FROM threatlint_private.integrations) AS integrations,
           (SELECT count(*) FROM threatlint_private.organization_settings) AS settings,
+          (SELECT count(*) FROM threatlint_private.organization_models) AS models,
           (SELECT count(*) FROM threatlint_private.finding_decisions) AS decisions,
           (SELECT count(*) FROM public.threatlint_reports) AS reports,
           (SELECT count(*) FROM public.threatlint_report_versions) AS versions,
@@ -558,6 +561,11 @@ const DATA_CALLS = Object.freeze({
   organization_settings: {},
   set_setting: { p_name: 'report_footer', p_value: 'Acme', p_from: null },
 });
+/** The functions of 0008. */
+const MODEL_CALLS = Object.freeze({
+  organization_model: {},
+  set_organization_model: { p_integration: null },
+});
 /** Evidence as threatlint_record_decision takes it: verified, unless a case says otherwise. */
 const evidence = (more = {}) => ({
   ...{ path: 'src/pay.js', line: 12, reference: '', quote: 'authorize(user)', kind: 'code' },
@@ -585,12 +593,13 @@ const EVERY_CALL = Object.freeze({
   ...ORGANIZATION_CALLS,
   ...LIBRARY_CALLS,
   ...DATA_CALLS,
+  ...MODEL_CALLS,
   ...DECISION_CALLS,
 });
 const ADMINISTRATORS_ONLY = [
   ...['delete_organization', 'add_member', 'invite', 'revoke_invitation', 'set_role'],
   ...['remove_member', 'save_integration', 'remove_integration', 'set_default_integration'],
-  ...['set_setting', 'received_secrets'],
+  ...['set_setting', 'received_secrets', 'set_organization_model'],
 ];
 // ── The cases: people, organizations, members and invitations ────────────────
 
@@ -2246,6 +2255,7 @@ given(
       refused(await add(), code);
       refused(await alice.rpc('set_default_integration', row), code);
       refused(await alice.rpc('set_setting', { ...place, ...DATA_CALLS.set_setting }), code);
+      refused(await alice.rpc('set_organization_model', { ...row, p_from: null }), code);
     };
     await side.settings({ integrations_per_org: 1 });
     refused(await add(), 'limit');
@@ -2259,6 +2269,188 @@ given(
     refused(await octocat.rpc('use_integration', { ...row, p_purpose: 'review' }), 'suspended');
     await octocat.ask('integrations', place);
     await alice.ask('remove_integration', row);
+  },
+);
+
+// ── The cases: the organization's model ──────────────────────────────────────
+
+/** A connection to a model service that an organization can review with, once it has its key. */
+const ANTHROPIC = Object.freeze({
+  ...{ provider: 'claude', name: 'Anthropic', enabled: true, isDefault: false },
+  fields: { model: 'claude-model', effort: 'high' },
+});
+const OTHER = 'dddddddd-0000-4000-8000-00000000000d';
+
+given(
+  'connections to model services, when an administrator chooses one, another and none, then every member reads the same choice, each change is one event, and a choice from an older one is refused with who changed it',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const bob = await join(side, alice, acme, BOB_GITHUB, 'viewer');
+    const place = { p_org: acme.id };
+    for (const [id, more] of [
+      [CONNECTION, {}],
+      [OTHER, { provider: 'foundry', fields: { resource: 'acme', model: 'm', family: 'other' } }],
+    ])
+      await alice.ask('save_integration', {
+        ...{ ...place, p_integration: id, p_revision: 0, p_secrets: { apiKey: SEALED } },
+        p_connection: { ...ANTHROPIC, ...more },
+      });
+    const choose = (p_integration, more) => ({ ...place, p_integration, ...more });
+    const read = async () => {
+      const answers = [];
+      for (const actor of [alice, octocat, bob])
+        answers.push(await actor.ask('organization_model', place));
+      assert.deepEqual(answers[1], answers[0]);
+      assert.deepEqual(answers[2], answers[0]);
+      return answers[0];
+    };
+    assert.deepEqual(await read(), { change: 2, model: null });
+    // None is chosen already.
+    assert.deepEqual(await alice.ask('set_organization_model', choose(null)), await read());
+    const first = await alice.ask('set_organization_model', choose(CONNECTION));
+    const { id, setAt, ...chosen } = first.model;
+    assert.match(setAt, TIME);
+    assert.deepEqual(chosen, {
+      integration: CONNECTION,
+      setBy: { githubId: 1000001, login: 'alice-acme' },
+    });
+    assert.deepEqual([first.change, await read()], [3, first]);
+    const again = choose(CONNECTION, { p_from: id });
+    assert.deepEqual(await alice.ask('set_organization_model', again), first, 'nothing changed');
+    const stale = async more => {
+      const answer = await alice.rpc('set_organization_model', choose(OTHER, more));
+      refused(answer, 'conflict');
+      assert.match(answer.body.message, /@alice-acme changed the organization model/);
+    };
+    await stale({});
+    await stale({ p_from: id + 1 });
+    const second = await alice.ask('set_organization_model', choose(OTHER, { p_from: id }));
+    assert.equal(second.model.integration, OTHER);
+    await stale({ p_from: id });
+    const none = await alice.ask(
+      'set_organization_model',
+      choose(null, { p_from: second.model.id }),
+    );
+    assert.deepEqual([none, await read()], [{ change: 5, model: null }, none]);
+    await stale({ p_from: second.model.id });
+    const last = await alice.ask('set_organization_model', choose(CONNECTION, { p_from: null }));
+    assert.equal(last.model.integration, CONNECTION);
+    assert.deepEqual(
+      (await side.events())
+        .filter(({ kind }) => kind.startsWith('organization_model'))
+        .map(({ kind, integration_id: about }) => [kind.replace('organization_model_', ''), about]),
+      [
+        ['set', CONNECTION],
+        ['set', OTHER],
+        ['cleared', OTHER],
+        ['set', CONNECTION],
+      ],
+    );
+  },
+);
+
+given(
+  'connections an organization cannot review with, when one is chosen, then it is refused and says what is missing, and nothing is kept',
+  async side => {
+    const { alice, acme } = await acmeWith(side);
+    const beta = await create(alice, 'Beta');
+    const keyed = { p_secrets: { apiKey: SEALED } };
+    /** The answer to choosing a new connection. */
+    const chosen = async (connection, more, org = acme) => {
+      const p_integration = crypto.randomUUID();
+      const p_connection = { ...ANTHROPIC, ...connection };
+      const p_org = org.id;
+      await alice.ask('save_integration', {
+        ...{ p_org, p_integration, p_revision: 0, p_connection, ...more },
+      });
+      const before = await side.snapshot();
+      const answer = await alice.rpc('set_organization_model', { p_org: acme.id, p_integration });
+      assert.deepEqual(await side.snapshot(), before);
+      return answer;
+    };
+    for (const [connection, more, words] of [
+      [JIRA, { p_secrets: { token: SEALED } }, 'this connection is not a model service'],
+      [{ enabled: false }, keyed, 'turn this connection on first'],
+      [{ fields: {} }, keyed, 'choose a model for this connection first'],
+      [{ fields: { model: '  ' } }, keyed, 'choose a model for this connection first'],
+      [{}, {}, 'save the API key of this connection first'],
+    ]) {
+      const answer = await chosen(connection, more);
+      refused(answer, 'invalid');
+      assert.equal(answer.body.message, `invalid: ${words}`);
+    }
+    refused(await chosen({}, keyed, beta), 'not_found');
+    refused(
+      await alice.rpc('set_organization_model', {
+        ...{ p_org: acme.id, p_integration: crypto.randomUUID() },
+      }),
+      'not_found',
+    );
+  },
+);
+
+given(
+  'the chosen connection, when it is saved, turned off, loses its model or its key, or is removed, then only one that can still be used stays the choice, and no other takes its place',
+  async side => {
+    const { alice, acme, octocat } = await acmeWith(side);
+    const place = { p_org: acme.id };
+    const revisions = new Map();
+    const save = (id, change = {}, p_secrets = {}) => {
+      const from = revisions.get(id) ?? 0;
+      revisions.set(id, from + 1);
+      return alice.ask('save_integration', {
+        ...{ ...place, p_integration: id, p_revision: from, p_secrets },
+        p_connection: { ...ANTHROPIC, ...change },
+      });
+    };
+    const key = { apiKey: SEALED };
+    const newest = async () => (await octocat.ask('organization_model', place)).model;
+    const current = async () => (await newest())?.integration ?? null;
+    const choose = async id =>
+      alice.ask('set_organization_model', {
+        ...{ ...place, p_integration: id, p_from: (await newest())?.id ?? null },
+      });
+    await save(OTHER, { name: 'Other', isDefault: true }, key);
+    await save(CONNECTION, {}, key);
+    await choose(CONNECTION);
+    const fields = { model: 'another-model' };
+    const kept = { ...fields, baseUrl: 'https://acme.example' };
+    const edited = await save(CONNECTION, { name: 'Renamed', fields });
+    assert.deepEqual(
+      [Object.keys(edited.secrets), edited.destinationChangedAt],
+      [['apiKey'], null],
+    );
+    assert.equal(await current(), CONNECTION);
+    await save(CONNECTION, { fields: kept }, key);
+    assert.equal(await current(), CONNECTION, 'moved, with its key entered again');
+    await save(OTHER, { name: 'Other', enabled: false });
+    assert.equal(await current(), CONNECTION, 'another connection was turned off');
+    await save(OTHER, { name: 'Other', isDefault: true });
+
+    // Turned off; without a model; at another address, which ends the key.
+    for (const change of [
+      { enabled: false },
+      { fields: { baseUrl: kept.baseUrl } },
+      { fields: { ...kept, baseUrl: 'https://other.example' } },
+    ]) {
+      await save(CONNECTION, { fields: kept }, key);
+      await choose(CONNECTION);
+      const { change: before } = await alice.ask('organization_model', place);
+      await save(CONNECTION, { fields: kept, ...change });
+      assert.deepEqual(await alice.ask('organization_model', place), {
+        ...{ change: before + 1, model: null },
+      });
+    }
+    await save(CONNECTION, {}, key);
+    assert.equal(await current(), null, 'it does not come back by itself');
+    await choose(CONNECTION);
+    await side.suspend(acme);
+    await alice.ask('remove_integration', { ...place, p_integration: CONNECTION });
+    assert.equal(await current(), null);
+    assert.deepEqual(
+      (await side.events()).slice(-3).map(({ kind }) => kind),
+      ['integration_secret_ended', 'integration_removed', 'organization_model_cleared'],
+    );
   },
 );
 

@@ -116,6 +116,7 @@ function fixture(t, { mode = 'ok', outcome = 'report', ...options } = {}) {
     pipeline,
     integrations: { twoShellCommand: [process.execPath, FAKE], tmpdir: directory },
     ...(options.work ? { work: options.work } : {}),
+    ...(options.organizationModel ? { organizationModel: options.organizationModel } : {}),
   });
   t.after(async () => {
     await fleet.close();
@@ -323,6 +324,40 @@ test('collects inputs only, then appsec-xshell-detector reviews them on the sele
   assert.equal(summary.schema, 'threatlint.detect-xshell.collection/v1');
   assert.equal(summary.reports[0].id, 'report-1');
   assert.throws(() => fleet.report(id, 'markdown'), /saved as a workspace report/);
+});
+
+test('with the organization model the review names it alone, and it has to be there for the organization that asks', async t => {
+  const ACME = { project: 'p', githubId: '1', org: 'org_acme' };
+  const asked = [];
+  let refusal = Object.assign(new Error('Acme has no model yet'), { status: 412 });
+  const { fleet, pipeline } = fixture(t, {
+    work: createWorkScope({ current: () => ACME, start: () => ACME }),
+    organizationModel: {
+      chosen: async ({ work }) => {
+        asked.push(work);
+        if (refusal) throw refusal;
+        return { provider: 'claude', model: 'theirs' };
+      },
+      settings: async () => assert.fail('the review asks for the key when it starts'),
+    },
+  });
+  pipeline.startWork = () => ACME;
+  const start = () =>
+    fleet.start({
+      ...{ ...MODEL, provider: 'organization', effort: 'low' },
+      connections: [{ connectionId: GITHUB.id }],
+    });
+  await assert.rejects(start(), refusal);
+  assert.deepEqual([asked, fleet.list()], [[ACME], []]);
+  refusal = null;
+  const job = await settle(fleet, (await start()).id);
+  assert.equal(job.status, 'completed', job.error);
+  assert.deepEqual(job.model, { provider: 'claude', model: 'theirs', organization: true });
+  const { provider, model, effort, apiKey } = pipeline.calls[0].message;
+  assert.deepEqual(
+    [provider, model, effort, apiKey],
+    ['organization', ...Array(3).fill(undefined)],
+  );
 });
 
 test('nothing to review: no model run and no clean claim when branches could not be read', async t => {

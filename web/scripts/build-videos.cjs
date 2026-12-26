@@ -26,12 +26,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { VIDEOS } = require('../lib/help.cjs');
 const { parseArgs, exportPacket, loadRecordings } = require('./video-narration.cjs');
+const { setUpModel, useModel } = require('../tests/helpers/browser.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const MEDIA = path.join(ROOT, 'web/public/media');
 const DOCS_MEDIA = path.join(ROOT, 'docs/media');
 const WIDTH = 1440,
   HEIGHT = 900;
+const LOCAL_MODEL = { way: 'local', model: 'qwen2.5-coder-32b' };
 let WORK;
 function ffmpeg(args) {
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
@@ -297,19 +299,18 @@ const STORIES = {
     },
     {
       say: 'Next, choose a model. A local LM Studio endpoint keeps model inference on your machine. Cloud providers process the review context you send them. Choose the option your organization permits.',
-      highlight: '#settings-dialog',
+      highlight: '#own-model-setup',
       act: async page => {
         await page.click('#open-repository');
         await page.locator('#repository-dialog').waitFor({ state: 'hidden' });
-        await page.click('#settings-button');
-        await page.fill('#model-id', 'qwen2.5-coder-32b');
+        await setUpModel(page, LOCAL_MODEL);
       },
     },
     {
       say: 'Pick a playbook. Here, Pull request review loads the code, API, and authentication reviewers into your pipeline. Hover any question mark for an explanation.',
       highlight: '.pipeline-panel',
       act: async page => {
-        await page.click('#settings-form button[type=submit]');
+        await useModel(page);
         await page.getByRole('button', { name: /Pull request review/ }).click();
       },
     },
@@ -351,9 +352,8 @@ const STORIES = {
         await page.fill('#repo-path', ctx.repo);
         await page.click('#open-repository');
         await page.locator('#repository-dialog').waitFor({ state: 'hidden' });
-        await page.click('#settings-button');
-        await page.fill('#model-id', 'qwen2.5-coder-32b');
-        await page.click('#settings-form button[type=submit]');
+        await setUpModel(page, LOCAL_MODEL);
+        await useModel(page);
         await page.click('[data-view="reports"]');
         await page.getByRole('button', { name: 'Read report ↗' }).first().click();
         await page.click('#report-tab-findings');

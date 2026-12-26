@@ -32,7 +32,7 @@
       if (noTickets) item.title = noTickets;
     }
     for (const form of document.querySelectorAll(
-      '.settings-sections > form, #integration-connect-body > form',
+      '.settings-sections > form, #settings-form, #integration-connect-body > form',
     )) {
       // The model choice and the sign-in to the team library are each person's own.
       const own = ['settings-form', 'shared-library-form'].includes(form.id);

@@ -14,7 +14,7 @@
 // saved secret is never read back into the page, and a hidden field or secret is never sent.
 // With an organization open the same cards and dialog are for its connections
 // (management-organization.js): nothing is tested before it is saved, and who may not change them
-// sees them.
+// sees them. The model of a model service is management-models.js.
 (window.ThreatlintManagement ||= {}).createConnections = function createConnections({
   $,
   document,
@@ -37,6 +37,7 @@
   providerControl,
   wireSecretSource,
   organization,
+  models,
 }) {
   // What a descriptor without a secrets list means: one token (the server fills the same).
   const DEFAULT_SECRETS = Object.freeze([{ name: 'token', label: 'API token', format: 'token' }]);
@@ -95,7 +96,7 @@
       `management-badge${connection.enabled === false ? ' muted' : ''}`,
       connection.enabled === false ? 'Disabled' : connection.isDefault ? 'Default' : 'Enabled',
     );
-    heading.append(info, status);
+    heading.append(info, ...(models.isChosen(connection) ? [models.tag()] : []), status);
     card.append(heading);
     const scope = [
       connection.baseUrl,
@@ -177,14 +178,10 @@
     const remove = button(
       'Remove',
       async b => {
-        if (
-          !confirm(
-            state.organization
-              ? `Remove ${connection.name} from ${state.organization.name}? Its saved secrets are deleted, for every member.`
-              : `Remove ${connection.name}? Connections with tracked findings must be disabled instead to preserve history.`,
-          )
-        )
-          return;
+        const question = state.organization
+          ? `Remove ${connection.name} from ${state.organization.name}? Its saved secrets are deleted, for every member.`
+          : `Remove ${connection.name}? Connections with tracked findings must be disabled instead to preserve history.`;
+        if (!confirm([question, models.losing(connection)].filter(Boolean).join(' '))) return;
         b.disabled = true;
         try {
           await api(placed(`/api/management/connections/${encodeURIComponent(connection.id)}`), {
@@ -210,6 +207,8 @@
     }
     const testable = ready && (!state.organization || ['scm', 'tracker'].includes(connection.kind));
     const admin = testable ? [test] : [];
+    const use = models.useButton(connection);
+    if (use) admin.push(use);
     if (connection.enabled !== false && connection.isDefault !== true) admin.push(setDefault);
     admin.push(edit, remove);
     for (const control of admin) {
@@ -282,10 +281,12 @@
     $('management-connection-default-label').textContent =
       `Use as the default ${provider.label} connection`;
     $('management-connection-auth-note').textContent =
-      provider.authNote || 'Use a token scoped to this project or repository.';
+      provider.authNote ||
+      (models.isModel(provider) ? '' : 'Use a token scoped to this project or repository.');
     renderConnectionFields(provider, connection);
     renderSecrets(provider, connection);
     applyConditions();
+    models.show(provider, connection);
   }
   /** Copies an earlier select's condition onto the wrapper a showWhen field or secret is in. */
   function condition(wrap, showWhen) {
@@ -308,6 +309,7 @@
     const secretNames = new Set(secretsOf(provider).map(secret => secret.name));
     for (const field of provider.fields || []) {
       if (!NAME.test(field.name) || field.name === 'token' || secretNames.has(field.name)) continue;
+      if (models.isModel(provider) && models.FIELDS.includes(field.name)) continue;
       const id = `management-field-${field.name}`;
       const wrap = node('div', 'management-field');
       wrap.dataset.field = field.name;
@@ -585,6 +587,8 @@
         if (!control.disabled) payload[control.name] = control.value.trim();
       for (const secret of currentSecrets)
         if (shown(secret.showWhen)) Object.assign(payload, secretBody(secret));
+      Object.assign(payload, models.values());
+      if (!models.agreed(payload)) return;
       // On a computer the server tests the connection first and saves it only when the test passes.
       const result = await api(placed('/api/management/connections/connect'), {
         method: 'POST',
@@ -601,7 +605,12 @@
         }),
       );
     } catch (error) {
-      $('management-connection-error').textContent = error.message;
+      if (error.code === 'saved_not_chosen') {
+        // The connection is there, so sending this form again would be another change of it.
+        $('management-connection-dialog').close();
+        toast(error.message, true);
+        await loadConnections();
+      } else $('management-connection-error').textContent = error.message;
     } finally {
       submit.disabled = false;
       if (focusLost() && $('management-connection-dialog').open) submit.focus();

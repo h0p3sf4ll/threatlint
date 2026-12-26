@@ -1,12 +1,13 @@
 'use strict';
 
 /**
- * The connections and settings of the open organization on the desktop
+ * The connections of the open organization on the desktop, and the choice of its model
  * (organization-data/integrations.cjs), asked with the person's own session.
  *
  *   createOrganizationConfiguration({ session, client, organizations, log })
  *   -> { open(), read(org), save(org, form), remove(org, id), setDefault(org, id), history(org, id),
- *        setSetting(org, setting), list(org), use(org, id, purpose), settle(), close() }
+ *        chooseModel(org, choice), organizationModel(org), modelConnection(org, form), list(org),
+ *        use(org, id, purpose), settle(), close() }
  *
  *   open()  the open organization { id, name, role }, or null; waits for the saved sign-in to be read
  *   The others are those of integrations.cjs for org, refused 409 organization_changed unless org is
@@ -29,7 +30,7 @@ function createOrganizationConfiguration({ session, client, organizations, log }
     session,
     client,
     organizations,
-    what: 'connections and settings',
+    what: 'connections',
     log,
   });
 
@@ -92,7 +93,9 @@ function createOrganizationConfiguration({ session, client, organizations, log }
     remove: step('remove'),
     setDefault: step('setDefault'),
     history: step('history'),
-    setSetting: step('setSetting'),
+    chooseModel: step('chooseModel'),
+    organizationModel: step('organizationModel'),
+    modelConnection: step('modelConnection'),
     list: step('list'),
     use: step('use'),
     settle: turns.settle,

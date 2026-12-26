@@ -807,7 +807,7 @@ describe('Feature: the rendering proof compares two revisions section by section
       row('p', 'id', {}, [element('span', { id: 'user-content-detail-footer' })]),
       // As written (SANITIZE_NAMED_PROPS off): the row is still found, and its mark is not judged.
       element('p', { id: 'proof-row-id' }, [element('span', { id: 'detail-footer' })]),
-      row('a', 'name', { name: 'provider' }),
+      row('a', 'name', { name: 'model-way' }),
       row('p', 'attr-hidden', { hidden: '' }),
       row('span', 'attr-popover', { popover: 'manual' }),
       row('dialog', 'attr-open', { open: '' }),
@@ -856,7 +856,7 @@ describe('Feature: the rendering proof compares two revisions section by section
         '<span proof-row=class-chrome class=button primary>',
         '<span proof-row=id id=detail-footer>',
         '<span proof-row=id id=detail-footer>',
-        '<a proof-row=name name=provider>',
+        '<a proof-row=name name=model-way>',
         '<p proof-row=attr-hidden hidden>',
         '<span proof-row=attr-popover popover>',
         '<dialog proof-row=attr-open open>',

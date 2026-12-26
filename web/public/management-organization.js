@@ -1,8 +1,8 @@
 'use strict';
 
 // The Integrations page while an organization is open: whose connections these are and who may
-// change them, the organization's settings, the history of a connection, and the notice about a
-// connection that goes to a new place. The server answers all of it with the connections
+// change them, the history of a connection, and the notice about a connection that goes to a new
+// place. Its model is management-models.js. The server answers all of it with the connections
 // (web/lib/routes/organization-integrations.cjs); management-connections.js hands every answer to
 // take(). While an organization is open but not read, or cannot be read, the page shows nothing of this
 // computer in its place. Without an organization the page is the person's own, as before.
@@ -17,10 +17,8 @@
   api,
   node,
   button,
-  option,
-  toast,
+  CustomEvent,
   can,
-  focusLost,
   providerFor,
   renderConnections,
 }) {
@@ -85,92 +83,6 @@
     }
   }
 
-  // ── The settings ─────────────────────────────────────────────────────────────────────────────
-
-  // The rows shown, by name: { shown, row }. One whose setting is as shown is kept, so that what is
-  // being typed into it outlives a change of another.
-  const rows = new Map();
-
-  function settingControl(setting) {
-    const { name, type, options = [], placeholder = '' } = setting;
-    const saved = [setting.value ?? []].flat();
-    const control = node(type === 'list' ? 'textarea' : type === 'select' ? 'select' : 'input');
-    if (type === 'select') {
-      control.append(option('', 'Not set'));
-      for (const choice of options) control.append(option(choice.value, choice.label));
-    } else {
-      control.placeholder = placeholder;
-      control.autocomplete = 'off';
-      control.spellcheck = false;
-    }
-    if (type === 'list') control.rows = 4;
-    control.value = saved.join('\n');
-    control.id = `organization-setting-${name}`;
-    return control;
-  }
-  function shownValue({ type, options = [], value }) {
-    if (value === null) return 'Not set';
-    if (type === 'list') return value.join(', ');
-    return options.find(choice => choice.value === value)?.label || value;
-  }
-  function settingRow(setting) {
-    const { name, label, note, type, id } = setting;
-    const row = node('form', 'organization-setting');
-    row.dataset.setting = name;
-    const who = setting.setAt ? `Changed ${signed(setting.setBy, setting.setAt)}` : '';
-    const about = [note, who].filter(Boolean).join(' ');
-    if (!mayChange()) {
-      row.append(node('strong', '', label), node('p', '', shownValue(setting)));
-      if (who) row.append(node('p', 'small subtle', who));
-      return row;
-    }
-    const control = settingControl(setting);
-    const title = node('label', '', label);
-    title.htmlFor = control.id;
-    const save = node('button', 'button secondary small-button', 'Save');
-    save.type = 'submit';
-    save.id = `${control.id}-save`;
-    save.setAttribute('aria-label', `Save ${label}`);
-    const failure = node('p', 'form-error');
-    failure.setAttribute('role', 'alert');
-    row.append(title, control, save);
-    if (about) row.append(node('p', 'small subtle', about));
-    row.append(failure);
-    row.addEventListener('submit', async event => {
-      event.preventDefault();
-      const focused = document.activeElement?.id;
-      save.disabled = true;
-      failure.textContent = '';
-      const value = type === 'list' ? control.value.split('\n') : control.value;
-      try {
-        take(
-          await api(placed(`${CONNECTIONS}/settings`), {
-            method: 'POST',
-            body: { name, value, from: id },
-          }),
-        );
-        renderConnections();
-        toast(`${label} saved.`);
-      } catch (error) {
-        failure.textContent = error.message;
-      } finally {
-        save.disabled = false;
-        if (focusLost() && [control.id, save.id].includes(focused)) $(focused).focus();
-      }
-    });
-    return row;
-  }
-  function renderSettings(settings) {
-    $('organization-settings').hidden = !current();
-    const list = settings.map(setting => {
-      const shown = JSON.stringify([setting, mayChange()]);
-      if (rows.get(setting.name)?.shown !== shown)
-        rows.set(setting.name, { shown, row: settingRow(setting) });
-      return rows.get(setting.name).row;
-    });
-    $('organization-settings-list').replaceChildren(...list);
-  }
-
   // ── Whose connections these are ──────────────────────────────────────────────────────────────
 
   function noteText({ name, canChange, localConnections: count }) {
@@ -179,7 +91,7 @@
         ? '1 connection saved on this computer is your own: it is not listed here.'
         : `${count} connections saved on this computer are your own: they are not listed here.`;
     return [
-      `These are the connections and settings of ${name}. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues for everyone who can start work here. It does not use the others, or the settings, yet.`,
+      `These are the connections of ${name}. Every member sees the same. Threatlint uses the ones for source control, Jira, Azure Boards and GitHub Issues, and the organization model, for everyone who can start work here. It does not use the others yet.`,
       canChange
         ? 'Administrators change them. A connection is not tested when it is saved.'
         : `Only an administrator of ${name} can change them.`,
@@ -307,14 +219,25 @@
     $('organization-note').textContent = text;
   }
   renderNote('');
+  // The organization's model as the last answer had it, so that General hears of a change only.
+  let modelTaken;
+  function announceModel() {
+    const { integration } = state.organizationModel || {};
+    const { enabled, revision } = state.connections.find(({ id }) => id === integration) || {};
+    const taken = JSON.stringify([current()?.id, integration, enabled, revision]);
+    if (modelTaken !== undefined && modelTaken !== taken)
+      document.dispatchEvent(new CustomEvent('threatlint:organization-model'));
+    modelTaken = taken;
+  }
   /** Takes an answer of the server: the connections and what is said about them. */
   function take(answer) {
     state.connections = Array.isArray(answer.connections) ? answer.connections : [];
     state.organization = answer.organization || null;
+    state.organizationModel = answer.organizationModel || null;
     renderNote(current() ? noteText(current()) : '');
-    renderSettings(current() ? answer.settings : []);
     renderMoved();
     renderReceived();
+    announceModel();
   }
 
   /** After a read that failed: what an earlier one answered stays, and nothing else takes its place. */
