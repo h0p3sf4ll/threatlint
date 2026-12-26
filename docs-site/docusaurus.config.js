@@ -1,7 +1,20 @@
 const path = require('node:path');
+const { createSlugger, parseMarkdownHeadingId } = require('@docusaurus/utils');
 const { publishedIds, retired } = require('./navigation.cjs');
+const { writeSearchIndex } = require('./scripts/search-index.cjs');
 const docsRoot = path.resolve(__dirname, '../docs');
 const retiredFiles = new Set(retired.map(item => path.resolve(docsRoot, item.file)));
+
+// The search index of the pages this build publishes (scripts/search-index.cjs).
+const searchIndex = ({ baseUrl }) => ({
+  name: 'threatlint-search-index',
+  async postBuild({ outDir, plugins }) {
+    const { loadedVersions } = plugins.find(plugin => plugin.name === 'docusaurus-plugin-content-docs').content;
+    writeSearchIndex({ outDir, baseUrl, createSlugger, headingId: parseMarkdownHeadingId,
+      docs: loadedVersions.flatMap(version => version.docs).map(doc => ({ title: doc.title, permalink: doc.permalink,
+        file: doc.source.replace('@site', __dirname) })) });
+  },
+});
 
 module.exports = {
   title: 'Threatlint Docs', tagline: 'Connect evidence to action',
@@ -15,6 +28,7 @@ module.exports = {
     // The blog plugin needs cheerio, which has no release that works with the domutils in "overrides".
     blog: false, theme: { customCss: './src/css/custom.css' },
   }]],
+  plugins: [searchIndex],
   markdown: { format: 'md',
     preprocessor: ({ filePath, fileContent }) => fileContent.replace(/(\]\()([^\s)#]+)(#[^\s)]*)?(\))/g, (match, before, target, anchor = '', after) => {
       if (/^(?:[a-z]+:|\/|#)/i.test(target)) return match;

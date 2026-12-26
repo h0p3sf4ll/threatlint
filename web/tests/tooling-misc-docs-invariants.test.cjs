@@ -593,3 +593,78 @@ describe('Feature: publication verifier compares exact bytes and headers', () =>
     },
   );
 });
+
+describe('Feature: the documentation search index', () => {
+  const headingId = heading => {
+    const [, text, id] = /^(.*?)\s*(?:\{#([\w-]+)\})?$/.exec(heading);
+    return { text, id };
+  };
+  const createSlugger = () => ({ slug: text => text.toLowerCase().replace(/[^\w-]+/g, '-') });
+  const PAGE = [
+    '---',
+    'title: Connect',
+    '---',
+    '# Connect a client',
+    ':::info At a glance',
+    '- **What:** see [`threatlint install`](setup.md) &lt;here&gt;',
+    ':::',
+    '## 1. Start it {#start}',
+    '',
+    '| Tool | Use |',
+    '| --- | --- |',
+    '| `start_scan` | **Runs** a scan |',
+    '',
+    '```bash',
+    '# not a heading',
+    'claude update',
+    '```',
+    '```json',
+    '{"left":"out"}',
+    '```',
+  ].join('\r\n');
+
+  it('Scenario: Given a page, when it is indexed, then each section has its own link and plain text, with commands and without JSON', t => {
+    const { base, write, load, marketing } = site(t);
+    const file = write('docs/connect.md', PAGE);
+    write('marketing/docs/connect/index.html', '<h1>Connect a client</h1><h2 id="start">');
+    const { writeSearchIndex } = load('search-index.cjs');
+    const outDir = path.join(marketing, 'docs');
+    const docs = [{ title: 'Connect a client', permalink: '/docs/connect', file }];
+    writeSearchIndex({ docs, outDir, baseUrl: '/docs/', createSlugger, headingId });
+    assert.ok(file.startsWith(base));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(outDir, 'search-index.json'), 'utf8')), [
+      {
+        id: 0,
+        url: '/docs/connect',
+        page: 'Connect a client',
+        heading: '',
+        text: 'At a glance What: see threatlint install <here>',
+      },
+      {
+        id: 1,
+        url: '/docs/connect#start',
+        page: 'Connect a client',
+        heading: '1. Start it',
+        text: 'Tool Use start_scan Runs a scan # not a heading claude update',
+      },
+    ]);
+  });
+
+  it('Scenario: Given a heading that the built page does not have, when the index is written, then the build fails', t => {
+    const { write, load, marketing } = site(t);
+    const file = write('docs/connect.md', PAGE);
+    write('marketing/docs/connect/index.html', '<h2 id="other">');
+    const { writeSearchIndex } = load('search-index.cjs');
+    assert.throws(
+      () =>
+        writeSearchIndex({
+          docs: [{ title: 'Connect a client', permalink: '/docs/connect', file }],
+          outDir: path.join(marketing, 'docs'),
+          baseUrl: '/docs/',
+          createSlugger,
+          headingId,
+        }),
+      /\/docs\/connect has no heading #start/,
+    );
+  });
+});

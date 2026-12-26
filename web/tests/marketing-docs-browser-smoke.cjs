@@ -39,6 +39,14 @@ const { createPreviewServer } = require('../../docs-site/scripts/preview.cjs');
       path: path.join(os.tmpdir(), 'threatlint-docs-preview.png'),
       fullPage: false,
     });
+    // Search: "/" opens it, a tool name leads to its section, and Enter goes there.
+    await page.keyboard.press('/');
+    const search = page.getByRole('dialog', { name: 'Search the docs' });
+    await search.getByRole('searchbox').fill('start_scan');
+    await search.getByRole('link', { name: /^start_scan/ }).waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForURL(/\/docs\/mcp-tools\/#start_scan$/);
+    assert.equal(await search.isVisible(), false);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + '/docs/');
     await page.getByRole('heading', { level: 1, name: 'Threatlint documentation' }).waitFor();
@@ -49,7 +57,7 @@ const { createPreviewServer } = require('../../docs-site/scripts/preview.cjs');
     assert.deepEqual(errors, []);
     assert.deepEqual(failed, []);
     console.log(
-      'PASS: unchanged marketing hero, Docs navigation, Docusaurus client routing under production CSP, MCP documentation, and mobile layout.',
+      'PASS: unchanged marketing hero, Docs navigation, Docusaurus client routing under production CSP, MCP documentation, documentation search, and mobile layout.',
     );
   } finally {
     await browser?.close();
