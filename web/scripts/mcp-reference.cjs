@@ -53,7 +53,7 @@ const groups = [
   ],
   [
     'detect-xshell fleet scans',
-    'sources-and-repository-checkout',
+    'fleet-xshell-scans',
     ['start_xshell_scan', 'list_xshell_scans', 'get_xshell_scan', 'cancel_xshell_scan'],
   ],
   [

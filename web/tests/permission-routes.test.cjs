@@ -16,7 +16,7 @@ const {
 /**
  * Every /api route of the Workbench by the permission it needs. A * marks a route that uses a
  * credential: a saved connection, a sign-in at another service, or a key the request brings. Add a new
- * route here, and decide both.
+ * route here, and decide both; then describe it in docs/http-api.md.
  */
 const ROUTES = {
   read: `
@@ -384,6 +384,25 @@ describe('Feature: one permission table for the desktop and the web', () => {
       assert.ok(mounted.includes(key(entry)), key(entry));
       assert.equal(permissions.requiredPermission(entry.method, entry.route), entry.permission);
     }
+  });
+
+  it('Scenario: Given the HTTP API reference, when compared with the lists, then it describes each route once, with its permission and whether it uses a credential', () => {
+    const page = fs
+      .readFileSync(path.join(__dirname, '../../docs/http-api.md'), 'utf8')
+      .replaceAll('\r\n', '\n');
+    const [workbench] = page.split('\n## Hosted web app\n');
+    const described = [
+      ...workbench.matchAll(
+        /^### `([A-Z]+ \/\S+)`\n\n.+\n\n\*\*Permission:\*\* `(\w+)`(\. Uses a saved connection)?/gm,
+      ),
+    ].map(([, route, permission, credential]) => `${route} ${permission}${credential ? ' *' : ''}`);
+    assert.deepEqual(
+      described.toSorted(),
+      [...LISTED, ...listed(ORGANIZATION_ROUTES)]
+        .map(entry => `${key(entry)} ${entry.permission}${entry.credential ? ' *' : ''}`)
+        .toSorted(),
+      'describe a new or changed route in docs/http-api.md',
+    );
   });
 
   it('Scenario: Given nobody signed in where a sign-in is required, when every listed route is checked, then every GET that uses no saved credential is answered and, of the rest, only what concerns the person and the setup link of their company', () => {

@@ -8,7 +8,7 @@ description: "Use Threatlint from MCP clients, scripts, and coding assistants wi
 :::info At a glance
 - **What it's for:** Use Threatlint from AI assistants and scripts (MCP) without opening the Workbench.
 - **Who it's for:** Developers who work in Claude Code, Copilot, Cursor or similar tools.
-- **Before you start:** Threatlint installed from the CLI.
+- **Before you start:** A source checkout of Threatlint, Node.js 22.23.4 or newer, and Python 3.12 or newer. The desktop app and the Python package do not contain the stdio MCP server.
 :::
 
 Use Threatlint from an MCP client without opening the browser or desktop app. Open a local
@@ -33,7 +33,7 @@ queues work: read the terminal job status and coverage before treating it as suc
 
 ## Install and connect over stdio
 
-From a source checkout, use Node.js 22.12 or newer and Python 3.12 or newer:
+From a source checkout, use Node.js 22.23.4 or newer and Python 3.12 or newer:
 
 ```bash
 python -m pip install -e .
@@ -72,6 +72,53 @@ the MCP protocol, and startup diagnostics go to stderr.
 the process uses `~/.threatlint/workbench`. Keep state outside the repository being scanned.
 Avoid separate processes writing the same profile concurrently. Saved CLI integration settings
 use `THREATLINT_HOME` or `~/.threatlint`; selecting a state directory does not relocate them.
+
+If you use the desktop app, you still need a source checkout for the stdio server. Leave
+`THREATLINT_STATE_DIR` out of the client's `env` when the AI tool should work in the app.
+
+### Where each client keeps its configuration
+
+`threatlint install` and `threatlint ide install` do not register the MCP server. Add it to your
+client's own file:
+
+| Client | File | Top-level key |
+| --- | --- | --- |
+| Claude Code (project) | `.mcp.json` in the repository | `mcpServers` |
+| Claude Desktop | `claude_desktop_config.json` | `mcpServers` |
+| Cursor (project) | `.cursor/mcp.json` | `mcpServers` |
+| VS Code (project) | `.vscode/mcp.json` | `servers` |
+
+The first three use the block above. For VS Code:
+
+```json
+{
+  "servers": {
+    "threatlint": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/absolute/path/to/threatlint/web/scripts/mcp.cjs"]
+    }
+  }
+}
+```
+
+Restart the client, then ask it to call `list_agents`. That call needs no workspace and no model
+credentials. Do not commit a file that contains keys or paths of your own computer.
+
+### Environment variables
+
+Set these in the client's `env` block. While the app answers the calls, its own settings and keys
+apply instead.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `THREATLINT_STATE_DIR` | Data folder for workspaces, findings and reports | `~/.threatlint/workbench` |
+| `THREATLINT_HOME` | Saved integration settings, and how the server finds a running app. Use the same value for both | `~/.threatlint` |
+| `THREATLINT_PYTHON` | Python interpreter that has the Threatlint package | Found on `PATH` |
+| `THREATLINT_REVIEW_SETS` | Review sets that may run at once (1–8) | 4 |
+| `THREATLINT_REVIEW_SLOTS` | Finding reviews that may run at once (1–16) | 8 |
+| `THREATLINT_SCAN_MODEL`, `THREATLINT_GENERAL_MODEL` | Default Claude model for reviews and for chat | See [model defaults](model-providers.md#model-defaults) |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`, `AZURE_FOUNDRY_API_KEY` | Provider keys | None |
 
 ### With the Threatlint app running
 
@@ -160,9 +207,11 @@ Workbench Settings is unnecessary. Keep secrets in your approved environment or 
 See [provider authentication and lookup order](model-providers.md).
 
 Call `get_model_providers` to discover supported providers, credential-source labels, and
-configured defaults. `list_models` accepts `provider`, optional session-only `key`,
-`bedrockRegion`, and a validated `baseUrl` for a compatible model server. Codex and Bedrock
-also support explicit model entry. `get_setup_status` reports CLI-backed integration
+configured defaults. `list_models` accepts `provider`, an optional session-only `key`,
+`bedrockRegion` for Bedrock, `foundryResource` for Microsoft Foundry, and a validated `baseUrl`
+for `lmstudio`. Codex, Claude on Bedrock and Microsoft Foundry (deployment names) also take a model
+ID that you type yourself; `codex` returns an empty list. If a new model is missing,
+[update the provider's CLI](troubleshooting.md#the-latest-models-are-missing). `get_setup_status` reports CLI-backed integration
 availability and setup guidance. These tools do not return saved secret values.
 
 ## First scan without the UI
@@ -187,6 +236,8 @@ and coverage. No source edits are made by this example. The equivalent MCP calls
 Use the returned `sessionId` and scan `id`. To include installed engines, pass
 `"engines":["semgrep","trivy"]` to `start_scan`. Inspect each selected engine's result
 even when the baseline succeeds. Zero findings is not a security certification.
+`engines` also accepts `mobsf`; [MobSF](mobsf.md) runs only for an Android or iOS app. Three scans
+can run at once; a further one is refused until one ends.
 See [source scanner behavior and limits](security-scanner.md).
 
 For a supported change, call `propose_fix` with `sessionId`, `scanId`, `findingId`, and
@@ -279,6 +330,7 @@ credential as the top-level `key` field.
 | `claude` | `apiKey` |
 | `openai`, `daybreak` | `openaiApiKey` |
 | `bedrock`, `bedrock-models`, `daybreak-bedrock` | `bedrockApiKey`, `bedrockRegion` |
+| `gemini` | `geminiApiKey` |
 | `grok` | `xaiApiKey` |
 | `foundry`, `foundry-claude` | `foundryApiKey`, `foundryResource` (the resource name, never a URL) |
 | `copilot` | `copilotToken` |
@@ -302,7 +354,9 @@ for each provider's environment and CLI fallback behavior.
 Upload supporting documents/diagrams with `upload_design_inputs` using
 `files:[{"name":"architecture.md","content":"BASE64_BYTES"}]` and `confirm: true`.
 Pass the returned bundle ID as `designInputsId`, then remove it with `remove_design_inputs`
-when finished. Bundles are temporary and must be uploaded again after restart or expiry.
+when finished. One call takes at most 10 files, 10 MB each and 25 MB in total. Bundles are
+temporary: one expires after four hours (`expiresAt` in the answer), and must be uploaded again after
+a restart or expiry.
 
 `ask_question` starts a conversation job using `question`, optional `reportId` or
 `conversationId`, provider settings, and confirmation. Poll `get_review`, then read the final
@@ -328,7 +382,10 @@ finding reviews do take the Workbench's shared review slots, and a reference alr
 review in a running DefectDojo or SonarQube set, or in another such job, is reviewed once
 and both report that result.
 `triage_tickets` pulls explicit Jira, Azure Boards, GitHub, or DefectDojo finding references
-into an import job; poll `get_import`. Configure the relevant integrations through the existing CLI before use.
+into an import job; poll `get_import`. Before use, save the Jira, Azure Boards or GitHub Issues
+connection in **Settings → Integrations** of the Workbench that uses the same data folder. For
+DefectDojo and SonarQube, run `threatlint dojo login` or `threatlint sonar login`, or set
+`THREATLINT_DOJO_URL` and `THREATLINT_DOJO_TOKEN`, or `THREATLINT_SONAR_URL` and `THREATLINT_SONAR_TOKEN`.
 `post_import_review` performs a separate confirmed write to ServiceNow, DefectDojo, or
 SonarQube. `post_scanner_review` posts a completed workspace Finding Review to its exact
 DefectDojo/SonarQube reference. Both retain the existing evidence and reference-mapping
@@ -535,21 +592,42 @@ the host and is unavailable in the standard hosted server image.
 
 ## Sources and repository checkout
 
-`list_source_providers` describes providers and required read permissions. Use `list_sources`
-to activate saved GitHub App/Azure DevOps credentials and list active accounts. Save
-connections in **Settings → Integrations** ([integration setup](integrations.md)); a local
-Workbench also reconnects the Azure DevOps organizations saved there. The standalone CLI keeps
-its own logins (`threatlint github login`, `threatlint ado login`). These calls use the Python CLI, so make sure
-`THREATLINT_PYTHON` selects the installed environment.
+`list_source_providers` describes providers and required read permissions. `list_sources`
+connects what is saved on this computer and lists the active accounts:
 
-For a session-only PAT, call `connect_source` with `provider`, `token`, optional `organization`,
-and `confirm: true`. The token stays in source-manager memory and is never returned.
+- Azure DevOps connections that are enabled in **Settings → Integrations** ([integration setup](integrations.md))
+- the GitHub App saved with `threatlint github login`, unless the same App is also in Integrations
+- tokens saved with `threatlint bitbucket login` and `threatlint gitlab login`
+
+Activate any other Integrations source, such as a GitHub App saved there, in the Workbench first, and
+keep that Workbench running; no MCP tool does that. While an organization is open, your own saved credentials are not used: activate
+the organization's connections in the Workbench. The saved Bitbucket and GitLab tokens are read
+with the Python CLI, so make sure `THREATLINT_PYTHON` selects the installed environment.
+
+For a session-only token, call `connect_source` with `provider` (`github`, `azure-devops`,
+`bitbucket`, `bitbucket-server` or `gitlab`), `token` and `confirm: true`. Add `organization` for an
+Azure DevOps organization, a Bitbucket Cloud workspace or a GitLab group; `email` for a Bitbucket
+Cloud API token; and an `https://` `baseUrl` for Bitbucket Data Center or a GitLab server of your own.
+The token stays in source-manager memory and is never returned.
 
 Call `list_repositories`, then `list_branches`, using IDs returned by that connection. Call
 `checkout_repository` with `connectionId`, `repositoryId`, optional short `branch`, and
 `confirm: true`. It returns a new `sessionId` and pinned revision provenance. If credential
 refresh invalidates a selection, list accounts/repositories again and use the new IDs.
 `clone_repository` also accepts an HTTPS URL without embedded credentials and an optional branch.
+
+### Check many repositories for *-Shell exposure {#fleet-xshell-scans}
+
+`start_xshell_scan` reads lockfiles, build files and runtime pins through connected source accounts,
+without cloning, and gives them to the model you choose:
+
+```json
+{"name":"start_xshell_scan","arguments":{"connections":[{"connectionId":"CONNECTION_ID","repositories":"all","branches":"default"}],"provider":"codex","confirm":true}}
+```
+
+Take connection IDs from `list_sources`. Poll `get_xshell_scan` with the returned scan ID;
+`section: "results"` pages through every selected branch with its status: `collected`,
+`not-applicable` or `error`. The findings are in the saved report. Two scans can run at once. See [Scan for *-Shell exposures](detect-xshell.md).
 
 ## Findings and decisions
 
@@ -583,6 +661,7 @@ by `tools/list` describe the connected server's supported options.
 | Source accounts | `list_source_providers`, `list_sources`, `connect_source`, `reconnect_source`, `disconnect_source`, `list_repositories`, `list_branches`, `checkout_repository` |
 | Repository evidence | `read_file`, `find_files`, `search_files`, `inspect_git` |
 | Source scans and fixes | `start_scan`, `list_scans`, `get_scan`, `cancel_scan`, `propose_fix`, `apply_fix` |
+| detect-xshell fleet scans | `start_xshell_scan`, `list_xshell_scans`, `get_xshell_scan`, `cancel_xshell_scan` |
 | Specialist jobs | `start_review`, `list_reviews`, `get_review`, `cancel_review` |
 | Conversations | `ask_question`, `list_conversations`, `get_conversation` |
 | Design inputs | `upload_design_inputs`, `remove_design_inputs` |
@@ -592,6 +671,20 @@ by `tools/list` describe the connected server's supported options.
 | Findings | `list_findings`, `get_finding`, `ingest_findings`, `sync_reports`, `review_finding`, `resolve_findings`, `correlate_findings`, `get_composite` |
 | Offline previews | `preview_composite_servicenow`, `preview_developer_risk` |
 | Reports | `list_reports`, `get_report`, `save_report`, `export_report`, `delete_report` |
+
+### What has no MCP tool
+
+Use the Workbench or the [HTTP API](http-api.md) for these, or the CLI where it is named:
+
+| Action | Instead |
+| --- | --- |
+| Dashboards, metrics, tracker sync and CSV export | [Metrics](http-api.md#metrics), [Defect trackers](http-api.md#defect-trackers) and [Dashboards](http-api.md#dashboards) endpoints |
+| Portfolio reports, loadouts and bulk closing | `threatlint sidekick` ([Sidekick](sidekick.md)) |
+| Tickets under Integrations: pull, create, sync and close | [Issue tracking](http-api.md#issue-tracking) endpoints |
+| Report library, team library, organizations and members | [Report library](http-api.md#report-library), [Team library](http-api.md#team-library) and [Organizations](http-api.md#organizations) endpoints |
+| Saving, testing and activating connections | [Integrations](http-api.md#integrations) endpoints, or the `login` commands of the CLI |
+| Signing in to AWS or Codex | `threatlint aws login` or `codex login` |
+| Stopping an import, attaching its report again, deleting a conversation | [Scan report import](http-api.md#scan-report-import) and [Conversations](http-api.md#conversations) endpoints |
 
 ## Reports, resources, and prompts
 
@@ -658,6 +751,21 @@ cookie; there is no separate MCP OAuth registration flow. Viewer accounts cannot
 Use stdio when a client cannot supply existing session authentication. Workspace paths refer
 to the server host, including hosted containers.
 
+With `npm start` running:
+
+```bash
+DIR=~/.threatlint/workbench
+API="http://127.0.0.1:$(cat "$DIR/launch-port")/api"
+workbench() { printf 'X-Threatlint-Launch: %s\n' "$(cat "$DIR/launch-secret")" | curl -s -H @- "$@"; }
+workbench "$API/mcp" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}'
+```
+
+Both types in `Accept` are required. Send the secret only to the port in `launch-port`. The `workbench` function gives curl the secret through a pipe, so it
+does not show in the computer's list of running programs.
+
 `GET` and `DELETE` return 405. HTTP transports keep no independent protocol session, so clients
 should not require an `Mcp-Session-Id`. The one that `initialize` answers is only a name that
 tells clients apart; send it back as MCP clients do. While an organization is open, a client that
@@ -678,7 +786,9 @@ that is open in that Workbench, as its page does. With none open, it works with 
   that organization again.
 - Your role there applies to each tool. A viewer's client can connect, list and read. A tool that
   starts or changes something, or asks a source host or a model provider, is refused with the
-  sentence the Workbench shows.
+  sentence the Workbench shows. That includes `list_sources`, `list_repositories`, `list_branches`,
+  `list_models`, `preview_composite_servicenow` and `preview_developer_risk`, although `tools/list`
+  marks them read-only.
 - While Threatlint cannot tell which organization is open, for example because your saved sign-in or
   the settings of the team library cannot be read, every tool is refused. It does not fall back to
   your own work.
@@ -686,6 +796,23 @@ that is open in that Workbench, as its page does. With none open, it works with 
   also after a restart, until you sign in again. If you cannot sign in, choose **Continue without
   signing in** in the sign-in dialog to go on with your own work. With no organization open, the
   tools go on with your own work.
+
+### Errors a client must handle {#errors}
+
+| What you get | Meaning |
+| --- | --- |
+| A tool result with `isError: true` | The tool refused or failed, or its arguments did not match the schema. The text says why. When the tool itself refused or failed, it has at most 1,000 characters, with the secrets you sent replaced by `[REDACTED]` |
+| A JSON-RPC error with code `-32000` over stdio | Nothing takes the call: nobody is signed in to the desktop app, an organization is open while the app is closed, the app is busy, or it closed before it answered. Show the message to the person |
+| HTTP 403 with `launch_secret_required` | The `X-Threatlint-Launch` header is missing or from an earlier start |
+| HTTP 405 | Use `POST` |
+| HTTP 406 or 415 | `Accept` must name both `application/json` and `text/event-stream`, and `Content-Type` must be `application/json` |
+| HTTP 413 | The request is over 36 MiB |
+| HTTP 429 | Eight requests are already running |
+
+If Threatlint closed before it answered, check what was done before you repeat a call that changes
+something.
+
+### Limits and confirmation {#limits}
 
 Stdio messages and HTTP requests are bounded to 36 MiB; HTTP permits eight concurrent requests
 per profile, and tools permit eight active operations across transports. Tool result

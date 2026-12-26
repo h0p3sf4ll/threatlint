@@ -1231,7 +1231,7 @@ Apply a reviewed supported fix to its bound source snapshot, then rescan. Explic
 
 ## detect-xshell fleet scans
 
-[Workflow guide and examples](mcp.md#sources-and-repository-checkout).
+[Workflow guide and examples](mcp.md#fleet-xshell-scans).
 
 ### `start_xshell_scan`
 

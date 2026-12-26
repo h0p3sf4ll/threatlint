@@ -210,7 +210,7 @@ Point menu items at pages, not at sections of the homepage: a popover stays open
 
 - Keep each pull request focused on one change, with tests for new behaviour.
 - Write characters a reviewer cannot see (zero-width and no-break spaces, byte order marks, bidirectional controls) as escapes, or build them in code. `tests/test_source_hygiene.py` fails on a literal one in any tracked file.
-- Update the docs your change affects. If you change an MCP tool, run `npm --prefix web run docs:mcp` and commit `docs/mcp-tools.md`.
+- Update the docs your change affects. If you change an MCP tool, run `npm --prefix web run docs:mcp` and commit `docs/mcp-tools.md`. If you add or change a Workbench `/api` route, describe it in `docs/http-api.md`; `web/tests/permission-routes.test.cjs` fails until each route is there.
 - Never commit credentials, private reports, customer data or organization-specific settings. The repository hooks and CI check for organization references.
 - Agents stay analysis-only and evidence-grounded: label assumptions and unknowns, and never claim a test ran when it did not.
 - By contributing, you agree your work is licensed under the [MIT License](LICENSE).
