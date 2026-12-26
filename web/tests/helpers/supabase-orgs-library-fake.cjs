@@ -258,14 +258,14 @@ async function startOrganizationsLibrary(t, options) {
       /^[1-9][0-9]{0,18}$/.test(String(identity.id));
     return valid ? String(identity.id) : null;
   }
+  /** The membership that counts: a paused one (0008, is_confirmed) reads, writes and deletes nothing. */
   function membershipOf(orgId, actor) {
     const organization = organizations.get(orgId);
     if (!organization || organization.deleted_at !== null) return null;
-    return (
-      [...memberships.values()].find(
-        row => row.org_id === orgId && row.github_id === actor && row.ended_at === null,
-      ) || null
+    const row = [...memberships.values()].find(
+      each => each.org_id === orgId && each.github_id === actor && each.ended_at === null,
     );
+    return row && project.github.isConfirmed(row) ? row : null;
   }
   const acceptedIn = (orgId, actor) => Boolean(membershipOf(orgId, actor)?.accepted_at);
   /** Whether the actor may upload, publish and delete there. */

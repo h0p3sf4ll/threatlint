@@ -16,6 +16,11 @@ A GitHub App supplies short-lived installation tokens for Workbench Sources, CLI
 and optional PR comments/issues. Start with read-only permissions; add write access only for
 the actions you intend to use.
 
+This App is for repositories. Letting the members of a GitHub organization into a Threatlint
+organization uses another App: the project's owner registers it once, it reads members only, and its
+key never reaches a member's computer. See
+[Members of a GitHub organization](../deploy/supabase/README.md#members-of-a-github-organization-migration-0008).
+
 ## First successful connection
 
 Follow steps 1–4 below. **Expected result:** `threatlint github login` validates the installation

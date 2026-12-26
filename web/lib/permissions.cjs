@@ -72,6 +72,7 @@ function requiredPermission(method, pathname) {
   if (
     pathname.startsWith('/api/access/') ||
     pathname.startsWith('/api/shared-library/members/') ||
+    pathname.startsWith('/api/shared-library/github-access/') ||
     pathname === '/api/shared-library/organizations/delete'
   )
     return 'manageMembers';

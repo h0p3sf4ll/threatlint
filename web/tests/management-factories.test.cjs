@@ -42,6 +42,7 @@ const ADMIN = { manageFindings: true, manageSettings: true, review: true };
 const PARTS = [
   'createAccessPanel',
   'createConnections',
+  'createGithubAccessPanel',
   'createIntegrations',
   'createManagement',
   'createMembersPanel',
@@ -500,6 +501,7 @@ describe('Feature: the page entry refuses to start without every part', () => {
     'management-access.js': 'createAccessPanel',
     'management-members.js': 'createMembersPanel',
     'management-organization.js': 'createOrganizationPanel',
+    'management-github-access.js': 'createGithubAccessPanel',
     'management-connections.js': 'createConnections',
     'management-integrations.js': 'createIntegrations',
     'management-tickets.js': 'createTicketDialogs',
@@ -632,6 +634,7 @@ describe('Feature: a part whose factory throws while it is built', () => {
     'createMembersPanel',
     'createTicketDialogs',
     'createOrganizationPanel',
+    'createGithubAccessPanel',
     'createConnections',
     'createIntegrations',
     'createPullRequests',
@@ -769,7 +772,7 @@ describe('Feature: each Management part registers one factory and takes window a
 
   it('Scenario: Given each part script, when parsed, then it only registers one factory, and a factory that uses window takes it as a parameter', () => {
     const parts = managementScripts().filter(name => name !== 'management.js');
-    assert.equal(parts.length, 7);
+    assert.equal(parts.length, 8);
     for (const name of parts) assert.deepEqual(partProblems(name, publicSource(name)), [], name);
   });
 

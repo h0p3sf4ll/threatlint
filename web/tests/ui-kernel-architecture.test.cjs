@@ -681,6 +681,11 @@ const URL_SINKS = [
   ],
   ['login.js', "location.replace('/')", 'a fixed same-origin path'],
   ['login.js', "location.assign('/login?workspace=personal')", 'a fixed same-origin path'],
+  [
+    'management-github-access.js',
+    'link.href = checkedHttpsUrl(app.installUrl)',
+    "the install page of the Threatlint app on GitHub: the kernel's checkedHttpsUrl",
+  ],
   ['management-members.js', "location.replace('/login')", 'a fixed same-origin path'],
   ['management.js', "location.replace(profile.loginPath?.() || '/login')", SIGN_IN],
   ['management.js', 'a.href = href', "ticket links: the kernel's checkedHttpsUrl"],

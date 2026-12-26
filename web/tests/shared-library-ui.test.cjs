@@ -3105,6 +3105,26 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         { notNow: true, list: [{ ...ACME, accepted: true }] },
         'You are not using an organization, so your reports stay on this computer.',
       ],
+      [
+        'no organization while GitHub could not be asked',
+        { canCreate: false, githubAccess: 'unavailable' },
+        'GitHub could not be asked just now whether you are in an organization. To try again, choose Check for invitations in the menu at the top right. Your reports stay on this computer.',
+      ],
+      [
+        'an organization that GitHub opens to them and that is full',
+        { canCreate: false, githubRefused: ['full', 'toString'] },
+        'An organization is open to you through GitHub, but it has no free place. Ask one of its administrators. Your reports stay on this computer.',
+      ],
+      [
+        'an earlier reason while GitHub could not be asked',
+        { canCreate: false, githubAccess: 'unavailable', githubRefused: ['full'] },
+        'GitHub could not be asked just now whether you are in an organization. To try again, choose Check for invitations in the menu at the top right. An organization is open to you through GitHub, but it has no free place. Ask one of its administrators. Your reports stay on this computer.',
+      ],
+      [
+        'only a paused membership',
+        { canCreate: false, paused: [{ id: ACME.id, name: 'Acme' }] },
+        'You are not using an organization, so your reports stay on this computer.',
+      ],
       ['no answer of the project yet', { state: 'checking' }, 'Checking your organizations…'],
       ['Acme open', { active: ACME }, 'Results go to Acme. Everyone in Acme sees them.'],
       [
@@ -3148,6 +3168,7 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
         ['an analyst', {}, true],
         ['a viewer', { active: { ...ACME, role: 'viewer' } }, false],
         ['suspended', { list: [{ ...ACME, accepted: true, suspended: true }] }, false],
+        ['paused', { active: { ...ACME, paused: true } }, false],
       ]) {
         const p = await page({
           first: onOrganizations(
@@ -3221,6 +3242,7 @@ describe('Feature: GitHub sign-in on the page, only when the project signs in wi
       assert.deepEqual(Object.keys(seam).toSorted(), [
         'api',
         'closeDialog',
+        'githubRefusals',
         'onStatus',
         'openDialog',
         'reload',

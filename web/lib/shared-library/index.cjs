@@ -35,6 +35,9 @@
  *     members: { list(id), find, add, invite, revoke, setRole, remove }: the people of the open
  *                 organization (organization-members.cjs), what the /api/shared-library/members routes
  *                 (lib/routes/shared-members.cjs) answer: the members answer, not the status
+ *     githubAccess: { read(id), connect, setRole, disconnect(id) }: the link of the open organization to
+ *                 a GitHub organization (github-access.cjs), what the /api/shared-library/github-access
+ *                 routes (lib/routes/shared-github-access.cjs) answer
  *     organizationData(): the open organization's data (organization-reads.cjs), which Metrics counts;
  *                 null with none open
  *     configuration: { open(), read, save, remove, setDefault, history, setSetting }: the connections
@@ -47,7 +50,7 @@
  *                 organization open. Synchronous, and never asks the project. Throws for a viewer, and
  *                 for a page that names another organization than the open one
  *     scope(), endsWork(scope): whose items show now, and which running work must stop
- *                 (organizations.cjs); openOrganization(): { id, slug, name, role }, or null
+ *                 (organizations.cjs); openOrganization(): what organizations.cjs active() is, or null
  *     scopeKnown(): false while that null may be wrong: the saved sign-in cannot be read, the project
  *                 has not said yet what organizations there are, or it ended the sign-in while one was
  *                 open (session.cjs knowsPerson()). Before start() no organization is open here, and that is known
@@ -77,8 +80,8 @@
  * window forward when a GitHub sign-in waits for the person's Continue. Tests pass a fake project's
  * fetchImpl, a clock and timers: { setTimeout, clearTimeout } for the sign-in's attempt and
  * confirmation and the organizations' repeated syncs, which server.js also gives the callback route),
- * plus timings for tests ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }, and
- * requestMs: the client's base timeout of one request).
+ * plus timings for tests ({ debounceMs, intervalMs, sweepMs, membershipMs, closeWaitMs }; checkMs, the
+ * longest look at GitHub before a sync; and requestMs, the client's base timeout of one request).
  */
 const { createOrganizationConnections } = require('./organization-connections.cjs');
 const { sharedLibraryConfig } = require('./config.cjs');
@@ -136,11 +139,12 @@ function createSharedLibrary({
     const { createOrganizations } = require('./organizations.cjs');
     const { createOrganizationRepository } = require('./organization-repository.cjs');
     const { createOrganizationMembers } = require('./organization-members.cjs');
+    const { createGithubAccessCheck, createGithubAccess } = require('./github-access.cjs');
     const { createOrganizationReads } = require('./organization-reads.cjs');
     const { createOrganizationConfiguration } = require('./organization-configuration.cjs');
     const { createGitHubLookup } = require('../github-lookup.cjs');
     const now = typeof options.now === 'function' ? options.now : Date.now;
-    const { requestMs, ...timings } = options.timings || {};
+    const { requestMs, checkMs, ...timings } = options.timings || {};
     const client = createSupabaseClient({
       url: config.url,
       key: config.key,
@@ -160,9 +164,17 @@ function createSharedLibrary({
       log,
     });
     const repository = createSupabaseRepository({ client, session, log });
+    const check = createGithubAccessCheck({
+      session,
+      client,
+      now,
+      log,
+      ...(Number.isFinite(checkMs) && checkMs > 0 ? { timings: { checkMs } } : {}),
+    });
     const organizations = createOrganizations({
       session,
       client,
+      access: check,
       now,
       ...(timersOf(options.timers) ? { timers: options.timers } : {}),
       log,
@@ -196,6 +208,7 @@ function createSharedLibrary({
       now,
       log,
     });
+    const githubAccess = createGithubAccess({ session, client, organizations, check, log });
     const reads = createOrganizationReads({
       client,
       session,
@@ -210,7 +223,16 @@ function createSharedLibrary({
       organizations,
       log,
     });
-    parts = { client, session, publisher, organizations, members, reads, configuration };
+    parts = {
+      client,
+      session,
+      publisher,
+      organizations,
+      members,
+      githubAccess,
+      reads,
+      configuration,
+    };
     return parts;
   }
 
@@ -225,6 +247,7 @@ function createSharedLibrary({
     organization,
     waitingFor: org => parts.publisher.waiting().find(({ id }) => id === org) ?? null,
     lostAccess: ({ context }) => parts.organizations.lostAccess(context.org, context.pin),
+    pausedRefusal: ({ org }) => parts.organizations.pausedRefusal(org),
     whileNotDelivered: (id, work) => parts.publisher.whileNotDelivered(id, work),
     user: () => parts.publisher.user(),
     viewer: () => parts.publisher.viewer(),
@@ -314,13 +337,18 @@ function createSharedLibrary({
     parts.reads.close();
     parts.organizations.close();
     parts.members.close();
+    parts.githubAccess.close();
     parts.configuration.close();
     await parts.publisher.close();
     await atMost(
       Promise.all(
-        [parts.session, parts.organizations, parts.members, parts.configuration].map(part =>
-          part.settle(),
-        ),
+        [
+          parts.session,
+          parts.organizations,
+          parts.members,
+          parts.githubAccess,
+          parts.configuration,
+        ].map(part => part.settle()),
       ),
       SESSION_WAIT_MS,
     );
@@ -395,6 +423,12 @@ function createSharedLibrary({
       revoke: async options => build().members.revoke(options),
       setRole: async options => build().members.setRole(options),
       remove: async options => build().members.remove(options),
+    },
+    githubAccess: {
+      read: async organization => build().githubAccess.read(organization),
+      connect: async options => build().githubAccess.connect(options),
+      setRole: async options => build().githubAccess.setRole(options),
+      disconnect: async organization => build().githubAccess.disconnect(organization),
     },
     configuration: {
       open: async () => build().configuration.open(),

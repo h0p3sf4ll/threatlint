@@ -3,9 +3,12 @@
 /**
  * One computer, two organizations: a whole Workbench whose people belong to Acme and Beta, over the 0004
  * project in memory (supabase-orgs-fake.cjs). computer(t, { runProvider, integrations, env,
- * sourceManagers, requireSignIn }) answers it with the steps a person takes: signIn(user), signOut(), open(org), closeOrganization() and
- * refresh(). OCTOCAT is an analyst of both and ALICE_GITHUB the administrator of both; project.member(),
- * end() and suspend() change that, and refresh() lets the computer know. No network, scanner or model.
+ * sourceManagers, requireSignIn, linked }) answers it with the steps a person takes: signIn(user),
+ * signOut(), open(org), closeOrganization() and refresh(). OCTOCAT is an analyst of both and
+ * ALICE_GITHUB the administrator of both; project.member(), end() and suspend() change that, and
+ * refresh() lets the computer know. With linked, Acme is linked to the GitHub organization corp,
+ * through which the octocat is a member there, and access is startGithubAccess's
+ * (supabase-orgs-github-fake.cjs). No network, scanner or model.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,6 +17,7 @@ const { startWorkbench } = require('./workbench.cjs');
 const { convertToPdf } = require('./pdf.cjs');
 const { OCTOCAT, ALICE_GITHUB } = require('./supabase-auth-stub.cjs');
 const { startOrganizationsLibrary } = require('./supabase-orgs-library-fake.cjs');
+const { startGithubAccess } = require('./supabase-orgs-github-fake.cjs');
 
 const REVIEW = '# Code review\n\n### [CR-001] SQL injection\n- Severity: HIGH\n';
 const MODEL = { provider: 'lmstudio', model: 'fixture' };
@@ -96,6 +100,7 @@ async function computer(
     env = {},
     sourceManagers,
     requireSignIn = false,
+    linked = false,
   } = {},
 ) {
   t.mock.method(console, 'error', () => {});
@@ -103,7 +108,9 @@ async function computer(
   const acme = project.organization({ name: 'Acme' });
   const beta = project.organization({ name: 'Beta' });
   // Alice is the administrator of both.
-  for (const org of [acme, beta]) project.member(org, OCTOCAT, 'analyst');
+  const access = linked ? await startGithubAccess(project) : null;
+  const corp = access?.link(acme, { role: 'analyst', joined: [OCTOCAT] }) ?? null;
+  for (const org of linked ? [beta] : [acme, beta]) project.member(org, OCTOCAT, 'analyst');
   const runtime = runtimeScanner();
   const harness = await startWorkbench(t, {
     env: {
@@ -122,7 +129,7 @@ async function computer(
       convertToPdf,
       threatlintCli: async () => ({ code: 1, stdout: '', stderr: 'synthetic: nothing there' }),
       securityScannerCli: async () => ({ code: 0, stdout: JSON.stringify(SCAN), stderr: '' }),
-      sharedLibrary: { fetchImpl: project.stub.fetchImpl, timings: QUIET },
+      sharedLibrary: { fetchImpl: (access ?? project.stub).fetchImpl, timings: QUIET },
       ...integrations,
     },
   });
@@ -141,6 +148,8 @@ async function computer(
     project,
     acme,
     beta,
+    access,
+    corp,
     runtime,
     signIn,
     signOut: () => step('sign-out'),

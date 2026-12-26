@@ -732,7 +732,7 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
     assert.match(error.detail, /\[REDACTED\]/);
   });
 
-  it('Scenario: Given a sign-in call with its own timeout that never answers when the timeout passes then it is unavailable (timeout) long before the default', async () => {
+  it('Scenario: Given a call with its own timeout that never answers when the timeout passes then it is unavailable (timeout) long before the default, and the message names the service', async () => {
     const { supabase } = client(
       (_url, init) =>
         new Promise((_resolve, reject) =>
@@ -741,9 +741,16 @@ describe('Feature: every failure is a SupabaseError of the kind its caller acts 
       { timeoutMs: 60_000 },
     );
     const started = Date.now();
-    const error = await failure(supabase.auth('/settings', { method: 'GET', timeout: 20 }));
-    assert.equal(error.kind, 'unavailable');
-    assert.equal(error.code, 'timeout');
+    for (const [call, named] of [
+      [supabase.auth('/settings', { method: 'GET', timeout: 20 }), 'sign-in service'],
+      [supabase.invoke('threatlint-github', {}, { timeout: 20 }), 'GitHub access service'],
+      [supabase.invoke('threatlint-credentials', {}, { timeout: 20 }), 'credential service'],
+      [supabase.invoke('another-one', {}, { timeout: 20 }), 'another-one service'],
+    ]) {
+      const error = await failure(call);
+      assert.deepEqual([error.kind, error.code], ['unavailable', 'timeout']);
+      assert.equal(error.message, `The shared library ${named} did not answer in time`);
+    }
     assert.ok(Date.now() - started < 5_000);
   });
 

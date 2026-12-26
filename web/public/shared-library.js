@@ -85,6 +85,16 @@
   const RESTRICTED =
     'Reports already on this computer were saved before you signed in here and stay on this computer.';
   const CHECKING_ACCOUNT = 'Checking your account…';
+  const GITHUB_UNASKED =
+    'GitHub could not be asked just now whether you are in an organization. To try again, choose Check for invitations in the menu at the top right.';
+  /** Why GitHub's confirmation let the person in nowhere new (the status's githubRefused). */
+  const GITHUB_REFUSED = Object.freeze({
+    invited:
+      'Someone invited your GitHub username to an organization that is also open to you through GitHub. Sign in with GitHub again to answer the invitation.',
+    full: 'An organization is open to you through GitHub, but it has no free place. Ask one of its administrators.',
+    limit:
+      'An organization is open to you through GitHub, but the team library takes in no more new people today. Try again tomorrow.',
+  });
   const WAITING = 'Finish signing in with GitHub in your browser…';
   const FINISHING = 'Finishing your sign-in…';
   const COPIED = 'Sign-in link copied.';
@@ -427,7 +437,14 @@
     if (!name) {
       if (organization?.state === 'checking') return 'Checking your organizations…';
       const list = Array.isArray(organization?.list) ? organization.list : [];
-      return organization?.state === 'ready' && !list.length && organization.canCreate !== true
+      const none = organization?.state === 'ready' && !list.length;
+      const isUnasked = none && organization.githubAccess === 'unavailable';
+      // The reasons of an earlier look stay while GitHub cannot be asked.
+      const github = [isUnasked ? GITHUB_UNASKED : '', none ? githubRefusals(organization) : '']
+        .filter(Boolean)
+        .join(' ');
+      if (github) return `${github} Your reports stay on this computer.`;
+      return none && organization.canCreate !== true && !organization.paused?.length
         ? 'You are not in an organization yet. Ask an administrator to add you. Your reports stay on this computer.'
         : 'You are not using an organization, so your reports stay on this computer.';
     }
@@ -436,6 +453,18 @@
       ? `${name} is open.`
       : resultsLine(organization);
     return organization.state === 'offline' ? `${line} ${name} cannot be reached right now.` : line;
+  }
+
+  /**
+   * Why the person got into no new organization although GitHub confirmed them, a sentence for each
+   * reason, or ''. None names the organization: they are not in it.
+   */
+  function githubRefusals(organization) {
+    const reasons = Array.isArray(organization?.githubRefused) ? organization.githubRefused : [];
+    return reasons
+      .filter(reason => Object.hasOwn(GITHUB_REFUSED, reason))
+      .map(reason => GITHUB_REFUSED[reason])
+      .join(' ');
   }
 
   /** Where the results of work started now go, or '' with no organization open: it decides that at the start. */
@@ -458,6 +487,7 @@
     (value.schema !== '0004' ||
       (Boolean(value.organization?.active) &&
         value.organization.active.role !== 'viewer' &&
+        value.organization.active.paused !== true &&
         !isSuspended(value.organization)));
 
   /** Whether a GitHub status notice only repeats what the identity line says. */
@@ -467,7 +497,8 @@
   /**
    * The seam for shared-organizations.js, only in the GitHub method: api(url, body) as here, but an
    * answer that is a status is shown first (and told to onStatus's listeners); status() is the one
-   * shown now, resultsLine() what it says about the results of work, signIn starts a GitHub
+   * shown now, resultsLine() what it says about the results of work, githubRefusals() why GitHub's
+   * confirmation let the person in nowhere new, signIn starts a GitHub
    * sign-in, and signOut signs out as the header does. A script that loads later finds the object; one
    * that is already there hears the event.
    */
@@ -483,6 +514,7 @@
       },
       status: () => status,
       resultsLine: () => resultsLine(status?.organization),
+      githubRefusals: () => githubRefusals(status?.organization),
       onStatus: listener => {
         listeners.add(listener);
         return () => listeners.delete(listener);

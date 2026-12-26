@@ -328,5 +328,8 @@
 
   const historyButton = connection => button('History', () => openHistory(connection));
 
-  return { take, readFailed, mayChange, placed, factsOf, historyButton, showReceivedBy };
+  return {
+    ...{ take, readFailed, mayChange, placed, factsOf, historyButton, showReceivedBy },
+    ...{ signed, dayOf },
+  };
 };

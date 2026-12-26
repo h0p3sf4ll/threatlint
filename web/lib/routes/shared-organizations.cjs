@@ -9,7 +9,8 @@
  *   POST /api/shared-library/organizations/refresh    {}, { now: true } or { check: true }: reads the
  *                                       organizations again when the last answer is over 5 minutes old;
  *                                       with now (the person's own click) also when it is not, at most
- *                                       every 15 seconds; with check, only confirms the open
+ *                                       every 15 seconds, and GitHub is asked for organizations they
+ *                                       may be new in; with check, only confirms the open
  *                                       organization. organization.syncedAt says when the project last
  *                                       answered. When it does not: 200, with organization.state
  *                                       'offline'
@@ -27,7 +28,8 @@
  *   POST /api/shared-library/organizations/delete     { organization, name }: deletes the open
  *                                       organization for everyone; name is its name, typed to confirm.
  *                                       400 name_differs, 409 organization_changed, 403 forbidden (not
- *                                       an administrator), 403 not_member
+ *                                       an administrator), 403 not_lasting (an administrator through
+ *                                       GitHub), 403 not_member
  *   POST /api/shared-library/organizations/not-now    {}: no organization is open on this computer
  *
  * organization is an organization's id. Every step that succeeds answers the full status, as GET
@@ -35,8 +37,9 @@
  * Refusals of every step: 409 shared_library_off (no project), 409 wrong_method (the project signs in
  * with an email code), 409 not_signed_in, 409 no_organizations (a project without migration 0004, or
  * one that has not answered yet), 400 invalid_organization, 429 rate_limited, 500 not_saved (this
- * computer could not save the change), 503 library_unavailable. After a refusal the page reads the
- * status again: the list may have changed.
+ * computer could not save the change), 409 paused (GitHub does not confirm the membership now), 503
+ * library_unavailable. accept and open also: 409 organization_changed (another one was opened here while
+ * GitHub was asked). After a refusal the page reads the status again: the list may have changed.
  */
 const { routeSteps } = require('../shared-library/route-step.cjs');
 

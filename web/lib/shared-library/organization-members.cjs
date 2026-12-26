@@ -17,20 +17,23 @@
  * All but find() answer the members answer, read again after a change:
  *
  *   { organization: { id, name }, role, members: [member], invitations?: [invitation], notice? }
- *   member      { githubId, login, name, role, via, invitation, addedBy, addedAt, accepted, you }
+ *   member      { githubId, login, name, role, via, invitation, addedBy, addedAt, accepted, paused, you }
  *   invitation  { id, login, role, invitedBy, createdAt, expiresAt }
  *
  * role is the caller's own as the project has it now, which may be newer than the status's.
  * invitations is there for an administrator only. GitHub numbers are strings; addedBy and invitedBy
  * are { githubId, login } or null. A member who has not accepted has githubId and name null: the
- * project does not tell whose account it is, and login is what the administrator chose then.
+ * project does not tell whose account it is, and login is what the administrator chose then. via is
+ * 'github_account', 'email_invitation', 'github_login', 'creator', 'github_organization' (a member of
+ * the linked GitHub organization, github-access.cjs) or null. Adding such a member makes the membership
+ * a lasting one with the chosen role, accepted already. paused is true for one whom GitHub does not
+ * confirm now, so that they have no access; null when that is not told: to anyone but an administrator.
  *
  * Every call names its organization and is refused 409 organization_changed unless that one is open
  * here. It runs in the session's queue, so nothing is switched under it. Refusals are HttpErrors by
  * organizationFailure() (organizations.cjs). This computer's record grants nothing: whether the
  * caller is an administrator is what the project says in the same call, also before a username is
- * sent to GitHub. A refusal of the role syncs, so the status read next is right; one of the
- * membership is only told as lost access once organizations.lostAccess() has confirmed it, else 503.
+ * sent to GitHub. organization-turns.cjs says what a refusal of the role or of the membership does.
  *
  * The account that is added is the one the administrator saw: find() keeps what it answered (for one
  * sign-in and one organization, at most 20, for 10 minutes), and add() takes the account from there.
@@ -84,7 +87,7 @@ const NAMED_IN_NOTICE = 3;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** How a membership came about; the first two are pins, of an account number. */
 const PINS = new Set(['github_account', 'email_invitation']);
-const VIAS = new Set([...PINS, 'github_login', 'creator']);
+const VIAS = new Set([...PINS, 'github_login', 'creator', 'github_organization']);
 // ── The project's rows ──────────────────────────────────────────────────────────────────────────
 
 const objectOf = value =>
@@ -122,6 +125,7 @@ function memberFrom(row, own) {
     addedBy: personOf(value.addedBy),
     addedAt: timeOf(value.addedAt),
     accepted: value.accepted,
+    paused: typeof value.paused === 'boolean' ? value.paused : null,
     you: githubId !== null && githubId === own,
   };
 }
@@ -274,7 +278,7 @@ function endedNotice(row, before, after) {
 
 /**
  * session is createSharedSession's, client its Supabase client, organizations createOrganizations'
- * (active() and lostAccess()), and lookup createGitHubLookup's.
+ * (active(), lostAccess() and pausedRefusal()), and lookup createGitHubLookup's.
  */
 function createOrganizationMembers({
   session,
@@ -423,11 +427,16 @@ function createOrganizationMembers({
             p_name: account.name,
             p_role: role,
           });
-          rememberAdded(turn, login, account.githubId, timeOf(row?.addedAt));
+          if (row?.accepted !== true)
+            rememberAdded(turn, login, account.githubId, timeOf(row?.addedAt));
           memoryOf(who, org).found.delete(login);
         },
         shown: list =>
-          pinsOf(list, login).some(
+          [
+            ...pinsOf(list, login),
+            // Already in through GitHub: a lasting member now, without a wait.
+            ...list.members.filter(row => row.accepted && row.githubId === account.githubId),
+          ].some(
             row =>
               row.role === role &&
               row.addedBy?.githubId === who.githubId &&
