@@ -39,8 +39,9 @@ function createOrganizationReads({ client, session, organizations, organization,
           client.rpc(`threatlint_${called}`, args, { token }),
         );
       } catch (error) {
-        if (!isAccessOver(error) || (await organizations.lostAccess(org, pin)) !== 'lost')
-          throw error;
+        if (!isAccessOver(error)) throw error;
+        if ((await organizations.lostAccess(org, pin)) !== 'lost')
+          throw organizations.pausedRefusal(org) ?? error;
         throw organizationFailure({ kind: 'forbidden', code: 'not_member' }, { name });
       }
     };

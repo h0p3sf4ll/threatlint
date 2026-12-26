@@ -123,6 +123,13 @@
  * - A failed piece of work fails its caller only. The next one runs.
  * - A new sign-in has a queue of its own, so it never waits for the last person's slow request.
  *
+ * Before a sync the person's membership of GitHub organizations may have to be looked at
+ * (github-access.cjs, set by beforeSync()). syncNow(), which every sync runs, awaits that work first, so
+ * it follows the queue's rules too: it never calls exclusive(), syncMe() or lostAccess(), bounds its own
+ * time, and a failure of it is logged and changes nothing about the sync. githubAccess says how far it
+ * looks: 'all' (a confirmed sign-in, the person's own refresh), 'mine' (every other sync), or 'none'
+ * (the syncs inside an organization step, which someone waits for).
+ *
  * GitHub sign-in in memory: at most one attempt (5 minutes: Supabase forgets the flow then), deleted
  * by takeAttempt before anything is awaited so two callbacks can never both exchange it; at most one
  * exchanged sign-in waiting for confirmation (2 minutes, then ended at the project). A new start
@@ -440,6 +447,8 @@ function createSharedSession({
   /** Told of each sync's outcome (onSynced), and of a sign-in stored or cleared (onPerson). */
   const syncListeners = new Set();
   const personListeners = new Set();
+  /** What syncNow() awaits before it asks the project (beforeSync), or null. */
+  let accessCheck = null;
   /** together(): how many calls of it run, and whether one of them had something to tell. */
   let holding = 0;
   let untold = false;
@@ -1410,14 +1419,15 @@ function createSharedSession({
   /**
    * Runs work(turn) after everything queued before it for this sign-in, and answers what it does.
    * signed_out, without running it, when the sign-in is replaced or gone before its turn.
-   * turn.sync() is a sync inside this turn; work must not await any other sync, nor exclusive().
+   * turn.sync({ githubAccess }) is a sync inside this turn; work must not await any other sync, nor
+   * exclusive().
    */
   function exclusive(who, work) {
     if (!isCurrent(who)) return Promise.reject(signedOutError());
     if (queue.epoch !== who.epoch) queue = { epoch: who.epoch, tail: Promise.resolve() };
     const running = queue.tail.then(() => {
       requireCurrent(who);
-      return work({ sync: () => syncNow(who) });
+      return work({ sync: options => syncNow(who, options) });
     });
     // The tail never rejects: a failed piece of work must not stop the ones after it.
     queue.tail = running.then(
@@ -2071,7 +2081,7 @@ function createSharedSession({
     // Signed out since it was stored (the sign-out ended it at the project): nothing to ask.
     if (active()?.userId === plain.userId)
       try {
-        await sync(pin(), { atSignIn: true });
+        await sync(pin(), { atSignIn: true, githubAccess: 'all' });
       } catch (error) {
         // The project could not be reached: signed in, its schema unknown until a later check.
         log(`Shared library: the account could not be checked after sign-in (${reasonOf(error)}).`);
@@ -2104,6 +2114,16 @@ function createSharedSession({
     endAtProject(token);
   }
 
+  /** The work of beforeSync(), as far as githubAccess says. Never fails. */
+  async function lookAtAccess(who, githubAccess) {
+    if (!accessCheck || githubAccess === 'none') return;
+    try {
+      await accessCheck(who, githubAccess);
+    } catch (error) {
+      log(`Shared library: the work before a sync failed (${reasonOf(error)}).`);
+    }
+  }
+
   /**
    * One threatlint_sync_me() for the stored GitHub sign-in of who, inside its queue (exclusive), and
    * what its answer means:
@@ -2115,9 +2135,11 @@ function createSharedSession({
    * 5xx, timeout) throws, and the schema stays as it was. On a 0004 project the outcome, { answer } or
    * { error }, goes to the onSynced listeners before the status listeners are told, once, of both.
    * Answers the sync answer, or null. signed_out when who was replaced meanwhile: nothing is kept.
+   * githubAccess ('all', 'mine' or 'none') is for the work that goes before it (see the header).
    */
-  async function syncNow(who, { atSignIn = false } = {}) {
+  async function syncNow(who, { atSignIn = false, githubAccess = 'mine' } = {}) {
     const { userId } = who;
+    await lookAtAccess(who, githubAccess);
     let value;
     try {
       value = await withTokenFor(who, token => client.rpc('threatlint_sync_me', {}, { token }));
@@ -2340,6 +2362,15 @@ function createSharedSession({
    */
   const onSynced = listener => subscribe(syncListeners, listener);
 
+  /**
+   * work(pin, githubAccess) is awaited before each sync, inside the queue (see the header). There is
+   * one such work: a later call replaces it.
+   */
+  function beforeSync(work) {
+    if (typeof work !== 'function') throw new TypeError('The work before a sync is a function');
+    accessCheck = work;
+  }
+
   /** listener() as soon as a GitHub sign-in is stored or the stored sign-in is cleared. */
   const onPerson = listener => subscribe(personListeners, listener);
 
@@ -2391,6 +2422,7 @@ function createSharedSession({
     organizationRecord,
     updateOrganizationRecord,
     onSynced,
+    beforeSync,
     onPerson,
     checkMembership,
     member,

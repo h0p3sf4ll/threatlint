@@ -2143,19 +2143,22 @@ and messages.
 
 ## The Management page and its parts
 
-index.html loads seven parts just before `/management.js`:
+index.html loads eight parts just before `/management.js`:
 `management-access.js` (the role and the page gating),
 `management-members.js` (the members and invitations of both apps, with one
 small adapter each for the web app and the open organization of a team library),
 `management-organization.js` (what the Integrations page adds while an
 organization is open: who changed what, its settings, a connection's history),
+`management-github-access.js` (the GitHub organization that the open
+organization is connected to, on Roles & access),
 `management-connections.js` (the saved connections and the connection
 dialog), `management-integrations.js` (the grouped Integrations rows, the
 connect sub-card and the Secret source controls), `management-tickets.js`
 (the ticket and import dialogs) and `management-pull-requests.js` (Open pull
 request on Issue inbox AVITs and its selection bar). Each assigns one factory
 on `window.ThreatlintManagement` (`createAccessPanel`,
-`createMembersPanel`, `createOrganizationPanel`, `createConnections`,
+`createMembersPanel`, `createOrganizationPanel`,
+`createGithubAccessPanel`, `createConnections`,
 `createIntegrations`, `createTicketDialogs`, `createPullRequests`) and names
 no browser global but
 `window` (the ESLint override for `web/public/management-*.js`):

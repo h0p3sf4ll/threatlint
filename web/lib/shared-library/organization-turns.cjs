@@ -12,7 +12,7 @@
  *   run()             runs work(turn) while org is the open organization, else 409
  *                     organization_changed; so nothing is switched under it. turn is
  *     { who, org, open, call(function, args), sync(), change({ send, read, shown, own }) }
- *     sync()    never fails
+ *     sync()    never fails. It does not look at GitHub first (session.cjs githubAccess 'none')
  *     change()  sends a change and answers read() after it. When the project's answer was lost, that
  *               is the answer only if shown(read()) finds that the change was made all the same; when
  *               the change was made and cannot be read again, 503 list_not_read, so nobody takes it for
@@ -20,7 +20,8 @@
  *               status along
  *   Refusals are HttpErrors by organizationFailure() (organizations.cjs), whose step and login they
  *   are given. A refusal of the role syncs, so the status read next is right; one of the membership is
- *   only told as lost access once organizations.lostAccess() has confirmed it, else 503.
+ *   only told as lost access once organizations.lostAccess() has confirmed it. When the membership is
+ *   paused it is 409 paused (organizations.cjs), else 503.
  *   settle()          resolves once the calls that run now have ended; never rejects
  *   close()           no further call. One already running goes on: settle() waits for it
  *
@@ -133,7 +134,8 @@ function createOrganizationTurns({
           session.withTokenFor(who, token =>
             client.rpc(method, { p_org: org, ...args }, { token }),
           ),
-        sync: () => sync().catch(error => sayFailed(`the sync after ${step}`, error)),
+        sync: () =>
+          sync({ githubAccess: 'none' }).catch(error => sayFailed(`the sync after ${step}`, error)),
         change: options => change(turn, options),
       };
       try {
@@ -167,9 +169,11 @@ function createOrganizationTurns({
     if (!ACCESS_OVER.has(raisedCode(error))) return error;
     // Outside the queue: it waits for its own turn there.
     if ((await organizations.lostAccess(org, who)) === 'lost') return error;
-    return session.isCurrent(who)
-      ? new SupabaseError('unavailable', 'not_confirmed', 'The project could not confirm it')
-      : signedOut();
+    if (!session.isCurrent(who)) return signedOut();
+    return (
+      organizations.pausedRefusal(org) ??
+      new SupabaseError('unavailable', 'not_confirmed', 'The project could not confirm it')
+    );
   }
 
   return {

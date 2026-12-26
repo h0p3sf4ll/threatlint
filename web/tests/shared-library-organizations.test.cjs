@@ -266,6 +266,8 @@ describe('Feature: what the Workbench says about the person’s organizations', 
       canCreate: true,
       notNow: false,
       lost: null,
+      githubAccess: null,
+      paused: [],
       syncedAt: context.clock(),
     });
   });
@@ -304,6 +306,8 @@ describe('Feature: what the Workbench says about the person’s organizations', 
       slug: 'acme',
       name: 'Acme',
       role: 'analyst',
+      lasting: true,
+      paused: false,
     });
     assert.deepEqual(context.organizations.workContext(), {
       project: context.organizations.project,
@@ -350,6 +354,8 @@ describe('Feature: each step the person takes', () => {
       slug: 'acme',
       name: 'Acme',
       role: 'viewer',
+      lasting: true,
+      paused: false,
     });
     assert.equal(kinds(context).includes('organization_opened'), true);
   });

@@ -66,16 +66,18 @@
  *   (report-library.cjs markDelivered()), so what waits here is known without asking the project.
  *   waiting() answers it for the page: [{ id, name|null, count, reason }], one for each organization
  *   the signed-in person has undelivered reports for. reason: 'not_member' (removed, left, or invited
- *   again), 'viewer', 'suspended', 'full' (a quota refused one), 'refused' (its library takes none of
- *   them), 'offline', or 'sending': they go with one of the next passes.
+ *   again), 'paused' (GitHub does not confirm the membership now), 'viewer', 'suspended', 'full' (a
+ *   quota refused one), 'refused' (its library takes none of them), 'offline', or 'sending': they go
+ *   with one of the next passes.
  * - Passes start whenever anything about the organizations changes (organizations.onChange), beside
  *   changed(), syncNow() and the interval.
  * - A publish refused as suspended or forbidden makes organizations.deliveryRefused read what is true
  *   now. not_member goes to organizations.lostAccess through the repository's onNotMember.
- * - The sweep does not need publishing, nor an organization that is open: files left behind count
- *   toward the person's limit for good. Each run cleans the open organization and one more, the one
- *   that waited longest, of those they are in and those they left (PersonRecord.left), each at most
- *   every sweepMs. One they left goes from that list once it has no stale file LEFT_MS later.
+ * - The sweep does not need publishing, nor an organization that is open, only one that is not paused:
+ *   files left behind count toward the person's limit for good. Each run cleans the open organization
+ *   and one more, the one that waited longest, of those they are in and those they left
+ *   (PersonRecord.left), each at most every sweepMs. One they left goes from that list once it has
+ *   no stale file LEFT_MS later.
  * Nothing runs before start(); close() stops the timers and waits (each bounded by closeWaitMs) for
  * start()'s work, a membership check, a catch-up with its sweep, and the passes in flight.
  */
@@ -501,6 +503,7 @@ function createSharedPublisher({
     const entry = organizations.memberships().find(({ id }) => id === org);
     // Before the project has ever answered, one that is not listed is not a lost one.
     if (!entry) return organizations.record()?.syncedAt ? 'not_member' : 'offline';
+    if (entry.paused) return 'paused';
     if (entry.role === 'viewer') return 'viewer';
     if (entry.suspended) return 'suspended';
     if (ids.some(id => refusals.get(id) === 'full')) return 'full';
@@ -572,12 +575,14 @@ function createSharedPublisher({
       const pin = session.pin();
       const kept = pin && organizations.record();
       if (!kept) return;
-      const open = organizations.active()?.id ?? null;
+      const isMember = entry => entry.accepted && !entry.paused;
+      const joined = kept.entries.filter(isMember).map(entry => entry.id);
+      const opened = organizations.active()?.id;
+      const open = joined.includes(opened) ? opened : null;
       const placeOf = org => `${pin.epoch}|${org}`;
       const next = org => swept.get(placeOf(org)) ?? -Infinity;
       const isDue = org => now() >= next(org);
       const left = new Map(kept.left.map(item => [item.id, item.at]));
-      const joined = kept.entries.filter(entry => entry.accepted).map(entry => entry.id);
       const others = [...new Set([...joined, ...left.keys()])]
         .filter(org => org !== open && isDue(org))
         .sort((a, b) => (next(a) < next(b) ? -1 : next(a) > next(b) ? 1 : 0));

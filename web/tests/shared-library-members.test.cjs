@@ -295,6 +295,7 @@ describe('Feature: who is in the organization', () => {
           invitation: null,
           addedBy: null,
           accepted: true,
+          paused: false,
           you: false,
         },
         {
@@ -306,6 +307,7 @@ describe('Feature: who is in the organization', () => {
           invitation: null,
           addedBy: alice,
           accepted: true,
+          paused: false,
           you: true,
         },
         {
@@ -317,6 +319,7 @@ describe('Feature: who is in the organization', () => {
           invitation: null,
           addedBy: alice,
           accepted: false,
+          paused: false,
           you: false,
         },
       ],
@@ -353,6 +356,7 @@ describe('Feature: who is in the organization', () => {
       addedBy: { githubId: 'x', login: 'y' },
       addedAt: 'yesterday',
       accepted: true,
+      paused: 'yes',
     };
     const open = { id: INVITATION, login: 'hubot', role: 'viewer' };
     failNext(context, MEMBERS, {
@@ -389,6 +393,7 @@ describe('Feature: who is in the organization', () => {
       addedBy: null,
       addedAt: null,
       accepted: true,
+      paused: null,
       you: true,
     });
     assert.deepEqual([members[1].githubId, members[1].login, members[1].via], [null, null, null]);

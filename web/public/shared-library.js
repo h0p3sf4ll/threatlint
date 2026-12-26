@@ -427,7 +427,10 @@
     if (!name) {
       if (organization?.state === 'checking') return 'Checking your organizations…';
       const list = Array.isArray(organization?.list) ? organization.list : [];
-      return organization?.state === 'ready' && !list.length && organization.canCreate !== true
+      const none = organization?.state === 'ready' && !list.length;
+      if (none && organization.githubAccess === 'unavailable')
+        return 'GitHub could not be asked just now whether you are in an organization. To try again, choose Check for invitations in the menu at the top right. Your reports stay on this computer.';
+      return none && organization.canCreate !== true && !organization.paused?.length
         ? 'You are not in an organization yet. Ask an administrator to add you. Your reports stay on this computer.'
         : 'You are not using an organization, so your reports stay on this computer.';
     }
@@ -458,6 +461,7 @@
     (value.schema !== '0004' ||
       (Boolean(value.organization?.active) &&
         value.organization.active.role !== 'viewer' &&
+        value.organization.active.paused !== true &&
         !isSuspended(value.organization)));
 
   /** Whether a GitHub status notice only repeats what the identity line says. */

@@ -98,6 +98,7 @@ const ACCESS_OVER = new Set([...NOT_A_MEMBER, 'not_signed_in']);
 const REASONS = Object.freeze({
   viewer: () => 'you are a viewer there now',
   suspended: name => `${name} is suspended`,
+  paused: name => `GitHub could not confirm that you are still a member of ${name}`,
   full: name => `the library of ${name} is full, or your own limit is reached`,
 });
 /** SupabaseError kinds that are answers about the request, not about reaching the project. */
@@ -348,7 +349,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       if (said !== 'lost') {
         if (!open.isOpen()) return closedMeanwhile();
         // The project could not say, or still lists the person: neither "removed" nor "offline".
-        throw failure(error);
+        throw shared.pausedRefusal?.(open) ?? failure(error);
       }
       // Something else may have been opened since.
       if (organization()) return closedMeanwhile();
@@ -519,7 +520,7 @@ function createLibrarySwitch({ local, shared, log = message => console.error(mes
       // Not confirmed. A sign-in that ended with it is said as one.
       throw organization() === undefined
         ? refusalOf(new SupabaseError('unavailable', 'signed_out', 'Not signed in'), open)
-        : unavailable();
+        : (shared.pausedRefusal?.(open) ?? unavailable());
     }
     // Not in the library (any more): the person's own copy for it is all there is, else 404.
     if (!removed) local.remove(id, { stamp: open.stamp });

@@ -162,7 +162,7 @@ A report belongs to the organization that was open when its work **started** (a 
 
 ### What each role can do
 
-- **Administrators** do everything.
+- **Administrators** do everything. Those who joined [through a GitHub organization](#members-of-a-github-organization) have three limits.
 - **Analysts** start work, decide findings, and see and delete every report. They can read the configuration, but not change it.
 - **Viewers** see and download everything, and start, change and delete nothing. They can still switch organizations, leave, sign out and change their own preferences. Cards and forms for starting work are not shown to them, and one line at the top of the page says why.
 
@@ -179,7 +179,39 @@ The role applies in Threatlint Desktop as in the browser, while the organization
 
 **Save role** changes a role, **Remove access** removes someone, and **Revoke** takes an invitation back. What a removed person made for the organization stays there. What an administrator had added or invited, and nobody has accepted, ends when they are removed or get another role; the page then says who that was. An organization keeps at least one administrator. To leave yourself, use **Leave** in the organization's menu.
 
-The web app has the same screen for its own organizations, with email invitations: see [Organization access controls](web-app.md#organization-access-controls).
+### Members of a GitHub organization
+
+An organization can be connected to one GitHub organization. Its members then get in without an invitation. This works in the desktop app and with `npm start`, once the library owner has set it up ([Members of a GitHub organization](../deploy/supabase/README.md#members-of-a-github-organization-migration-0007)). Until then nothing of it shows.
+
+**If you are a member of the GitHub organization**, sign in to Threatlint with GitHub. The organization is in your list, and there is nothing to accept. If someone has already invited you, you answer that invitation instead.
+
+- Threatlint knows you by the number of your GitHub account. Outside collaborators, billing managers and people whose GitHub invitation is still open do not get in this way.
+- If you leave the GitHub organization, you lose the access again. That usually takes minutes, and at most about an hour.
+- If you leave the organization in Threatlint, or an administrator removes you, you stay out, also as a member of the GitHub organization, until someone there adds or invites you.
+- An organization may be missing from your list because GitHub could not be asked. Threatlint then says so and offers **Try again**.
+
+**To connect one**, you have to be an administrator who was added or invited, or who created the organization, and an owner of the GitHub organization. Under **Settings → Roles & access → GitHub organization**:
+
+1. Choose **Install … on GitHub** and install the Threatlint app in the GitHub organization. The app can read who its members are, and nothing else.
+2. Enter the name of the GitHub organization as it is in its address, such as `acme-corp`.
+3. Choose the role its members get. **Administrator** is chosen at first: every member of the GitHub organization then becomes an administrator, who can change members, connections and settings and delete reports. Choose analyst or viewer if that is too much.
+4. Choose **Connect**. The members get in when they use Threatlint next.
+
+The block then says which GitHub organization it is, who connected it and when. A new role there counts for those who join from then on; to change someone's role, use the list of members. A role you set there stays, also if the person leaves the GitHub organization and comes back.
+
+**Administrators who joined through GitHub** can do everything but three things: delete the organization, change the connection to GitHub, and make someone a permanent administrator. For the last one, the choice is off when they add someone or change the role of a member who did not join through GitHub. So an organization always keeps an administrator who does not depend on GitHub.
+
+**The list of members** says **Joined through GitHub** for these people. To keep someone also without GitHub, add their username under **Add a member**: they are a permanent member at once, with the role you choose.
+
+**Access ends** for everyone who is in only through GitHub when you choose **Disconnect**, or when an owner of the GitHub organization uninstalls or suspends the app there. Members who were added or invited stay. **Settings → Integrations** then lists under **Tokens to replace** what the computers of those people received.
+
+**Paused** means that GitHub has not confirmed a membership for an hour, or for 24 hours while GitHub was asked and did not answer. Nobody is removed. The person has no access until GitHub confirms it, and administrators see it in the list. For the person, the organization stays open: Threatlint says that GitHub could not confirm the membership and offers **Try again**, nothing new can be started there, work that runs goes on, and reports wait on this computer.
+
+If the block says that GitHub does not let Threatlint read the members, the GitHub organization may have an IP allow list. Its members cannot get in this way then: invite them instead.
+
+A GitHub organization can be connected to one organization at a time. If yours is connected to another one, an owner can end that by uninstalling the app on GitHub and installing it again.
+
+The web app has the list of members for its own organizations, with email invitations and without a connection to GitHub: see [Organization access controls](web-app.md#organization-access-controls).
 
 ### Shared triage decisions
 
@@ -234,6 +266,7 @@ Choose another organization in the menu at the top right. The page loads again w
 Threatlint delivers each report in the background, also to an organization that is not open. A report that cannot be delivered yet waits on this computer. The menu then says, for example, **2 reports are waiting to be delivered…**; choose it to see for which organization and why, or look in **Settings → General → Team library**:
 
 - the organization cannot be reached: they go out once it can be;
+- GitHub could not confirm that you are still a member: they go out once it does;
 - the organization is suspended, or its library or your own limit is full: they go out when that ends;
 - you are a viewer now, or no longer in the organization: they go out only if you may write there again.
 
@@ -263,6 +296,7 @@ The numbers are kept in memory only. Threatlint drops them when you open another
 
 - **Offline:** Threatlint says that the organization cannot be reached, and shows only your reports that wait on this computer to be delivered to it. Other people's reports are not kept on your computer, so an empty list does not mean that the organization has none.
 - **Suspended:** the library owner can suspend an organization. Its reports can still be read. Work that runs for it stops, nothing new can be started there, and finished reports wait on this computer until that ends.
+- **Paused:** GitHub could not confirm that you are still a member: see [Members of a GitHub organization](#members-of-a-github-organization).
 - **No longer a member:** Threatlint says **You no longer have access to Acme. What you made for it stays there.** If you leave or are removed, you can no longer see or delete its reports.
 
 ### Limits of organizations
