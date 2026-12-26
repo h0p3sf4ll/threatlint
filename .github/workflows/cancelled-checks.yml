@@ -1,0 +1,83 @@
+name: Cancelled checks
+# A cancelled job does not fail a pull request. GitHub counts one as failed, also when it cancelled the
+# job itself because no machine was free, and a finished check cannot be changed. So a run in which jobs
+# were cancelled and none failed is removed, and a neutral check on the commit says so.
+# A job that ran out of time stays: it may hang because of the change.
+# Security gate, Semgrep security scan and Dev to main are not in the list: main requires their checks,
+# and one that did not finish has found nothing out. Removing a run never makes a required check pass.
+# This runs from the default branch, with a token that can write, and runs no code of the repository.
+on:
+  workflow_run:
+    types: [completed]
+    # Every other workflow that runs for pull requests, by its name: line.
+    workflows:
+      - AppSec API Security Review
+      - AppSec Auth Review
+      - AppSec Dependency Audit
+      - AppSec IaC Review
+      - AppSec PR Review
+      - Deploy marketing site to Spaceship
+      - Desktop app build
+      - Desktop app build on macOS
+      - Organization reference check
+      - Security scanner
+      - Tests
+      - Web profile image
+      - macOS tests
+      - macOS tests, if a Mac is free
+permissions: {}
+jobs:
+  remove:
+    name: Remove a run that was only cancelled
+    # GitHub calls a run failed when it found no machine for a job. Runs of main keep their result; those
+    # of dev do not, because the pull request from dev into main shows them.
+    if: >-
+      contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion) &&
+      (github.event.workflow_run.event == 'pull_request' ||
+      github.event.workflow_run.head_branch != 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: write
+    steps:
+      - name: Remove the run and leave a neutral check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: repos/${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          # The ids of the cancelled jobs, or "keep". A repeated job counts with its last real result, so
+          # cancelling or skipping the repeat of a failed job does not hide the failure.
+          CANCELLED: >-
+            [.jobs | group_by(.name)[] | sort_by(.run_attempt)] as $jobs
+            | if .total_count > 100 or any($jobs[];
+            [.[].conclusion // "unfinished" | select(IN("cancelled", "skipped") | not)]
+            | last // "success" | IN("success", "neutral") | not)
+            then "keep" else $jobs[] | select(last.conclusion | IN("cancelled", "skipped"))
+            | .[] | select(.conclusion == "cancelled") | .id end
+        run: |
+          keep() {
+            echo "The run stays: $1"
+            exit 0
+          }
+          cancelled="$(gh api "$REPO/actions/runs/$RUN/jobs?filter=all&per_page=100" --jq "$CANCELLED")" ||
+            keep "GitHub did not list its jobs."
+          case "$cancelled" in
+            '') keep "no job was cancelled." ;;
+            keep) keep "a job failed." ;;
+          esac
+          for job in $cancelled; do
+            messages="$(gh api --paginate "$REPO/check-runs/$job/annotations?per_page=100" --jq '.[].message')" ||
+              keep "GitHub did not say why a job was cancelled."
+            case "$messages" in
+              *"exceeded the maximum execution time"*) keep "a job ran out of time." ;;
+            esac
+          done
+          gh api --method DELETE "$REPO/actions/runs/$RUN" || keep "GitHub refused to remove it."
+          gh api --method POST "$REPO/check-runs" --silent \
+            -f name="$WORKFLOW (cancelled)" -f head_sha="$SHA" -f status=completed -f conclusion=neutral \
+            -f 'output[title]=Cancelled, so not counted' \
+            -f 'output[summary]=GitHub, a person or a newer push cancelled jobs of this workflow, and no job had failed. Its run was removed, with the results of the jobs that had passed. To run it again, push, or close and reopen the pull request.' ||
+            echo "::warning::The run was removed, but GitHub refused the neutral check."

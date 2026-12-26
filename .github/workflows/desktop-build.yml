@@ -2,6 +2,7 @@ name: Desktop app build
 
 # Every change to the shared workbench code rebuilds the Electron app from the same sources
 # the browser runner uses, so the desktop download never lags the web version.
+# For a pull request desktop-build-macos.yml calls this file for the Mac, in a run of its own.
 on:
   push:
     branches: [main, dev, 'codex/security-platform-foundation']
@@ -17,12 +18,19 @@ on:
       - 'pyproject.toml'
       - '.github/workflows/desktop-build.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      systems:
+        description: The runners to build on, as a JSON list
+        type: string
+        required: true
 
 permissions:
   contents: read
 
+# A called build has its caller's workflow name, so it never cancels the build of the same commit.
 concurrency:
-  group: desktop-build-${{ github.ref }}
+  group: desktop-build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,7 +38,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: >-
+          ${{ fromJSON(inputs.systems || github.event_name == 'pull_request'
+          && '["windows-latest", "ubuntu-latest"]'
+          || '["macos-latest", "windows-latest", "ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

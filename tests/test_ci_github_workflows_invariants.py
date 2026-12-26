@@ -1325,8 +1325,16 @@ def test_given_a_cross_platform_job_when_read_then_its_systems_run_without_fail_
     assert mapping(strategy)["fail-fast"] == "false"
     systems = re.findall(r"(ubuntu|macos|windows)-latest", strategy)
     # Only a Mac builds the Mac app. The suites on macOS are optional: see tests-macos.yml.
-    builds_the_app = [] if name == "tests.yml" else ["macos"]
-    assert sorted(systems) == [*builds_the_app, "ubuntu", "windows"]
+    if name == "desktop-build.yml":
+        # A pull request builds the Mac app in a run of its own: see desktop-build-macos.yml.
+        assert flat(value(value(strategy, "matrix", 0), "os", 0)) == (
+            "${{ fromJSON(inputs.systems || github.event_name == 'pull_request' "
+            '&& \'["windows-latest", "ubuntu-latest"]\' '
+            '|| \'["macos-latest", "windows-latest", "ubuntu-latest"]\') }}'
+        )
+    else:
+        builds_the_app = [] if name == "tests.yml" else ["macos"]
+        assert sorted(systems) == [*builds_the_app, "ubuntu", "windows"]
     if name == "tests.yml":
         assert value(job, "uses", 4) == SUITE
         assert value(jobs(read("test-suite.yml"))["suite"], "runs-on", 4) == "${{ inputs.os }}"
@@ -1473,6 +1481,144 @@ printf '%s' "$json" | jq -r "$4"
     assert ("macOS tests skipped" in result.stdout) == bool(changes)
 
 
+def test_given_a_pull_request_when_the_mac_app_is_built_then_it_is_the_same_build_in_its_own_run():
+    desktop, mac = read("desktop-build.yml"), read("desktop-build-macos.yml")
+    (build,) = jobs(mac).values()
+    ours = "  - '.github/workflows/desktop-build-macos.yml'\n"
+
+    assert value(build, "uses", 4) == "./.github/workflows/desktop-build.yml"
+    assert mapping(value(build, "with", 4)) == {"systems": "'[\"macos-latest\"]'"}
+    # A pull request build needs no secret, and gets none.
+    assert triggers(mac) == {"pull_request"}
+    assert "secrets" not in _code(mac)
+    paths = value(value(desktop, "on", 0), "pull_request", 0)
+    assert value(value(mac, "on", 0), "pull_request", 0) == paths + ours
+    # The called build is in a group of its own, and a group in the caller too would block it.
+    group = mapping(value(desktop, "concurrency", 0))["group"]
+    assert group == "desktop-build-${{ github.workflow }}-${{ github.ref }}"
+    assert value(mac, "concurrency", 0) is None
+
+
+CANCELLED = "cancelled-checks.yml"
+
+
+def test_given_the_cancelled_checks_when_read_then_they_cover_every_check_that_main_does_not_require():
+    text = read(CANCELLED)
+    (job,) = jobs(text).values()
+    listed = re.findall(r"(?m)^  - (.+)$", value(value(text, "on", 0), "workflow_run", 0))
+    names = {
+        value(read(name), "name", 0)
+        for name in ALL_WORKFLOWS
+        if "pull_request" in triggers(read(name))
+    }
+
+    # GitHub matches the name: line, so a new or renamed workflow has to be listed here. A cancelled
+    # check that main requires stays visible.
+    required = {"Dev to main", "Security gate", "Semgrep security scan"}
+    assert sorted(listed) == sorted(names - required)
+    assert triggers(text) == {"workflow_run"}
+    assert flat(value(job, "if", 4)) == (
+        """contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion) && """
+        "(github.event.workflow_run.event == 'pull_request' || "
+        "github.event.workflow_run.head_branch != 'main')"
+    )
+    # Its token can write, so it runs no code of the repository and pastes no value into the shell.
+    assert value(text, "permissions", 0) == "{}"
+    assert _permissions(job) == {"actions": "write", "checks": "write"}
+    assert "uses:" not in job
+    assert "${{" not in value(steps(job)[0], "run", 8)
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or not BASH or not shutil.which("jq"),
+    reason="Runs real workflow shell with jq, as the Linux runners have them",
+)
+@pytest.mark.parametrize(
+    "results,refused,changes",
+    [
+        (["mac cancelled"], "", ["DELETE", "POST"]),
+        (["linux success", "mac cancelled", "fork skipped"], "", ["DELETE", "POST"]),
+        (["linux failure", "mac cancelled"], "", []),
+        (["linux timed_out", "mac cancelled"], "", []),
+        (["linux success"], "", []),
+        # Attempts of one job: the last result that is not a cancellation counts.
+        (["linux failure", "mac cancelled", "linux success"], "", ["DELETE", "POST"]),
+        (["linux success", "linux failure", "linux cancelled"], "", []),
+        (["linux failure", "linux skipped", "mac cancelled"], "", []),
+        (["mac cancelled", "mac success"], "", []),
+        # A job that still runs, and a list that is not complete.
+        (["linux null", "mac cancelled"], "", []),
+        (["linux success"] * 100 + ["mac cancelled"], "", []),
+        # A job that ran out of time may hang because of the change.
+        (["linux cancelled late", "mac cancelled"], "", []),
+        (["mac cancelled late", "mac cancelled"], "", []),
+        (["mac cancelled late", "mac success", "linux cancelled"], "", ["DELETE", "POST"]),
+        # Without an answer the run stays, and a refusal is no failure.
+        (["mac cancelled"], "/jobs", []),
+        (["mac cancelled"], "/annotations", []),
+        (["mac cancelled"], "DELETE", ["DELETE"]),
+        (["mac cancelled"], "POST", ["DELETE", "POST"]),
+    ],
+)
+def test_given_a_run_with_cancelled_jobs_when_it_ends_then_it_goes_only_if_no_job_failed(
+    tmp_path, results, refused, changes
+):
+    (step,) = steps(jobs(read(CANCELLED))["remove"])
+    listed, late = [], []
+    for number, (name, conclusion, *timeout) in enumerate(map(str.split, results), 1):
+        listed.append(
+            {
+                "id": number,
+                "run_attempt": number,
+                "name": name,
+                "conclusion": None if conclusion == "null" else conclusion,
+            }
+        )
+        late += [f"/{number}/"] if timeout else []
+    (tmp_path / "jobs").write_text(
+        json.dumps({"total_count": len(listed), "jobs": listed}), encoding="utf-8"
+    )
+    fakes = fake_bin(
+        tmp_path,
+        "gh",
+        """echo "$*" >> "$CALLS"
+[ -z "$REFUSED" ] || case "$*" in *"$REFUSED"*) exit 1 ;; esac
+case "$2 $3" in
+  */runs/7/jobs*) jq -r "$4" < "$DATA/jobs" ;;
+  --paginate*/check-runs"$LATE"annotations*)
+    echo "The job has exceeded the maximum execution time of 6h0m0s" ;;
+esac
+""",
+    )
+    calls = tmp_path / "calls"
+    env = shell_env(
+        tmp_path,
+        fakes,
+        REPO="repos/o/r",
+        RUN="7",
+        SHA="abc",
+        WORKFLOW="Tests",
+        CANCELLED=flat(value(value(step, "env", 8), "CANCELLED", 0)),
+        CALLS=calls.as_posix(),
+        DATA=tmp_path.as_posix(),
+        LATE=late[0] if late else "/none/",
+        REFUSED=refused,
+    )
+
+    result = run_shell(value(step, "run", 8), tmp_path, env)
+
+    made = re.findall(r"(?m)^api --method (\w+) (\S+)(.*)$", calls.read_text(encoding="utf-8"))
+    assert result.returncode == 0, result.stderr
+    assert [method for method, _, _ in made] == changes
+    for method, path, options in made:
+        if method == "DELETE":
+            assert path == "repos/o/r/actions/runs/7"
+        else:
+            assert path == "repos/o/r/check-runs"
+            assert "name=Tests (cancelled) -f head_sha=abc" in options
+            assert "-f conclusion=neutral" in options
+
+
 def test_given_the_test_suite_when_its_steps_run_then_each_reports_even_after_an_earlier_failure():
     job = jobs(read("test-suite.yml"))["suite"]
     later = [step for step in steps(job) if value(step, "name", 8) != "Python tests"]
@@ -1552,11 +1698,11 @@ def test_given_the_postgres_job_when_it_runs_then_every_postgres_test_file_runs_
 
 
 @POSIX_SHELL
-def test_given_the_postgres_parts_when_they_end_then_one_check_passes_only_if_every_part_did():
+def test_given_the_postgres_parts_when_they_end_then_one_check_passes_only_if_no_part_failed():
     text = read("tests.yml")
     names = {name: value(job, "name", 4) for name, job in jobs(text).items()}
     job = jobs(text)["postgres-result"]
-    step = step_named(text, "postgres-result", "Every part passed")
+    step = step_named(text, "postgres-result", "No part failed")
 
     # The name the single job had, on one job only: no part may answer for the others.
     assert [name for name, title in names.items() if title == "PostgreSQL tests"] == [
@@ -1567,9 +1713,13 @@ def test_given_the_postgres_parts_when_they_end_then_one_check_passes_only_if_ev
     # Without it a failed part would skip this job, and a skipped check counts as passed.
     assert value(job, "if", 4) == "${{ always() }}"
     assert mapping(value(step, "env", 8)) == {"RESULT": "${{ needs.postgres.result }}"}
+    # A part that hangs has to fail in a step: GitHub cancels a job that ran out of time.
+    parts = jobs(text)["postgres"]
+    limits = [int(value(part, "timeout-minutes", 8)) for part in steps(parts)]
+    assert sum(limits) < int(value(parts, "timeout-minutes", 4))
     for result in ("success", "failure", "cancelled", "skipped", ""):
         done = subprocess.run(
             [BASH, "-c", value(step, "run", 8)],
             env={"PATH": os.environ["PATH"], "RESULT": result},
         )
-        assert (done.returncode == 0) is (result == "success"), result
+        assert (done.returncode == 0) is (result in ("success", "cancelled")), result
