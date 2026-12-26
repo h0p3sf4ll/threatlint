@@ -147,7 +147,6 @@ const EXPORTS = {
     ['METRICS_CREATION_LAG_MS', 'number'],
     ['CLOSING_COMMENT', 'string'],
     ['TRUE_POSITIVE_COMMENT', 'string'],
-    ['AMBIGUOUS_COMMENT', 'string'],
     ['UNREADABLE', 'string'],
   ],
   './lib/scan-import.cjs': [

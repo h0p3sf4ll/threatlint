@@ -5,9 +5,6 @@
 body[data-experience="guided"] .advanced-only {
   display: none;
 }
-body[data-experience="advanced"] .guided-only {
-  display: none;
-}
 .platform-advanced [hidden] {
   display: none;
 }

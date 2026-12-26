@@ -180,8 +180,6 @@ own base class and never imports another type. Shared plumbing lives in
 verdict syntax in `integrations/verdicts.py`. Community integrations register
 through the `threatlint.integrations` entry point; see
 [Writing an integration](integrations/authoring.md).
-`threatlint.scanners` is a deprecated alias kept for old imports; new code
-imports from `threatlint.integrations`.
 
 The bundled Python scripts have sibling helpers. Keep matching files in
 `src/threatlint/data/scripts/` and `.github/scripts/` synchronized.

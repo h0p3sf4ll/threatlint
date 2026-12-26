@@ -933,11 +933,12 @@ def test_given_an_empty_installer_when_the_release_is_checked_then_it_counts_as_
 
 
 # Every call is logged, and the names on the release are noted after each change. As the real gh does,
-# upload --clobber deletes a file before it sends the new one.
+# upload --clobber deletes a file before it sends the new one. A snapshot is a single write, because the
+# last step pipes one gh into another and the two note theirs at the same time.
 FAKE_RELEASE_GH = r"""
 printf '%s\n' "$*" >> "$FAKE_GH_LOG"
 cd_release() { cd "$FAKE_RELEASE" || exit 1; }
-snapshot() { ls "$FAKE_RELEASE" | tr '\n' ' ' >> "$FAKE_SNAPSHOTS"; echo >> "$FAKE_SNAPSHOTS"; }
+snapshot() { printf '%s\n' "$(ls "$FAKE_RELEASE" | tr '\n' ' ')" >> "$FAKE_SNAPSHOTS"; }
 case "$*" in
   "release view desktop-latest --repo fixture/repo") exit "$FAKE_VIEW_STATUS" ;;
   *"--json assets"*apiUrl*) cd_release; for name in *; do echo "$name $(cat "$name")"; done ;;

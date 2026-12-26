@@ -279,8 +279,6 @@ describe('Feature: hidden elements stay hidden whatever their component display 
     assert.equal(layered(guided), false);
     const none = [{ property: 'display', value: 'none', important: false }];
     assert.deepEqual(guided.declarations, none);
-    const advanced = ruleWith('platform.css', 'body[data-experience="advanced"] .guided-only');
-    assert.equal(value(advanced, 'display'), 'none');
     // Any forced display on these classes would reveal auto-fix in guided mode.
     const forced = allRules().filter(
       rule =>

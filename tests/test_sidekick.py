@@ -230,14 +230,6 @@ def test_purge_keeps_unreversed_closures(monkeypatch):
     assert store.purge_actions(30, keep_reversible=False) == 1
 
 
-def test_csv_field_defuses_formulas():
-    assert (
-        ops.csv_field("=cmd") == "'=cmd"
-        and ops.csv_field('a,"b"') == '"a,""b"""'
-        and ops.csv_field("plain") == "plain"
-    )
-
-
 def test_organizations_include_those_with_a_saved_pat(monkeypatch):
     from threatlint import ado_login
 

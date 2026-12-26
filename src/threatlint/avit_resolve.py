@@ -43,7 +43,7 @@ from threatlint.avit_report import (
     verdict_for,
 )
 from threatlint.finding_review import CONSERVATIVE_REASON, is_conservative
-from threatlint.avit_semgrep import same_path as _same_path, tail as _tail
+from threatlint.avit_semgrep import same_path as _same_path
 from threatlint.kernel import record_lock
 from threatlint.servicenow_records import is_closed_state, record_changes
 
@@ -63,7 +63,6 @@ CLOSED_STATE, CLOSED_SUBSTATE = "3", "3"
 SEMGREP_API = (
     os.environ.get("THREATLINT_SEMGREP_API", "https://semgrep.dev").rstrip("/") + "/api/v1"
 )
-_DOCX = report_document.DOCX_TYPE  # Reports attached before PDF export.
 
 
 # ── ServiceNow writes ────────────────────────────────────────────────────────

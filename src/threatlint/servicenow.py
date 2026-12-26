@@ -36,7 +36,6 @@ from threatlint.servicenow_records import (
     normalized as _normalized,
 )
 
-PARAMETER_STORE_URL = "https://us-west-2.console.aws.amazon.com/systems-manager/parameters/?region=us-west-2&tab=Table"
 AWS_REGION = "us-west-2"
 INSTANCE_ENV = "THREATLINT_SNOW_INSTANCE"
 CLIENT_ID_ENV = "THREATLINT_SNOW_CLIENT_ID"

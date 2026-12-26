@@ -4,14 +4,7 @@
 const { writeFileAtomic } = require('./atomic-file.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
-const {
-  WEIGHTS,
-  hash,
-  text,
-  timestamp,
-  normalizeEvidence,
-  effectiveDisposition,
-} = require('./finding-intelligence-model.cjs');
+const { hash, text } = require('./finding-intelligence-model.cjs');
 const { versionOf } = require('./shared-records.cjs');
 const { sameScope } = require('./work-scope.cjs');
 const { overview } = require('./finding-intelligence-overview.cjs');
@@ -159,14 +152,10 @@ module.exports = {
   createFindingIntelligenceStore,
   checkSelection,
   normalizeIngestion,
-  normalizeEvidence,
   ingestionFromScan,
   ingestionFromReport,
   ingestionFromImport,
-  effectiveDisposition,
   overview,
-  WEIGHTS,
   hash,
   text,
-  timestamp,
 };
