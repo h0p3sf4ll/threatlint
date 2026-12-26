@@ -1115,8 +1115,10 @@ describe('Feature: an organization that comes from GitHub may be missing or paus
     'GitHub could not be asked just now, so an organization you are in through GitHub may be missing here.';
   const STILL = 'GitHub still does not answer. Try again in a few minutes.';
 
-  it('Scenario: Given the open organization is paused, when Try again is chosen, then GitHub is asked at once; the notice stays with a reason until the membership is confirmed, and nothing counts as lost', async () => {
+  it('Scenario: Given the open organization is paused, when Try again is chosen, then GitHub is asked at once; the notice stays with a reason until the membership is confirmed, when its model is read again, and nothing counts as lost', async () => {
     const p = await page(paused());
+    let modelReads = 0;
+    p.document.addEventListener('threatlint:organization-model', () => modelReads++);
     assert.equal(p.text('organization-paused-text'), REFUSED);
     assert.equal(p.text('organization-lost-text'), '');
     assert.equal(p.open(), false);
@@ -1129,11 +1131,13 @@ describe('Feature: an organization that comes from GitHub may be missing or paus
     p.state.now += 5_000;
     await p.click('organization-paused-again');
     assert.match(p.toasts.at(-1), /^GitHub was asked a moment ago\./);
+    assert.equal(modelReads, 0);
     p.state.status = OPEN({ githubAccess: 'ok' });
     p.state.now += MINUTE;
     p.node('organization-paused-again').focus();
     await p.click('organization-paused-again');
     assert.equal(p.shown('organization-paused'), false);
+    assert.equal(modelReads, 1);
     assert.equal(p.document.activeElement, p.node('main'));
     assert.equal(p.reloads(), 0);
   });

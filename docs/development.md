@@ -2142,7 +2142,7 @@ and messages.
 
 ## The Management page and its parts
 
-index.html loads eight parts just before `/management.js`:
+index.html loads nine parts just before `/management.js`:
 `management-access.js` (the role and the page gating),
 `management-members.js` (the members and invitations of both apps, with one
 small adapter each for the web app and the open organization of a team library),

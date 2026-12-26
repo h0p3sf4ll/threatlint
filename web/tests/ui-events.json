@@ -372,12 +372,16 @@
     },
     "threatlint:organization-model": {
       "kind": "notice",
-      "summary": "The open organization has another model, or none, than the Integrations page knew before. Settings > General reads GET /api/organization-model again.",
-      "dispatchers": ["management-organization.js"],
+      "summary": "The open organization has another model, or none, than the Integrations page knew before, or is no longer paused, so that its model can be read. Settings > General reads GET /api/organization-model again.",
+      "dispatchers": ["management-organization.js", "shared-organizations.js"],
       "listeners": ["model-settings.js"],
       "detail": null,
       "bubbles": false,
-      "pinnedBy": ["model-settings-ui.test.cjs", "organization-integrations-ui.test.cjs"]
+      "pinnedBy": [
+        "model-settings-ui.test.cjs",
+        "organization-integrations-ui.test.cjs",
+        "shared-organizations-ui.test.cjs"
+      ]
     },
     "threatlint:report-deleted": {
       "kind": "notice",
