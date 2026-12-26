@@ -18,7 +18,12 @@ are set for each repository, because GitHub sells rules for a whole organization
 
 import argparse
 import json
+import os
 import subprocess
+
+# Windows: start programs from PATH only, never from the current folder (docs/development.md).
+if os.name == "nt":
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
 
 FROM_DEV = "Only dev merges into main"
 GITHUB_ACTIONS = 15368  # The app that reports the checks: no other app or person can.
