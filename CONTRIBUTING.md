@@ -47,6 +47,19 @@ the same program with `python3 scripts/format_proof.py --base <commit>` and
 `node web/scripts/format-proof.cjs --base <commit>`; a reformat of the Workbench pages or stylesheets
 is proven with `npm --prefix web run render:proof -- --base <commit>` (see docs/development.md).
 
+## Branches
+
+Every repository of the Threatlint organization has two lasting branches:
+
+- `dev` takes every change. Start your branch from `dev` and open the pull request into `dev`.
+- `main` is what is released. It takes changes from `dev` only, with the owner's approval.
+
+When something is merged into `dev`, the workflow [Dev to main](.github/workflows/dev-to-main.yml) opens the pull request from `dev` into `main`, or the open one gets the new commits. The owner approves it and merges it with a merge commit. A new commit on `dev` withdraws the approval.
+
+GitHub deletes any other branch once its pull request is merged. Delete your local copy then too: `git switch dev && git pull && git branch -d <branch>`.
+
+An administrator gives a new repository the same branches and rules with `python3 scripts/protect_repository.py Threatlint/<name>`. It needs a copy of the workflow and of `.github/CODEOWNERS` first (see "Two branches and their rules" in docs/development.md).
+
 ## Registries at a glance
 
 Each registry in the table below is a closed, read-only table in code, and every integration of its kind is one row in it; the one open registry, for Python integration plugins, is described after the table. A lookup that returns nothing gives `None` (Python) or `undefined` (Workbench) and never throws; a lookup that refuses raises and never falls through to another row. An id no row owns finds no row, except in the two Python source provider defaults named under the table. Refusal messages are pinned in the tests, not here: the conformance suites and the registry tests beside them.
