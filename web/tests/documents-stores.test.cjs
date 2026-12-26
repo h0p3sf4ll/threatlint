@@ -646,7 +646,10 @@ describe('Feature: a gateway on a failing database refuses changes instead of ac
     assert.equal(await role(), 'viewer');
     // The database is back: the held change is saved, and changes are accepted again.
     gateway.table.beforeUpsert = null;
-    await until(() => gateway.documents.status().failures === 0);
+    // Saved here, not by the background retry: after these failures that is due only in 2 s or more
+    // (documents.test.cjs covers it with a clock of its own).
+    await gateway.documents.flush();
+    assert.equal(gateway.documents.status().failures, 0);
     assert.match(gateway.table.bodies()[ACCESS], /"role": "viewer"/);
     assert.equal((await change('analyst')).status, 200);
     assert.equal(await role(), 'analyst');

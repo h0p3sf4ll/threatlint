@@ -767,7 +767,7 @@ def test_given_the_marketing_deploy_when_read_then_it_requires_htaccess_and_skip
     validate = value(step_named(text, "validate", "Validate assets"), "run", 8)
 
     assert "for required in " + " ".join(SITE_FILES) + "; do" in validate
-    # upload-artifact v4.6.2 drops dotfiles unless asked; the site needs its .htaccess.
+    # upload-artifact drops dotfiles unless asked; the site needs its .htaccess.
     for step in steps("\n".join(jobs(text).values())):
         if "upload-artifact@" in step:
             assert value(step, "include-hidden-files", 10) == "true"
