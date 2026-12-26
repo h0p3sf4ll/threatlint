@@ -174,6 +174,7 @@ def test_given_the_fixer_when_read_then_it_is_dispatch_only_and_runs_from_the_de
     tool, target = _checkouts(job)
 
     assert triggers(text) == {"workflow_dispatch"}
+    assert re.search(r"finding_id:\n +description: .+\n +required: false\n +default: ''\n", text)
     assert value(job, "environment", 4) == "security-fixes"
     assert value(tool, "ref", 10) == "${{ github.event.repository.default_branch }}"
     assert value(tool, "path", 10) == "scanner-tool"
@@ -218,10 +219,15 @@ def _fixer_arguments(tmp_path, **inputs):
 
 
 @POSIX_SHELL
-def test_given_default_fixer_inputs_when_the_step_runs_then_nothing_is_applied(tmp_path):
-    arguments = _fixer_arguments(tmp_path)
+@pytest.mark.parametrize("finding_id", ["TL-1", ""])
+def test_given_default_fixer_inputs_when_the_step_runs_then_nothing_is_applied(
+    tmp_path, finding_id
+):
+    arguments = _fixer_arguments(tmp_path, FINDING_ID=finding_id)
 
     assert arguments[0] == "trusted/fix.py"
+    # A blank ID arrives as an empty argument, which the script reads as every finding.
+    assert arguments[arguments.index("--finding-id") + 1] == finding_id
     assert "--apply" not in arguments
     assert "--auto-apply-debug" not in arguments
     assert "--auto-apply-rule" not in arguments

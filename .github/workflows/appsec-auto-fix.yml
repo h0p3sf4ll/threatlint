@@ -12,10 +12,11 @@ on:
         description: Full exact commit SHA from the Security scanner artifact
         required: true
       finding_id:
-        description: Exact eligible finding ID from the Security scanner artifact
-        required: true
+        description: Eligible finding ID to fix, listed in this workflow's run summary; leave blank to fix every eligible finding at the commit
+        required: false
+        default: ''
       apply_reviewed_fix:
-        description: I reviewed this deterministic edit; apply, rescan, and open a draft PR
+        description: I reviewed the deterministic edits; apply, rescan, and open a draft PR
         type: boolean
         default: false
         required: true

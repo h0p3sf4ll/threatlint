@@ -565,7 +565,10 @@ EXPECTED_SCRIPT_IMPORTS = {
         ("threatlint.security_scanner.scan", "scan_repository"),
         ("threatlint.security_scanner.fixes", "RULES"),
         ("threatlint.security_scanner.fixes", "propose_fix"),
+        ("threatlint.security_scanner.fixes", "propose_fixes"),
         ("threatlint.security_scanner.fixes", "apply_fix"),
+        ("threatlint.security_scanner.fixes", "apply_fixes"),
+        ("threatlint.security_scanner.github", "code_cell"),
         ("threatlint.security_scanner.snapshot", "git"),
     },
 }

@@ -88,26 +88,25 @@ def eligible(item: dict, files: dict[str, bytes]) -> bool:
     return _replacement(item, files) is not None
 
 
-def propose_fix(report: dict, finding_id: str) -> dict:
+def _scanned_files(report: dict) -> dict[str, bytes]:
+    """The files a report describes; a repository that changed since the scan is refused."""
     binding = report.get("binding", {})
     current, files, _coverage = snapshot(binding.get("repository", ""))
     if current != binding:
         raise ScannerError(
             "Repository, branch, commit, or current content changed; scan again before proposing a fix"
         )
-    item = next((item for item in report.get("findings", []) if item["id"] == finding_id), None)
-    edit = _replacement(item or {}, files)
-    if not edit:
-        raise ScannerError(
-            "This finding has no eligible deterministic fix; follow the advisory recommendation"
-        )
+    return files
+
+
+def _plan(binding: dict, item: dict, edit: tuple[bytes, bytes]) -> dict:
     before, after = edit
     line = item["line"]
     can_apply = supports_safe_replacement()
     return {
         "schemaVersion": 1,
         "binding": binding,
-        "findingId": finding_id,
+        "findingId": item["id"],
         "ruleId": item["ruleId"],
         "path": item["path"],
         "line": line,
@@ -122,6 +121,25 @@ def propose_fix(report: dict, finding_id: str) -> dict:
         "canApply": can_apply,
         "applyUnavailableReason": "" if can_apply else UNSUPPORTED_APPLY,
     }
+
+
+def propose_fix(report: dict, finding_id: str) -> dict:
+    files = _scanned_files(report)
+    item = next((item for item in report.get("findings", []) if item["id"] == finding_id), None)
+    edit = _replacement(item or {}, files)
+    if not edit:
+        raise ScannerError(
+            "This finding has no eligible deterministic fix; follow the advisory recommendation"
+        )
+    return _plan(report["binding"], item, edit)
+
+
+def propose_fixes(report: dict) -> list[dict]:
+    """One proposal for each eligible finding, in report order; each is made against the scanned file."""
+    files = _scanned_files(report)
+    items = {item["id"]: item for item in report.get("findings", [])}
+    edits = ((item, _replacement(item, files)) for item in items.values())
+    return [_plan(report["binding"], item, edit) for item, edit in edits if edit]
 
 
 def _replace(root: Path, relative: str, data: bytes, expected: bytes) -> None:
@@ -170,19 +188,82 @@ def _replace(root: Path, relative: str, data: bytes, expected: bytes) -> None:
         os.close(descriptor)
 
 
+def _auto_rules(policy: dict | None) -> list[str]:
+    """The rules a policy authorizes without per-edit approval; one unknown rule voids them all."""
+    policy = policy or {}
+    rules = policy.get("rules", [])
+    valid = (
+        policy.get("autoApply") is True
+        and isinstance(rules, list)
+        and all(isinstance(rule, str) and rule in RULES for rule in rules)
+    )
+    return rules if valid else []
+
+
+def _write_and_validate(
+    binding: dict,
+    files: dict[str, bytes],
+    edits: dict[str, bytes],
+    finding_ids: set[str],
+    scan,
+) -> dict:
+    """Write every edited file, rescan once, and restore them all unless the rescan validates them."""
+    repository = binding["repository"]
+    root = Path(repository).resolve()
+    try:
+        for path, after in edits.items():
+            _replace(root, path, after, files[path])
+        rescanned = scan(repository)
+        expected_binding = {**binding, "contentDigest": content_digest({**files, **edits})}
+        final_binding, _final_files, _coverage = snapshot(repository)
+        if rescanned.get("binding") != expected_binding or final_binding != expected_binding:
+            raise ScannerError("Repository changed during fix validation")
+        engine = next(
+            (engine for engine in rescanned.get("engines", []) if engine.get("id") == "baseline"),
+            {},
+        )
+        if (
+            rescanned.get("status") not in {"completed", "partial"}
+            or engine.get("status") != "completed"
+            or rescanned.get("coverage", {}).get("findingLimitReached")
+        ):
+            raise ScannerError("Baseline rescan did not complete within its finding budget")
+        if any(item["id"] in finding_ids for item in rescanned.get("findings", [])):
+            raise ScannerError("The finding remains after the edit")
+    except BaseException:
+        conflict = False
+        for path, after in edits.items():
+            # One file that cannot be restored must not leave the others edited.
+            try:
+                current = safe_file(root, path).read_bytes()
+                if current == after:
+                    _replace(root, path, files[path], after)
+                elif current != files[path]:
+                    conflict = True
+            except (ScannerError, OSError):
+                conflict = True
+        if conflict:
+            raise ScannerError(
+                "Fix validation was interrupted and the file changed concurrently; inspect it and rescan"
+            ) from None
+        restored = "file was" if len(edits) == 1 else "files were"
+        raise ScannerError(
+            f"Rescan did not validate the correction; the original {restored} restored"
+        ) from None
+    return {
+        "validation": {
+            "syntax": "passed",
+            "baselineRescan": "passed",
+            "applicationTests": "not_run",
+        },
+        "scan": rescanned,
+    }
+
+
 def apply_fix(plan: dict, *, confirm=False, policy=None, scan=None) -> dict:
     from .scan import scan_repository
 
-    scan = scan or scan_repository
-    policy = policy or {}
-    rules = policy.get("rules", [])
-    auto = (
-        policy.get("autoApply") is True
-        and isinstance(rules, list)
-        and bool(rules)
-        and all(isinstance(rule, str) and rule in RULES for rule in rules)
-        and plan.get("ruleId") in rules
-    )
+    auto = plan.get("ruleId") in _auto_rules(policy)
     if confirm is not True and not auto:
         raise ScannerError(
             "Review and explicitly confirm this fix, or opt in to its specific auto-apply rule"
@@ -196,57 +277,78 @@ def apply_fix(plan: dict, *, confirm=False, policy=None, scan=None) -> dict:
     # Compare every signed-by-construction field; the browser cannot supply arbitrary edits.
     if any(plan.get(key) != canonical[key] for key in canonical):
         raise ScannerError("Fix plan is stale or modified; generate a new proposal")
-    root = Path(repository).resolve()
-    safe_file(root, canonical["path"])
-    _binding, files, _coverage = snapshot(repository)
-    if _binding != canonical["binding"]:
-        raise ScannerError("The repository changed during fix validation")
-    item = next(item for item in report["findings"] if item["id"] == canonical["findingId"])
-    before, after = _replacement(item, files)
-    try:
-        _replace(root, canonical["path"], after, before)
-        rescanned = scan(repository)
-        expected_binding = {
-            **canonical["binding"],
-            "contentDigest": content_digest({**files, canonical["path"]: after}),
-        }
-        final_binding, _final_files, _coverage = snapshot(repository)
-        if rescanned.get("binding") != expected_binding or final_binding != expected_binding:
-            raise ScannerError("Repository changed during fix validation")
-        baseline = next(
-            (engine for engine in rescanned.get("engines", []) if engine.get("id") == "baseline"),
-            {},
-        )
-        if (
-            rescanned.get("status") not in {"completed", "partial"}
-            or baseline.get("status") != "completed"
-            or rescanned.get("coverage", {}).get("findingLimitReached")
-        ):
-            raise ScannerError("Baseline rescan did not complete within its finding budget")
-        if any(item["id"] == plan["findingId"] for item in rescanned.get("findings", [])):
-            raise ScannerError("The finding remains after the edit")
-    except BaseException:
-        file = safe_file(root, canonical["path"])
-        current = file.read_bytes()
-        if current == after:
-            _replace(root, canonical["path"], before, after)
-        elif current != before:
-            raise ScannerError(
-                "Fix validation was interrupted and the file changed concurrently; inspect it and rescan"
-            ) from None
-        raise ScannerError(
-            "Rescan did not validate the correction; the original file was restored"
-        ) from None
+    path, finding_id = canonical["path"], canonical["findingId"]
+    safe_file(Path(repository).resolve(), path)
+    files = _scanned_files(report)
+    item = next(item for item in report["findings"] if item["id"] == finding_id)
+    _before, after = _replacement(item, files)
     return {
         "status": "applied",
-        "path": canonical["path"],
-        "findingId": canonical["findingId"],
-        "validation": {
-            "syntax": "passed",
-            "baselineRescan": "passed",
-            "applicationTests": "not_run",
-        },
-        "scan": rescanned,
+        "path": path,
+        "findingId": finding_id,
+        **_write_and_validate(
+            canonical["binding"], files, {path: after}, {finding_id}, scan or scan_repository
+        ),
         "reviewRequiredBeforeMerge": True,
         "autoApplied": auto and confirm is not True,
+    }
+
+
+def apply_fixes(plans: list[dict], *, confirm=False, policy=None, scan=None) -> dict:
+    """Apply the authorized proposals of one scan together, with one rescan for all of them.
+
+    A proposal that is not authorized, or whose edit would leave its finding, is skipped with a
+    reason. A rescan that does not validate the rest restores every file.
+    """
+    from .baseline import baseline
+    from .scan import scan_repository
+
+    rules = _auto_rules(policy)
+    if confirm is not True and not rules:
+        raise ScannerError(
+            "Review and explicitly confirm these fixes, or opt in to a specific auto-apply rule"
+        )
+    if not plans:
+        raise ScannerError("There is no proposal to apply")
+    _require_safe_replacement()
+    repository = plans[0].get("binding", {}).get("repository", "")
+    report = scan_repository(repository)
+    canonical = {plan["findingId"]: plan for plan in propose_fixes(report)}
+    if any(plan != canonical.get(plan.get("findingId")) for plan in plans):
+        raise ScannerError("Fix plan is stale or modified; generate a new proposal")
+    files = _scanned_files(report)
+    items = {item["id"]: item for item in report["findings"]}
+    edits, applied, skipped = {}, [], []
+    for finding_id in dict.fromkeys(plan["findingId"] for plan in plans):
+        item = items[finding_id]
+        entry = {"findingId": finding_id, **{key: item[key] for key in ("ruleId", "path", "line")}}
+        if confirm is not True and item["ruleId"] not in rules:
+            skipped.append({**entry, "reason": "Its rule was not authorized"})
+            continue
+        # An earlier edit to the same file is kept: every edit changes only its own line.
+        edit = _replacement(item, {**files, **edits})
+        if not edit or any(
+            found["id"] == finding_id for found in baseline({item["path"]: edit[1]})
+        ):
+            skipped.append({**entry, "reason": "The edit does not clear the finding"})
+            continue
+        safe_file(Path(repository).resolve(), item["path"])
+        edits[item["path"]] = edit[1]
+        applied.append(entry)
+    outcome = {"scan": report}
+    if applied:
+        outcome = _write_and_validate(
+            report["binding"],
+            files,
+            edits,
+            {entry["findingId"] for entry in applied},
+            scan or scan_repository,
+        )
+    return {
+        "status": "applied" if applied else "unchanged",
+        "applied": applied,
+        "skipped": skipped,
+        **outcome,
+        "reviewRequiredBeforeMerge": True,
+        "autoApplied": bool(applied) and confirm is not True,
     }
