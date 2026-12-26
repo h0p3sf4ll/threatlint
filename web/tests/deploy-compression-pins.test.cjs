@@ -211,7 +211,7 @@ const RESPONSE_CALLS = {
     "'Content-Type': 'text/html; charset=utf-8',":
       'the GitHub sign-in start and callback pages, for the end below; never behind nginx (both ' +
       'routes answer 404 in a profile worker, the only server.js the gateway reaches)',
-    'res.end(page(paragraphs));':
+    'res.end(signInPage({ sign, heading, paragraphs }));':
       'fixed page: the plan’s fixed texts and, after an exchange, the GitHub login or account ' +
       'number, escaped; no token, code, verifier, nonce or start id is ever on a page',
     'res.end();': 'empty body: the start link’s 302 to the project’s authorize URL',

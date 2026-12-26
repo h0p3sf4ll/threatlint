@@ -32,18 +32,19 @@
  * the page tells them. When the exchange takes longer than FINISH_MS, the page says the Workbench is
  * finishing the sign-in, and the exchange carries on.
  *
- * Every answer, the 302 included, forbids scripts, frames, forms, referrers and caching. The pages
+ * Every answer, the 302 included, forbids scripts, frames, forms, referrers and caching, and every
+ * style but the page's own (lib/sign-in-page.cjs, which gives the pages their look). The pages
  * hold fixed texts only (below, and the session's failure texts, github-sign-in.cjs TEXTS): nothing
  * GitHub or Supabase sent is shown except the GitHub login, escaped. Logs carry a code at most,
  * never the URL, the query, the start id, the nonce or the code.
  */
 const { NONCE, callbackQuery } = require('../shared-library/github-sign-in.cjs');
+const { signInPage, STYLE_SOURCE } = require('../sign-in-page.cjs');
 
 /** How long the callback page waits for the exchange before it says the sign-in is finishing. */
 const FINISH_MS = 35_000;
 const HEADERS = Object.freeze({
-  'Content-Security-Policy':
-    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': `default-src 'none'; style-src ${STYLE_SOURCE}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
@@ -51,6 +52,9 @@ const HEADERS = Object.freeze({
 });
 const PAGES = Object.freeze({
   used: 'This sign-in link was already used or has expired. Start again in Threatlint.',
+  // Also where the link of Supabase's confirmation email ends: its sign-in is over by then.
+  ended:
+    'This sign-in has ended. If Threatlint still asks you to sign in, start again there. If you came here from a confirmation email, choose Try again there.',
   elsewhere:
     'This sign-in link was already opened. If you opened it in another tab or window, finish signing in there. If not, cancel the sign-in in Threatlint and start again.',
   exchanged: who =>
@@ -61,50 +65,32 @@ const PAGES = Object.freeze({
   badRequest: 'Bad request.',
   method: 'Method not allowed.',
 });
+/** How each page looks: [sign (lib/sign-in-page.cjs SIGNS), heading], by its key in PAGES. */
+const LOOKS = Object.freeze({
+  used: ['stop', 'This link no longer works'],
+  ended: ['stop', 'Return to Threatlint'],
+  elsewhere: ['stop', 'Already open in another tab'],
+  exchanged: ['done', 'One step left'],
+  finishing: ['wait', 'Almost there'],
+  refused: ['stop', 'You are not signed in yet'],
+  notFound: ['stop', 'Nothing here'],
+  badRequest: ['stop', 'Nothing here'],
+  method: ['stop', 'Nothing here'],
+});
 /** What the race answers when the exchange is still running after FINISH_MS. */
 const STILL_FINISHING = Symbol('still finishing');
 
-const ESCAPES = Object.freeze({
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-});
-const escapeHtml = text => String(text).replace(/[&<>"']/g, character => ESCAPES[character]);
-
-/** A page of paragraphs: fixed markup, each text escaped, no script, style or other resource. */
-function page(paragraphs) {
-  const body = paragraphs
-    .filter(text => typeof text === 'string' && text)
-    .map(text => `<p>${escapeHtml(text)}</p>`)
-    .join('\n');
-  return [
-    '<!doctype html>',
-    '<html lang="en">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    '<title>Threatlint sign-in</title>',
-    '</head>',
-    '<body>',
-    '<h1>Threatlint</h1>',
-    body,
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
-}
-
-function send(res, status, paragraphs, more = {}) {
+/** Answers the page of a key of PAGES; its paragraphs are that text unless others are given. */
+function send(res, status, key, { paragraphs = [PAGES[key]], headers = {} } = {}) {
+  const [sign, heading] = LOOKS[key];
   res.status(status);
   for (const [name, value] of Object.entries({
     ...HEADERS,
     'Content-Type': 'text/html; charset=utf-8',
-    ...more,
+    ...headers,
   }))
     res.setHeader(name, value);
-  res.end(page(paragraphs));
+  res.end(signInPage({ sign, heading, paragraphs }));
 }
 
 /** How the page names the person: @login, else their GitHub account number. */
@@ -132,17 +118,17 @@ function registerGitHubSignInRoutes(
   /** Checks 1 to 3 of the module doc; answers the refusal and false when one fails. */
   function admitted(req, res) {
     if (process.env.THREATLINT_PROFILE_WORKER === '1' || !shared || shared.method !== 'github') {
-      send(res, 404, [PAGES.notFound]);
+      send(res, 404, 'notFound');
       return false;
     }
     if (req.method !== 'GET') {
-      send(res, 405, [PAGES.method], { Allow: 'GET' });
+      send(res, 405, 'method', { headers: { Allow: 'GET' } });
       return false;
     }
     const port = server.address()?.port;
     if (!port || req.headers.host !== `127.0.0.1:${port}`) {
       log('GitHub sign-in: a request that did not name this Workbench as its host was refused.');
-      send(res, 400, [PAGES.badRequest]);
+      send(res, 400, 'badRequest');
       return false;
     }
     return true;
@@ -178,8 +164,8 @@ function registerGitHubSignInRoutes(
     const url = taken(id => shared.takeStart(id), req.params.id);
     if (typeof url !== 'string' || !url) {
       if (taken(id => shared.startTaken?.(id) === true, req.params.id) === true)
-        return send(res, 409, [PAGES.elsewhere]);
-      return send(res, 404, [PAGES.used]);
+        return send(res, 409, 'elsewhere');
+      return send(res, 404, 'used');
     }
     res.status(302);
     for (const [name, value] of Object.entries(HEADERS)) res.setHeader(name, value);
@@ -191,7 +177,7 @@ function registerGitHubSignInRoutes(
   app.all('/auth/github/callback/:nonce', async (req, res) => {
     if (!admitted(req, res)) return;
     const handed = taken(nonce => shared.takeAttempt(nonce), req.params.nonce);
-    if (!handed) return send(res, 404, [PAGES.used]);
+    if (!handed) return send(res, 404, 'ended');
     let search = '';
     try {
       search = new URL(req.originalUrl, 'http://127.0.0.1').search;
@@ -210,9 +196,12 @@ function registerGitHubSignInRoutes(
       );
       result = { ok: false, message: '' };
     }
-    if (result === STILL_FINISHING) return send(res, 202, [PAGES.finishing]);
-    if (result?.ok) return send(res, 200, [PAGES.exchanged(who(result))]);
-    return send(res, outcome ? 200 : 400, [PAGES.refused, result?.message]);
+    if (result === STILL_FINISHING) return send(res, 202, 'finishing');
+    if (result?.ok)
+      return send(res, 200, 'exchanged', { paragraphs: [PAGES.exchanged(who(result))] });
+    return send(res, outcome ? 200 : 400, 'refused', {
+      paragraphs: [PAGES.refused, result?.message],
+    });
   });
 
   // Express decodes :id and :nonce before either route runs, and a malformed percent-escape
@@ -223,8 +212,8 @@ function registerGitHubSignInRoutes(
   app.use('/auth/github', (error, req, res, next) => {
     if (res.headersSent) return next(error);
     if (!admitted(req, res)) return;
-    send(res, 404, [PAGES.notFound]);
+    send(res, 404, 'notFound');
   });
 }
 
-module.exports = { registerGitHubSignInRoutes, FINISH_MS, HEADERS, PAGES, page, escapeHtml };
+module.exports = { registerGitHubSignInRoutes, FINISH_MS, PAGES, LOOKS };

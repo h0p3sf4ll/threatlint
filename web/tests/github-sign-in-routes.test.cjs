@@ -40,7 +40,8 @@ const {
   CONFIRM_MS,
   TEXTS,
 } = require('../lib/shared-library/github-sign-in.cjs');
-const { FINISH_MS, PAGES, page, escapeHtml } = require('../lib/routes/github-sign-in.cjs');
+const { FINISH_MS, PAGES, LOOKS } = require('../lib/routes/github-sign-in.cjs');
+const { signInPage, escapeHtml, STYLE_SOURCE } = require('../lib/sign-in-page.cjs');
 const { FILE: PEOPLE_FILE } = require('../lib/shared-library/sharing-rule.cjs');
 const { TEXTS: SESSION_TEXTS } = require('../lib/shared-library/session.cjs');
 
@@ -54,8 +55,7 @@ const SOMEONE_ELSE = Object.freeze({
   userId: '22222222-2222-4222-8222-222222222222',
 });
 const PAGE_HEADERS = Object.freeze({
-  'content-security-policy':
-    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'content-security-policy': `default-src 'none'; style-src ${STYLE_SOURCE}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
@@ -151,11 +151,20 @@ function paragraphs(body) {
   );
 }
 
-/** The only markup a page is made of: no script, style, link, image, frame or form. */
-const PAGE_TAGS = new Set(['!doctype', 'html', 'head', 'meta', 'title', 'body', 'h1', 'p']);
+/** The only markup a page is made of: no script, link, image, frame or form. */
+const PAGE_TAGS = new Set(
+  '!doctype html head meta title style body header b small div main svg path h1 p footer'.split(
+    ' ',
+  ),
+);
 
-/** A page holds only PAGE_TAGS, and no tag of it loads, links to or runs anything. */
+/** A page holds only PAGE_TAGS, no tag of it loads, links to or runs anything, and its one style sheet is the allowed one. */
 function assertInert(body, what) {
+  const [style, ...others] = [...body.matchAll(/<style>([^<]*)<\/style>/g)].map(match => match[1]);
+  const digest = crypto.createHash('sha256').update(style).digest('base64');
+  assert.equal(`'sha256-${digest}'`, STYLE_SOURCE, `${what}: the policy allows the style sheet`);
+  assert.doesNotMatch(style, /url\(|@import/i, `${what}: the style sheet loads nothing`);
+  assert.deepEqual(others, [], what);
   for (const [tag, name] of body.matchAll(/<\/?([a-z0-9!]+)[^>]*>/gi)) {
     assert.ok(PAGE_TAGS.has(name.toLowerCase()), `${what}: <${name}>`);
     assert.doesNotMatch(tag, /\b(?:src|href|action|http-equiv|style)\s*=|\son[a-z]+\s*=/i, what);
@@ -511,7 +520,7 @@ describe('Feature: a wrong start id or nonce is refused and keeps the attempt', 
     const wrongNonce = await send(`${base}/auth/github/callback/${wrong}${callback.search}`);
     assert.equal(wrongNonce.status, 404);
     assertGuarded(wrongNonce, 'a wrong nonce');
-    assert.deepEqual(paragraphs(wrongNonce.body), [PAGES.used]);
+    assert.deepEqual(paragraphs(wrongNonce.body), [PAGES.ended]);
     assert.ok(spy.mock.callCount() > compared, 'the nonce was compared in constant time');
     assert.equal(stub.calls.filter(call => call.name === 'token:pkce').length, 0);
 
@@ -577,7 +586,7 @@ describe('Feature: one attempt at a time, each used once, for five minutes', () 
     assert.equal((await send(first.signIn.link)).status, 404);
     const late = await send(firstCallback);
     assert.equal(late.status, 404);
-    assert.deepEqual(paragraphs(late.body), [PAGES.used]);
+    assert.deepEqual(paragraphs(late.body), [PAGES.ended]);
     const done = await stub.browse(second.signIn.link, { user: OCTOCAT });
     assert.equal(done.callback.status, 200);
     assert.equal(stub.calls.filter(call => call.name === 'token:pkce').length, 1);
@@ -622,7 +631,7 @@ describe('Feature: one attempt at a time, each used once, for five minutes', () 
     timers.fire(ATTEMPT_MS);
     const late = await send(authorize.location);
     assert.equal(late.status, 404);
-    assert.deepEqual(paragraphs(late.body), [PAGES.used]);
+    assert.deepEqual(paragraphs(late.body), [PAGES.ended]);
     assert.equal((await status(harness)).error.code, 'expired');
     assert.equal(stub.calls.filter(call => call.name === 'token:pkce').length, 0);
   });
@@ -867,12 +876,19 @@ describe('Feature: the pages cannot run or show anything they were not written w
     ]);
   });
 
-  it('Scenario: Given text with markup, when a page is made of it, then every character that could open markup is escaped and the page has no script, style or link', () => {
-    const made = page(['<img src=x> & "quoted" \'single\'', '', null]);
+  it('Scenario: Given text with markup, when a page is made of it, then every character that could open markup is escaped and the page has no script or link', () => {
+    const text = '<img src=x> & "quoted" \'single\'';
+    const made = signInPage({ sign: 'done', heading: text, paragraphs: [text, '', null] });
+    assert.equal(
+      made.split(escapeHtml(text)).length,
+      4,
+      'the title, the heading and the paragraph',
+    );
     assert.match(made, /<p>&lt;img src=x&gt; &amp; &quot;quoted&quot; &#39;single&#39;<\/p>/);
     assert.equal((made.match(/<p>/g) || []).length, 1, 'empty paragraphs are left out');
     assertInert(made, 'a page of markup');
-    assert.throws(() => assertInert('<p><img src=x></p>', 'markup'), /<img>/);
+    assert.throws(() => assertInert(`${made}<img src=x>`, 'markup'), /<img>/);
+    assert.deepEqual(Object.keys(LOOKS).sort(), Object.keys(PAGES).sort(), 'every page has a look');
   });
 
   it('Scenario: Given the project takes longer than 35 seconds to exchange the code, when the callback waits, then it says the Workbench is finishing the sign-in, and the exchange carries on to the question', async t => {
