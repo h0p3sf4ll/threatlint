@@ -875,25 +875,54 @@ def test_given_an_empty_installer_when_the_release_is_checked_then_it_counts_as_
     assert not (tmp_path / "dist" / "desktop-latest.json").exists()
 
 
+# Every call is logged, and the names on the release are noted after each change. As the real gh does,
+# upload --clobber deletes a file before it sends the new one.
+FAKE_RELEASE_GH = r"""
+printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+cd_release() { cd "$FAKE_RELEASE" || exit 1; }
+snapshot() { ls "$FAKE_RELEASE" | tr '\n' ' ' >> "$FAKE_SNAPSHOTS"; echo >> "$FAKE_SNAPSHOTS"; }
+case "$*" in
+  "release view desktop-latest --repo fixture/repo") exit "$FAKE_VIEW_STATUS" ;;
+  *"--json assets"*apiUrl*) cd_release; for name in *; do echo "$name $(cat "$name")"; done ;;
+  *"--json assets"*) cd_release; ls ;;
+  "release upload "*)
+    for file in "$@"; do
+      [ -f "$file" ] || continue
+      rm -f "$FAKE_RELEASE/${file##*/}"
+      snapshot
+      echo "api/new-${file##*/}" > "$FAKE_RELEASE/${file##*/}"
+    done ;;
+  "release delete-asset "*) rm "$FAKE_RELEASE/$4" ;;
+  "api -X DELETE api/"*) cd_release; rm "$(grep -lx "$4" -- *)" ;;
+  "api -X PATCH api/"*)
+    cd_release
+    [ ! -e "${6#name=}" ] || { echo "${6#name=} already exists" >&2; exit 1; }
+    mv "$(grep -lx "$4" -- *)" "${6#name=}" ;;
+esac
+status=$?
+snapshot
+exit $status
+"""
+
+
 def _publish(tmp_path, release_exists=True):
     dist = tmp_path / "dist"
     dist.mkdir()
     for name in [*REQUIRED_INSTALLERS, "SHA256SUMS.txt", "desktop-latest.json"]:
         (dist / name).write_text("synthetic\n", encoding="utf-8")
-    fakes = fake_bin(
-        tmp_path,
-        "gh",
-        'printf "%s\\n" "$*" >> "$FAKE_GH_LOG"\n'
-        'case "$*" in\n'
-        '  *"--json assets"*) printf "%s\\n" Threatlint-old.zip Threatlint-mac-x64.dmg ;;\n'
-        '  "release view desktop-latest --repo fixture/repo") exit "$FAKE_VIEW_STATUS" ;;\n'
-        "esac\n",
-    )
+    # The release is a folder with one file per asset, which holds the asset's API address.
+    release = tmp_path / "release"
+    release.mkdir()
+    for name in [*REQUIRED_INSTALLERS, "desktop-latest.json", "Threatlint-old.zip"]:
+        (release / name).write_text(f"api/old-{name}\n", encoding="utf-8")
+    fakes = fake_bin(tmp_path, "gh", FAKE_RELEASE_GH)
     step = step_named(read(RELEASE), "publish", "Publish desktop-latest")
     env = shell_env(
         tmp_path,
         fakes,
         FAKE_GH_LOG=(tmp_path / "gh.log").as_posix(),
+        FAKE_RELEASE=release.as_posix(),
+        FAKE_SNAPSHOTS=(tmp_path / "snapshots.log").as_posix(),
         FAKE_VIEW_STATUS="0" if release_exists else "1",
         GH_TOKEN="synthetic-token",
         REPO="fixture/repo",
@@ -905,23 +934,28 @@ def _publish(tmp_path, release_exists=True):
 
 
 @POSIX_SHELL
-def test_given_an_existing_release_when_published_then_the_manifest_is_uploaded_last(tmp_path):
+def test_given_an_existing_release_when_published_then_a_live_manifest_never_lacks_a_file(tmp_path):
     calls = _publish(tmp_path)
 
-    uploads = [index for index, call in enumerate(calls) if call.startswith("release upload")]
-    manifest = [index for index in uploads if "desktop-latest.json" in calls[index]]
-    assert manifest == [uploads[-1]]
-    assert calls[manifest[0]] == (
-        "release upload desktop-latest dist/desktop-latest.json --repo fixture/repo --clobber"
-    )
-    installers = " ".join(calls[index] for index in uploads[:-1])
-    for name in [*REQUIRED_INSTALLERS, "SHA256SUMS.txt"]:
-        assert f"dist/{name}" in installers
-    deletions = [call for call in calls if call.startswith("release delete-asset")]
-    assert deletions == [
-        "release delete-asset desktop-latest Threatlint-old.zip --repo fixture/repo --yes"
+    snapshots = [
+        set(line.split())
+        for line in (tmp_path / "snapshots.log").read_text(encoding="utf-8").splitlines()
     ]
-    assert calls.index(deletions[0]) > manifest[0]
+    # An app that reads the manifest downloads a file it names; each one must be there.
+    live = [names for names in snapshots if "desktop-latest.json" in names]
+    assert live and all(names >= set(REQUIRED_INSTALLERS) for names in live)
+    # The download links of the site miss at most the one file that is being renamed.
+    assert all(len(set(REQUIRED_INSTALLERS) - names) <= 1 for names in snapshots)
+    # Everything is uploaded before the first live file goes.
+    changes = [index for index, call in enumerate(calls) if call.startswith("api -X DELETE")]
+    uploads = [index for index, call in enumerate(calls) if call.startswith("release upload")]
+    assert max(uploads) < min(changes)
+    release = (tmp_path / "release").iterdir()
+    published = {path.name: path.read_text(encoding="utf-8") for path in release}
+    assert published == {
+        name: f"api/new-next-{name}\n"
+        for name in [*REQUIRED_INSTALLERS, "SHA256SUMS.txt", "desktop-latest.json"]
+    }
 
 
 @POSIX_SHELL
@@ -962,7 +996,7 @@ def test_given_the_marketing_deploy_when_read_then_it_requires_htaccess_and_skip
     validate = value(step_named(text, "validate", "Validate assets"), "run", 8)
 
     assert "for required in " + " ".join(SITE_FILES) + "; do" in validate
-    # upload-artifact v4.6.2 drops dotfiles unless asked; the site needs its .htaccess.
+    # upload-artifact drops dotfiles unless asked; the site needs its .htaccess.
     for step in steps("\n".join(jobs(text).values())):
         if "upload-artifact@" in step:
             assert value(step, "include-hidden-files", 10) == "true"
